@@ -97,6 +97,17 @@ MINI_TEST("BRep Native Measure", "Analytical Primitive Volumes") {
     }
 }
 
+MINI_TEST("BRep Native Measure", "Passes Share Sums Of One Support Only") {
+    const double pi = Tolerance::PI;
+    BRep pair = BRep::create_sphere(1.0).boolean_union(BRep::create_sphere(2.0).transformed(Xform::translation(5, 0, 0)));
+    MINI_CHECK(pair.is_valid() && pair.is_solid() && pair.m_surfaces.size() == 2);
+    for (double tolerance : {1e-6, 1e-8, 1e-10})
+        MINI_CHECK(std::abs(pair.volume_exact(tolerance) - 12 * pi) <= 12 * pi * tolerance);
+    const BRep torus = BRep::create_torus(3, 0.5).transformed(Xform::translation(0.3, -0.2, 0.1));
+    for (double tolerance : {1e-6, 1e-8, 1e-10})
+        MINI_CHECK(std::abs(torus.volume_exact(tolerance) - 1.5 * pi * pi) <= 1.5 * pi * pi * tolerance);
+}
+
 MINI_TEST("BRep Native Measure", "Translation Scale And Inactive Geometry") {
     const BRep original = BRep::create_sphere(2);
     const double expected = 32 * Tolerance::PI / 3;
@@ -107,7 +118,7 @@ MINI_TEST("BRep Native Measure", "Translation Scale And Inactive Geometry") {
         MINI_CHECK(std::abs(measured / (scale * scale * scale) - expected) < expected * 1e-6);
     }
     BRep extra = original;
-    extra.add_surface(BRep::create_box(100, 100, 100).m_surfaces[0]);
+    extra.add_surface(BRep::create_box(100, 100, 100).m_surfaces[0].nurbs());
     MINI_CHECK(std::abs(brep_measure::volume(extra, 1e-8) - expected) < expected * 1e-8);
 }
 
@@ -127,27 +138,40 @@ MINI_TEST("BRep Native Measure", "Original Rhino Chair Volumes") {
 
 MINI_TEST("BRep Native Measure", "Nonuniform Dense Polynomial Support") {
     BRep source = BRep::create_box(2, 3, 4);
-    const NurbsSurface original = source.m_surfaces[0];
+    const NurbsSurface original = source.m_surfaces[0].nurbs();
     source.m_surfaces[0] = dense_plane(original);
     for (int i = 0; i <= 9; ++i)
         for (int j = 0; j <= 11; ++j) {
             const double u = original.domain(0).first + (original.domain(0).second - original.domain(0).first) * i / 9.0;
             const double v = original.domain(1).first + (original.domain(1).second - original.domain(1).first) * j / 11.0;
-            MINI_CHECK(source.m_surfaces[0].point_at(u, v).distance(original.point_at(u, v)) < 1e-12);
+            MINI_CHECK(source.m_surfaces[0].nurbs().point_at(u, v).distance(original.point_at(u, v)) < 1e-12);
         }
     MINI_CHECK(std::abs(measured_fixture(source, "native_measure_dense_polynomial") - 24) < 1e-7);
 }
 
+MINI_TEST("BRep Native Measure", "Curved Pcurves Split Where They Cross Support Knots") {
+    // quintic pcurves over 128 nonuniform spans each way: every knot line they cross bends the integrand, and each is a piece of its own
+    BRep source = BRep::create_box(2, 3, 4);
+    source.m_surfaces[0] = dense_plane(source.m_surfaces[0].nurbs());
+    for (const BRepRef& wire : source.m_faces[0].wires)
+        for (const BRepRef& edge : source.wire_edges(wire))
+            MINI_CHECK(edit(source.m_curves_2d[source.pcurve_index(edge.index, 0, edge.orientation)])->increase_degree(5));
+    MINI_CHECK(std::abs(brep_measure::volume(source, 1e-8) - 24) < 24e-14);
+}
+
 MINI_TEST("BRep Native Measure", "Exact Rational Walls And Weighted Boundary Parameters") {
     BRep source = BRep::create_box(2, 3, 4);
-    for (NurbsSurface& surface : source.m_surfaces)
-        surface = rational_plane(surface);
-    for (std::vector<NurbsCurve>* curves : {&source.m_curves_3d, &source.m_curves_2d})
-        for (NurbsCurve& curve : *curves) {
-            MINI_CHECK(curve.cv_count() == 2 && curve.to_rational());
-            for (int d = 0; d < curve.cv_size(); ++d)
-                curve.cv(1)[d] *= 4;
+    for (Surface& surface_ : source.m_surfaces) { NurbsSurface surface = surface_.nurbs(); surface = rational_plane(surface); surface_ = surface; }
+    const auto weigh = [&](auto& curves) {
+        for (auto& item : curves) {
+            auto curve = edit(item);
+            MINI_CHECK(curve->cv_count() == 2 && curve->to_rational());
+            for (int d = 0; d < curve->cv_size(); ++d)
+                curve->cv(1)[d] *= 4;
         }
+    };
+    weigh(source.m_curves_3d);
+    weigh(source.m_curves_2d);
     MINI_CHECK(std::abs(measured_fixture(source, "native_measure_rational_walls") - 24) < 1e-7);
 }
 
@@ -156,9 +180,9 @@ MINI_TEST("BRep Native Measure", "Preserved Rational Thickening Span Growth") {
     std::ifstream input(root / "tests/fixtures/native_thicken_rational_saddle_result.brep.json");
     MINI_CHECK(input.good());
     const BRep source = BRep::jsonload(nlohmann::json::parse(input));
-    MINI_CHECK(source.m_surfaces[1].cv_count(0) == 131 && source.m_surfaces[1].cv_count(1) == 131);
+    MINI_CHECK(source.m_surfaces[1].nurbs().cv_count(0) == 131 && source.m_surfaces[1].nurbs().cv_count(1) == 131);
     for (size_t i = 2; i < source.m_surfaces.size(); ++i)
-        MINI_CHECK(source.m_surfaces[i].degree(0) == 6 && source.m_surfaces[i].is_rational());
+        MINI_CHECK(source.m_surfaces[i].nurbs().degree(0) == 6 && source.m_surfaces[i].nurbs().is_rational());
     MINI_CHECK(std::abs(measured_fixture(source, "native_measure_rational_thickening") - 0.4052333254726519) < 3e-5);
 }
 
@@ -167,17 +191,17 @@ MINI_TEST("BRep Native Measure", "Polynomial Rectangle Orientation And Partial T
     source.m_solids[0].shells[0].orientation = BRepOrientation::Reversed;
     MINI_CHECK(std::abs(measured_fixture(source, "native_measure_reversed_rectangle") + 24) < 1e-7);
     source.m_solids[0].shells[0].orientation = BRepOrientation::Forward;
-    const NurbsSurface original = source.m_surfaces[0];
+    const NurbsSurface original = source.m_surfaces[0].nurbs();
     const std::pair<double, double> u = original.domain(0);
     const std::pair<double, double> v = original.domain(1);
     for (int i = 0; i < 2; ++i)
         for (int j = 0; j < 2; ++j)
-            MINI_CHECK(source.m_surfaces[0].set_cv(i, j, original.point_at(
+            MINI_CHECK(edit(source.m_surfaces[0])->set_cv(i, j, original.point_at(
                 u.first + (2 * i - 0.5) * (u.second - u.first), v.first + (2 * j - 0.5) * (v.second - v.first))));
     for (const BRepEdge& edge : source.m_edges)
         for (const BRepCurveOnSurface& relation : edge.pcurves)
             if (relation.surface_index == 0) {
-                NurbsCurve& pc = source.m_curves_2d[relation.curve_2d_index];
+                auto pc_ = edit(source.m_curves_2d[relation.curve_2d_index]); NurbsCurve& pc = *pc_;
                 for (int i = 0; i < pc.cv_count(); ++i) {
                     const Point point = pc.get_cv(i);
                     MINI_CHECK(pc.set_cv(i, {u.first + 0.25 * (u.second - u.first) + 0.5 * (point[0] - u.first),
@@ -235,14 +259,13 @@ MINI_TEST("BRep Native Measure", "Cached Primitive Bias Remains In Error Check")
 
 MINI_TEST("BRep Native Measure", "Curved Trim Representation And Reversed Volume") {
     BRep shape = BRep::create_box(2, 3, 4);
-    for (NurbsCurve& curve : shape.m_curves_2d)
-        MINI_CHECK(curve.increase_degree(2));
+    for (Curve2d& curve_ : shape.m_curves_2d) { NurbsCurve curve = curve_.nurbs(); MINI_CHECK(curve.increase_degree(2)); curve_ = curve; }
     MINI_CHECK(std::abs(brep_measure::volume(shape, 1e-8) - 24) < 24e-8);
-    for (NurbsCurve& curve : shape.m_curves_2d) {
+    for (Curve2d& curve_ : shape.m_curves_2d) { NurbsCurve curve = curve_.nurbs();
         const std::pair<double, double> domain = curve.domain();
         MINI_CHECK(curve.insert_nurbsknot(domain.first + (domain.second - domain.first) * .25));
         MINI_CHECK(curve.insert_nurbsknot(domain.first + (domain.second - domain.first) * .75));
-    }
+    curve_ = curve; }
     MINI_CHECK(std::abs(brep_measure::volume(shape, 1e-8) - 24) < 24e-8);
     shape.m_solids.front().shells.front().orientation = BRepOrientation::Reversed;
     MINI_CHECK(std::abs(brep_measure::volume(shape, 1e-8) + 24) < 24e-8);
@@ -317,7 +340,7 @@ MINI_TEST("BRep Native Measure", "Repeated Bicubic Primitive Fits Shared Work Bu
 
 MINI_TEST("BRep Native Measure", "Unaffordable Dense Cache Keeps Trimmed Adaptive Volume") {
     BRep shape = BRep::create_box(2, 3, 4);
-    const NurbsSurface original = shape.m_surfaces[0];
+    const NurbsSurface original = shape.m_surfaces[0].nurbs();
     const auto u = original.domain(0), v = original.domain(1);
     // Same plane extended to twice its old chart footprint; the box trims
     // occupy only the central half, so rectangle direct integration cannot apply.
@@ -352,7 +375,7 @@ MINI_TEST("BRep Native Measure", "Unaffordable Dense Cache Keeps Trimmed Adaptiv
     for (const BRepEdge& edge : shape.m_edges)
         for (const auto& relation : edge.pcurves)
             if (relation.surface_index == 0) {
-                auto& pc = shape.m_curves_2d[relation.curve_2d_index];
+                auto pc_ = edit(shape.m_curves_2d[relation.curve_2d_index]); NurbsCurve& pc = *pc_;
                 for (int i = 0; i < pc.cv_count(); ++i) {
                     const Point point = pc.get_cv(i);
                     MINI_CHECK(pc.set_cv(i, {u.first + .25 * (u.second - u.first) + .5 * (point[0] - u.first),
@@ -394,12 +417,12 @@ MINI_TEST("BRep Native Measure", "Plane Primitive Reuses Certified C1 Derivative
             throw std::runtime_error("test cache exceeded fixed work budget");
     });
     MINI_CHECK(cache.shared && cache.cells.size() == 420);
-    const size_t expected_charge = 2 * (22 * 41 + 43 * 21) + 420 * 88;
+    const size_t expected_charge = 3 * (22 * 41 + 43 * 21) + 420 * 192;
     MINI_CHECK(charged == expected_charge);
     for (double u : {5 / 128., 41 / 128., 79 / 128.})
         for (double v : {7 / 128., 31 / 128., 73 / 128.}) {
             const auto value = cache.at(u, v);
-            const double exact = 32 * u + v * u * u * .5;
+            const double exact = (32 * u - v * u * u * .5) / 3;
             MINI_CHECK(nurbs_interval::finite(value));
             MINI_CHECK(value.lo <= exact && value.hi >= exact);
             MINI_CHECK(value.hi - value.lo < 1e-9);
@@ -424,12 +447,12 @@ MINI_TEST("BRep Native Measure", "Plane Primitive Reuses Certified C1 Derivative
     const brep_measure::plane::Primitive c0(crease, {0, 1, 0, 1}, 200000, []() {});
     MINI_CHECK(!c0.shared && c0.cells.size() == 2);
     const auto beyond = c0.at(.75, .25);
-    MINI_CHECK(beyond.lo <= 1.625 && beyond.hi >= 1.625);
+    MINI_CHECK(beyond.lo <= 1 / 3. + 1e-15 && beyond.hi >= 1 / 3. - 1e-15);
 }
 
 MINI_TEST("BRep Native Measure", "Trim Gauge Preserves Tolerance Closed Rotated Boundary") {
     BRep shape = BRep::create_box(2, 3, 4);
-    const auto original = shape.m_surfaces[0];
+    const auto original = shape.m_surfaces[0].nurbs();
     const auto u = original.domain(0), v = original.domain(1);
     NurbsSurface extended(3, false, 2, 2, 5, 5);
     extended.m_nurbsknot[0] = {u.first, u.first + .25 * (u.second - u.first),
@@ -448,7 +471,7 @@ MINI_TEST("BRep Native Measure", "Trim Gauge Preserves Tolerance Closed Rotated 
     for (const auto& edge : shape.m_edges)
         for (const auto& relation : edge.pcurves)
             if (relation.surface_index == 0) {
-                auto& pc = shape.m_curves_2d[relation.curve_2d_index];
+                auto pc_ = edit(shape.m_curves_2d[relation.curve_2d_index]); NurbsCurve& pc = *pc_;
                 for (int i = 0; i < pc.cv_count(); ++i) {
                     const auto point = pc.get_cv(i);
                     MINI_CHECK(
@@ -458,10 +481,12 @@ MINI_TEST("BRep Native Measure", "Trim Gauge Preserves Tolerance Closed Rotated 
                 altered = relation.curve_2d_index;
             }
     MINI_CHECK(altered >= 0);
-    auto& pc = shape.m_curves_2d[altered];
-    const double before = pc.cv(0)[1];
-    pc.cv(0)[1] = std::nextafter(before, std::numeric_limits<double>::infinity());
-    MINI_CHECK(pc.cv(0)[1] != before); // Preserve a genuine nonzero UV closure gap.
+    {
+        auto pc = edit(shape.m_curves_2d[altered]);
+        const double before = pc->cv(0)[1];
+        pc->cv(0)[1] = std::nextafter(before, std::numeric_limits<double>::infinity());
+        MINI_CHECK(pc->cv(0)[1] != before); // Preserve a genuine nonzero UV closure gap.
+    }
     MINI_CHECK(shape.is_valid() && shape.is_solid());
     MINI_CHECK(std::abs(shape.volume_exact(1e-8) - 24) <= 24e-8);
     BRep rotated = shape.transformed(Xform::rotation({1, 2, 3}, .73));
@@ -469,6 +494,46 @@ MINI_TEST("BRep Native Measure", "Trim Gauge Preserves Tolerance Closed Rotated 
     MINI_CHECK(std::abs(rotated.volume_exact(1e-8) - 24) <= 24e-8);
     rotated.m_solids[0].shells[0].orientation = BRepOrientation::Reversed;
     MINI_CHECK(std::abs(rotated.volume_exact(1e-8) + 24) <= 24e-8);
+}
+
+MINI_TEST("BRep Native Measure", "Loop Open In UV Is Closed Along The Gap") {
+    BRep shape = BRep::create_box(2, 3, 4);
+    int altered = -1;
+    for (const auto& edge : shape.m_edges)
+        for (const auto& relation : edge.pcurves)
+            if (relation.surface_index == 0 && altered < 0) {
+                auto pc = edit(shape.m_curves_2d[relation.curve_2d_index]);
+                const auto first = pc->get_cv(0), last = pc->get_cv(pc->cv_count() - 1);
+                if (first[1] == last[1])
+                    continue;
+                MINI_CHECK(pc->set_cv(pc->cv_count() - 1, last + (first - last) * 1e-5));
+                altered = relation.curve_2d_index;
+            }
+    MINI_CHECK(altered >= 0);
+    MINI_CHECK(shape.is_valid() && shape.is_solid());
+    const brep_measure::Volume measured = brep_measure::volume_closure(shape, 1e-10);
+    MINI_CHECK(std::abs(measured.value - 24) <= 24e-10);
+}
+
+MINI_TEST("BRep Native Measure", "Volume Closure") {
+    BRep shape = BRep::create_box(2, 3, 4);
+    const brep_measure::Volume closed = brep_measure::volume_closure(shape, 1e-10);
+    MINI_CHECK(std::abs(closed.value - 24) <= 24e-13 && closed.closure_error <= 24e-13);
+    const NurbsSurface original = shape.m_surfaces[0].nurbs();
+    const auto u = original.domain(0), v = original.domain(1);
+    NurbsSurface leaky(3, false, 2, 2, 2, 2);
+    leaky.m_nurbsknot[0] = {u.first, u.second};
+    leaky.m_nurbsknot[1] = {v.first, v.second};
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j)
+            MINI_CHECK(leaky.set_cv(i, j, original.point_at(i ? u.second : u.first, j ? v.second : v.first) + Vector(.03, .02, .05) * (i * j)));
+    shape.m_surfaces[0] = leaky;
+    const brep_measure::Volume measured = brep_measure::volume_closure(shape, 1e-10);
+    BRep rotated = shape.transformed(Xform::rotation({1, 2, 3}, .73));
+    rotated.transform(Xform::translation(100, -50, 25));
+    const brep_measure::Volume moved = brep_measure::volume_closure(rotated, 1e-10);
+    MINI_CHECK(measured.closure_error > 1e-3 && std::abs(measured.closure_error - moved.closure_error) <= measured.closure_error * 1e-9);
+    MINI_CHECK(std::abs(measured.value - moved.value) <= 24e-10);
 }
 
 namespace laika_cpp {
@@ -511,4 +576,96 @@ MINI_TEST("BRep Native Measure", "Sphere Xor Shared Support Primitive Reuse") {
     }
     MINI_CHECK(source.jsondump()==before);
 }
+}
+
+MINI_TEST("BRep Native Measure", "Volume Keeps Its Value On Spans That Are Not Bezier Patches") {
+    for (BRep shape : {BRep::create_sphere(2), BRep::create_torus(3, 0.5), BRep::create_cylinder(2, 3)}) {
+        const double before = shape.volume_exact(1e-9);
+        BRep raised = shape;
+        for (BRep* changed : {&shape, &raised})
+            for (Surface& surface_ : changed->m_surfaces) { NurbsSurface surface = surface_.nurbs(); for (int dir = 0; dir < 2; ++dir) {
+                    const std::pair<double, double> domain = surface.domain(dir);
+                    if (surface.degree(dir) < 2)
+                        continue;
+                    if (changed == &raised)
+                        MINI_CHECK(surface.increase_degree(dir, 3));
+                    for (double share : {0.3, 0.71})
+                        MINI_CHECK(surface.insert_nurbsknot(dir, std::lerp(domain.first, domain.second, share), 1));
+                } surface_ = surface; }
+        for (const BRep* changed : {&shape, &raised}) {
+            MINI_CHECK(changed->is_valid() && changed->is_solid());
+            MINI_CHECK(std::abs(changed->volume_exact(1e-9) - before) <= std::abs(before) * 1e-9);
+        }
+    }
+}
+
+MINI_TEST("BRep Native Measure", "Enclosure Of A Point Is One Control") {
+    const std::array<double, 3> origin = {0.1, 0.2, 0.3};
+    const auto same = [](const nurbs_interval::Interval& a, const nurbs_interval::Interval& b) { return a.lo == b.lo && a.hi == b.hi; };
+    const BRep torus = BRep::create_torus(1.0, 0.25);
+    const NurbsSurface& surface = torus.m_surfaces[0].nurbs();
+    const NurbsCurve& curve = torus.m_curves_3d[0].nurbs();
+    for (double share : {0.0, 0.137, 0.25, 0.61, 1.0}) {
+        const double t = std::lerp(curve.domain_start(), curve.domain_end(), share);
+        const auto controls = nurbs_interval::curve_controls(curve, {t, t}, origin);
+        nurbs_interval::CurveBounds bounds;
+        MINI_CHECK(static_cast<int>(controls.size()) == curve.order() && nurbs_interval::curve_bounds(curve, {t, t}, origin, bounds));
+        const Point point = curve.point_at(t);
+        for (int d = 0; d < 3 && !controls.empty(); ++d) {
+            for (const auto& control : controls)
+                MINI_CHECK(same(control[d], controls[0][d]));
+            const nurbs_interval::Interval value = controls[0][d] / controls[0][3];
+            MINI_CHECK(same(bounds.point[d], value) && value.hi - value.lo < 1e-13);
+            MINI_CHECK(value.lo <= point[d] - origin[d] + 1e-14 && value.hi >= point[d] - origin[d] - 1e-14);
+        }
+        const double u = std::lerp(surface.domain(0).first, surface.domain(0).second, share);
+        const double v = std::lerp(surface.domain(1).first, surface.domain(1).second, 1.0 - share);
+        const auto net = nurbs_interval::surface_controls(surface, {u, u, v, v}, origin);
+        nurbs_interval::SurfaceBounds box;
+        MINI_CHECK(net.size() == 9 && nurbs_interval::surface_bounds(surface, {u, u, v, v}, origin, box, false));
+        const Point on = surface.point_at(u, v);
+        for (int d = 0; d < 3 && !net.empty(); ++d) {
+            for (const auto& control : net)
+                MINI_CHECK(same(control[d], net[0][d]));
+            const nurbs_interval::Interval value = net[0][d] / net[0][3];
+            MINI_CHECK(same(box.point[d], value) && value.hi - value.lo < 1e-13);
+            MINI_CHECK(value.lo <= on[d] - origin[d] + 1e-14 && value.hi >= on[d] - origin[d] - 1e-14);
+        }
+        // A point in u alone: every row of the net is the first.
+        const double beyond = std::min(v + 0.01, surface.domain(1).second);
+        const auto rows = nurbs_interval::surface_controls(surface, {u, u, std::min(v, beyond - 0.005), beyond}, origin, true);
+        for (size_t k = 3; k < rows.size(); ++k)
+            for (int d = 0; d < 4; ++d)
+                MINI_CHECK(same(rows[k][d], rows[k % 3][d]));
+    }
+    // A piece inside one span is enclosed from that span's controls; across a knot the whole curve has to be valid.
+    NurbsCurve broken = NurbsCurve::create(false, 3, {{0, 0, 0}, {1, 2, 0.5}, {2, -1, 1}, {4, 0.5, 0}, {5, 3, 2}, {7, 1, 1}, {8, 0, 3}});
+    const std::vector<double> spans = broken.get_span_vector();
+    broken.m_cv.back() = std::numeric_limits<double>::infinity();
+    nurbs_interval::CurveBounds piece;
+    MINI_CHECK(spans.size() > 2 && !broken.is_valid());
+    MINI_CHECK(nurbs_interval::curve_bounds(broken, {spans[0], std::midpoint(spans[0], spans[1])}, origin, piece));
+    MINI_CHECK(!nurbs_interval::curve_bounds(broken, {spans[0], std::midpoint(spans[1], spans[2])}, origin, piece));
+}
+
+MINI_TEST("BRep Native Measure", "Faces Area And Volume Share") {
+    const double pi = 3.14159265358979323846;
+    const BRep box = BRep::create_box(2, 3, 4);
+    const std::vector<std::array<double, 2>> sides = brep_measure::faces(box);
+    double area = 0.0, volume = 0.0;
+    for (const std::array<double, 2>& side : sides) {
+        area += side[0];
+        volume += side[1];
+        // A face of a box holds its pyramid to the centre, a sixth of the box.
+        MINI_CHECK((std::abs(side[0] - 6.0) < 1e-9 || std::abs(side[0] - 8.0) < 1e-9 || std::abs(side[0] - 12.0) < 1e-9) && std::abs(side[1] - 4.0) < 1e-9);
+    }
+    MINI_CHECK(sides.size() == 6 && std::abs(area - 52.0) < 1e-9 && std::abs(volume - 24.0) < 1e-9 && std::abs(volume - box.volume_exact()) < 1e-12);
+    const BRep cylinder = BRep::create_cylinder(1.5, 4);
+    const std::vector<std::array<double, 2>> parts = brep_measure::faces(cylinder);
+    area = volume = 0.0;
+    for (const std::array<double, 2>& part : parts) {
+        area += part[0];
+        volume += part[1];
+    }
+    MINI_CHECK(parts.size() == 3 && std::abs(volume - pi * 9.0) < 1e-6 && std::abs(area - (2.0 * pi * 2.25 + 2.0 * pi * 1.5 * 4.0)) < 0.6);
 }

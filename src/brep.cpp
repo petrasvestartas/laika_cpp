@@ -1,4 +1,5 @@
 #include "brep.h"
+#include "brep_check.h"
 #include "mesh_parametric_metadata.h"
 #include "brep.pb.h"
 #include "brep_boolean.h"
@@ -106,15 +107,6 @@ NurbsSurface bilinear_patch(const Point& p00, const Point& p10, const Point& p01
     return srf;
 }
 
-/// Straight pcurve from (u0, v0) to (u1, v1)
-NurbsCurve uv_line(double u0, double v0, double u1, double v1) {
-
-    return NurbsCurve::create(false, 1, {
-        Point(u0, v0, 0),
-        Point(u1, v1, 0)
-    });
-}
-
 /// Exact pcurve of a 3D curve lying on a bilinear planar patch: the affine image of its CVs
 NurbsCurve project_to_patch(const NurbsCurve& crv, const NurbsSurface& srf) {
 
@@ -205,7 +197,7 @@ double brep_diagonal(const BRep& b) {
     Point lo(1e30, 1e30, 1e30);
     Point hi(-1e30, -1e30, -1e30);
 
-    for (const NurbsSurface& srf : b.m_surfaces)
+    for (const NurbsSurface& srf : nurbs(b.m_surfaces))
         for (int i = 0; i < srf.cv_count(0); ++i)
             for (int j = 0; j < srf.cv_count(1); ++j) {
                 const Point p = srf.get_cv(i, j);
@@ -225,6 +217,40 @@ double brep_diagonal(const BRep& b) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Factory helpers
 // ═══════════════════════════════════════════════════════════════════════════
+/// The plane of a rectangular bilinear patch, in lengths from its first corner along its sides; the patch itself when it is no rectangle
+Surface plane_of(const NurbsSurface& patch) {
+
+    if (patch.order(0) != 2 || patch.order(1) != 2 || patch.cv_count(0) != 2 || patch.cv_count(1) != 2)
+        return patch;
+
+    const Point o = patch.get_cv(0, 0);
+    const Vector x = patch.get_cv(1, 0) - o;
+    const Vector y = patch.get_cv(0, 1) - o;
+
+    if (!(x.magnitude() > 0.0) || !(y.magnitude() > 0.0) || std::abs(x.dot(y)) > 1e-12 * x.magnitude() * y.magnitude() ||
+        patch.get_cv(1, 1).distance(o + x + y) > 1e-12 * (x.magnitude() + y.magnitude()))
+        return patch;
+
+    return Surface::plane(o, x.cross(y), x, {0.0, x.magnitude(), 0.0, y.magnitude()});
+}
+
+/// Straight pcurve from (u0, v0) to (u1, v1) over the parameter of an edge's 3D curve, which runs the same length
+Curve2d edge_uv(const BRep& b, int edge, double u0, double v0, double u1, double v1) {
+
+    const int curve = b.m_edges[edge].curve_3d_index;
+    const double t0 = curve >= 0 ? b.m_curves_3d[curve].domain().first : 0.0;
+    const double length = std::hypot(u1 - u0, v1 - v0);
+    const Vector d((u1 - u0) / length, (v1 - v0) / length, 0.0);
+
+    return Curve::line(Point(u0, v0, 0.0) - d * t0, d, t0, t0 + length);
+}
+
+/// Circle of a radius about the +Z axis at a height, from +X
+Curve z_circle(double z, double radius) {
+
+    return Curve::circle(Point(0, 0, z), Vector(1, 0, 0), Vector(0, 1, 0), radius);
+}
+
 /// Planar polygon faces from a vertex table: edges run lo -> hi vertex and are shared, a face lists its vertices counter-clockwise seen from outside so the patch normal points outward
 struct PolyFaceBuilder {
     BRep& b; // BRep being built.
@@ -240,8 +266,7 @@ struct PolyFaceBuilder {
         if (it != edge_map.end())
             return it->second;
 
-        const NurbsCurve line = NurbsCurve::create(false, 1, {b.m_vertices[lo].point, b.m_vertices[hi].point});
-        const int ei = b.add_edge(b.add_curve_3d(line), lo, hi);
+        const int ei = b.add_edge(b.add_curve_3d(Curve::line(b.m_vertices[lo].point, b.m_vertices[hi].point)), lo, hi);
         edge_map[{lo, hi}] = ei;
 
         return ei;
@@ -250,7 +275,6 @@ struct PolyFaceBuilder {
     /// Oriented edge references of the vertex cycle `vi`, each with its pcurve on surface `si`
     std::vector<BRepRef> wire_refs(int si, const std::vector<int>& vi) {
 
-        const NurbsSurface& srf = b.m_surfaces[si];
         std::vector<BRepRef> refs;
         const int n = (int)vi.size();
 
@@ -258,7 +282,7 @@ struct PolyFaceBuilder {
             const int va = vi[i];
             const int vb = vi[(i + 1) % n];
             const int ei = edge(va, vb);
-            b.add_pcurve(ei, si, b.add_curve_2d(project_to_patch(b.m_curves_3d[b.m_edges[ei].curve_3d_index], srf)));
+            b.add_pcurve(ei, si, b.add_curve_2d(plane_pcurve(b.m_surfaces[si], b.m_curves_3d[b.m_edges[ei].curve_3d_index])));
             refs.push_back({ei, b.m_edges[ei].start_vertex == va ? F : R});
         }
 
@@ -268,7 +292,7 @@ struct PolyFaceBuilder {
     /// Face on `srf` bounded by the vertex cycle `vi`, with one inner wire per hole cycle; returns the face index
     int face(const NurbsSurface& srf, const std::vector<int>& vi, const std::vector<std::vector<int>>& holes = {}) {
 
-        const int si = b.add_surface(srf);
+        const int si = b.add_surface(plane_of(srf));
         std::vector<BRepRef> wires{{b.add_wire(wire_refs(si, vi)), F}};
 
         for (const std::vector<int>& hole : holes)
@@ -322,9 +346,9 @@ NurbsSurface cap_patch(double r, double z, bool up) {
 /// Cap face bounded by one closed edge: outer wire counter-clockwise in the patch's UV
 int cap_face(BRep& b, const NurbsSurface& cap, int edge) {
 
-    const int si = b.add_surface(cap);
-    const NurbsCurve c2d = project_to_patch(b.m_curves_3d[b.m_edges[edge].curve_3d_index], cap);
-    const BRepOrientation o = uv_signed_area(c2d) > 0.0 ? F : R;
+    const int si = b.add_surface(plane_of(cap));
+    const Curve2d c2d = plane_pcurve(b.m_surfaces[si], b.m_curves_3d[b.m_edges[edge].curve_3d_index]);
+    const BRepOrientation o = uv_signed_area(c2d.nurbs()) > 0.0 ? F : R;
     b.add_pcurve(edge, si, b.add_curve_2d(c2d));
 
     return b.add_face(si, {{b.add_wire({{edge, o}}), F}});
@@ -340,9 +364,9 @@ int body_face(BRep& b, int si, int e_bot, int e_seam, int e_top) {
     const double v0 = dv.first;
     const double v1 = dv.second;
 
-    b.add_pcurve(e_bot, si, b.add_curve_2d(uv_line(u0, v0, u1, v0)));
-    b.add_pcurve(e_top, si, b.add_curve_2d(uv_line(u0, v1, u1, v1)));
-    b.add_pcurve(e_seam, si, b.add_curve_2d(uv_line(u1, v0, u1, v1)), b.add_curve_2d(uv_line(u0, v0, u0, v1)));
+    b.add_pcurve(e_bot, si, b.add_curve_2d(edge_uv(b, e_bot, u0, v0, u1, v0)));
+    b.add_pcurve(e_top, si, b.add_curve_2d(edge_uv(b, e_top, u0, v1, u1, v1)));
+    b.add_pcurve(e_seam, si, b.add_curve_2d(edge_uv(b, e_seam, u1, v0, u1, v1)), b.add_curve_2d(edge_uv(b, e_seam, u0, v0, u0, v1)));
 
     return b.add_face(si, {{b.add_wire({{e_bot, F}, {e_seam, F}, {e_top, R}, {e_seam, R}}), F}});
 }
@@ -447,7 +471,7 @@ int curve_wire(BRep& b, const NurbsCurve& crv, int si, double tol) {
     const int vs = find_or_add_vertex(b, sp, tol);
     const int ve = crv.is_closed() ? vs : find_or_add_vertex(b, ep, tol);
     const int ei = b.add_edge(b.add_curve_3d(crv), vs, ve);
-    b.add_pcurve(ei, si, b.add_curve_2d(project_to_patch(crv, b.m_surfaces[si])));
+    b.add_pcurve(ei, si, b.add_curve_2d(project_to_patch(crv, b.m_surfaces[si].nurbs())));
 
     return b.add_wire({{ei, F}});
 }
@@ -592,10 +616,10 @@ std::vector<Point> face_outline(const BRep& b, int fi) {
             continue;
 
         const bool reversed = er.orientation == BRepOrientation::Reversed;
-        const bool curved = edge.curve_3d_index >= 0 && b.m_curves_3d[edge.curve_3d_index].degree() > 1;
+        const bool curved = edge.curve_3d_index >= 0 && b.m_curves_3d[edge.curve_3d_index].nurbs().degree() > 1;
 
         if (curved) {
-            const NurbsCurve& c = b.m_curves_3d[edge.curve_3d_index];
+            const NurbsCurve& c = b.m_curves_3d[edge.curve_3d_index].nurbs();
             const double d0 = c.domain().first;
             const double d1 = c.domain().second;
 
@@ -650,7 +674,7 @@ std::pair<std::vector<Polyline>, std::vector<Plane>> planar_faces(const BRep& b)
         if (face.surface_index < 0 || face.wires.empty())
             continue;
 
-        if (!b.m_surfaces[face.surface_index].is_planar())
+        if (!b.m_surfaces[face.surface_index].nurbs().is_planar())
             continue;
 
         std::vector<Point> points = face_outline(b, fi);
@@ -733,7 +757,7 @@ std::vector<Point> wire_uv_points(const BRep& b, int face_index, const BRepRef& 
         if (ci < 0)
             continue;
 
-        const NurbsCurve& crv = b.m_curves_2d[ci];
+        const NurbsCurve& crv = b.m_curves_2d[ci].nurbs();
         std::vector<Point> seg;
 
         if (crv.degree() <= 1 && !crv.is_rational())
@@ -788,11 +812,9 @@ std::pair<double, double> golden_parameter(const NurbsSurface& surface, const Nu
     return da < db ? std::make_pair(a, da) : std::make_pair(b, db);
 }
 
-/// Parameter of the lifted pcurve closest to `point`: a coarse scan then golden-section steps in the best cell, and in the cell at the other end too when a closed pcurve scans best at an end, since both ends are one point
-double boundary_parameter(const NurbsSurface& surface, const NurbsCurve& curve, const Point& point) {
+/// Parameter of the lifted pcurve closest to `point` within [start, end]: a coarse scan then golden-section steps in the best cell, and in the cell at the other end too when a closed pcurve scans best at an end, since both ends are one point
+double boundary_parameter(const NurbsSurface& surface, const NurbsCurve& curve, const Point& point, double start, double end) {
 
-    const double start = curve.domain().first;
-    const double end = curve.domain().second;
     const int count = std::clamp(curve.cv_count() * 4, 32, 4096);
     const double step = (end - start) / count;
     double best = start;
@@ -990,7 +1012,7 @@ void snap_sample_ends(std::vector<std::tuple<double, Point, Point>>& samples, co
 void snap_grid_corners(const BRep& b, int fi, Mesh& grid) {
 
     const BRepFace& face = b.m_faces[fi];
-    const NurbsSurface& srf = b.m_surfaces[face.surface_index];
+    const NurbsSurface& srf = b.m_surfaces[face.surface_index].nurbs();
     const std::pair<double, double> du = srf.domain(0);
     const std::pair<double, double> dv = srf.domain(1);
     const double utol = (du.second - du.first) * 1e-4;
@@ -1003,7 +1025,7 @@ void snap_grid_corners(const BRep& b, int fi, Mesh& grid) {
         if (ci < 0)
             continue;
 
-        const NurbsCurve& crv = b.m_curves_2d[ci];
+        const NurbsCurve& crv = b.m_curves_2d[ci].nurbs();
         const std::pair<Point, Point> ends = edge_ends(b, er.index);
         corners.push_back({crv.get_cv(0), ends.first});
         corners.push_back({crv.get_cv(crv.cv_count() - 1), ends.second});
@@ -1039,7 +1061,7 @@ bool direct_face(const BRep& b, int fi) {
         if (ci < 0)
             continue;
 
-        if (b.m_curves_2d[ci].degree() > 1 || b.m_curves_2d[ci].is_rational())
+        if (b.m_curves_2d[ci].nurbs().degree() > 1 || b.m_curves_2d[ci].nurbs().is_rational())
             return false;
     }
 
@@ -1048,7 +1070,7 @@ bool direct_face(const BRep& b, int fi) {
     if (outer.size() < 3)
         return false;
 
-    const NurbsSurface& srf = b.m_surfaces[face.surface_index];
+    const NurbsSurface& srf = b.m_surfaces[face.surface_index].nurbs();
     const std::pair<double, double> du = srf.domain(0);
     const std::pair<double, double> dv = srf.domain(1);
 
@@ -1058,7 +1080,7 @@ bool direct_face(const BRep& b, int fi) {
         if (ci < 0)
             continue;
 
-        const NurbsCurve& curve = b.m_curves_2d[ci];
+        const NurbsCurve& curve = b.m_curves_2d[ci].nurbs();
 
         for (int k : {0, std::max(0, curve.cv_count() - 1)}) {
             const Point p = curve.get_cv(k);
@@ -1129,12 +1151,12 @@ std::vector<std::pair<double, Point>> grid_edge_samples(const BRep& b, int fi, c
     if (ci < 0)
         return samples;
 
-    const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index];
+    const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
     const std::pair<double, double> du = srf.domain(0);
     const std::pair<double, double> dv = srf.domain(1);
     const double utol = (du.second - du.first) * 0.001;
     const double vtol = (dv.second - dv.first) * 0.001;
-    const NurbsCurve& c2d = b.m_curves_2d[ci];
+    const NurbsCurve& c2d = b.m_curves_2d[ci].nurbs();
     const Point sp = c2d.get_cv(0);
     const Point ep = c2d.get_cv(c2d.cv_count() - 1);
     const bool at_v0 = std::abs(sp[1] - dv.first) < vtol && std::abs(ep[1] - dv.first) < vtol;
@@ -1156,6 +1178,8 @@ std::vector<std::pair<double, Point>> grid_edge_samples(const BRep& b, int fi, c
 
     for (const std::pair<double, Point>& pt : pts)
         samples.push_back({t0 + (pt.first - sp[varying]) / (ep[varying] - sp[varying]) * (t1 - t0), pt.second});
+
+    std::sort(samples.begin(), samples.end(), parameter_less);
 
     return samples;
 }
@@ -1215,14 +1239,14 @@ void refine_shared_boundaries(
         for (const BRepRef& incident : b.edge_faces(edge)) {
             const int fi = incident.index;
             const bool cdt = !face_direct[fi] || rebuild_grid[fi];
-            curved_cdt = curved_cdt || (cdt && !is_planar_patch(b.m_surfaces[b.m_faces[fi].surface_index]));
+            curved_cdt = curved_cdt || (cdt && !is_planar_patch(b.m_surfaces[b.m_faces[fi].surface_index].nurbs()));
         }
 
         if (!curved_cdt)
             continue;
 
-        const NurbsSurface& surface = b.m_surfaces[b.m_faces[std::get<0>(entry.second)].surface_index];
-        const NurbsCurve& curve = b.m_curves_2d[std::get<1>(entry.second)];
+        const NurbsSurface& surface = b.m_surfaces[b.m_faces[std::get<0>(entry.second)].surface_index].nurbs();
+        const NurbsCurve& curve = b.m_curves_2d[std::get<1>(entry.second)].nurbs();
         const std::vector<Point>& points = boundary.points.at(edge);
         std::vector<std::tuple<double, Point, Point>> samples;
 
@@ -1384,7 +1408,7 @@ double canonical_parameter(const NurbsSurface& srf, const NurbsCurve& crv, const
     return crv.closest_parameter(Point(u, v, 0.0));
 }
 
-/// Phase 3: map the canonical points of edge `ei` onto pcurve `ci` of face `fi`, checked in model space, each point seeded by the parameters of the two before it since the points run along the edge; a point the pcurve cannot reach within tolerance keeps the nearest parameter, since the canonical position is what the face places and the parameter only orders the loop
+/// Phase 3: map the canonical points of edge `ei` onto pcurve `ci` of face `fi`, checked in model space, each point seeded by the parameters of the two before it since the points run along the edge; a point the pcurve cannot reach within tolerance keeps the nearest parameter, since the canonical position is what the face places. Every face keeps every canonical point in its order along the edge, the whole run reversed where the pcurve runs against it: sorted point by point, points closer than a pcurve resolves would merge or swap on one face and not on the other.
 void lift_canonical(
     const BRep& b,
     int fi,
@@ -1396,8 +1420,8 @@ void lift_canonical(
 
     const BRepFace& face = b.m_faces[fi];
     const BRepEdge& edge = b.m_edges[ei];
-    const NurbsSurface& srf = b.m_surfaces[face.surface_index];
-    const NurbsCurve& crv = b.m_curves_2d[ci];
+    const NurbsSurface& srf = b.m_surfaces[face.surface_index].nurbs();
+    const NurbsCurve& crv = b.m_curves_2d[ci].nurbs();
     const bool cached = boundary.basis.count(ei) && std::get<0>(boundary.basis[ei]) == fi && std::get<1>(boundary.basis[ei]) == ci && boundary.samples.count(ei);
     const std::vector<Point>& points = boundary.points[ei];
     const bool planar = is_planar_patch(srf);
@@ -1427,8 +1451,12 @@ void lift_canonical(
         const double scale = std::max({std::abs(p[0]), std::abs(p[1]), std::abs(p[2]), 1.0});
         const double tolerance = std::max({edge.tolerance, face.tolerance, std::sqrt(std::numeric_limits<double>::epsilon()) * scale});
 
+        // past the second point the search runs on from the last one: near a seam the closest point at the far end of the
+        // pcurve is as close as the right one at this end
         if (srf.point_at(q[0], q[1]).distance(p) > tolerance) {
-            t = boundary_parameter(srf, crv, p);
+            const bool onward = lifted.size() >= 2 && !(closed && lifted.size() == 2);
+            const bool rising = onward && lifted.back() > lifted[lifted.size() - 2];
+            t = boundary_parameter(srf, crv, p, onward && rising ? lifted.back() : ends.first, onward && !rising ? lifted.back() : ends.second);
             q = crv.point_at(t);
         }
 
@@ -1443,22 +1471,38 @@ void lift_canonical(
         samples.push_back({t, q, p});
     }
 
-    std::sort(samples.begin(), samples.end(), sample_less);
-    samples.erase(std::unique(samples.begin(), samples.end(), sample_equal), samples.end());
+    // the seam vertex of a closed edge lifts to either end of its pcurve: the first takes the end beside the next point,
+    // a closing one the other end
+    if (closed && samples.size() > 2 && !cached) {
+        const double next = std::get<0>(samples[1]);
+        const double start = next - ends.first <= ends.second - next ? ends.first : ends.second;
+        samples.front() = {start, crv.point_at(start), points.front()};
+
+        if (same_boundary_point(points.front(), points.back()) || std::get<0>(samples.back()) == start) {
+            const double end = start == ends.first ? ends.second : ends.first;
+            samples.back() = {end, crv.point_at(end), points.back()};
+        }
+    }
+
+    // a pcurve may run against the edge: then the whole sequence turns round, never point by point
+    const size_t inner = closed && samples.size() > 3 ? 1 : 0;
+
+    if (samples.size() > 1 && std::get<0>(samples[inner]) > std::get<0>(samples[samples.size() - 1 - inner]))
+        std::reverse(samples.begin(), samples.end());
 }
 
 std::array<std::vector<double>, 2> parametric_crease_knots(const NurbsSurface& surface) {
-    std::array<std::vector<double>, 2> result;
-    for (int direction = 0; direction < 2; ++direction) {
-        const std::pair<double, double> domain = surface.domain(direction);
-        const std::vector<double>& knots = surface.m_nurbsknot[direction];
-        for (double knot : knots)
-            if (knot > domain.first && knot < domain.second
-                && std::count(knots.begin(), knots.end(), knot) >= surface.degree(direction)
-                && std::find(result[direction].begin(), result[direction].end(), knot) == result[direction].end())
-                result[direction].push_back(knot);
-    }
-    return result;
+    return NurbsSurfaceTrimmed::crease_knots(surface);
+}
+
+/// A UV point within 1e-9 of the domain of a crease knot moved onto it, as the trimmed mesher moves every loop point: two
+/// samples beside one crease, one on it and one a rounding off, would become one point on one face and two on the other
+void pin_to_creases(const NurbsSurface& surface, const std::array<std::vector<double>, 2>& creases, Point& uv) {
+
+    for (int dir = 0; dir < 2; ++dir)
+        for (double knot : creases[dir])
+            if (std::abs(uv[dir] - knot) <= 1e-9 * (surface.domain(dir).second - surface.domain(dir).first))
+                uv[dir] = knot;
 }
 
 /// Phase 3: fresh samples of a pcurve nobody has sampled yet, its ends on the edge's vertices, refined to the face's angle and chord
@@ -1473,15 +1517,24 @@ std::vector<std::tuple<double, Point, Point>> fresh_samples(const NurbsSurface& 
             parameters.push_back(crv.greville_abcissa(k));
         }
     } else {
-        // A pcurve fitted through a curved patch can carry far more control points than the edge has turns: the simpler
-        // of the two sets the start, and the chord refinement below adds what the surface needs.
-        const int shape = std::min(crv.cv_count(), std::max(world.cv_count(), 2));
-        const int count = std::min(std::max(shape * 4, (int)std::ceil(360.0 / std::max(angle, 0.1))), 4096);
+        // A fitted curve carries far more control points than it has turns: its control polygon bounds how far it turns,
+        // two spans per angle step of that, and no fewer than a full turn takes, set the start; the refinement below adds
+        // what chord and surface need.
+        double turning = 0;
+        for (int k = 2; k < world.cv_count(); ++k) {
+            const Vector a = world.get_cv(k - 1) - world.get_cv(k - 2), b = world.get_cv(k) - world.get_cv(k - 1);
+            if (a.magnitude() > 0 && b.magnitude() > 0)
+                turning += std::acos(std::clamp(a.dot(b) / (a.magnitude() * b.magnitude()), -1.0, 1.0)) * 180 / Tolerance::PI;
+        }
+        const int count = std::min((int)std::ceil(std::max(2 * turning, 360.0) / std::max(angle, 0.1)) + 1, 4096);
         std::tie(points, parameters) = crv.divide_by_count(count, true);
     }
 
     // a sample on every crease the pcurve crosses, so the face across the edge gets that vertex too
     const std::array<std::vector<double>, 2> creases = parametric_crease_knots(srf);
+
+    for (Point& point : points)
+        pin_to_creases(srf, creases, point);
 
     for (int dir = 0; dir < 2; ++dir)
         for (double knot : creases[dir])
@@ -1523,14 +1576,14 @@ std::vector<std::tuple<double, Point, Point>> fresh_samples(const NurbsSurface& 
 void add_other_face_creases(const BRep& b, int fi, const BRepEdge& edge, const NurbsCurve& crv,
                             std::vector<std::tuple<double, Point, Point>>& samples) {
 
-    const NurbsSurface& own = b.m_surfaces[b.m_faces[fi].surface_index];
+    const NurbsSurface& own = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
 
     for (const BRepCurveOnSurface& use : edge.pcurves) {
         if (use.surface_index == b.m_faces[fi].surface_index)
             continue;
 
-        const NurbsCurve& other = b.m_curves_2d[use.curve_2d_index];
-        const std::array<std::vector<double>, 2> creases = parametric_crease_knots(b.m_surfaces[use.surface_index]);
+        const NurbsCurve& other = b.m_curves_2d[use.curve_2d_index].nurbs();
+        const std::array<std::vector<double>, 2> creases = parametric_crease_knots(b.m_surfaces[use.surface_index].nurbs());
         const auto mapped = [&](double t) {
             const double share = (t - crv.domain().first) / (crv.domain().second - crv.domain().first);
             return other.point_at(other.domain().first + share * (other.domain().second - other.domain().first));
@@ -1586,17 +1639,23 @@ bool edge_use_samples(
         return samples.size() >= 2;
     }
 
-    const NurbsCurve& crv = b.m_curves_2d[ci];
+    const NurbsCurve& crv = b.m_curves_2d[ci].nurbs();
 
-    if (boundary.points.count(ei)) {
+    // a degenerated edge has no points to lift, only its vertex: every use samples its own pcurve
+    if (boundary.points.count(ei) && !edge.degenerated) {
         lift_canonical(b, fi, ei, ci, boundary, samples);
     } else {
-        samples = fresh_samples(b.m_surfaces[b.m_faces[fi].surface_index], crv, b.m_curves_3d[edge.curve_3d_index], edge_ends(b, ei), scale, angle, chord);
+        samples = fresh_samples(b.m_surfaces[b.m_faces[fi].surface_index].nurbs(), crv, edge.degenerated ? crv : b.m_curves_3d[edge.curve_3d_index].nurbs(), edge_ends(b, ei), scale, angle, chord);
         add_other_face_creases(b, fi, edge, crv, samples);
         std::vector<Point> positions;
 
-        for (const std::tuple<double, Point, Point>& sample : samples)
+        // A degenerated edge is its vertex: the surface only reaches it within rounding along a pole or an apex.
+        for (std::tuple<double, Point, Point>& sample : samples) {
+            if (edge.degenerated)
+                std::get<2>(sample) = b.m_vertices[edge.start_vertex].point;
+
             positions.push_back(std::get<2>(sample));
+        }
 
         boundary.points[ei] = positions;
     }
@@ -1648,13 +1707,12 @@ bool align_parametric_use(const std::vector<ParametricBoundarySample>& canonical
 using ParametricPin = std::tuple<size_t, int, double>;
 using ParametricCuts = std::map<double, std::vector<ParametricPin>>;
 
-ParametricCuts parametric_segment_cuts(const BRep& brep, const std::vector<ParametricBoundaryUse>& uses,
-                                      size_t segment) {
+ParametricCuts parametric_segment_cuts(const std::vector<ParametricBoundaryUse>& uses,
+                                      const std::vector<std::array<std::vector<double>, 2>>& creases, size_t segment) {
     ParametricCuts cuts = {{0, {}}, {1, {}}};
     for (size_t index = 0; index < uses.size(); ++index) {
         const ParametricBoundaryUse& use = uses[index];
-        const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[use.face].surface_index];
-        const std::array<std::vector<double>, 2> knots = parametric_crease_knots(surface);
+        const std::array<std::vector<double>, 2>& knots = creases[index];
         const Point& first = std::get<1>(use.samples[segment]);
         const Point& last = std::get<1>(use.samples[segment + 1]);
         for (int direction = 0; direction < 2; ++direction)
@@ -1671,9 +1729,7 @@ ParametricCuts parametric_segment_cuts(const BRep& brep, const std::vector<Param
     return cuts;
 }
 
-void verify_parametric_partition(const BRep& brep, const ParametricBoundaryUse& use) {
-    const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[use.face].surface_index];
-    const std::array<std::vector<double>, 2> knots = parametric_crease_knots(surface);
+void verify_parametric_partition(const ParametricBoundaryUse& use, const std::array<std::vector<double>, 2>& knots) {
     for (size_t i = 1; i < use.samples.size(); ++i) {
         const Point& first = std::get<1>(use.samples[i - 1]);
         const Point& last = std::get<1>(use.samples[i]);
@@ -1690,10 +1746,17 @@ bool split_parametric_edge(const BRep& brep, std::vector<ParametricBoundaryUse>&
     for (size_t i = 1; i < uses.size(); ++i)
         if (!align_parametric_use(canonical, uses[i]))
             throw std::runtime_error("Native tessellation has incompatible shared edge sample ancestry");
+    std::vector<std::array<std::vector<double>, 2>> creases;
+    for (ParametricBoundaryUse& use : uses) {
+        const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[use.face].surface_index].nurbs();
+        creases.push_back(parametric_crease_knots(surface));
+        for (ParametricBoundarySample& sample : use.samples)
+            pin_to_creases(surface, creases.back(), std::get<1>(sample));
+    }
     std::vector<std::vector<ParametricBoundarySample>> expanded(uses.size());
     bool changed = false;
     for (size_t segment = 0; segment + 1 < canonical.size(); ++segment) {
-        const ParametricCuts cuts = parametric_segment_cuts(brep, uses, segment);
+        const ParametricCuts cuts = parametric_segment_cuts(uses, creases, segment);
         changed |= cuts.size() > 2;
         for (const auto& cut : cuts) {
             if (cut.first == 1 && segment + 2 < canonical.size())
@@ -1719,7 +1782,7 @@ bool split_parametric_edge(const BRep& brep, std::vector<ParametricBoundaryUse>&
     }
     for (size_t i = 0; i < uses.size(); ++i) {
         uses[i].samples = std::move(expanded[i]);
-        verify_parametric_partition(brep, uses[i]);
+        verify_parametric_partition(uses[i], creases[i]);
         if (uses[i].reversed)
             std::reverse(uses[i].samples.begin(), uses[i].samples.end());
     }
@@ -1743,10 +1806,10 @@ std::set<int> refine_parametric_boundaries(const BRep& brep, const std::vector<b
             std::vector<std::tuple<double, Point, Point>> samples;
             if (!edge_use_samples(brep, use.first, use.second, boundary, scale, angle, chord, samples))
                 continue;
-            const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[use.first].surface_index];
+            const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[use.first].surface_index].nurbs();
             const int pcurve = brep.pcurve_index(group.first, use.first, use.second.orientation);
             const std::vector<std::tuple<double, Point, Point>> refined = refine_surface_boundary(
-                surface, brep.m_curves_2d[pcurve], samples, scale, angle, chord);
+                surface, brep.m_curves_2d[pcurve].nurbs(), samples, scale, angle, chord);
             if (refined.size() <= samples.size())
                 continue;
             std::vector<Point> points;
@@ -1830,6 +1893,110 @@ bool trim_loops(
     }
 
     return true;
+}
+
+/// Phase 3: a chord of a CDT face's loops that another part of its loops reaches into, a loop point inside its bulge or a
+/// flatter chord crossing it, where the CDT would split it on this face alone, split on its edge at the pcurve point closest
+/// to that point, so every face using the edge has it, as loops touching at a point or passing close need; true when any
+/// was added. Edges shared with a grid, strip or ruled face stay as they are.
+bool split_bulging_chords(const BRep& b, int fi, const std::vector<bool>& cdt, EdgeBoundary& boundary, double scale, double angle, double chord) {
+
+    struct Chord {
+        int edge, pcurve;
+        std::tuple<double, Point, Point> first, last;
+        double bulge;
+    };
+    std::vector<Chord> chords;
+
+    for (const BRepRef& wire : b.m_faces[fi].wires)
+        for (const BRepRef& er : b.wire_edges(wire)) {
+            std::vector<std::tuple<double, Point, Point>> samples;
+
+            if (!edge_use_samples(b, fi, er, boundary, scale, angle, chord, samples))
+                return false;
+
+            for (size_t k = 0; k + 1 < samples.size(); ++k)
+                chords.push_back({er.index, b.pcurve_index(er.index, fi, er.orientation), samples[k], samples[k + 1], 0});
+        }
+
+    const auto off = [](const Point& p, const Point& a, const Point& c) {
+        const double dx = c[0] - a[0], dy = c[1] - a[1], length = dx * dx + dy * dy;
+        const double s = length > 0 ? std::clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length, 0.0, 1.0) : 0.0;
+        return std::hypot(p[0] - a[0] - s * dx, p[1] - a[1] - s * dy);
+    };
+    const auto cross = [](const Point& o, const Point& a, const Point& c) { return (a[0] - o[0]) * (c[1] - o[1]) - (a[1] - o[1]) * (c[0] - o[0]); };
+
+    for (Chord& c : chords)
+        c.bulge = off(b.m_curves_2d[c.pcurve].nurbs().point_at((std::get<0>(c.first) + std::get<0>(c.last)) / 2), std::get<1>(c.first), std::get<1>(c.last));
+
+    const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
+
+    for (const Chord& c : chords) {
+        const std::vector<BRepRef> faces = b.edge_faces(c.edge);
+
+        if (b.m_edges[c.edge].degenerated || std::any_of(faces.begin(), faces.end(), [&](const BRepRef& use) { return !cdt[use.index]; }))
+            continue;
+
+        // a straight chord still takes a point lying on it, which the CDT would split it at
+        const Point &a = std::get<1>(c.first), &z = std::get<1>(c.last);
+        const double length = std::hypot(z[0] - a[0], z[1] - a[1]), reach = std::max(c.bulge, 1e-6 * length);
+
+        for (const Chord& other : chords) {
+            const Point &p = std::get<1>(other.first), &q = std::get<1>(other.last);
+            const bool shares = same_boundary_point(std::get<2>(other.first), std::get<2>(c.first)) || same_boundary_point(std::get<2>(other.first), std::get<2>(c.last));
+            // chords meet where their ends meet in the parameters, not in space only: across a degenerated edge they part
+            const auto meet = [&](const std::tuple<double, Point, Point>& u, const std::tuple<double, Point, Point>& w) {
+                return std::get<1>(u).distance(std::get<1>(w)) <= 1e-3 * length;
+            };
+            const bool crosses = other.edge != c.edge && !meet(other.first, c.first) && !meet(other.first, c.last) && !meet(other.last, c.first)
+                && !meet(other.last, c.last) && other.bulge <= c.bulge
+                && cross(a, z, p) * cross(a, z, q) < -1e-6 * std::pow(length, 4) && cross(p, q, a) * cross(p, q, z) < -1e-6 * std::pow(p.distance(q), 4);
+
+            if (!crosses && (shares || off(p, a, z) > reach))
+                continue;
+
+            // the point the pcurve must pass: the loop point itself, or where the flatter chord crosses
+            Point target = p;
+
+            if (crosses) {
+                const double share = cross(p, q, a) / (cross(p, q, a) - cross(p, q, z));
+                target = Point(a[0] + share * (z[0] - a[0]), a[1] + share * (z[1] - a[1]), 0);
+            }
+
+            const NurbsCurve& crv = b.m_curves_2d[c.pcurve].nurbs();
+            const double from = std::min(std::get<0>(c.first), std::get<0>(c.last)), to = std::max(std::get<0>(c.first), std::get<0>(c.last));
+            double low = from, high = to;
+
+            for (int step = 0; step < 60; ++step) {
+                const double left = low + (high - low) * .382, right = high - (high - low) * .382;
+
+                if (crv.point_at(left).distance(target) < crv.point_at(right).distance(target))
+                    high = right;
+                else
+                    low = left;
+            }
+
+            std::vector<Point>& canonical = boundary.points[c.edge];
+            const auto at = [&](const Point& point) {
+                return std::find_if(canonical.begin(), canonical.end(), [&](const Point& known) { return same_boundary_point(point, known); }) - canonical.begin();
+            };
+            const long i = at(std::get<2>(c.first)), j = at(std::get<2>(c.last)), n = canonical.size();
+            const long slot = std::abs(i - j) == 1 ? std::max(i, j) : std::min(i, j) == 0 && std::max(i, j) == n - 1 ? n : -1;
+            // a crossing near the end of the chord is not split at that point: halving the chord brings the samples to where the loops part
+            const double t = crosses ? (from + to) / 2 : (low + high) / 2;
+            const Point uv = crv.point_at(t);
+
+            if (slot < 0 || (!crosses && (uv.distance(a) <= .05 * length || uv.distance(z) <= .05 * length)))
+                continue;
+
+            canonical.insert(canonical.begin() + slot, srf.point_at(uv[0], uv[1]));
+            boundary.samples.erase(c.edge);
+            boundary.basis.erase(c.edge);
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /// Plane coordinates of the points in the frame (origin, xaxis, yaxis)
@@ -1932,6 +2099,39 @@ void wind_to_normal(Mesh& mesh, const Vector& normal) {
 
     if ((b - a).cross(c - a).dot(normal) < 0.0)
         mesh.flip();
+}
+
+/// Phase 3 for a curved face: the loops triangulated in the surface's parameters stretched to about one length per unit
+/// along each over the loops, the surface's knots with them: a parameter of angle against one of length would make the
+/// triangulation, Delaunay in the parameters, of slivers across the surface that no refinement repairs.
+Mesh stretched_loops_mesh(const NurbsSurface& srf, TrimLoops loops, double angle, double chord) {
+
+    NurbsSurfaceTrimmed ts;
+    ts.m_surface = srf;
+    double length[2] = {0, 0};
+
+    for (const std::vector<Point>& loop : loops.uv)
+        for (size_t k = 0; k < loop.size(); k += 1 + loop.size() / 32) {
+            const std::vector<Vector> d = srf.evaluate(loop[k][0], loop[k][1], 1);
+            length[0] += d[2].magnitude();
+            length[1] += d[1].magnitude();
+        }
+
+    const double unit = std::min(length[0], length[1]);
+
+    if (!mesh_parametric_metadata::capture_depth && unit > 0 && std::isfinite(length[0] + length[1]))
+        for (int d = 0; d < 2; ++d) {
+            const double stretch = length[d] / unit;
+            for (double& knot : ts.m_surface.m_nurbsknot[d])
+                knot *= stretch;
+            for (std::vector<Point>& loop : loops.uv)
+                for (Point& point : loop)
+                    point[d] *= stretch;
+            for (Point& point : loops.interior_uv)
+                point[d] *= stretch;
+        }
+
+    return ts.mesh_loops(loops, angle, chord);
 }
 
 /// Phase 3 for a planar face: the sampled loops triangulated as one polygon with holes, wound to the surface normal, every loop vertex tagged boundary/{loop}/{sample} as mesh_loops does; no grid, no surface evaluation
@@ -2075,7 +2275,7 @@ bool strip_face(const BRep& b, int fi, const EdgeBoundary& boundary) {
     if (edges.size() != 4 || edges[1].index != edges[3].index || edges[1].orientation == edges[3].orientation || edges[0].index == edges[2].index)
         return false;
 
-    const NurbsSurface& srf = b.m_surfaces[face.surface_index];
+    const NurbsSurface& srf = b.m_surfaces[face.surface_index].nurbs();
 
     if (srf.degree(1) != 1 || srf.cv_count(1) != 2 || srf.is_singular(0) || srf.is_singular(2))
         return false;
@@ -2089,7 +2289,7 @@ bool strip_face(const BRep& b, int fi, const EdgeBoundary& boundary) {
         if (edge.degenerated || edge.start_vertex != edge.end_vertex || ci < 0 || boundary.points.count(edges[k].index))
             return false;
 
-        loops.push_back(&b.m_curves_2d[ci]);
+        loops.push_back(&b.m_curves_2d[ci].nurbs());
     }
 
     const std::pair<double, double> du = srf.domain(0);
@@ -2220,10 +2420,10 @@ size_t strip_vertex(const NurbsSurface& srf, Mesh& mesh, const std::tuple<double
 Mesh strip_mesh(const BRep& b, int fi, EdgeBoundary& boundary, double scale, double angle, double chord) {
 
     const BRepFace& face = b.m_faces[fi];
-    const NurbsSurface& srf = b.m_surfaces[face.surface_index];
+    const NurbsSurface& srf = b.m_surfaces[face.surface_index].nurbs();
     const std::vector<BRepRef> edges = b.wire_edges(face.wires[0]);
-    const NurbsCurve& a = b.m_curves_2d[b.pcurve_index(edges[0].index, fi, edges[0].orientation)];
-    const NurbsCurve& c = b.m_curves_2d[b.pcurve_index(edges[2].index, fi, edges[2].orientation)];
+    const NurbsCurve& a = b.m_curves_2d[b.pcurve_index(edges[0].index, fi, edges[0].orientation)].nurbs();
+    const NurbsCurve& c = b.m_curves_2d[b.pcurve_index(edges[2].index, fi, edges[2].orientation)].nurbs();
     const int count = strip_count(srf, a, c, scale, angle, chord);
     std::vector<std::tuple<double, Point, Point>> first = strip_samples(srf, a, count);
     std::vector<std::tuple<double, Point, Point>> second = strip_samples(srf, c, count);
@@ -2323,7 +2523,7 @@ int ruled_face(const BRep& b, int fi) {
         return -1;
 
     const std::vector<BRepRef> edges = b.wire_edges(face.wires[0]);
-    const NurbsSurface& srf = b.m_surfaces[face.surface_index];
+    const NurbsSurface& srf = b.m_surfaces[face.surface_index].nurbs();
 
     if (edges.size() != 4 || srf.degree(1) != 1 || srf.cv_count(1) != 2 || is_planar_patch(srf))
         return -1;
@@ -2345,7 +2545,7 @@ int ruled_face(const BRep& b, int fi) {
         if (edge.degenerated || edge.start_vertex == edge.end_vertex || ci < 0)
             return -1;
 
-        sides[k] = ruled_side(srf, b.m_curves_2d[ci]);
+        sides[k] = ruled_side(srf, b.m_curves_2d[ci].nurbs());
     }
 
     for (int side = 0; side < 4; ++side)
@@ -2455,8 +2655,8 @@ std::vector<std::tuple<double, Point, Point>> ruled_lift(const BRep& b, int fi, 
     if (!boundary.points.count(er.index))
         return samples;
 
-    const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index];
-    const NurbsCurve& crv = b.m_curves_2d[b.pcurve_index(er.index, fi, er.orientation)];
+    const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
+    const NurbsCurve& crv = b.m_curves_2d[b.pcurve_index(er.index, fi, er.orientation)].nurbs();
     const Point c0 = crv.get_cv(0);
     const Point c1 = crv.get_cv(1);
     const NurbsCurve iso = srf.iso_curve(0, c0[1]);
@@ -2556,8 +2756,8 @@ void ruled_boundaries(const BRep& b, const std::vector<int>& face_ruled, EdgeBou
 
     for (size_t fi = 0; fi < face_ruled.size(); ++fi)
         if (face_ruled[fi] >= 0) {
-            spans[fi] = ruled_spans(b.m_surfaces[b.m_faces[fi].surface_index]);
-            counts[fi] = ruled_counts(b.m_surfaces[b.m_faces[fi].surface_index], spans[fi], scale, angle, chord);
+            spans[fi] = ruled_spans(b.m_surfaces[b.m_faces[fi].surface_index].nurbs());
+            counts[fi] = ruled_counts(b.m_surfaces[b.m_faces[fi].surface_index].nurbs(), spans[fi], scale, angle, chord);
         }
 
     for (int pass = 0; pass < 16; ++pass) {
@@ -2567,7 +2767,7 @@ void ruled_boundaries(const BRep& b, const std::vector<int>& face_ruled, EdgeBou
             if (face_ruled[fi] < 0)
                 continue;
 
-            const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index];
+            const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
             const std::vector<BRepRef> edges = ruled_edges(b, (int)fi, face_ruled[fi]);
             const std::pair<double, double> du = srf.domain(0);
             const std::pair<double, double> dv = srf.domain(1);
@@ -2580,8 +2780,26 @@ void ruled_boundaries(const BRep& b, const std::vector<int>& face_ruled, EdgeBou
         }
 
         if (!changed)
-            return;
+            break;
     }
+
+    // a loop's points along its edge, as every other canonical boundary, since a face lifting them keeps their order
+    for (size_t fi = 0; fi < face_ruled.size(); ++fi)
+        for (const int k : {0, 2}) {
+            if (face_ruled[fi] < 0)
+                continue;
+
+            const BRepRef er = ruled_edges(b, (int)fi, face_ruled[fi])[k];
+            const std::vector<std::tuple<double, Point, Point>> lifted = ruled_lift(b, (int)fi, er, boundary);
+            std::vector<Point>& points = boundary.points[er.index];
+
+            if (lifted.size() == points.size()) {
+                points.clear();
+
+                for (const std::tuple<double, Point, Point>& sample : lifted)
+                    points.push_back(std::get<2>(sample));
+            }
+        }
 }
 
 /// Phase 1: the order of lifted samples by increasing u
@@ -2597,7 +2815,7 @@ std::vector<size_t> ruled_order(const std::vector<std::tuple<double, Point, Poin
 /// Phase 1: the mesh of a ruled face: both loops at the agreed stations, paired ruling by ruling into two triangles per step so no triangle spans two rulings, degenerate triangles at a collapsed ruling skipped, the loop numbered as the CDT polygon (loop at v0, ruling, loop at v1, ruling) so the edge uses tag as there; empty when the loops disagree on their stations
 Mesh ruled_mesh(const BRep& b, int fi, int shift, EdgeBoundary& boundary) {
 
-    const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index];
+    const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
     const std::vector<BRepRef> edges = ruled_edges(b, fi, shift);
     const std::vector<std::tuple<double, Point, Point>> first = ruled_lift(b, fi, edges[0], boundary);
     std::vector<std::tuple<double, Point, Point>> second = ruled_lift(b, fi, edges[2], boundary);
@@ -2696,7 +2914,7 @@ bool face_rings(const BRep& b, Mesh& rings) {
         rings.add_vertex(b.m_vertices[vi].point, vi);
 
     for (int fi = 0; fi < b.face_count(); ++fi) {
-        const NurbsSurface& surface = b.m_surfaces[b.m_faces[fi].surface_index];
+        const NurbsSurface& surface = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
         const std::pair<double, double> u = surface.domain(0);
         const std::pair<double, double> v = surface.domain(1);
         const Plane frame = Plane::from_point_normal(Point(), b.normal_at(fi, (u.first + u.second) * 0.5, (v.first + v.second) * 0.5));
@@ -2713,7 +2931,7 @@ bool face_rings(const BRep& b, Mesh& rings) {
                 if (edge.degenerated)
                     continue;
 
-                planar = planar && b.m_curves_3d[edge.curve_3d_index].degree() == 1;
+                planar = planar && b.m_curves_3d[edge.curve_3d_index].nurbs().degree() == 1;
                 loops.back().push_back(er.orientation == BRepOrientation::Reversed ? edge.end_vertex : edge.start_vertex);
             }
         }
@@ -2788,9 +3006,19 @@ nlohmann::ordered_json edge_to_json(const BRepEdge& e) {
         nlohmann::ordered_json pj;
         pj["curve_2d_index"] = pc.curve_2d_index;
         pj["curve_2d_index_2"] = pc.curve_2d_index_2;
+
+        if (pc.range[0] < pc.range[1])
+            pj["range"] = pc.range;
+
+        if (pc.range_2[0] < pc.range_2[1])
+            pj["range_2"] = pc.range_2;
+
         pj["surface_index"] = pc.surface_index;
         ej["pcurves"].push_back(pj);
     }
+
+    if (e.range[0] < e.range[1])
+        ej["range"] = e.range;
 
     ej["start_vertex"] = e.start_vertex;
     ej["tolerance"] = e.tolerance;
@@ -2807,8 +3035,10 @@ BRepEdge edge_from_json(const nlohmann::json& e) {
     be.end_vertex = e.at("end_vertex");
 
     for (const nlohmann::json& pc : e.at("pcurves"))
-        be.pcurves.push_back({pc.at("surface_index"), pc.at("curve_2d_index"), pc.at("curve_2d_index_2")});
+        be.pcurves.push_back({pc.at("surface_index"), pc.at("curve_2d_index"), pc.at("curve_2d_index_2"),
+            pc.value("range", std::array<double, 2>{0.0, 0.0}), pc.value("range_2", std::array<double, 2>{0.0, 0.0})});
 
+    be.range = e.value("range", std::array<double, 2>{0.0, 0.0});
     be.start_vertex = e.at("start_vertex");
     be.tolerance = e.at("tolerance");
 
@@ -2987,14 +3217,14 @@ BRep BRep::create_cylinder(double radius, double height) {
 
     BRep b;
     b.name = "cylinder";
-    const NurbsSurface body = Primitives::cylinder_surface(0, 0, 0, radius, height);
-    const Point p_bot = body.point_at_corner(0, 0);
-    const Point p_top = body.point_at_corner(0, 1);
+    const Surface body = Surface::cylinder(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), radius, {0.0, 2.0 * Tolerance::PI, 0.0, height});
+    const Point p_bot = body.point_at(0.0, 0.0);
+    const Point p_top = body.point_at(0.0, height);
     const int v_bot = b.add_vertex(p_bot);
     const int v_top = b.add_vertex(p_top);
-    const int e_bot = b.add_edge(b.add_curve_3d(Primitives::circle(0, 0, 0, radius)), v_bot, v_bot);
-    const int e_top = b.add_edge(b.add_curve_3d(Primitives::circle(0, 0, height, radius)), v_top, v_top);
-    const int e_seam = b.add_edge(b.add_curve_3d(NurbsCurve::create(false, 1, {p_bot, p_top})), v_bot, v_top);
+    const int e_bot = b.add_edge(b.add_curve_3d(z_circle(0, radius)), v_bot, v_bot);
+    const int e_top = b.add_edge(b.add_curve_3d(z_circle(height, radius)), v_top, v_top);
+    const int e_seam = b.add_edge(b.add_curve_3d(Curve::line(p_bot, p_top)), v_bot, v_top);
     const int f_body = body_face(b, b.add_surface(body), e_bot, e_seam, e_top);
     const int f_bot = cap_face(b, cap_patch(radius, 0, false), e_bot);
     const int f_top = cap_face(b, cap_patch(radius, height, true), e_top);
@@ -3007,7 +3237,7 @@ BRep BRep::create_sphere(double radius) {
 
     BRep b;
     b.name = "sphere";
-    const NurbsSurface srf = Primitives::sphere_surface(0, 0, 0, radius);
+    const Surface srf = Surface::sphere(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), radius);
     const std::pair<double, double> du = srf.domain(0);
     const std::pair<double, double> dv = srf.domain(1);
     const double u0 = du.first;
@@ -3016,13 +3246,13 @@ BRep BRep::create_sphere(double radius) {
     const double v1 = dv.second;
     const int v_s = b.add_vertex(Point(0, 0, -radius));
     const int v_n = b.add_vertex(Point(0, 0, radius));
-    const int e_seam = b.add_edge(b.add_curve_3d(srf.iso_curve(1, u0)), v_s, v_n);
+    const int e_seam = b.add_edge(b.add_curve_3d(Curve::circle(Point(0, 0, 0), Vector(1, 0, 0), Vector(0, 0, 1), radius, v0, v1)), v_s, v_n);
     const int e_south = b.add_edge(-1, v_s, v_s);
     const int e_north = b.add_edge(-1, v_n, v_n);
     const int si = b.add_surface(srf);
-    b.add_pcurve(e_south, si, b.add_curve_2d(uv_line(u0, v0, u1, v0)));
-    b.add_pcurve(e_north, si, b.add_curve_2d(uv_line(u0, v1, u1, v1)));
-    b.add_pcurve(e_seam, si, b.add_curve_2d(uv_line(u1, v0, u1, v1)), b.add_curve_2d(uv_line(u0, v0, u0, v1)));
+    b.add_pcurve(e_south, si, b.add_curve_2d(edge_uv(b, e_south, u0, v0, u1, v0)));
+    b.add_pcurve(e_north, si, b.add_curve_2d(edge_uv(b, e_north, u0, v1, u1, v1)));
+    b.add_pcurve(e_seam, si, b.add_curve_2d(edge_uv(b, e_seam, u1, v0, u1, v1)), b.add_curve_2d(edge_uv(b, e_seam, u0, v0, u0, v1)));
     const int fi = b.add_face(si, {{b.add_wire({{e_south, F}, {e_seam, F}, {e_north, R}, {e_seam, R}}), F}});
     b.add_solid({{b.add_shell({{fi, F}}), F}});
 
@@ -3033,17 +3263,45 @@ BRep BRep::create_cone(double radius, double height) {
 
     BRep b;
     b.name = "cone";
-    const NurbsSurface body = Primitives::cone_surface(0, 0, 0, radius, height);
-    const Point p_base = body.point_at_corner(0, 0);
+    const Surface body = Surface::cone(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), radius, -std::atan2(radius, height),
+        {0.0, 2.0 * Tolerance::PI, 0.0, std::hypot(radius, height)});
+    const Point p_base(radius, 0, 0);
     const Point p_apex(0, 0, height);
     const int v_base = b.add_vertex(p_base);
     const int v_apex = b.add_vertex(p_apex);
-    const int e_base = b.add_edge(b.add_curve_3d(Primitives::circle(0, 0, 0, radius)), v_base, v_base);
-    const int e_seam = b.add_edge(b.add_curve_3d(NurbsCurve::create(false, 1, {p_base, p_apex})), v_base, v_apex);
+    const int e_base = b.add_edge(b.add_curve_3d(z_circle(0, radius)), v_base, v_base);
+    const int e_seam = b.add_edge(b.add_curve_3d(Curve::line(p_base, p_apex)), v_base, v_apex);
     const int e_apex = b.add_edge(-1, v_apex, v_apex);
     const int f_body = body_face(b, b.add_surface(body), e_base, e_seam, e_apex);
     const int f_base = cap_face(b, cap_patch(radius, 0, false), e_base);
     b.add_solid({{b.add_shell({{f_body, F}, {f_base, F}}), F}});
+
+    return b;
+}
+
+BRep BRep::create_frustum(double radius_base, double radius_top, double height) {
+
+    if (radius_top == 0.0)
+        return create_cone(radius_base, height);
+
+    BRep b;
+    b.name = "frustum";
+    if (radius_top == radius_base)
+        return create_cylinder(radius_base, height);
+
+    const Surface body = Surface::cone(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), radius_base, std::atan2(radius_top - radius_base, height),
+        {0.0, 2.0 * Tolerance::PI, 0.0, std::hypot(radius_top - radius_base, height)});
+    const Point p_bot(radius_base, 0, 0);
+    const Point p_top(radius_top, 0, height);
+    const int v_bot = b.add_vertex(p_bot);
+    const int v_top = b.add_vertex(p_top);
+    const int e_bot = b.add_edge(b.add_curve_3d(z_circle(0, radius_base)), v_bot, v_bot);
+    const int e_top = b.add_edge(b.add_curve_3d(z_circle(height, radius_top)), v_top, v_top);
+    const int e_seam = b.add_edge(b.add_curve_3d(Curve::line(p_bot, p_top)), v_bot, v_top);
+    const int f_body = body_face(b, b.add_surface(body), e_bot, e_seam, e_top);
+    const int f_bot = cap_face(b, cap_patch(radius_base, 0, false), e_bot);
+    const int f_top = cap_face(b, cap_patch(radius_top, height, true), e_top);
+    b.add_solid({{b.add_shell({{f_body, F}, {f_bot, F}, {f_top, F}}), F}});
 
     return b;
 }
@@ -3063,21 +3321,10 @@ BRep BRep::create_pyramid(double base, double height) {
     std::vector<BRepRef> faces = {{pb.face(quad_patch(b, fv), fv), F}};
 
     for (int i = 0; i < 4; ++i) {
-        const int a = i;
-        const int c = (i + 1) % 4;
-        const NurbsSurface srf = bilinear_patch(b.m_vertices[a].point, b.m_vertices[c].point, b.m_vertices[v_apex].point, b.m_vertices[v_apex].point);
-        const int si = b.add_surface(srf);
-        const int e_ac = pb.edge(a, c);
-        const int e_c = pb.edge(c, v_apex);
-        const int e_a = pb.edge(a, v_apex);
-        const int e_deg = b.add_edge(-1, v_apex, v_apex);
-        const bool ac_fwd = b.m_edges[e_ac].start_vertex == a;
-        b.add_pcurve(e_ac, si, b.add_curve_2d(ac_fwd ? uv_line(0, 0, 1, 0) : uv_line(1, 0, 0, 0)));
-        b.add_pcurve(e_c, si, b.add_curve_2d(uv_line(1, 0, 1, 1)));
-        b.add_pcurve(e_deg, si, b.add_curve_2d(uv_line(1, 1, 0, 1)));
-        b.add_pcurve(e_a, si, b.add_curve_2d(uv_line(0, 0, 0, 1)));
-        const int wire = b.add_wire({{e_ac, ac_fwd ? F : R}, {e_c, F}, {e_deg, F}, {e_a, R}});
-        faces.push_back({b.add_face(si, {{wire, F}}), F});
+        const Point& a = b.m_vertices[i].point;
+        const Point& c = b.m_vertices[(i + 1) % 4].point;
+        const Vector up = b.m_vertices[v_apex].point - Point::sum(a, c) * 0.5;
+        faces.push_back({pb.face(bilinear_patch(a, c, a + up, c + up), {i, (i + 1) % 4, v_apex}), F});
     }
 
     b.add_solid({{b.add_shell(faces), F}});
@@ -3089,19 +3336,19 @@ BRep BRep::create_torus(double major_radius, double minor_radius) {
 
     BRep b;
     b.name = "torus";
-    const NurbsSurface srf = Primitives::torus_surface(0, 0, 0, major_radius, minor_radius);
+    const Surface srf = Surface::torus(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), major_radius, minor_radius);
     const std::pair<double, double> du = srf.domain(0);
     const std::pair<double, double> dv = srf.domain(1);
     const double u0 = du.first;
     const double u1 = du.second;
     const double v0 = dv.first;
     const double v1 = dv.second;
-    const int v = b.add_vertex(srf.point_at_corner(0, 0));
-    const int e_u = b.add_edge(b.add_curve_3d(srf.iso_curve(1, u0)), v, v);
-    const int e_v = b.add_edge(b.add_curve_3d(srf.iso_curve(0, v0)), v, v);
+    const int v = b.add_vertex(srf.point_at(u0, v0));
+    const int e_u = b.add_edge(b.add_curve_3d(Curve::circle(Point(major_radius, 0, 0), Vector(1, 0, 0), Vector(0, 0, 1), minor_radius)), v, v);
+    const int e_v = b.add_edge(b.add_curve_3d(z_circle(0, major_radius + minor_radius)), v, v);
     const int si = b.add_surface(srf);
-    b.add_pcurve(e_v, si, b.add_curve_2d(uv_line(u0, v0, u1, v0)), b.add_curve_2d(uv_line(u0, v1, u1, v1)));
-    b.add_pcurve(e_u, si, b.add_curve_2d(uv_line(u1, v0, u1, v1)), b.add_curve_2d(uv_line(u0, v0, u0, v1)));
+    b.add_pcurve(e_v, si, b.add_curve_2d(edge_uv(b, e_v, u0, v0, u1, v0)), b.add_curve_2d(edge_uv(b, e_v, u0, v1, u1, v1)));
+    b.add_pcurve(e_u, si, b.add_curve_2d(edge_uv(b, e_u, u1, v0, u1, v1)), b.add_curve_2d(edge_uv(b, e_u, u0, v0, u0, v1)));
     const int fi = b.add_face(si, {{b.add_wire({{e_v, F}, {e_u, F}, {e_v, R}, {e_u, R}}), F}});
     b.add_solid({{b.add_shell({{fi, F}}), F}});
 
@@ -3124,20 +3371,19 @@ BRep BRep::create_block_with_hole(double sx, double sy, double sz, double hole_r
     const Point p_top(hole_radius, 0, hz);
     const int v_bot = b.add_vertex(p_bot);
     const int v_top = b.add_vertex(p_top);
-    const int e_bot = b.add_edge(b.add_curve_3d(Primitives::circle(0, 0, -hz, hole_radius)), v_bot, v_bot);
-    const int e_top = b.add_edge(b.add_curve_3d(Primitives::circle(0, 0, hz, hole_radius)), v_top, v_top);
-    const int e_seam = b.add_edge(b.add_curve_3d(NurbsCurve::create(false, 1, {p_bot, p_top})), v_bot, v_top);
-    const NurbsSurface bore = Primitives::cylinder_surface(0, 0, -hz, hole_radius, sz);
+    const int e_bot = b.add_edge(b.add_curve_3d(z_circle(-hz, hole_radius)), v_bot, v_bot);
+    const int e_top = b.add_edge(b.add_curve_3d(z_circle(hz, hole_radius)), v_top, v_top);
+    const int e_seam = b.add_edge(b.add_curve_3d(Curve::line(p_bot, p_top)), v_bot, v_top);
+    const Surface bore = Surface::cylinder(Point(0, 0, -hz), Vector(0, 0, 1), Vector(1, 0, 0), hole_radius, {0.0, 2.0 * Tolerance::PI, 0.0, sz});
     faces.push_back({body_face(b, b.add_surface(bore), e_bot, e_seam, e_top), R});
 
     for (int fi = 0; fi < 2; ++fi) {
         const std::vector<int>& fv = BOX_FACES[fi];
-        const NurbsSurface cap = quad_patch(b, fv);
-        const int si = b.add_surface(cap);
+        const int si = b.add_surface(plane_of(quad_patch(b, fv)));
         const std::vector<BRepRef> outer = pb.wire_refs(si, fv);
         const int e_hole = fi == 0 ? e_bot : e_top;
-        const NurbsCurve c2d = project_to_patch(b.m_curves_3d[b.m_edges[e_hole].curve_3d_index], cap);
-        const BRepOrientation o = uv_signed_area(c2d) < 0.0 ? F : R;
+        const Curve2d c2d = plane_pcurve(b.m_surfaces[si], b.m_curves_3d[b.m_edges[e_hole].curve_3d_index]);
+        const BRepOrientation o = uv_signed_area(c2d.nurbs()) < 0.0 ? F : R;
         b.add_pcurve(e_hole, si, b.add_curve_2d(c2d));
         faces.push_back({b.add_face(si, {{b.add_wire(outer), F}, {b.add_wire({{e_hole, o}}), F}}), F});
     }
@@ -3325,109 +3571,14 @@ int BRep::solid_count() const {
 
 bool BRep::is_valid() const {
 
-    if (m_faces.empty())
-        return false;
+    using brep_check::Status;
+    const brep_check::Report report = brep_check::check(*this);
 
-    for (const NurbsSurface& surface : m_surfaces)
-        if (!surface.is_valid())
-            return false;
-
-    for (const std::vector<NurbsCurve>* curves : {&m_curves_3d, &m_curves_2d})
-        for (const NurbsCurve& curve : *curves)
-            if (!curve.is_valid())
-                return false;
-
-    for (const BRepVertex& vertex : m_vertices) {
-        if (!std::isfinite(vertex.tolerance) || vertex.tolerance < 0.0)
-            return false;
-
-        for (int axis = 0; axis < 3; ++axis)
-            if (!std::isfinite(vertex.point[axis]))
-                return false;
-    }
-
-    for (const BRepEdge& e : m_edges) {
-        if (!std::isfinite(e.tolerance) || e.tolerance < 0.0)
-            return false;
-
-        if (!in_range(e.start_vertex, m_vertices.size()) || !in_range(e.end_vertex, m_vertices.size()))
-            return false;
-
-        if (e.degenerated && e.start_vertex != e.end_vertex)
-            return false;
-
-        if (!e.degenerated && !in_range(e.curve_3d_index, m_curves_3d.size()))
-            return false;
-
-        for (const BRepCurveOnSurface& pc : e.pcurves) {
-            if (!in_range(pc.surface_index, m_surfaces.size()) || !in_range(pc.curve_2d_index, m_curves_2d.size()))
-                return false;
-
-            if (pc.curve_2d_index_2 >= 0 && !in_range(pc.curve_2d_index_2, m_curves_2d.size()))
-                return false;
-        }
-    }
-
-    for (const BRepWire& w : m_wires) {
-        if (w.edges.empty())
-            return false;
-
-        for (const BRepRef& r : w.edges)
-            if (!in_range(r.index, m_edges.size()))
-                return false;
-
-        int start = -1;
-        int previous = -1;
-        for (const BRepRef& r : w.edges) {
-            if (r.orientation == BRepOrientation::Internal || r.orientation == BRepOrientation::External)
-                continue;
-
-            const BRepEdge& edge = m_edges[r.index];
-            const int first = r.orientation == BRepOrientation::Reversed ? edge.end_vertex : edge.start_vertex;
-            const int last = r.orientation == BRepOrientation::Reversed ? edge.start_vertex : edge.end_vertex;
-            if (previous >= 0 && previous != first)
-                return false;
-
-            if (start < 0)
-                start = first;
-            previous = last;
-        }
-
-        if (start >= 0 && previous != start)
-            return false;
-    }
-
-    for (const BRepFace& f : m_faces) {
-        if (!std::isfinite(f.tolerance) || f.tolerance < 0.0)
-            return false;
-
-        if (!in_range(f.surface_index, m_surfaces.size()) || f.wires.empty())
-            return false;
-
-        for (const BRepRef& r : f.wires)
-            if (!in_range(r.index, m_wires.size()))
-                return false;
-    }
-
-    for (const BRepShell& s : m_shells) {
-        if (s.faces.empty())
-            return false;
-
-        for (const BRepRef& r : s.faces)
-            if (!in_range(r.index, m_faces.size()))
-                return false;
-    }
-
-    for (const BRepSolid& s : m_solids) {
-        if (s.shells.empty())
-            return false;
-
-        for (const BRepRef& r : s.shells)
-            if (!in_range(r.index, m_shells.size()))
-                return false;
-    }
-
-    return true;
+    return !m_faces.empty() && std::all_of(report.issues.begin(), report.issues.end(), [](const brep_check::Issue& issue) {
+        return issue.status == Status::EdgeUses || issue.status == Status::ShellOpen || issue.status == Status::ShellNotOrientable || issue.status == Status::SolidInsideOut
+            || issue.status == Status::LoopOrientation || issue.status == Status::SameParameter || issue.status == Status::EdgeOffPCurve || issue.status == Status::VertexOffEdge
+            || issue.status == Status::EdgeWithoutPCurve;
+    });
 }
 
 bool BRep::is_closed(int shell_index) const {
@@ -3461,7 +3612,7 @@ bool BRep::is_closed(int shell_index) const {
     }
 
     for (size_t i = 0; i < m_edges.size(); ++i)
-        if (!m_edges[i].degenerated && uses[i] != 0 && uses[i] != 2)
+        if (!m_edges[i].degenerated && uses[i] % 2 != 0)
             return false;
 
     return boundary;
@@ -3469,34 +3620,13 @@ bool BRep::is_closed(int shell_index) const {
 
 bool BRep::is_solid() const {
 
-    if (m_solids.empty() || !is_valid())
-        return false;
+    using brep_check::Status;
+    const brep_check::Report report = brep_check::check(*this);
 
-    for (const BRepSolid& s : m_solids)
-        for (const BRepRef& r : s.shells) {
-            if (!is_closed(r.index))
-                return false;
-
-            std::vector<int> balance(m_edges.size(), 0);
-            for (const BRepRef& face : m_shells[r.index].faces)
-                for (const BRepRef& wire : m_faces[face.index].wires)
-                    for (const BRepRef& edge : wire_edges(wire)) {
-                        if (m_edges[edge.index].degenerated)
-                            continue;
-
-                        const BRepOrientation orientation = brep_compose(face.orientation, edge.orientation);
-                        if (orientation == BRepOrientation::Forward)
-                            ++balance[edge.index];
-                        else if (orientation == BRepOrientation::Reversed)
-                            --balance[edge.index];
-                    }
-
-            for (int count : balance)
-                if (count != 0)
-                    return false;
-        }
-
-    return true;
+    return !m_solids.empty() && !m_faces.empty() && std::all_of(report.issues.begin(), report.issues.end(), [](const brep_check::Issue& issue) {
+        return issue.status == Status::SolidInsideOut || issue.status == Status::LoopOrientation || issue.status == Status::SameParameter || issue.status == Status::EdgeOffPCurve
+            || issue.status == Status::VertexOffEdge || issue.status == Status::EdgeWithoutPCurve;
+    });
 }
 
 BRepOrientation BRep::face_orientation(int face_index) const {
@@ -3580,6 +3710,9 @@ std::vector<Point> BRep::vertex_points() const {
 
 std::vector<Polyline> BRep::face_polylines() const {
 
+    if (!is_nurbs())
+        return as_nurbs().face_polylines();
+
     return planar_faces(*this).first;
 }
 
@@ -3592,36 +3725,39 @@ double BRep::update_tolerances() {
 
     double worst = 0.0;
 
-    for (BRepEdge& e : m_edges) {
+    for (size_t i = 0; i < m_edges.size(); ++i) {
+        BRepEdge& e = m_edges[i];
         BRepVertex& vs = m_vertices[e.start_vertex];
         BRepVertex& ve = m_vertices[e.end_vertex];
-        double tol = e.tolerance;
+        if (const double d = brep_check::deviation(*this, (int)i); d > e.tolerance + 1e-7)
+            e.tolerance = d;
+        std::array<double, 2> reach{e.tolerance, e.tolerance};
 
         if (e.curve_3d_index >= 0) {
-            const NurbsCurve& c = m_curves_3d[e.curve_3d_index];
-            tol = std::max(tol, c.point_at(c.domain().first).distance(vs.point));
-            tol = std::max(tol, c.point_at(c.domain().second).distance(ve.point));
+            const std::pair<double, double> range = edge_range((int)i);
+            const Curve& c = m_curves_3d[e.curve_3d_index];
+            reach = {std::max(reach[0], c.point_at(range.first).distance(vs.point)), std::max(reach[1], c.point_at(range.second).distance(ve.point))};
         }
 
         for (const BRepCurveOnSurface& pc : e.pcurves) {
-            const NurbsSurface& srf = m_surfaces[pc.surface_index];
+            const Surface& srf = m_surfaces[pc.surface_index];
 
-            for (const int ci : {pc.curve_2d_index, pc.curve_2d_index_2}) {
+            for (int k = 0; k < 2; ++k) {
+                const int ci = k == 0 ? pc.curve_2d_index : pc.curve_2d_index_2;
+
                 if (ci < 0)
                     continue;
 
-                const NurbsCurve& c2 = m_curves_2d[ci];
-                const Point a = c2.point_at(c2.domain().first);
-                const Point z = c2.point_at(c2.domain().second);
-                tol = std::max(tol, srf.point_at(a[0], a[1]).distance(vs.point));
-                tol = std::max(tol, srf.point_at(z[0], z[1]).distance(ve.point));
+                const std::pair<double, double> range = pcurve_range(pc, k == 1);
+                const Point a = m_curves_2d[ci].point_at(range.first);
+                const Point z = m_curves_2d[ci].point_at(range.second);
+                reach = {std::max(reach[0], srf.point_at(a[0], a[1]).distance(vs.point)), std::max(reach[1], srf.point_at(z[0], z[1]).distance(ve.point))};
             }
         }
 
-        e.tolerance = tol;
-        vs.tolerance = std::max(vs.tolerance, tol);
-        ve.tolerance = std::max(ve.tolerance, tol);
-        worst = std::max(worst, tol);
+        vs.tolerance = std::max(vs.tolerance, reach[0]);
+        ve.tolerance = std::max(ve.tolerance, reach[1]);
+        worst = std::max({worst, reach[0], reach[1]});
     }
 
     return worst;
@@ -3629,10 +3765,16 @@ double BRep::update_tolerances() {
 
 double BRep::volume() const {
 
+    if (!is_nurbs())
+        return as_nurbs().volume();
+
     return mesh().volume();
 }
 
 double BRep::volume_exact(double tolerance) const {
+
+    if (!is_nurbs())
+        return as_nurbs().volume_exact(tolerance);
 
     return brep_measure::volume(*this, tolerance);
 }
@@ -3640,21 +3782,21 @@ double BRep::volume_exact(double tolerance) const {
 // ═══════════════════════════════════════════════════════════════════════════
 // Building
 // ═══════════════════════════════════════════════════════════════════════════
-int BRep::add_surface(const NurbsSurface& srf) {
+int BRep::add_surface(const Surface& srf) {
 
     m_surfaces.push_back(srf);
 
     return (int)m_surfaces.size() - 1;
 }
 
-int BRep::add_curve_3d(const NurbsCurve& crv) {
+int BRep::add_curve_3d(const Curve& crv) {
 
     m_curves_3d.push_back(crv);
 
     return (int)m_curves_3d.size() - 1;
 }
 
-int BRep::add_curve_2d(const NurbsCurve& crv) {
+int BRep::add_curve_2d(const Curve2d& crv) {
 
     m_curves_2d.push_back(crv);
 
@@ -3668,7 +3810,7 @@ int BRep::add_vertex(const Point& pt, double tolerance) {
     return (int)m_vertices.size() - 1;
 }
 
-int BRep::add_edge(int curve_3d_index, int start_vertex, int end_vertex, double tolerance) {
+int BRep::add_edge(int curve_3d_index, int start_vertex, int end_vertex, double tolerance, const std::array<double, 2>& range) {
 
     BRepEdge e;
     e.curve_3d_index = curve_3d_index;
@@ -3676,21 +3818,59 @@ int BRep::add_edge(int curve_3d_index, int start_vertex, int end_vertex, double 
     e.end_vertex = end_vertex;
     e.tolerance = tolerance;
     e.degenerated = curve_3d_index < 0;
+    e.range = range;
     m_edges.push_back(e);
 
     return (int)m_edges.size() - 1;
 }
 
-void BRep::add_pcurve(int edge_index, int surface_index, int curve_2d_index, int curve_2d_index_2) {
+void BRep::add_pcurve(int edge_index, int surface_index, int curve_2d_index, int curve_2d_index_2, const std::array<double, 2>& range, const std::array<double, 2>& range_2) {
 
     for (BRepCurveOnSurface& pc : m_edges[edge_index].pcurves)
         if (pc.surface_index == surface_index) {
-            pc.curve_2d_index = curve_2d_index;
-            pc.curve_2d_index_2 = curve_2d_index_2;
+            pc = {surface_index, curve_2d_index, curve_2d_index_2, range, range_2};
             return;
         }
 
-    m_edges[edge_index].pcurves.push_back({surface_index, curve_2d_index, curve_2d_index_2});
+    m_edges[edge_index].pcurves.push_back({surface_index, curve_2d_index, curve_2d_index_2, range, range_2});
+}
+
+std::pair<double, double> BRep::edge_range(int edge_index) const {
+
+    const BRepEdge& e = m_edges[edge_index];
+
+    return e.range[0] < e.range[1] || e.curve_3d_index < 0 ? std::pair<double, double>(e.range[0], e.range[1]) : m_curves_3d[e.curve_3d_index].domain();
+}
+
+std::pair<double, double> BRep::pcurve_range(const BRepCurveOnSurface& use, bool second) const {
+
+    const std::array<double, 2>& range = second ? use.range_2 : use.range;
+
+    return range[0] < range[1] ? std::pair<double, double>(range[0], range[1]) : m_curves_2d[second ? use.curve_2d_index_2 : use.curve_2d_index].domain();
+}
+
+NurbsCurve BRep::edge_nurbs(int edge_index) const {
+
+    return edge_curve(edge_index).nurbs();
+}
+
+NurbsCurve BRep::pcurve_nurbs(const BRepCurveOnSurface& use, bool second) const {
+
+    return pcurve(use, second).nurbs();
+}
+
+bool BRep::has_ranges() const {
+
+    for (const BRepEdge& e : m_edges) {
+        if (e.range[0] < e.range[1])
+            return true;
+
+        for (const BRepCurveOnSurface& pc : e.pcurves)
+            if (pc.range[0] < pc.range[1] || pc.range_2[0] < pc.range_2[1])
+                return true;
+    }
+
+    return false;
 }
 
 int BRep::add_wire(const std::vector<BRepRef>& edges) {
@@ -3781,12 +3961,15 @@ void mesh_key_edge(std::vector<double>& key, const BRepEdge& edge) {
     key.push_back(edge.end_vertex);
     key.push_back(edge.tolerance);
     key.push_back(edge.degenerated);
+    key.insert(key.end(), edge.range.begin(), edge.range.end());
     key.push_back((double)edge.pcurves.size());
 
     for (const BRepCurveOnSurface& pcurve : edge.pcurves) {
         key.push_back(pcurve.surface_index);
         key.push_back(pcurve.curve_2d_index);
         key.push_back(pcurve.curve_2d_index_2);
+        key.insert(key.end(), pcurve.range.begin(), pcurve.range.end());
+        key.insert(key.end(), pcurve.range_2.begin(), pcurve.range_2.end());
     }
 }
 
@@ -3796,15 +3979,15 @@ std::vector<double> mesh_key(const BRep& brep) {
     std::vector<double> key;
 
     key.push_back((double)brep.m_surfaces.size());
-    for (const NurbsSurface& surface : brep.m_surfaces)
+    for (const NurbsSurface& surface : nurbs(brep.m_surfaces))
         mesh_key_surface(key, surface);
 
     key.push_back((double)brep.m_curves_3d.size());
-    for (const NurbsCurve& curve : brep.m_curves_3d)
+    for (const NurbsCurve& curve : nurbs(brep.m_curves_3d))
         mesh_key_curve(key, curve);
 
     key.push_back((double)brep.m_curves_2d.size());
-    for (const NurbsCurve& curve : brep.m_curves_2d)
+    for (const NurbsCurve& curve : nurbs(brep.m_curves_2d))
         mesh_key_curve(key, curve);
 
     key.push_back((double)brep.m_vertices.size());
@@ -3868,7 +4051,7 @@ const Mesh& BRep::mesh() const {
     if (key == _mesh_key)
         return _mesh;
 
-    _mesh = weld_face_meshes(*this);
+    _mesh = weld_face_meshes(as_nurbs());
     _mesh.guid() = ::guid();
     _mesh_key = std::move(key);
 
@@ -3907,7 +4090,7 @@ static void tag_parametric_boundaries(const BRep& brep, int face, Mesh& mesh, in
                 const int index = brep.pcurve_index(use.index, face, use.orientation);
                 if (index < 0)
                     continue;
-                const NurbsCurve& curve = brep.m_curves_2d[index];
+                const NurbsCurve& curve = brep.m_curves_2d[index].nurbs();
                 bool on_boundary = false;
                 if (curve.degree() == 1 && curve.cv_count() == 2) {
                     const Point first = curve.get_cv(0), last = curve.get_cv(1);
@@ -3936,6 +4119,9 @@ static void tag_parametric_boundaries(const BRep& brep, int face, Mesh& mesh, in
 
 std::vector<Mesh> BRep::face_meshes_q(bool has_quality, double max_angle_deg, double chord_factor) const {
 
+    if (!is_nurbs())
+        return as_nurbs().face_meshes_q(has_quality, max_angle_deg, chord_factor);
+
     const int nf = (int)m_faces.size();
     const double angle = has_quality ? max_angle_deg : 20.0;
     const double chord = has_quality ? chord_factor : 0.005;
@@ -3959,7 +4145,7 @@ std::vector<Mesh> BRep::face_meshes_q(bool has_quality, double max_angle_deg, do
             face_ruled[fi] = ruled_face(*this, fi);
 
             if (mesh_parametric_metadata::capture_depth && face_ruled[fi] >= 0
-                && ruled_twists(m_surfaces[m_faces[fi].surface_index], angle))
+                && ruled_twists(m_surfaces[m_faces[fi].surface_index].nurbs(), angle))
                 face_ruled[fi] = -1;
         }
 
@@ -3982,7 +4168,7 @@ std::vector<Mesh> BRep::face_meshes_q(bool has_quality, double max_angle_deg, do
         if (!face_direct[fi])
             continue;
 
-        const NurbsSurface& srf = m_surfaces[m_faces[fi].surface_index];
+        const NurbsSurface& srf = m_surfaces[m_faces[fi].surface_index].nurbs();
         fmesh[fi] = has_quality ? RemeshNurbsSurfaceGrid::from_u_v_q(srf, 0, 0, max_angle_deg, chord_factor) : srf.mesh();
         snap_grid_corners(*this, fi, fmesh[fi]);
         rebuild_grid[fi] = grid_boundaries(*this, fi, fmesh[fi], boundary);
@@ -4006,31 +4192,61 @@ std::vector<Mesh> BRep::face_meshes_q(bool has_quality, double max_angle_deg, do
         if (rebuild_grid[fi])
             face_direct[fi] = false;
 
+    // the plain meshes split a chord where another loop of the face reaches into it: that point goes onto the edge first
+    std::vector<bool> cdt(nf);
+    for (int fi = 0; fi < nf; ++fi)
+        cdt[fi] = !face_strip[fi] && face_ruled[fi] < 0 && !face_direct[fi];
+
+    std::string unmeshed;
+
+    // each face its own count: one whose loops never part does not starve the others
+    std::vector<int> added(nf, 0);
+    for (bool more = !mesh_parametric_metadata::capture_depth; more;) {
+        more = false;
+        for (int fi = 0; fi < nf; ++fi)
+            while (cdt[fi] && added[fi] < 128 && split_bulging_chords(*this, fi, cdt, boundary, scale, angle, chord))
+                more = ++added[fi];
+    }
+
     for (int fi = 0; fi < nf; ++fi) {
         if (face_strip[fi] || face_ruled[fi] >= 0 || face_direct[fi])
             continue;
 
-        const NurbsSurface& srf = m_surfaces[m_faces[fi].surface_index];
+        const NurbsSurface& srf = m_surfaces[m_faces[fi].surface_index].nurbs();
         TrimLoops loops;
 
+        // a curved face starts from the interior rows of a grid at its angle and chord: refinement alone grows inward from the
+        // loops, and around a pole or an apex joins points along one meridian into needles
         if (rebuild_grid[fi])
             loops.interior_uv = grid_interior_uv(srf, fmesh[fi]);
+        else if (!is_planar_patch(srf))
+            loops.interior_uv = grid_interior_uv(srf, RemeshNurbsSurfaceGrid::from_u_v_q(srf, 0, 0, angle, chord));
 
         std::vector<std::tuple<int, size_t, size_t, size_t>> uses;
 
-        if (!trim_loops(*this, fi, boundary, scale, angle, chord, loops, uses))
+        if (!trim_loops(*this, fi, boundary, scale, angle, chord, loops, uses)) {
+            unmeshed += fmt::format(" {} (an edge use without a pcurve on it)", fi);
             continue;
+        }
 
         if (loops.interior_uv.empty() && is_planar_patch(srf)) {
             fmesh[fi] = planar_loops_mesh(srf, loops);
-        } else {
-            NurbsSurfaceTrimmed ts;
-            ts.m_surface = srf;
-            fmesh[fi] = ts.mesh_loops(loops, angle, chord);
-        }
+        } else
+            fmesh[fi] = stretched_loops_mesh(srf, loops, angle, chord);
+
+        if (fmesh[fi].face.empty())
+            unmeshed += fmt::format(" {} (trim loops that cross or touch themselves)", fi);
 
         tag_edge_uses(fmesh[fi], loops, uses);
     }
+
+    // a face is drawn or the call says which is not and why: never a face silently left out
+    for (int fi = 0; fi < nf; ++fi)
+        if (fmesh[fi].face.empty() && (face_strip[fi] || face_ruled[fi] >= 0 || face_direct[fi]))
+            unmeshed += fmt::format(" {} (no triangles on its grid)", fi);
+
+    if (!unmeshed.empty())
+        throw std::runtime_error("BRep::face_meshes: faces without triangles:" + unmeshed);
 
     for (int face = 0; face < nf; ++face)
         tag_parametric_boundaries(*this, face, fmesh[face],
@@ -4069,10 +4285,48 @@ Vector BRep::normal_at(int face_index, double u, double v) const {
 // ═══════════════════════════════════════════════════════════════════════════
 void BRep::transform(const Xform& xform) {
 
-    for (NurbsSurface& srf : m_surfaces)
+    // Analytic kinds survive a similarity only. Under one, lengths among the true parameters scale and angles do not: pcurves and the ranges of lines follow.
+    const double scale = Curve::similarity(xform);
+
+    if (!(scale > 0.0) && !is_nurbs())
+        *this = as_nurbs();
+
+    std::vector<double> stretch(m_curves_2d.size(), 0.0);
+
+    for (BRepEdge& e : m_edges) {
+        if (scale > 0.0 && e.curve_3d_index >= 0 && m_curves_3d[e.curve_3d_index].kind() == Curve::Kind::Line)
+            e.range = {e.range[0] * scale, e.range[1] * scale};
+
+        for (BRepCurveOnSurface& use : e.pcurves) {
+            const Surface::Kind kind = m_surfaces[use.surface_index].kind();
+            const double su = kind == Surface::Kind::Plane ? scale : 1.0;
+            const double sv = kind == Surface::Kind::Plane || kind == Surface::Kind::Cylinder || kind == Surface::Kind::Cone ? scale : 1.0;
+
+            if (!(scale > 0.0) || (su == 1.0 && sv == 1.0))
+                continue;
+
+            for (int k = 0; k < 2; ++k) {
+                const int index = k == 0 ? use.curve_2d_index : use.curve_2d_index_2;
+
+                if (index < 0)
+                    continue;
+
+                if (stretch[index] == 0.0) {
+                    Curve2d& pc = m_curves_2d[index];
+                    stretch[index] = pc.kind() == Curve::Kind::Line ? std::hypot(su * pc.x()[0], sv * pc.x()[1]) : 1.0;
+                    pc.transform(Xform::scale_xyz(su, sv, su == sv ? su : 1.0));
+                }
+
+                std::array<double, 2>& range = k == 0 ? use.range : use.range_2;
+                range = {range[0] * stretch[index], range[1] * stretch[index]};
+            }
+        }
+    }
+
+    for (Surface& srf : m_surfaces)
         srf.transform(xform);
 
-    for (NurbsCurve& crv : m_curves_3d)
+    for (Curve& crv : m_curves_3d)
         crv.transform(xform);
 
     for (BRepVertex& v : m_vertices)
@@ -4169,6 +4423,9 @@ std::vector<Polyline> halfspace_polylines(
 
 BRep BRep::offset_convex(double distance, double tolerance) const {
 
+    if (!is_nurbs())
+        return as_nurbs().offset_convex(distance, tolerance);
+
     if (!std::isfinite(distance) || !std::isfinite(tolerance) || tolerance <= 0.0)
         throw std::invalid_argument("BRep::offset_convex requires finite distance and positive tolerance");
 
@@ -4183,7 +4440,7 @@ BRep BRep::offset_convex(double distance, double tolerance) const {
         throw std::invalid_argument("BRep::offset_convex requires planar faces");
 
     for (const BRepEdge& edge : m_edges)
-        if (edge.degenerated || !m_curves_3d[edge.curve_3d_index].is_linear(tolerance))
+        if (edge.degenerated || !m_curves_3d[edge.curve_3d_index].nurbs().is_linear(tolerance))
             throw std::invalid_argument("BRep::offset_convex requires straight edges");
 
     for (const Plane& plane : planes)
@@ -4284,6 +4541,9 @@ BRep BRep::boolean_xor(const BRep& other, double tolerance) const {
 
 BRep BRep::offset(double distance, double tolerance) const {
 
+    if (!is_nurbs())
+        return as_nurbs().offset(distance, tolerance);
+
     return brep_offset::shape(*this, distance, tolerance);
 }
 
@@ -4292,7 +4552,7 @@ static BRep half_space(const BRep& shape, const Plane& plane) {
 
     double reach = 1.0;
 
-    for (const NurbsSurface& surface : shape.m_surfaces)
+    for (const NurbsSurface& surface : nurbs(shape.m_surfaces))
         for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j)
                 reach = std::max(reach, 2.0 * surface.get_cv(i, j).distance(plane.origin()));
@@ -4313,6 +4573,9 @@ static BRep half_space(const BRep& shape, const Plane& plane) {
 }
 
 BRep BRep::cut_by_plane(const Plane& plane) const {
+
+    if (!is_nurbs())
+        return as_nurbs().cut_by_plane(plane);
 
     Mesh rings;
 
@@ -4362,13 +4625,13 @@ nlohmann::ordered_json BRep::jsondump() const {
     nlohmann::ordered_json j;
     j["curves_2d"] = nlohmann::ordered_json::array();
 
-    for (const NurbsCurve& c : m_curves_2d)
-        j["curves_2d"].push_back(c.jsondump());
+    for (const Curve2d& c : m_curves_2d)
+        j["curves_2d"].push_back(c.kind() == Curve::Kind::Nurbs ? c.nurbs().jsondump() : c.jsondump());
 
     j["curves_3d"] = nlohmann::ordered_json::array();
 
-    for (const NurbsCurve& c : m_curves_3d)
-        j["curves_3d"].push_back(c.jsondump());
+    for (const Curve& c : m_curves_3d)
+        j["curves_3d"].push_back(c.kind() == Curve::Kind::Nurbs ? c.nurbs().jsondump() : c.jsondump());
 
     j["edges"] = nlohmann::ordered_json::array();
 
@@ -4397,8 +4660,8 @@ nlohmann::ordered_json BRep::jsondump() const {
     j["surfacecolor"] = surfacecolor.jsondump();
     j["surfaces"] = nlohmann::ordered_json::array();
 
-    for (const NurbsSurface& s : m_surfaces)
-        j["surfaces"].push_back(s.jsondump());
+    for (const Surface& s : m_surfaces)
+        j["surfaces"].push_back(s.kind() == Surface::Kind::Nurbs ? s.nurbs().jsondump() : s.jsondump());
 
     j["type"] = "BRep";
     j["vertices"] = nlohmann::ordered_json::array();
@@ -4439,15 +4702,15 @@ BRep BRep::jsonload(const nlohmann::json& data) {
 
     if (data.contains("curves_2d"))
         for (const nlohmann::json& c : data["curves_2d"])
-            b.m_curves_2d.push_back(NurbsCurve::jsonload(c));
+            b.m_curves_2d.push_back(c.value("type", "") == "Curve" ? Curve2d(Curve::jsonload(c)) : Curve2d(NurbsCurve::jsonload(c)));
 
     if (data.contains("curves_3d"))
         for (const nlohmann::json& c : data["curves_3d"])
-            b.m_curves_3d.push_back(NurbsCurve::jsonload(c));
+            b.m_curves_3d.push_back(c.value("type", "") == "Curve" ? Curve::jsonload(c) : Curve(NurbsCurve::jsonload(c)));
 
     if (data.contains("surfaces"))
         for (const nlohmann::json& s : data["surfaces"])
-            b.m_surfaces.push_back(NurbsSurface::jsonload(s));
+            b.m_surfaces.push_back(s.value("type", "") == "Surface" ? Surface::jsonload(s) : Surface(NurbsSurface::jsonload(s)));
 
     if (data.contains("vertices"))
         for (const nlohmann::json& v : data["vertices"])
@@ -4506,6 +4769,9 @@ BRep BRep::file_json_load(const std::string& filename) {
 // ═══════════════════════════════════════════════════════════════════════════
 laika_proto::BRep BRep::to_proto() const {
 
+    if (!is_nurbs())
+        return as_nurbs().to_proto();
+
     laika_proto::BRep proto;
 
     if (has_guid())
@@ -4521,13 +4787,13 @@ laika_proto::BRep BRep::to_proto() const {
 
     proto.set_width(width);
 
-    for (const NurbsCurve& c : m_curves_2d)
+    for (const NurbsCurve& c : nurbs(m_curves_2d))
         *proto.add_curves_2d() = c.to_proto();
 
-    for (const NurbsCurve& c : m_curves_3d)
+    for (const NurbsCurve& c : nurbs(m_curves_3d))
         *proto.add_curves_3d() = c.to_proto();
 
-    for (const NurbsSurface& s : m_surfaces)
+    for (const NurbsSurface& s : nurbs(m_surfaces))
         *proto.add_surfaces() = s.to_proto();
 
     for (const BRepVertex& v : m_vertices) {

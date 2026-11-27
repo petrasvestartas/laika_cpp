@@ -158,8 +158,8 @@ namespace laika_cpp {
             Primitives::create_ruled(arcs[2], arcs[3]),
             Primitives::create_ruled(arcs[0], arcs[2]),
             Primitives::create_ruled(arcs[1], arcs[3]),
-            Primitives::create_ruled(b.m_curves_3d[edges.at({0, 2})], b.m_curves_3d[edges.at({4, 6})]),
-            Primitives::create_ruled(b.m_curves_3d[edges.at({1, 3})], b.m_curves_3d[edges.at({5, 7})]),
+            Primitives::create_ruled(b.m_curves_3d[edges.at({0, 2})].nurbs(), b.m_curves_3d[edges.at({4, 6})].nurbs()),
+            Primitives::create_ruled(b.m_curves_3d[edges.at({1, 3})].nurbs(), b.m_curves_3d[edges.at({5, 7})].nurbs()),
         };
         const std::array<std::array<int, 4>, 6> corners = {{
             {0, 1, 3, 2},
@@ -565,13 +565,15 @@ namespace laika_cpp {
         BRep sphere = BRep::create_sphere(1.0);
         BRep fresh = BRep::create_sphere(1.0);
         const Point before = sphere.face_meshes()[0].centroid();
-        NurbsSurface& surface = sphere.m_surfaces[0];
-        NurbsSurface& reference = fresh.m_surfaces[0];
-        const size_t stride = surface.cv_size();
+        {
+            auto surface = edit(sphere.m_surfaces[0]);
+            auto reference = edit(fresh.m_surfaces[0]);
+            const size_t stride = surface->cv_size();
 
-        for (size_t k = 0; k < surface.m_cv.size(); k += stride) {
-            surface.m_cv[k] *= 2.0;
-            reference.m_cv[k] *= 2.0;
+            for (size_t k = 0; k < surface->m_cv.size(); k += stride) {
+                surface->m_cv[k] *= 2.0;
+                reference->m_cv[k] *= 2.0;
+            }
         }
 
         const Point after = sphere.face_meshes()[0].centroid();
@@ -589,7 +591,9 @@ namespace laika_cpp {
         // using laika_cpp::Vector;
 
         const BRep box = BRep::create_box(2.0, 3.0, 4.0);
-        const Point pt = box.point_at(0, 0.5, 0.5);
+        // The parameters of a face are its surface's own: on the planes of a box, lengths from a corner.
+        const Surface& bottom = box.m_surfaces[box.m_faces[0].surface_index];
+        const Point pt = box.point_at(0, 0.5 * bottom.domain(0).second, 0.5 * bottom.domain(1).second);
         const Vector n = box.normal_at(0, 0.5, 0.5);
         const Vector n_top = box.normal_at(1, 0.5, 0.5);
 
@@ -687,18 +691,21 @@ namespace laika_cpp {
         MINI_CHECK(!broken.is_valid());
 
         broken = box;
-        broken.m_curves_3d[0].m_nurbsknot[0] = std::numeric_limits<double>::quiet_NaN();
+        edit(broken.m_curves_3d[0])->m_nurbsknot[0] = std::numeric_limits<double>::quiet_NaN();
 
         MINI_CHECK(!broken.is_valid());
 
         broken = box;
-        broken.m_surfaces[0].m_cv[0] = std::numeric_limits<double>::infinity();
+        edit(broken.m_surfaces[0])->m_cv[0] = std::numeric_limits<double>::infinity();
 
         MINI_CHECK(!broken.is_valid());
 
         broken = box;
-        for (double& knot : broken.m_surfaces[0].m_nurbsknot[0])
-            knot = 0.0;
+        {
+            auto surface = edit(broken.m_surfaces[0]);
+            for (double& knot : surface->m_nurbsknot[0])
+                knot = 0.0;
+        }
 
         MINI_CHECK(!broken.is_valid());
     }
@@ -861,7 +868,7 @@ namespace laika_cpp {
             MINI_CHECK(chair.is_solid());
             MINI_CHECK(edges_manifold(chair));
             int curved = 0;
-            for (const NurbsSurface& surface : chair.m_surfaces)
+            for (const NurbsSurface& surface : nurbs(chair.m_surfaces))
                 if (surface.degree(0) > 1 && surface.degree(1) > 1 && !surface.is_planar())
                     ++curved;
             MINI_CHECK(curved > 0);
@@ -977,6 +984,23 @@ namespace laika_cpp {
         save_brep_geometry("boolean_torus_half", half);
     }
 
+    MINI_TEST("BRep", "Boolean Section Edges Whole") {
+        // OCCT 3 6 4, 4 9 6, 4 9 6, 3 6 4: the section loop is not cut where it crosses a knot line of the cylinder or the sphere.
+        const BRep cylinder = BRep::create_cylinder(0.4, 1.3);
+        const BRep sphere = BRep::create_sphere(0.5).transformed(Xform::translation(-0.1, -0.3, 0.1));
+        const BRep common = cylinder.boolean_intersection(sphere);
+        const BRep united = cylinder.boolean_union(sphere);
+        const BRep cut = cylinder.boolean_difference(sphere);
+        const BRep cut_other = sphere.boolean_difference(cylinder);
+
+        MINI_CHECK(common.is_solid() && common.face_count() == 3 && common.edge_count() == 6 && common.vertex_count() == 4);
+        MINI_CHECK(united.is_solid() && united.face_count() == 4 && united.edge_count() == 9 && united.vertex_count() == 6);
+        MINI_CHECK(cut.is_solid() && cut.face_count() == 4 && cut.edge_count() == 9 && cut.vertex_count() == 6);
+        MINI_CHECK(cut_other.is_solid() && cut_other.face_count() == 3 && cut_other.edge_count() == 6 && cut_other.vertex_count() == 4);
+        MINI_CHECK(std::abs(common.volume_exact() + cut.volume_exact() - cylinder.volume_exact()) < 1e-6);
+        MINI_CHECK(std::abs(united.volume_exact() - cut.volume_exact() - sphere.volume_exact()) < 1e-6);
+    }
+
     MINI_TEST("BRep", "Boolean Scale And Translation") {
         const auto observed_common = [](const BRep& a, const BRep& b, const std::string& stage) {
             std::cerr << "[public-scale-stage] " << stage << std::endl;
@@ -1057,7 +1081,7 @@ namespace laika_cpp {
             MINI_CHECK(result.is_valid());
             MINI_CHECK(result.is_solid());
             int curved = 0;
-            for (const NurbsSurface& surface : result.m_surfaces)
+            for (const NurbsSurface& surface : nurbs(result.m_surfaces))
                 if (surface.degree(0) > 1 && surface.degree(1) > 1 && !surface.is_planar())
                     ++curved;
             MINI_CHECK(curved > 0);
@@ -1067,13 +1091,13 @@ namespace laika_cpp {
                 maximum_tolerance = std::max(maximum_tolerance, edge.tolerance);
                 if (edge.degenerated)
                     continue;
-                const NurbsCurve& curve = result.m_curves_3d[edge.curve_3d_index];
+                const NurbsCurve& curve = result.m_curves_3d[edge.curve_3d_index].nurbs();
                 for (const BRepCurveOnSurface& representation : edge.pcurves) {
-                    const NurbsSurface& surface = result.m_surfaces[representation.surface_index];
+                    const NurbsSurface& surface = result.m_surfaces[representation.surface_index].nurbs();
                     for (int index : {representation.curve_2d_index, representation.curve_2d_index_2}) {
                         if (index < 0)
                             continue;
-                        const NurbsCurve& pcurve = result.m_curves_2d[index];
+                        const NurbsCurve& pcurve = result.m_curves_2d[index].nurbs();
                         for (int j = 0; j <= 32; ++j) {
                             const double fraction = j / 32.0;
                             const Point point = curve.point_at(curve.domain_start() + (curve.domain_end() - curve.domain_start()) * fraction);
@@ -1170,6 +1194,7 @@ namespace laika_cpp {
         MINI_CHECK(std::abs(worst_bent - 0.01) < 1e-9);
         MINI_CHECK(std::abs(bent.m_vertices[0].tolerance - 0.01) < 1e-9);
         MINI_CHECK(bent.m_vertices[6].tolerance < 1e-9);
+        MINI_CHECK(std::count_if(bent.m_vertices.begin(), bent.m_vertices.end(), [](const BRepVertex& v) { return v.tolerance > 1e-9; }) == 1);
         MINI_CHECK(worst_prims < 1e-6);
     }
 
@@ -1327,6 +1352,26 @@ namespace laika_cpp {
         MINI_CHECK(!m.is_empty());
     }
 
+    MINI_TEST("BRep", "Create Frustum") {
+        // using laika_cpp::BRep;
+        // using laika_cpp::Mesh;
+        // using laika_cpp::Tolerance;
+
+        const BRep frustum = BRep::create_frustum(2.0, 1.0, 3.0);
+        const Mesh m = frustum.mesh();
+
+        MINI_CHECK(frustum.is_valid());
+        MINI_CHECK(frustum.face_count() == 3);
+        MINI_CHECK(frustum.edge_count() == 3);
+        MINI_CHECK(frustum.vertex_count() == 2);
+        MINI_CHECK(frustum.is_solid());
+        MINI_CHECK(frustum.name == "frustum");
+        MINI_CHECK(!m.is_empty());
+        MINI_CHECK(std::abs(frustum.volume_exact() - Tolerance::PI * 3.0 * (4.0 + 2.0 + 1.0) / 3.0) < 1e-9);
+        MINI_CHECK(BRep::create_frustum(1.0, 2.0, 3.0).is_solid());
+        MINI_CHECK(BRep::create_frustum(1.0, 0.0, 2.0).name == "cone");
+    }
+
     MINI_TEST("BRep", "Create Pyramid") {
         // using laika_cpp::BRep;
         // using laika_cpp::Mesh;
@@ -1336,7 +1381,7 @@ namespace laika_cpp {
 
         MINI_CHECK(pyr.is_valid());
         MINI_CHECK(pyr.face_count() == 5);
-        MINI_CHECK(pyr.edge_count() == 12);
+        MINI_CHECK(pyr.edge_count() == 8);
         MINI_CHECK(pyr.vertex_count() == 5);
         MINI_CHECK(pyr.is_solid());
         MINI_CHECK(pyr.name == "pyramid");
@@ -2210,7 +2255,7 @@ namespace laika_cpp {
             const BRep brep = BRep::from_polylines({Polyline(points)});
             double area = 0.0;
             for (const BRepRef& use : brep.wire_edges(brep.m_faces[0].wires[0])) {
-                NurbsCurve pcurve = brep.m_curves_2d[brep.pcurve_index(use.index, 0, use.orientation)];
+                NurbsCurve pcurve = brep.m_curves_2d[brep.pcurve_index(use.index, 0, use.orientation)].nurbs();
                 if (use.orientation == BRepOrientation::Reversed)
                     MINI_CHECK(pcurve.reverse());
                 const Point a = pcurve.point_at_start(), b = pcurve.point_at_end();
@@ -2239,6 +2284,123 @@ namespace laika_cpp {
         MINI_CHECK(brep.is_solid());
         MINI_CHECK(brep.face_count() == 7);
         MINI_CHECK(std::abs(brep.volume_exact() - 500.0) < 1e-3);
+    }
+
+    MINI_TEST("BRep", "Edge Ranges") {
+        // Every edge of a box on a line three times as long, every pcurve likewise: the box is the middle third of each.
+        const BRep box = BRep::create_box(2, 2, 2);
+        BRep shared = box;
+        const auto longer = [](const NurbsCurve& c) {
+            const Point a = c.point_at_start(), b = c.point_at_end();
+            NurbsCurve line = NurbsCurve::create(false, 1, {a + (a - b), b + (b - a)});
+            line.set_domain(0.0, 3.0);
+            return line;
+        };
+        for (BRepEdge& e : shared.m_edges) {
+            e.curve_3d_index = shared.add_curve_3d(longer(box.m_curves_3d[e.curve_3d_index].nurbs()));
+            e.range = {1.0, 2.0};
+            for (BRepCurveOnSurface& pc : e.pcurves) {
+                pc.curve_2d_index = shared.add_curve_2d(longer(box.m_curves_2d[pc.curve_2d_index].nurbs()));
+                pc.range = {1.0, 2.0};
+            }
+        }
+        MINI_CHECK(!box.has_ranges() && shared.has_ranges());
+        MINI_CHECK(box.edge_range(0) == box.m_curves_3d[box.m_edges[0].curve_3d_index].domain());
+        MINI_CHECK(shared.edge_range(0) == std::make_pair(1.0, 2.0) && shared.pcurve_range(shared.m_edges[0].pcurves[0]) == std::make_pair(1.0, 2.0));
+        for (int e = 0; e < shared.edge_count(); ++e) {
+            const NurbsCurve part = shared.edge_nurbs(e);
+            MINI_CHECK(part.domain() == std::make_pair(1.0, 2.0));
+            MINI_CHECK(part.point_at_start().distance(shared.m_vertices[shared.m_edges[e].start_vertex].point) < 1e-12);
+            MINI_CHECK(part.point_at_end().distance(shared.m_vertices[shared.m_edges[e].end_vertex].point) < 1e-12);
+            const NurbsCurve uv = shared.pcurve_nurbs(shared.m_edges[e].pcurves[0]);
+            MINI_CHECK(uv.point_at_start().distance(box.m_curves_2d[box.m_edges[e].pcurves[0].curve_2d_index].nurbs().point_at_start()) < 1e-12);
+        }
+        const BRep plain = shared.unshared();
+        MINI_CHECK(!plain.has_ranges() && plain.edge_count() == shared.edge_count() && plain.is_valid() && plain.is_solid());
+        // Consumers not yet on ranges read the unshared copy.
+        MINI_CHECK(shared.is_valid() && shared.is_solid());
+        MINI_CHECK(std::abs(shared.volume_exact() - 8.0) < 1e-9 && std::abs(shared.volume() - 8.0) < 1e-9);
+        MINI_CHECK(std::abs(shared.mesh().volume() - 8.0) < 1e-9);
+        const BRep cut = shared.boolean_difference(BRep::create_box(1, 1, 4));
+        MINI_CHECK(cut.is_solid() && std::abs(cut.volume_exact() - 6.0) < 1e-9);
+        const BRep loaded = BRep::jsonload(nlohmann::json::parse(shared.jsondump().dump()));
+        MINI_CHECK(loaded.has_ranges() && loaded.m_edges[3].range == shared.m_edges[3].range);
+        MINI_CHECK(loaded.m_edges[3].pcurves[1].range == shared.m_edges[3].pcurves[1].range && std::abs(loaded.volume_exact() - 8.0) < 1e-9);
+        MINI_CHECK(!BRep::jsonload(nlohmann::json::parse(box.jsondump().dump())).has_ranges() && !box.jsondump().dump().contains("range"));
+        const BRep restored = BRep::pb_loads(shared.pb_dumps());
+        MINI_CHECK(!restored.has_ranges() && std::abs(restored.volume_exact() - 8.0) < 1e-9);
+    }
+
+    MINI_TEST("BRep", "Analytic Primitives") {
+        const double pi = 3.14159265358979323846;
+        const std::vector<std::pair<BRep, double>> solids = {{BRep::create_box(2, 3, 4), 24.0}, {BRep::create_cylinder(1.5, 4), pi * 9.0}, {BRep::create_cone(1.5, 4), pi * 3.0},
+            {BRep::create_frustum(2, 1, 3), pi * 7.0}, {BRep::create_sphere(1.5), pi * 4.5}, {BRep::create_torus(3, 1), 6.0 * pi * pi},
+            {BRep::create_pyramid(2, 3), 4.0}, {BRep::create_block_with_hole(4, 4, 2, 1), 32.0 - 2.0 * pi}};
+        // Along every edge the surface at its pcurve is the 3D curve at the same share of the range: in the true parameters, and in the NURBS read through as_nurbs.
+        const auto gap = [](const BRep& b, bool as_nurbs) {
+            double worst = 0.0;
+            for (int e = 0; e < b.edge_count(); ++e)
+                for (const BRepCurveOnSurface& use : b.m_edges[e].pcurves)
+                    for (int k = 0; k < (use.curve_2d_index_2 >= 0 ? 2 : 1) && !b.m_edges[e].degenerated; ++k)
+                        for (double f : {0.0, 0.17, 0.5, 0.83, 1.0}) {
+                            const Curve world = b.edge_curve(e);
+                            const Curve2d pc = b.pcurve(use, k == 1);
+                            const double t = world.domain().first + f * (world.domain().second - world.domain().first);
+                            const double r = pc.domain().first + f * (pc.domain().second - pc.domain().first);
+                            const Point uv = as_nurbs ? pc.nurbs().point_at(t) : pc.point_at(r);
+                            const Surface& s = b.m_surfaces[use.surface_index];
+                            worst = std::max(worst, (as_nurbs ? s.nurbs().point_at(uv[0], uv[1]) : s.point_at(uv[0], uv[1])).distance(as_nurbs ? world.nurbs().point_at(t) : world.point_at(t)));
+                        }
+            return worst;
+        };
+        const Xform move = Xform::translation(3, -2, 5) * Xform::rotation_z(0.7) * Xform::rotation_x(0.4) * Xform::scale_xyz(2, 2, 2);
+        for (const auto& [solid, volume] : solids) {
+            MINI_CHECK(!solid.is_nurbs());
+            for (const Surface& s : solid.m_surfaces)
+                MINI_CHECK(s.kind() != Surface::Kind::Nurbs);
+            for (const Curve& c : solid.m_curves_3d)
+                MINI_CHECK(c.kind() == Curve::Kind::Line || c.kind() == Curve::Kind::Circle);
+            for (const Curve2d& c : solid.m_curves_2d)
+                MINI_CHECK(c.kind() == Curve::Kind::Line || c.kind() == Curve::Kind::Circle);
+            MINI_CHECK(gap(solid, false) < 1e-12);
+            MINI_CHECK(solid.is_valid() && solid.is_solid() && std::abs(solid.volume_exact() - volume) < 1e-8);
+            const BRep plain = solid.as_nurbs();
+            MINI_CHECK(plain.is_nurbs() && plain.is_valid() && plain.is_solid() && gap(plain, true) < 1e-12);
+            MINI_CHECK(plain.face_count() == solid.face_count() && plain.edge_count() == solid.edge_count() && std::abs(plain.volume_exact() - volume) < 1e-8);
+            const BRep moved = solid.transformed(move);
+            MINI_CHECK(!moved.is_nurbs() && moved.m_surfaces[0].kind() == solid.m_surfaces[0].kind() && gap(moved, false) < 1e-11);
+            MINI_CHECK(moved.is_solid() && std::abs(moved.volume_exact() - 8.0 * volume) < 1e-7);
+            const BRep mirrored = solid.transformed(Xform::scale_xyz(1, -1, 1));
+            MINI_CHECK(mirrored.m_surfaces[0].kind() == solid.m_surfaces[0].kind() && gap(mirrored, false) < 1e-12);
+            const BRep stretched = solid.transformed(Xform::scale_xyz(1, 2, 1));
+            MINI_CHECK(stretched.is_nurbs() && stretched.is_valid() && std::abs(stretched.volume_exact() - 2.0 * volume) < 1e-7);
+            const BRep loaded = BRep::jsonload(nlohmann::json::parse(solid.jsondump().dump()));
+            MINI_CHECK(loaded.m_surfaces.back().kind() == solid.m_surfaces.back().kind() && loaded.m_curves_2d.back().kind() == solid.m_curves_2d.back().kind());
+            MINI_CHECK(gap(loaded, false) < 1e-12 && std::abs(loaded.volume_exact() - volume) < 1e-8);
+            MINI_CHECK(std::abs(BRep::pb_loads(solid.pb_dumps()).volume_exact() - volume) < 1e-8);
+        }
+        // A cylinder whose edges run over parts of longer curves: read through as_nurbs it is the same closed solid.
+        BRep shared = BRep::create_cylinder(1.5, 4);
+        for (BRepEdge& e : shared.m_edges) {
+            const Curve c = shared.m_curves_3d[e.curve_3d_index];
+            Curve longer = c;
+            longer.set_domain(c.domain().first - 1.0, c.domain().second + 1.0);
+            e.curve_3d_index = shared.add_curve_3d(longer);
+            e.range = {c.domain().first, c.domain().second};
+            for (BRepCurveOnSurface& use : e.pcurves)
+                for (int k = 0; k < (use.curve_2d_index_2 >= 0 ? 2 : 1); ++k) {
+                    const Curve2d pc = shared.m_curves_2d[k == 0 ? use.curve_2d_index : use.curve_2d_index_2];
+                    Curve2d wide = pc;
+                    wide.set_domain(pc.domain().first - 0.5, pc.domain().second + 2.0);
+                    (k == 0 ? use.curve_2d_index : use.curve_2d_index_2) = shared.add_curve_2d(wide);
+                    (k == 0 ? use.range : use.range_2) = std::array<double, 2>{pc.domain().first, pc.domain().second};
+                }
+        }
+        MINI_CHECK(shared.has_ranges() && gap(shared, false) < 1e-12);
+        const BRep plain = shared.as_nurbs();
+        MINI_CHECK(plain.is_nurbs() && plain.is_valid() && plain.is_solid() && gap(plain, true) < 1e-12 && std::abs(plain.volume_exact() - pi * 9.0) < 1e-8);
+        MINI_CHECK(std::abs(shared.transformed(move).volume_exact() - 8.0 * pi * 9.0) < 1e-7);
+        MINI_CHECK(shared.point_at(0, 0.5 * pi, 1.0).distance(Point(0, 1.5, 1)) < 1e-12 && shared.normal_at(0, 0.5 * pi, 1.0).dot(Vector(0, 1, 0)) > 1.0 - 1e-12);
     }
 
 } // namespace laika_cpp

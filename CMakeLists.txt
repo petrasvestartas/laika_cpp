@@ -379,8 +379,9 @@ endif()
 # TESTS
 #############################################################################################
 set(MINITEST_SOURCES
-    src/point_test.cpp src/color_test.cpp src/vector_test.cpp src/tolerance_test.cpp src/session_config_test.cpp
+    src/point_test.cpp src/color_test.cpp src/vector_test.cpp src/xyz_test.cpp src/tolerance_test.cpp src/session_config_test.cpp
     src/line_test.cpp src/polyline_test.cpp src/plane_test.cpp src/pointcloud_test.cpp
+    src/curve_test.cpp src/surface_test.cpp src/intersection_analytic_test.cpp src/intersection_sweep_test.cpp
     src/split_test.cpp src/split_direction_test.cpp src/split_parameter_contract_test.cpp
     src/xform_test.cpp src/mesh_test.cpp src/nurbsknot_test.cpp src/nurbscurve_test.cpp src/nurbssurface_test.cpp
     src/nurbs_surface_span_test.cpp
@@ -412,6 +413,9 @@ set(MINITEST_SOURCES
     src/brep_offset_mixed_test.cpp
     src/surface_ray_test.cpp
     src/brep_boolean_test.cpp
+    src/bop_test.cpp
+    src/brep_check_test.cpp
+    src/bop_ff_test.cpp
     src/nurbs_offset_test.cpp
     src/surface_section_test.cpp
     src/file_obj_test.cpp
@@ -467,6 +471,28 @@ if(LAIKA_BUILD_NATIVE_EVIDENCE)
     LINK_PROTOBUF(native_geometry_evidence)
     if(MSVC)
         target_compile_definitions(native_geometry_evidence PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+endif()
+
+option(LAIKA_BUILD_BOOLEAN_FUZZ "Build the random primitive-pair Boolean driver" OFF)
+if(LAIKA_BUILD_BOOLEAN_FUZZ)
+    add_executable(native_boolean_fuzz examples/native_boolean_fuzz.cpp)
+    target_compile_options(native_boolean_fuzz PRIVATE ${LAIKA_COMPILE_OPTIONS})
+    target_link_libraries(native_boolean_fuzz PRIVATE laika_core)
+    LINK_PROTOBUF(native_boolean_fuzz)
+    if(MSVC)
+        target_compile_definitions(native_boolean_fuzz PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+endif()
+
+option(LAIKA_BUILD_BOOLEAN_BENCH "Build the fixed-list Boolean measurement driver" OFF)
+if(LAIKA_BUILD_BOOLEAN_BENCH)
+    add_executable(native_boolean_bench examples/native_boolean_bench.cpp)
+    target_compile_options(native_boolean_bench PRIVATE ${LAIKA_COMPILE_OPTIONS})
+    target_link_libraries(native_boolean_bench PRIVATE laika_core)
+    LINK_PROTOBUF(native_boolean_bench)
+    if(MSVC)
+        target_compile_definitions(native_boolean_bench PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
 endif()
 

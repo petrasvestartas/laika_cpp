@@ -100,6 +100,7 @@ struct Source {
     NurbsCurve uv; // Curve in surface parameter space.
     int section = -1;
     int first_vertex = -1, last_vertex = -1;
+    int family = -1; // Placed cuts of one family are still intersected with each other.
 };
 
 /// Parameter run along one source curve.
@@ -115,7 +116,7 @@ struct Span {
     double a; // Start parameter.
     double b; // End parameter.
     std::vector<double> cuts; // Cut parameters, span ends included.
-    NurbsCurve curve; // Span of the source uv curve.
+    mutable NurbsCurve curve; // Span of the source uv curve, cut when first asked for.
     std::vector<double> events; // Genuine intersection and overlap parameters.
     std::vector<ArrangementPointIncidence> point_incidence; // Paired original raw point identities.
     std::vector<double> nonpoint_events; // Self/overlap events are not boundary-point aliases.
@@ -137,13 +138,25 @@ struct Graph {
     std::vector<ArrangementVertexOwnership> vertex_owned_intervals;
 };
 
-/// Closed loop of runs with its sampled polygon.
+/// Closed loop of runs; its pieces and its sampled polygon are made only when a decision or a nesting test asks.
 struct Cycle {
     double area; // Signed area in parameter space.
+    double margin; // Bound on how far the area is from the sampled one, zero once sampled.
     std::vector<Run> loop; // Runs around the loop.
+    std::vector<Run> runs; // One run per half-edge, in order.
     std::vector<NurbsCurve> curves; // Pieces around the loop.
-    std::vector<Point> points; // Sampled polygon, for areas and diagnostics only.
+    std::vector<Point> points; // Sampled polygon, for diagnostics and for areas too small to decide.
     std::vector<size_t> edges; // Undirected graph edges, sorted by identity.
+};
+
+/// Twice the signed area a graph edge sweeps about the origin from its first point to its last, the sum of its absolute terms, its length, and how far the sampled area may lie from the area beyond rounding.
+struct Swept {
+    double area = 0.0;
+    double gross = 0.0;
+    double length = 0.0;
+    double defect = 0.0;
+    Point first;
+    Point last;
 };
 
 /// New BRep edge cut from a source.
@@ -206,17 +219,20 @@ void check_surface(const NurbsSurface& surface) {
 /// Copy of a curve trimmed to [a, b], clamped to its domain.
 NurbsCurve interval(const NurbsCurve& curve, double a, double b) {
 
-    NurbsCurve result = curve;
-    result.refresh_guid();
     const double lo = curve.domain_start();
     const double hi = curve.domain_end();
     a = std::clamp(a, lo, hi);
     b = std::clamp(b, lo, hi);
     require(b > a, "Split produced an empty curve interval");
+    NurbsCurve result;
 
-    if (a > lo || b < hi)
-        require(result.trim(a, b), "Kernel refused a split interval");
+    if (!curve_intersection::trim_piece(curve, a, b, result)) {
+        result = curve;
+        if (a > lo || b < hi)
+            require(result.trim(a, b), "Kernel refused a split interval");
+    }
 
+    result.refresh_guid();
     return result;
 }
 
@@ -575,7 +591,8 @@ double chord_area(const NurbsCurve& piece) {
     const double hi = piece.domain_end();
     double area = 0.0;
     for (const std::array<double, 2>& node : NODES) {
-        const std::vector<Vector> d = piece.evaluate(0.5 * (lo + hi + node[0] * (hi - lo)), 1);
+        std::array<xyz, 3> d{};
+        piece.jet(0.5 * (lo + hi + node[0] * (hi - lo)), 1, d);
         area += node[1] * ((d[0][0] - start[0]) * d[1][1] - (d[0][1] - start[1]) * d[1][0]);
     }
     return 0.25 * (hi - lo) * area;
@@ -618,6 +635,22 @@ std::vector<Point> polygon(const NurbsCurve& curve, double tolerance, double& ch
     return result;
 }
 
+/// Outward bounds of the original positive-rational basis controls active on a knot span.
+std::pair<std::array<double, 2>, std::array<double, 2>> span_bounds(const NurbsCurve& curve, double parameter) {
+    const double infinity = std::numeric_limits<double>::infinity();
+    std::array<double, 2> lo = {infinity, infinity}, hi = {-infinity, -infinity};
+    const int first = nurbsknot::find_span(curve.order(), curve.cv_count(), curve.m_nurbsknot, parameter);
+    for (int i = first; i < first + curve.order(); ++i) {
+        const Point point = curve.get_cv(i);
+        for (int d = 0; d < 2; ++d) {
+            lo[d] = std::min(lo[d], std::nextafter(point[d], -infinity));
+            hi[d] = std::max(hi[d], std::nextafter(point[d], infinity));
+            require(std::isfinite(lo[d]) && std::isfinite(hi[d]), "Face split bounds exceed floating-point resolution");
+        }
+    }
+    return {lo, hi};
+}
+
 /// Even-odd test in the xy plane: a piece is cut only where the +x ray meets its control box, and a piece all past the point crosses by its ends alone.
 bool inside(const Point& p, const std::vector<NurbsCurve>& loop, double tolerance) {
 
@@ -625,14 +658,23 @@ bool inside(const Point& p, const std::vector<NurbsCurve>& loop, double toleranc
     std::vector<Part> work;
     std::vector<const NurbsCurve*> ends;
 
-    for (const NurbsCurve& curve : loop) {
+    for (const NurbsCurve& curve : loop)
         ends.push_back(&curve);
-        const std::vector<double> spans = curve.get_span_vector();
-        for (size_t i = 1; i < spans.size(); ++i)
-            work.push_back({interval(curve, spans[i - 1], spans[i]), 0});
-    }
 
     const double height = brep_classify::clear_ray_height(ends, p[1], tolerance);
+
+    // A span is cut out only where the ray can meet the box of its controls: the box of the cut piece lies in that box to rounding, and the ray passes such a piece by.
+    for (const NurbsCurve& curve : loop) {
+        const std::vector<double> spans = curve.get_span_vector();
+        for (size_t i = 1; i < spans.size(); ++i) {
+            const auto [lo, hi] = span_bounds(curve, std::midpoint(spans[i - 1], spans[i]));
+            const double slack = 1024.0 * std::numeric_limits<double>::epsilon() *
+                std::max({std::abs(lo[0]), std::abs(hi[0]), std::abs(lo[1]), std::abs(hi[1]), std::abs(height), std::abs(p[0])});
+            if (!(lo[1] - slack > height || hi[1] + slack <= height || hi[0] + slack < p[0]))
+                work.push_back({interval(curve, spans[i - 1], spans[i]), 0});
+        }
+    }
+
     size_t visited = 0;
 
     while (!work.empty()) {
@@ -686,22 +728,6 @@ bool inside_loops(const Point& p, const std::vector<std::vector<NurbsCurve>>& lo
 // ═══════════════════════════════════════════════════════════════════════════
 // Trim arrangement
 // ═══════════════════════════════════════════════════════════════════════════
-/// Outward bounds of the original positive-rational basis controls active on a knot span.
-std::pair<std::array<double, 2>, std::array<double, 2>> span_bounds(const NurbsCurve& curve, double parameter) {
-    const double infinity = std::numeric_limits<double>::infinity();
-    std::array<double, 2> lo = {infinity, infinity}, hi = {-infinity, -infinity};
-    const int first = nurbsknot::find_span(curve.order(), curve.cv_count(), curve.m_nurbsknot, parameter);
-    for (int i = first; i < first + curve.order(); ++i) {
-        const Point point = curve.get_cv(i);
-        for (int d = 0; d < 2; ++d) {
-            lo[d] = std::min(lo[d], std::nextafter(point[d], -infinity));
-            hi[d] = std::max(hi[d], std::nextafter(point[d], infinity));
-            require(std::isfinite(lo[d]) && std::isfinite(hi[d]), "Face split bounds exceed floating-point resolution");
-        }
-    }
-    return {lo, hi};
-}
-
 std::vector<std::pair<size_t, size_t>> span_candidates(
     const std::vector<Source>& sources,
     const std::vector<Span>& spans,
@@ -739,12 +765,11 @@ std::vector<std::pair<size_t, size_t>> span_candidates(
 /// True when the whole original interval lies inside one vertex tolerance ball.
 bool vertex_interval(const NurbsCurve& curve, double a, double b, const Point& point, double tolerance) {
     const auto allowed = nurbs_interval::Interval(tolerance) * nurbs_interval::Interval(tolerance);
-    const auto outside = [&](double parameter) {
+    nurbs_interval::CurveBounds bounds;
+    // The outward bounds of the curve at one parameter, as nurbs_interval::curve_bounds takes them there three times over.
+    const auto at = [&](double parameter) {
         const auto data = nurbs_interval::curve_controls(curve, {parameter, parameter},
             {point[0], point[1], point[2]});
-        if (data.empty())
-            return false;
-        std::array<nurbs_interval::Interval, 3> endpoint;
         bool first = true;
         for (const auto& cv : data) {
             if (!(cv[3].lo > 0.0))
@@ -753,22 +778,28 @@ bool vertex_interval(const NurbsCurve& curve, double a, double b, const Point& p
                 const auto coordinate = cv[d] / cv[3];
                 if (!nurbs_interval::finite(coordinate))
                     return false;
-                endpoint[d] = first ? coordinate : nurbs_interval::interval_hull(endpoint[d], coordinate);
+                bounds.point[d] = first ? coordinate : nurbs_interval::interval_hull(bounds.point[d], coordinate);
             }
             first = false;
         }
+        return !first;
+    };
+    bool taken = false;
+    const auto outside = [&](double parameter) {
+        if (!(taken = at(parameter)))
+            return false;
         nurbs_interval::Interval lower;
-        for (const auto coordinate : endpoint) {
+        for (const auto coordinate : bounds.point) {
             const double nearest = coordinate.lo > 0.0 ? coordinate.lo : coordinate.hi < 0.0 ? -coordinate.hi : 0.0;
             const nurbs_interval::Interval distance(nearest);
             lower = lower + distance * distance;
         }
         return nurbs_interval::finite(lower) && lower.lo > allowed.hi;
     };
-    if (outside(b) || outside(a))
+    if (outside(b) || (a != b && outside(a)))
         return false;
-    nurbs_interval::CurveBounds bounds;
-    if (!nurbs_interval::curve_bounds(curve, {std::min(a, b), std::max(a, b)},
+    // One parameter is asked once: the bounds of the interval are those just taken.
+    if (a == b ? !taken : !nurbs_interval::curve_bounds(curve, {std::min(a, b), std::max(a, b)},
         {point[0], point[1], point[2]}, bounds))
         return false;
     nurbs_interval::Interval squared;
@@ -779,10 +810,187 @@ bool vertex_interval(const NurbsCurve& curve, double a, double b, const Point& p
     return nurbs_interval::finite(squared) && squared.hi <= allowed.lo;
 }
 
+/// Enclosed values along d of the control points of a curve with positive weights, which averages them: it crosses a line across d no more often than its control polygon (variation diminishing), so strictly monotone values make it strictly monotone along d.
+std::vector<nurbs_interval::Interval> along(const NurbsCurve& curve, const std::array<double, 2>& d) {
+    using nurbs_interval::Interval;
+    std::vector<Interval> values;
+    for (int i = 0; i < curve.cv_count(); ++i) {
+        const double* cv = curve.cv(i);
+        values.push_back((Interval(d[0]) * cv[0] + Interval(d[1]) * cv[1]) / Interval(curve.is_rational() ? cv[curve.dimension()] : 1.0));
+    }
+    return values;
+}
+
+/// 1 when the values strictly increase, -1 when they strictly decrease, 0 when neither is proved.
+int sense(const std::vector<nurbs_interval::Interval>& values) {
+    bool rising = true, falling = true;
+    for (size_t i = 1; i < values.size(); ++i) {
+        rising = rising && values[i - 1].hi < values[i].lo;
+        falling = falling && values[i].hi < values[i - 1].lo;
+    }
+    return rising ? 1 : falling ? -1 : 0;
+}
+
+/// Directions to try: the parameter axes and the chord of each curve.
+std::vector<std::array<double, 2>> directions(const NurbsCurve& a, const NurbsCurve& b) {
+    std::vector<std::array<double, 2>> result = {{1.0, 0.0}, {0.0, 1.0}};
+    for (const NurbsCurve* curve : {&a, &b}) {
+        const Point first = curve->point_at_start(), last = curve->point_at_end();
+        result.push_back({last[0] - first[0], last[1] - first[1]});
+    }
+    return result;
+}
+
+/// The farthest two points within tolerance can lie apart along d.
+nurbs_interval::Interval reach(const std::array<double, 2>& d, double tolerance) {
+    return (nurbs_interval::Interval(std::abs(d[0])) + nurbs_interval::Interval(std::abs(d[1]))) * nurbs_interval::Interval(tolerance);
+}
+
+/// Two or three coordinates and no interior knot repeated beyond the degree: a curve the self-intersection search takes.
+bool continuous(const NurbsCurve& curve) {
+    const std::vector<double>& knots = curve.m_nurbsknot;
+    for (size_t i = 0, end = 0; i < knots.size(); i = end) {
+        for (end = i + 1; end < knots.size() && knots[end] == knots[i]; ++end) {}
+        if (knots[i] > curve.domain_start() && knots[i] < curve.domain_end() && end - i > static_cast<size_t>(curve.degree()))
+            return false;
+    }
+    return curve.dimension() >= 2 && curve.dimension() <= 3;
+}
+
+/// A clamped curve strictly monotone along a direction with ends apart along it by more than the tolerance meets itself nowhere: every stretch is injective, which is where the self-intersection search reports nothing.
+bool simple(const NurbsCurve& curve, double tolerance) {
+    for (const auto& d : directions(curve, curve)) {
+        const auto values = along(curve, d);
+        if (const int s = sense(values); s != 0 && curve.is_clamped() && ((values.back() - values.front()) * nurbs_interval::Interval(s)).lo > reach(d, tolerance).hi)
+            return true;
+    }
+    return false;
+}
+
+/// A closed curve that meets itself only where it closes: every two neighbouring spans strictly monotone together along a direction (their Bezier controls, the shared one once, are a control polygon of the two), and every two other spans apart along one by more than the tolerance. That is where the self-intersection search reports the closing point alone.
+bool closed_simple(const NurbsCurve& curve, double tolerance) {
+    using nurbs_interval::Interval;
+    using Uv = std::array<Interval, 2>;
+    const Point first = curve.get_cv(0), last = curve.get_cv(curve.cv_count() - 1);
+    const std::vector<double> knots = curve.get_span_vector();
+    if (!curve.is_clamped() || first[0] != last[0] || first[1] != last[1] || knots.size() < 4)
+        return false;
+    std::vector<std::vector<Uv>> spans;
+    std::vector<Uv> boxes;
+    for (size_t i = 1; i < knots.size(); ++i) {
+        const auto controls = nurbs_interval::curve_controls(curve, {knots[i - 1], knots[i]}, {0.0, 0.0, 0.0});
+        if (controls.empty())
+            return false;
+        auto& points = spans.emplace_back();
+        for (const auto& c : controls) {
+            if (!(c[3].lo > 0.0))
+                return false;
+            points.push_back({c[0] / c[3], c[1] / c[3]});
+            boxes.resize(spans.size(), points.back());
+            for (int d = 0; d < 2; ++d)
+                boxes.back()[d] = nurbs_interval::interval_hull(boxes.back()[d], points.back()[d]);
+        }
+    }
+    const size_t n = spans.size();
+    const auto values = [](const std::vector<Uv>& points, const std::array<double, 2>& d, std::vector<Interval>& out) {
+        for (const Uv& p : points)
+            out.push_back(Interval(d[0]) * p[0] + Interval(d[1]) * p[1]);
+    };
+    for (size_t i = 0; i < n; ++i)
+        for (size_t j = i + 1; j < n; ++j) {
+            const bool next = j == i + 1, closing = i == 0 && j == n - 1;
+            const double apart = reach({1.0, 0.0}, tolerance).hi;
+            if (!next && !closing && ((boxes[j][0] - boxes[i][0]).lo > apart || (boxes[i][0] - boxes[j][0]).lo > apart ||
+                    (boxes[j][1] - boxes[i][1]).lo > apart || (boxes[i][1] - boxes[j][1]).lo > apart))
+                continue;
+            const std::vector<Uv>& x = closing ? spans[j] : spans[i];
+            const std::vector<Uv>& y = closing ? spans[i] : spans[j];
+            const std::array<double, 2> chord = {(y.back()[0].lo - x.front()[0].lo), (y.back()[1].lo - x.front()[1].lo)};
+            const std::array<double, 2> centers = {boxes[j][0].lo + boxes[j][0].hi - boxes[i][0].lo - boxes[i][0].hi,
+                boxes[j][1].lo + boxes[j][1].hi - boxes[i][1].lo - boxes[i][1].hi};
+            bool proved = false;
+            for (const auto& d : {std::array<double, 2>{1.0, 0.0}, std::array<double, 2>{0.0, 1.0}, chord, centers}) {
+                std::vector<Interval> a, b;
+                values(x, d, a);
+                values(y, d, b);
+                if (next || closing) {
+                    a.back() = nurbs_interval::interval_hull(a.back(), b.front());
+                    a.insert(a.end(), b.begin() + 1, b.end());
+                    proved = sense(a) != 0;
+                } else {
+                    Interval ha = a.front(), hb = b.front();
+                    for (const Interval& v : a) ha = nurbs_interval::interval_hull(ha, v);
+                    for (const Interval& v : b) hb = nurbs_interval::interval_hull(hb, v);
+                    const double gap = reach(d, tolerance).hi;
+                    proved = (hb - ha).lo > gap || (ha - hb).lo > gap;
+                }
+                if (proved)
+                    break;
+            }
+            if (!proved)
+                return false;
+        }
+    return true;
+}
+
+/// Every step of the control polygon within 60 degrees of d, for a polynomial curve or a single rational span: the derivative is a positive combination of the steps (of the differences of later and earlier controls for a rational Bezier span, which are sums of steps), so the curve advances along d at least half its speed.
+bool steep(const NurbsCurve& curve, const std::array<double, 2>& d, int s) {
+    using nurbs_interval::Interval;
+    if (curve.is_rational() && curve.cv_count() != curve.order())
+        return false;
+    const auto at = [&](int i, int k) {
+        const double* cv = curve.cv(i);
+        return Interval(cv[k]) / Interval(curve.is_rational() ? cv[curve.dimension()] : 1.0);
+    };
+    const Interval squared = Interval(d[0]) * Interval(d[0]) + Interval(d[1]) * Interval(d[1]);
+    for (int i = 1; i < curve.cv_count(); ++i) {
+        const Interval x = at(i, 0) - at(i - 1, 0), y = at(i, 1) - at(i - 1, 1);
+        const Interval dot = (Interval(d[0]) * x + Interval(d[1]) * y) * Interval(s);
+        if (!(dot.lo > 0.0 && (Interval(4.0) * dot * dot).lo >= (squared * (x * x + y * y)).hi))
+            return false;
+    }
+    return true;
+}
+
+/// Two curves that meet within the tolerance nowhere, or only beside a node they end on: both strictly monotone along a direction, with ranges apart along it by more than the tolerance, or with the high end of one the low end of the other, one of the nodes, and both steep along it, so every point of one within the tolerance of the other lies within three tolerances of that node.
+bool apart(const NurbsCurve& a, const NurbsCurve& b, double tolerance, const std::vector<Point>& nodes) {
+    for (const auto& d : directions(a, b)) {
+        const auto x = along(a, d), y = along(b, d);
+        const int sx = sense(x), sy = sense(y);
+        if (sx == 0 || sy == 0)
+            continue;
+        const auto& x_lo = sx > 0 ? x.front() : x.back();
+        const auto& x_hi = sx > 0 ? x.back() : x.front();
+        const auto& y_lo = sy > 0 ? y.front() : y.back();
+        const auto& y_hi = sy > 0 ? y.back() : y.front();
+        const double gap = reach(d, tolerance).hi;
+        if ((y_lo - x_hi).lo > gap || (x_lo - y_hi).lo > gap)
+            return true;
+        if (!a.is_clamped() || !b.is_clamped() || !steep(a, d, sx) || !steep(b, d, sy))
+            continue;
+        const Point a_hi = a.get_cv(sx > 0 ? a.cv_count() - 1 : 0), a_lo = a.get_cv(sx > 0 ? 0 : a.cv_count() - 1);
+        const Point b_hi = b.get_cv(sy > 0 ? b.cv_count() - 1 : 0), b_lo = b.get_cv(sy > 0 ? 0 : b.cv_count() - 1);
+        const auto node = [&nodes](const Point& p, const Point& q) {
+            return p[0] == q[0] && p[1] == q[1] && std::any_of(nodes.begin(), nodes.end(), [&p](const Point& n) { return n[0] == p[0] && n[1] == p[1]; });
+        };
+        if (node(a_hi, b_lo) || node(b_hi, a_lo))
+            return true;
+    }
+    return false;
+}
+
 /// Preserve both parameters of every original-curve self event in the affected knot spans.
 void self_events(std::vector<Span>& spans, const std::vector<Source>& sources, double tolerance) {
     for (size_t source = 0; source < sources.size(); ++source) {
-        const auto events = curve_self_intersection::intersect(sources[source].uv, tolerance);
+        const NurbsCurve& uv = sources[source].uv;
+        const bool searchable = continuous(uv);
+        if (searchable && simple(uv, tolerance))
+            continue;
+        curve_self_intersection::Result events;
+        if (searchable && closed_simple(uv, tolerance))
+            events.endpoints.push_back({uv.point_at_start(), uv.domain_start(), uv.domain_end(), false});
+        else
+            events = curve_self_intersection::intersect(uv, tolerance);
         if (!events.complete)
             throw SelfIntersectionError(sources[source].world, sources[source].uv, events,
                 source, sources[source].edge, sources[source].section, tolerance);
@@ -804,6 +1012,13 @@ void self_events(std::vector<Span>& spans, const std::vector<Source>& sources, d
                                     span.nonpoint_events.push_back(parameter);
                             }
     }
+}
+
+/// The span of its source's uv curve.
+const NurbsCurve& span_curve(const Span& span, const std::vector<Source>& sources) {
+    if (span.curve.m_cv.empty())
+        span.curve = interval(sources[span.source].uv, span.a, span.b);
+    return span.curve;
 }
 
 /// Knot spans of every source, cut at their mutual intersections.
@@ -833,7 +1048,7 @@ curve_intersection::Result parameter_events(const NurbsCurve& a, const NurbsCurv
     return curve_intersection::intersect(first, second, tolerance);
 }
 
-std::vector<Span> compute_spans(const std::vector<Source>& sources, double tolerance, ArrangementDiagnostic* diagnostic) {
+std::vector<Span> compute_spans(const std::vector<Source>& sources, double tolerance, ArrangementDiagnostic* diagnostic, bool& placed) {
 
     std::vector<Span> spans;
 
@@ -848,23 +1063,44 @@ std::vector<Span> compute_spans(const std::vector<Source>& sources, double toler
 
         for (size_t i = 1; i < knots.size(); ++i) {
             require(spans.size() < WORK_LIMIT, "Face split spans exceed the bounded workload");
-            spans.push_back({si, knots[i - 1], knots[i], {knots[i - 1], knots[i]}, interval(sources[si].uv, knots[i - 1], knots[i])});
+            spans.push_back({si, knots[i - 1], knots[i], {knots[i - 1], knots[i]}, NurbsCurve()});
         }
     }
 
     require(!spans.empty(), "Face split requires nonempty spans");
+    // Every end of a placed source is a node.
+    if (placed)
+        for (Span& span : spans)
+            for (const double end : {sources[span.source].uv.domain_start(), sources[span.source].uv.domain_end()})
+                if (end == span.a || end == span.b)
+                    span.events.push_back(end);
     self_events(spans, sources, tolerance);
     for (const auto& [i, j] : span_candidates(sources, spans, tolerance, diagnostic)) {
         if (spans[i].source == spans[j].source)
             continue;
-        const curve_intersection::Result events = parameter_events(spans[i].curve, spans[j].curve, tolerance);
+        // A placed cut meets the boundary and the cuts of other families at its ends only; two cuts of one family are sections of the same two surfaces and cross where these touch.
+        const Source& first = sources[spans[i].source];
+        const Source& second = sources[spans[j].source];
+        // Two cuts of one family proved apart, or meeting only beside their shared end, which is already a node, add nothing.
+        if (placed && (first.edge >= 0 || second.edge >= 0 || first.family != second.family || apart(span_curve(spans[i], sources), span_curve(spans[j], sources), tolerance,
+                {first.uv.point_at_start(), first.uv.point_at_end(), second.uv.point_at_start(), second.uv.point_at_end()})))
+            continue;
+        const curve_intersection::Result events = parameter_events(span_curve(spans[i], sources), span_curve(spans[j], sources), tolerance);
         require(events.complete, events.failure);
+        // Two placed cuts along each other for more than a point are not what the section stage vouched for: everything is intersected.
+        if (placed && std::any_of(events.overlaps.begin(), events.overlaps.end(), [&](const curve_intersection::Overlap& overlap) {
+                return !vertex_interval(first.uv, std::min(overlap.a0, overlap.a1), std::max(overlap.a0, overlap.a1),
+                    first.uv.point_at(overlap.a0), tolerance);
+            })) {
+            placed = false;
+            return compute_spans(sources, tolerance, diagnostic, placed);
+        }
         if (diagnostic && (sources[spans[i].source].edge < 0) != (sources[spans[j].source].edge < 0)) {
             ArrangementPairDiagnostic row;
             row.first_source = spans[i].source;
             row.second_source = spans[j].source;
-            row.first = spans[i].curve;
-            row.second = spans[j].curve;
+            row.first = span_curve(spans[i], sources);
+            row.second = span_curve(spans[j], sources);
             row.overlaps = events.overlaps.size();
             for (const auto& hit : events.points) {
                 row.first_hits.push_back(hit.a);
@@ -904,11 +1140,12 @@ std::vector<double> span_cuts(const Span& span, const NurbsCurve& curve, double 
 
     std::vector<double> cuts = span.cuts;
 
+    // A cut at an end of the span is that end's vertex.
     for (double& t : cuts) {
         t = std::clamp(t, span.a, span.b);
-        if (vertex_interval(curve, span.a, t, curve.point_at(span.a), tolerance))
+        if (t != span.a && vertex_interval(curve, span.a, t, curve.point_at(span.a), tolerance))
             t = span.a;
-        else if (vertex_interval(curve, t, span.b, curve.point_at(span.b), tolerance))
+        else if (t != span.a && t != span.b && vertex_interval(curve, t, span.b, curve.point_at(span.b), tolerance))
             t = span.b;
     }
 
@@ -1323,7 +1560,7 @@ std::optional<ArrangementVertexOwnership> boundary_vertex_interval(
         return std::nullopt;
     const bool nonpoint=graph.nonpoint_events[a] || std::any_of(span.nonpoint_events.begin(),span.nonpoint_events.end(),
         [&](double parameter){return parameter>=lo && parameter<=hi;});
-    const auto key=detail::boundary_vertex_key(span.curve,span.source,original,graph.point_incidence[a],span.events,
+    const auto key=detail::boundary_vertex_key(span_curve(span,sources),span.source,original,graph.point_incidence[a],span.events,
         nonpoint,lo,hi,vertices[a],tolerance,budget,vertex_interval);
     if (!key)
         return std::nullopt;
@@ -1344,7 +1581,8 @@ Graph compute_graph(
     const std::vector<Source>& sources,
     const brep_face_boundary::Result& boundary,
     double tolerance,
-    ArrangementDiagnostic* diagnostic
+    ArrangementDiagnostic* diagnostic,
+    bool placed
 ) {
 
     Graph graph;
@@ -1382,7 +1620,7 @@ Graph compute_graph(
 
             auto state = brep_classify::State::Inside;
             Point query;
-            if (source.edge < 0) {
+            if (source.edge < 0 && !placed) {
                 query = source.uv.point_at(std::midpoint(lo, hi));
                 state = brep_classify::face_uv(boundary, query, tolerance);
                 if (state == brep_classify::State::Unknown)
@@ -1412,7 +1650,7 @@ Graph compute_graph(
             if (a == b && vertex_interval(source.uv, lo, hi, vertices[a], tolerance * 4.0))
                 continue;
 
-            if (common_arc(graph, sources, a, b, {span.source, lo, hi}, tolerance, common_budget))
+            if (!placed && common_arc(graph, sources, a, b, {span.source, lo, hi}, tolerance, common_budget))
                 continue;
 
             const size_t index = graph.edges.size();
@@ -1459,17 +1697,127 @@ bool continuation(const Graph& graph, size_t vertex, const Run& previous, const 
         previous.b == next.a && (previous.b > previous.a) == (next.b > next.a);
 }
 
+/// Gauss-Legendre nodes and weights on [-1, 1], by Newton steps on the Legendre recurrence.
+const std::vector<std::array<double, 2>>& gauss(int count) {
+
+    static thread_local std::map<int, std::vector<std::array<double, 2>>> rules;
+    std::vector<std::array<double, 2>>& rule = rules[count];
+
+    for (int i = static_cast<int>(rule.size()); i < count; ++i) {
+        double x = std::cos(std::acos(-1.0) * (i + 0.75) / (count + 0.5));
+        double slope = 1.0;
+        for (int step = 0; step < 64; ++step) {
+            double previous = 1.0;
+            double value = x;
+            for (int k = 2; k <= count; ++k)
+                previous = std::exchange(value, ((2 * k - 1) * x * value - (k - 1) * previous) / k);
+            slope = count * (x * value - previous) / (x * x - 1.0);
+            const double next = x - value / slope;
+            if (next == x)
+                break;
+            x = next;
+        }
+        rule.push_back({x, 2.0 / ((1.0 - x * x) * slope * slope)});
+    }
+
+    return rule;
+}
+
+/// The integral of u dv - v du along a curve interval, span by span. For a polynomial curve of degree p the integrand has degree 2p - 2, which p nodes integrate exactly; a rational curve takes 16 nodes and the 12-node rule measures what they leave.
+/// The sampled area is exact too up to degree 5; beyond it, and on a rational curve, its five nodes per flat piece can be off by the flatness, here `slack`, times the length.
+Swept swept(const NurbsCurve& curve, double lo, double hi, double slack) {
+
+    Swept result;
+    result.first = curve.point_at(lo);
+    result.last = curve.point_at(hi);
+    const std::vector<double> spans = curve.get_span_vector();
+    const std::array<int, 2> counts = {curve.is_rational() ? 16 : std::max(1, curve.degree()), 12};
+    const bool inexact = curve.is_rational() || curve.degree() > 5;
+
+    for (size_t i = 1; i < spans.size(); ++i) {
+        const double a = std::max(lo, spans[i - 1]);
+        const double b = std::min(hi, spans[i]);
+        if (!(a < b))
+            continue;
+        std::array<double, 2> sums = {0.0, 0.0};
+        double length = 0.0;
+        for (size_t pass = 0; pass < (curve.is_rational() ? 2u : 1u); ++pass)
+            for (const std::array<double, 2>& node : gauss(counts[pass])) {
+                const std::vector<Vector> d = curve.evaluate(0.5 * (a + b + node[0] * (b - a)), 1);
+                sums[pass] += node[1] * (d[0][0] * d[1][1] - d[0][1] * d[1][0]);
+                if (pass == 0) {
+                    result.gross += node[1] * (std::abs(d[0][0] * d[1][1]) + std::abs(d[0][1] * d[1][0])) * 0.5 * (b - a);
+                    length += node[1] * std::hypot(d[1][0], d[1][1]) * 0.5 * (b - a);
+                }
+            }
+        result.area += sums[0] * 0.5 * (b - a);
+        result.length += length;
+        if (curve.is_rational())
+            result.defect += std::abs(sums[0] - sums[1]) * 0.5 * (b - a);
+        if (inexact)
+            result.defect += slack * length;
+    }
+
+    return result;
+}
+
+/// The pieces of a cycle, one per half-edge, each along the loop.
+void cut_pieces(Cycle& cycle, const std::vector<Source>& sources) {
+
+    for (size_t i = cycle.curves.size(); i < cycle.runs.size(); ++i) {
+        const Run& run = cycle.runs[i];
+        NurbsCurve part = interval(sources[run.source].uv, std::min(run.a, run.b), std::max(run.a, run.b));
+
+        if (run.b < run.a)
+            require(part.reverse(), "Kernel refused to reverse a trim fragment");
+
+        cycle.curves.push_back(std::move(part));
+    }
+}
+
+/// The area of a cycle from its sampled polygon and the areas under its chords: it decides where the closed form is within its margin of a threshold.
+void sample(Cycle& cycle, const std::vector<Source>& sources, double tolerance) {
+
+    if (!cycle.points.empty())
+        return;
+    cut_pieces(cycle, sources);
+    double chords = 0.0;
+
+    for (const NurbsCurve& part : cycle.curves) {
+        const std::vector<Point> poly = polygon(part, tolerance, chords);
+        cycle.points.insert(cycle.points.end(), poly.begin(), poly.end());
+    }
+
+    cycle.area = signed_area(cycle.points) + chords;
+    cycle.margin = 0.0;
+}
+
+/// Where the sampled polygon of a cycle starts, without the polygon: the first span of its first piece, halved at its start as polygon halves it until flat.
+Point first_point(Cycle& cycle, const std::vector<Source>& sources, double tolerance) {
+
+    if (!cycle.points.empty())
+        return cycle.points[0];
+    cut_pieces(cycle, sources);
+    const NurbsCurve& curve = cycle.curves[0];
+    tolerance = std::max(tolerance, Bounds(curve).diagonal() * 1e-4);
+    const std::vector<double> spans = curve.get_span_vector();
+    NurbsCurve part = interval(curve, spans[0], spans[1]);
+    for (int depth = 0; !flat(part, tolerance * 0.25); ++depth) {
+        require(depth < 40, "Trim sampling exceeds parameter precision");
+        part = interval(part, part.domain_start(), (part.domain_start() + part.domain_end()) * 0.5);
+    }
+    return part.point_at_start();
+}
+
 /// Loop traced from one half-edge by turning to the previous outgoing half-edge at each vertex.
 Cycle trace_cycle(
     const Graph& graph,
-    const std::vector<Source>& sources,
+    const std::vector<Swept>& areas,
     size_t initial,
-    std::vector<bool>& used,
-    double tolerance
+    std::vector<bool>& used
 ) {
 
-    Cycle cycle{0.0, {}, {}, {}, {}};
-    double chords = 0.0;
+    Cycle cycle{0.0, 0.0, {}, {}, {}, {}, {}};
     size_t edge = initial;
 
     while (!used[edge]) {
@@ -1482,19 +1830,22 @@ Cycle trace_cycle(
             cycle.loop.push_back(run);
         else
             cycle.loop.back().b = run.b;
-        NurbsCurve part = interval(sources[run.source].uv, std::min(run.a, run.b), std::max(run.a, run.b));
-
-        if (run.b < run.a)
-            require(part.reverse(), "Kernel refused to reverse a trim fragment");
-
-        const std::vector<Point> poly = polygon(part, tolerance, chords);
-        cycle.points.insert(cycle.points.end(), poly.begin(), poly.end());
-        cycle.curves.push_back(std::move(part));
+        cycle.runs.push_back(run);
+        const Swept& part = areas[edge / 2];
+        cycle.area += run.b < run.a ? -part.area : part.area;
+        // The sampled area adds thousands of products of this size, each a rounding off.
+        cycle.margin += 1e-9 * part.gross + part.defect;
         const std::vector<size_t>& options = graph.outgoing[item.b];
         const std::vector<size_t>::const_iterator at = std::find(options.begin(), options.end(), edge ^ 1);
         require(at != options.end(), "Invalid trim graph adjacency");
         const size_t slot = static_cast<size_t>(at - options.begin());
         edge = options[(slot + options.size() - 1) % options.size()];
+        // Two pieces meet at a node within its radius, not in one point: the straight step between them closes the loop. The sampled polygon steps from inside the piece instead, which can differ by the step times the piece.
+        const Point& from = run.b < run.a ? part.first : part.last;
+        const Swept& next = areas[edge / 2];
+        const Point& to = graph.edges[edge].run.b < graph.edges[edge].run.a ? next.last : next.first;
+        cycle.area += from[0] * to[1] - from[1] * to[0];
+        cycle.margin += from.distance(to) * part.length;
     }
 
     require(edge == initial, "Invalid trim graph cycle");
@@ -1503,7 +1854,7 @@ Cycle trace_cycle(
         cycle.loop.front().a = cycle.loop.back().a;
         cycle.loop.pop_back();
     }
-    cycle.area = signed_area(cycle.points) + chords;
+    cycle.area *= 0.5;
     std::sort(cycle.edges.begin(), cycle.edges.end());
     return cycle;
 }
@@ -1545,12 +1896,25 @@ std::vector<Cycle> compute_cycles(
 
     std::vector<Cycle> cycles;
     std::vector<bool> used(graph.edges.size(), false);
+    std::vector<Swept> areas;
+    std::vector<double> slack;
+
+    // A sampled piece is flat within a quarter of the tolerance or of a ten-thousandth of its box, and its box is inside its source's.
+    for (const Source& source : sources)
+        slack.push_back(std::max(tolerance, Bounds(source.uv).diagonal() * 1e-4));
+
+    for (size_t edge = 0; edge < graph.edges.size(); edge += 2) {
+        const Run& run = graph.edges[edge].run;
+        areas.push_back(swept(sources[run.source].uv, run.a, run.b, slack[run.source]));
+    }
 
     for (size_t initial = 0; initial < graph.edges.size(); ++initial) {
         if (used[initial])
             continue;
 
-        const Cycle cycle = trace_cycle(graph, sources, initial, used, tolerance);
+        Cycle cycle = trace_cycle(graph, areas, initial, used);
+        if (diagnostic || !(std::abs(cycle.area) > tolerance * tolerance + cycle.margin))
+            sample(cycle, sources, tolerance);
 
         ArrangementCycleDiagnostic observed;
         if (diagnostic) {
@@ -1603,7 +1967,12 @@ bool shared_edge(const Cycle& first, const Cycle& second) {
 }
 
 /// Regions as outer loops, each hole nested in the smallest outer loop around it.
-std::vector<std::vector<std::vector<Run>>> nest_cycles(const std::vector<Cycle>& cycles, double tolerance, ArrangementDiagnostic* diagnostic) {
+std::vector<std::vector<std::vector<Run>>> nest_cycles(
+    std::vector<Cycle>& cycles,
+    const std::vector<Source>& sources,
+    double tolerance,
+    ArrangementDiagnostic* diagnostic
+) {
 
     std::vector<std::vector<std::vector<Run>>> result;
     std::vector<size_t> positive;
@@ -1615,24 +1984,36 @@ std::vector<std::vector<std::vector<Run>>> nest_cycles(const std::vector<Cycle>&
         }
     }
 
-    for (const Cycle& cycle : cycles) {
+    for (Cycle& cycle : cycles) {
         if (cycle.area >= 0.0)
             continue;
 
         size_t parent = result.size();
-        double smallest = std::numeric_limits<double>::infinity();
 
         for (size_t i = 0; i < positive.size(); ++i) {
-            const Cycle& outer = cycles[positive[i]];
+            Cycle& outer = cycles[positive[i]];
             const bool shared = shared_edge(cycle, outer);
-            const bool eligible = !shared && outer.area > std::abs(cycle.area) + tolerance * tolerance && outer.area < smallest;
-            const bool contained = eligible && inside(cycle.points[0], outer.curves, tolerance);
+            // Two areas nearer than their margins are compared as sampled.
+            const auto undecided = [&](double gap, const Cycle& other) {
+                return std::abs(gap) <= outer.margin + other.margin;
+            };
+            if (!shared && (undecided(outer.area - std::abs(cycle.area) - tolerance * tolerance, cycle) ||
+                    (parent < result.size() && undecided(outer.area - cycles[positive[parent]].area, cycles[positive[parent]])))) {
+                sample(outer, sources, tolerance);
+                sample(cycle, sources, tolerance);
+                if (parent < result.size())
+                    sample(cycles[positive[parent]], sources, tolerance);
+            }
+            const bool eligible = !shared && outer.area > std::abs(cycle.area) + tolerance * tolerance &&
+                (parent == result.size() || outer.area < cycles[positive[parent]].area);
+            // A hole is placed by one of its points; its area is sampled only where the areas above are too near to compare.
+            if (eligible)
+                cut_pieces(outer, sources);
+            const bool contained = eligible && inside(first_point(cycle, sources, tolerance), outer.curves, tolerance);
             if (diagnostic)
                 diagnostic->parent_tests.push_back({static_cast<size_t>(&cycle - cycles.data()), positive[i], shared, eligible, eligible, contained});
-            if (contained) {
+            if (contained)
                 parent = i;
-                smallest = outer.area;
-            }
         }
 
         require(parent < result.size(), "Unowned interior trim loop");
@@ -1642,21 +2023,77 @@ std::vector<std::vector<std::vector<Run>>> nest_cycles(const std::vector<Cycle>&
     return result;
 }
 
+/// True when the section stage placed every cut and each end falls where it says: on a boundary vertex, on the point it shares with other cut ends, or on the cut's own closing point. The arrangement is then read off the ends.
+bool placed_ends(const std::vector<Source>& sources, const std::vector<FaceCut>& cutters,
+                 const brep_face_boundary::Result& boundary, double tolerance) {
+
+    // The radius within which the graph merges points.
+    const double reach = tolerance * 4.0;
+    std::vector<std::pair<Point, int>> corners;
+    std::vector<std::pair<Point, int>> inner;
+
+    for (size_t i = 0; i + cutters.size() < sources.size(); ++i) {
+        corners.push_back({sources[i].uv.point_at_start(), sources[i].first_vertex});
+        corners.push_back({sources[i].uv.point_at_end(), sources[i].last_vertex});
+    }
+
+    const auto corner = [&](const Point& uv, int vertex) {
+        return std::any_of(corners.begin(), corners.end(), [&](const std::pair<Point, int>& item) {
+            return (vertex < 0 || item.second == vertex) && item.first.distance(uv) <= reach;
+        });
+    };
+
+    for (size_t i = 0; i < cutters.size(); ++i) {
+        const FaceCut& cut = cutters[i];
+        if (!cut.placed)
+            return false;
+        const bool loop = cut.vertices[0] < 0 && cut.vertices[1] < 0 && cut.nodes[0] < 0 && cut.nodes[1] < 0;
+        for (int end = 0; end < 2; ++end) {
+            const Point uv = end ? cut.pcurve.point_at_end() : cut.pcurve.point_at_start();
+            if (cut.vertices[end] >= 0 ? !corner(uv, cut.vertices[end]) : corner(uv, -1))
+                return false;
+            // A closed cut that touches nothing shares its closing point with itself alone.
+            if (cut.vertices[end] < 0 && (loop || cut.nodes[end] >= 0))
+                inner.push_back({uv, loop ? -1 - static_cast<int>(i) : cut.nodes[end]});
+            else if (cut.vertices[end] < 0)
+                return false;
+        }
+    }
+
+    // Ends that share a point are within reach of each other, ends that do not are apart, no end is alone, and every shared point is strictly inside the face: an end on the boundary that names no vertex is a crossing the section stage did not place.
+    for (size_t i = 0; i < inner.size(); ++i) {
+        bool met = false;
+        for (size_t j = 0; j < inner.size(); ++j) {
+            if (i == j)
+                continue;
+            const bool near = inner[i].first.distance(inner[j].first) <= reach;
+            if (near != (inner[i].second == inner[j].second))
+                return false;
+            met = met || near;
+        }
+        if (!met || brep_classify::face_uv(boundary, inner[i].first, tolerance) != brep_classify::State::Inside)
+            return false;
+    }
+
+    return true;
+}
+
 /// Regions of the planar arrangement of the sources inside the original loops.
 std::vector<std::vector<std::vector<Run>>> arrange(
     const std::vector<Source>& sources,
     const std::vector<std::vector<NurbsCurve>>& original_loops,
     const brep_face_boundary::Result& boundary,
     double tolerance,
-    ArrangementDiagnostic* diagnostic
+    ArrangementDiagnostic* diagnostic,
+    bool& placed
 ) {
 
-    const std::vector<Span> spans = compute_spans(sources, tolerance, diagnostic);
-    const Graph graph = compute_graph(spans, sources, boundary, tolerance, diagnostic);
+    const std::vector<Span> spans = compute_spans(sources, tolerance, diagnostic, placed);
+    const Graph graph = compute_graph(spans, sources, boundary, tolerance, diagnostic, placed);
     if (diagnostic)
         diagnostic->vertex_owned_intervals=graph.vertex_owned_intervals;
-    const std::vector<Cycle> cycles = compute_cycles(graph, sources, original_loops, tolerance, diagnostic);
-    const std::vector<std::vector<std::vector<Run>>> regions = nest_cycles(cycles, tolerance, diagnostic);
+    std::vector<Cycle> cycles = compute_cycles(graph, sources, original_loops, tolerance, diagnostic);
+    const std::vector<std::vector<std::vector<Run>>> regions = nest_cycles(cycles, sources, tolerance, diagnostic);
     if (diagnostic) {
         diagnostic->sources = sources.size();
         diagnostic->spans = spans.size();
@@ -1676,10 +2113,17 @@ std::vector<std::vector<std::vector<Run>>> arrange(
 int vertex(BRep& result, const Point& p, double tolerance) {
 
     for (size_t i = 0; i < result.m_vertices.size(); ++i)
-        if (result.m_vertices[i].point.distance(p) <= tolerance)
+        if (result.m_vertices[i].point.distance(p) <= std::max(tolerance, result.m_vertices[i].tolerance)) {
+            result.m_vertices[i].tolerance = std::max(result.m_vertices[i].tolerance, std::min(tolerance, result.m_vertices[i].point.distance(p)));
             return static_cast<int>(i);
+        }
 
     return result.add_vertex(p, tolerance);
+}
+
+/// The tolerance an operand edge carries, never below the operation's: its curves agree with each other and meet its vertices within it, as BRep_Tool::Tolerance gives OCCT's BOPAlgo.
+double own_tolerance(const BRep& brep, int edge, double tolerance) {
+    return edge >= 0 && edge < static_cast<int>(brep.m_edges.size()) ? std::max(tolerance, brep.m_edges[edge].tolerance) : tolerance;
 }
 
 /// Distance from a point to the surface under a pcurve parameter.
@@ -1830,7 +2274,7 @@ void add_shared_pcurves(BRep& result, const BRep& brep, const Source& source, co
                         const NurbsCurve& world, double tolerance, bool required = false) {
 
     for (const BRepCurveOnSurface& pc : brep.m_edges[source.edge].pcurves) {
-        const NurbsSurface& surface = brep.m_surfaces[pc.surface_index];
+        const NurbsSurface& surface = brep.m_surfaces[pc.surface_index].nurbs();
         const std::array<int, 2> sides = {pc.curve_2d_index, pc.curve_2d_index_2};
         std::array<int, 2> ids = {-1, -1};
 
@@ -1838,7 +2282,7 @@ void add_shared_pcurves(BRep& result, const BRep& brep, const Source& source, co
             if (sides[at] < 0)
                 continue;
 
-            const NurbsCurve& c = brep.m_curves_2d[sides[at]];
+            const NurbsCurve& c = brep.m_curves_2d[sides[at]].nurbs();
             const auto [ca, cb] = shared_pcurve_range(source, piece, world, c, surface, tolerance, required);
             require(cb > ca, "A split crosses an unsupported periodic trim seam");
             NurbsCurve trim = required ? required_interval(c, ca, cb, source.edge, piece.lo, piece.hi)
@@ -1868,9 +2312,11 @@ BRepRef add_run_edge(
 
     const Source& source = sources[run.source];
     const bool degenerated = source.edge >= 0 && brep.m_edges[source.edge].degenerated;
+    // A piece of an operand edge keeps that edge's tolerance.
+    tolerance = own_tolerance(brep, source.edge, tolerance);
     double wa = 0.0;
     double wb = 0.0;
-    std::tie(wa, wb) = world_run(brep.m_surfaces[surface_index], source, run, tolerance);
+    std::tie(wa, wb) = world_run(brep.m_surfaces[surface_index].nurbs(), source, run, tolerance);
     const double lo = std::min(wa, wb);
     const double hi = std::max(wa, wb);
     require(hi > lo, "Split would create a collapsed edge");
@@ -1929,7 +2375,7 @@ std::vector<std::vector<NurbsCurve>> boundary_loops(
             const BRepEdge& edge = brep.m_edges[er.index];
             const int ci = use.pcurve;
             require(ci >= 0, "Face has no source UV boundary");
-            NurbsCurve uv = brep.m_curves_2d[ci];
+            NurbsCurve uv = brep.m_curves_2d[ci].nurbs();
             check_curve(uv);
             NurbsCurve world;
             if (edge.degenerated) {
@@ -1939,7 +2385,7 @@ std::vector<std::vector<NurbsCurve>> boundary_loops(
                 world.set_cv(0, brep.m_vertices[edge.start_vertex].point);
                 world.set_cv(1, brep.m_vertices[edge.end_vertex].point);
             } else {
-                world = brep.m_curves_3d[edge.curve_3d_index];
+                world = brep.m_curves_3d[edge.curve_3d_index].nurbs();
             }
             check_curve(world);
             sources.push_back({er.index, world, uv, -1, edge.start_vertex, edge.end_vertex});
@@ -1958,8 +2404,8 @@ std::vector<std::vector<NurbsCurve>> boundary_loops(
     return loops;
 }
 
-/// Replace every use of a cut boundary edge in the wires by its pieces in order.
-void replace_wires(BRep& result, const BRep& brep, const std::vector<Source>& sources, const std::vector<Piece>& pieces) {
+/// Replace every use of a cut boundary edge in the first wires of a model by its pieces in order.
+void replace_wires(BRep& result, const BRep& brep, const std::vector<Source>& sources, const std::vector<Piece>& pieces, size_t wires) {
 
     std::map<int, std::vector<std::pair<double, int>>> replacements;
 
@@ -1967,7 +2413,7 @@ void replace_wires(BRep& result, const BRep& brep, const std::vector<Source>& so
         if (sources[piece.source].edge >= 0)
             replacements[sources[piece.source].edge].push_back({piece.lo, piece.edge});
 
-    for (size_t wi = 0; wi < brep.m_wires.size(); ++wi) {
+    for (size_t wi = 0; wi < wires; ++wi) {
         std::vector<BRepRef> refs;
 
         for (const BRepRef& er : brep.m_wires[wi].edges) {
@@ -2096,34 +2542,51 @@ void observe_failed_split(const char* path, const BRep& input, const BRep& parti
         throw std::runtime_error(std::string("Cannot close split failure observation: ") + path);
 }
 
-/// Reject a split that opens a shell, leaves a wire open or moves an edge off its vertices or trims.
-void validate(const BRep& result, const BRep& original, double tolerance) {
+/// The shells of a model that are closed.
+std::vector<bool> closed_shells(const BRep& brep) {
+
+    std::vector<bool> closed;
+
+    for (size_t s = 0; s < brep.m_shells.size(); ++s)
+        closed.push_back(brep.is_closed(static_cast<int>(s)));
+
+    return closed;
+}
+
+/// Reject a split that opens a shell, leaves a wire open or moves an edge off its vertices or trims. The edges before first_edge are those of a model that passed this check and are not asked again.
+void validate(const BRep& result, const std::vector<bool>& closed, double tolerance, size_t first_edge = 0) {
 
     require(result.is_valid(), "Split produced invalid BRep references");
 
-    for (size_t s = 0; s < original.m_shells.size(); ++s)
-        if (original.is_closed(static_cast<int>(s)))
+    for (size_t s = 0; s < closed.size(); ++s)
+        if (closed[s])
             require(result.is_closed(static_cast<int>(s)), "Split would open a joined shell");
 
     check_wires(result);
 
-    for (const BRepEdge& edge : result.m_edges) {
+    for (size_t index = first_edge; index < result.m_edges.size(); ++index) {
+        const BRepEdge& edge = result.m_edges[index];
         if (edge.degenerated)
             continue;
 
-        const NurbsCurve& world = result.m_curves_3d[edge.curve_3d_index];
+        const NurbsCurve& world = result.m_curves_3d[edge.curve_3d_index].nurbs();
         const double start = world.point_at_start().distance(result.m_vertices[edge.start_vertex].point);
         const double end = world.point_at_end().distance(result.m_vertices[edge.end_vertex].point);
-        require(start <= tolerance * 4.0 && end <= tolerance * 4.0, "Split edge does not meet its vertices");
+        const double reach = std::max({tolerance, edge.tolerance, result.m_vertices[edge.start_vertex].tolerance,
+            result.m_vertices[edge.end_vertex].tolerance}) * 4.0;
+        require(start <= reach && end <= reach, "Split edge does not meet its vertices");
 
         for (const BRepCurveOnSurface& pc : edge.pcurves)
             for (int ci : {pc.curve_2d_index, pc.curve_2d_index_2}) {
                 if (ci < 0)
                     continue;
 
-                const NurbsCurve& uv = result.m_curves_2d[ci];
+                const NurbsCurve& uv = result.m_curves_2d[ci].nurbs();
                 const double limit = std::max(tolerance, edge.tolerance) * 8.0;
-                validate_trim(world, uv, result.m_surfaces[pc.surface_index], limit);
+                // A match at the tolerance is a match at the wider limit: a section curve holds one already, and the assembly asks for no other.
+                if (curve_surface_intersection::same_parameter(world, uv, result.m_surfaces[pc.surface_index].nurbs(), tolerance) !=
+                    curve_surface_intersection::ParameterMatch::Matched)
+                    validate_trim(world, uv, result.m_surfaces[pc.surface_index].nurbs(), limit);
             }
     }
 }
@@ -2305,12 +2768,13 @@ void required_edge_pieces(BRep& result, const BRep& original, const Source& sour
                           const std::vector<EdgeEvent>& events, std::vector<Piece>& pieces,
                           std::vector<EdgeEvent>& resolved, double tolerance) {
     const Piece full{index, events.front().parameter, events.back().parameter, source.edge};
+    tolerance = own_tolerance(original, source.edge, tolerance);
     for (const auto& image : original.m_edges[source.edge].pcurves) {
         require(image.curve_2d_index >= 0, "Required edge has no primary original pcurve");
         for (int pc : {image.curve_2d_index, image.curve_2d_index_2})
             if (pc >= 0)
-                shared_pcurve_range(source, full, source.world, original.m_curves_2d[pc],
-                                    original.m_surfaces[image.surface_index], tolerance, true);
+                shared_pcurve_range(source, full, source.world, original.m_curves_2d[pc].nurbs(),
+                                    original.m_surfaces[image.surface_index].nurbs(), tolerance, true);
     }
     std::vector<int> vertices;
     for (const auto& event : events) {
@@ -2401,7 +2865,7 @@ BRep split_brep_face_by_curves(
     check_tolerance(tolerance);
     require(brep.is_valid(), "Split requires a valid BRep");
     require(face_index >= 0 && face_index < brep.face_count(), "Select one BRep face to split");
-    const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face_index].surface_index];
+    const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face_index].surface_index].nurbs();
     std::vector<FaceCut> paired;
     for (const NurbsCurve& cutter : cutters) {
         check_curve(cutter);
@@ -2433,7 +2897,7 @@ FaceSplit split_brep_edges_at_events(const BRep& brep, const std::vector<EdgeEve
         if (original.degenerated)
             throw EdgeEventError(edge, 0, 0,
                                  "Degenerate edge events require explicit UV incidence ownership");
-        Source source{edge, brep.m_curves_3d[original.curve_3d_index], {}};
+        Source source{edge, brep.m_curves_3d[original.curve_3d_index].nurbs(), {}};
         check_curve(source.world);
         const auto domain = source.world.domain();
         if (!std::isfinite(domain.second - domain.first) || !(domain.second > domain.first) ||
@@ -2446,8 +2910,8 @@ FaceSplit split_brep_edges_at_events(const BRep& brep, const std::vector<EdgeEve
         required_edge_pieces(split.brep, brep, sources.back(), sources.size() - 1, ordered, pieces,
                              split.edge_events, tolerance);
     }
-    replace_wires(split.brep, brep, sources, pieces);
-    validate(split.brep, brep, tolerance);
+    replace_wires(split.brep, brep, sources, pieces, brep.m_wires.size());
+    validate(split.brep, closed_shells(brep), tolerance);
     require_event_vertex_links(brep, split.brep);
     for (const auto& piece : pieces)
         split.edges.push_back({sources[piece.source].edge, -1, piece.edge, piece.lo, piece.hi});
@@ -2468,9 +2932,12 @@ FaceSplit split_brep_face_by_pcurves(
     return split_brep_face_by_pcurves(brep, face_index, cutters, tolerance, nullptr);
 }
 
-FaceSplit split_brep_face_by_pcurves(
-    const BRep& brep, int face_index, const std::vector<FaceCut>& cutters,
-    double tolerance, ArrangementDiagnostic* diagnostic
+namespace {
+
+/// Partition a face inside its model. `before` is the model as it was, when the caller kept it; `validated` says the model passed validate at this tolerance, so only the edges made here are certified.
+FaceSplit split_face(
+    BRep& brep, const BRep* before, int face_index, const std::vector<FaceCut>& cutters,
+    double tolerance, ArrangementDiagnostic* diagnostic, bool validated
 ) {
     if (diagnostic)
         *diagnostic = ArrangementDiagnostic{};
@@ -2479,8 +2946,8 @@ FaceSplit split_brep_face_by_pcurves(
     require(brep.is_valid(), "Split requires a valid BRep");
     require(face_index >= 0 && face_index < brep.face_count(), "Select one BRep face to split");
     require(!cutters.empty(), "Select at least one cutter");
-    const BRepFace& face = brep.m_faces[face_index];
-    const NurbsSurface& surface = brep.m_surfaces[face.surface_index];
+    const BRepFace face = brep.m_faces[face_index];
+    const NurbsSurface& surface = brep.m_surfaces[face.surface_index].nurbs();
     check_surface(surface);
 
     const double uv_tolerance = surface_uv_tolerance(surface, tolerance);
@@ -2493,26 +2960,36 @@ FaceSplit split_brep_face_by_pcurves(
     for (const FaceCut& cutter : cutters) {
         check_curve(cutter.world);
         check_curve(cutter.pcurve);
-        sources.push_back({-1, cutter.world, cutter.pcurve, cutter.section});
+        sources.push_back({-1, cutter.world, cutter.pcurve, cutter.section, -1, -1, cutter.family});
     }
 
-    const std::vector<std::vector<std::vector<Run>>> regions = arrange(sources, original_loops, boundary, uv_tolerance, diagnostic);
+    bool placed = !diagnostic && placed_ends(sources, cutters, boundary, uv_tolerance);
+    const std::vector<std::vector<std::vector<Run>>> regions = arrange(sources, original_loops, boundary, uv_tolerance, diagnostic, placed);
 
+    FaceSplit split;
+    split.faces.push_back(face_index);
+    split.placed = placed;
     if (regions.size() < 2)
-        return {brep, {face_index}, {}};
+        return split;
 
-    BRep result = brep;
+    const char* observation = std::getenv("LAIKA_SPLIT_FAILURE_OBSERVATION");
+    std::optional<BRep> kept;
+    if (!before && observation && *observation)
+        before = &kept.emplace(brep);
+    const std::vector<bool> closed = closed_shells(brep);
+    const size_t edges = brep.m_edges.size();
+    const size_t wires = brep.m_wires.size();
+    const int faces = brep.face_count();
     std::vector<Piece> pieces;
-    const std::vector<std::vector<BRepRef>> new_wires = region_wires(result, pieces, brep, face.surface_index, sources, regions, tolerance);
-    replace_wires(result, brep, sources, pieces);
-    add_faces(result, face, face_index, new_wires);
+    const std::vector<std::vector<BRepRef>> new_wires = region_wires(brep, pieces, brep, face.surface_index, sources, regions, tolerance);
+    replace_wires(brep, brep, sources, pieces, wires);
+    add_faces(brep, face, face_index, new_wires);
     try {
-        validate(result, brep, tolerance);
+        validate(brep, closed, tolerance, validated ? edges : 0);
     } catch (const std::exception& failure) {
-        const char* observation = std::getenv("LAIKA_SPLIT_FAILURE_OBSERVATION");
         if (observation && *observation)
             try {
-                observe_failed_split(observation, brep, result, face_index, cutters, sources, pieces,
+                observe_failed_split(observation, *before, brep, face_index, cutters, sources, pieces,
                     regions, tolerance, uv_tolerance, failure.what());
             } catch (const std::exception& capture_error) {
                 std::fprintf(stderr, "Split failure observation failed: %s\n", capture_error.what());
@@ -2524,14 +3001,29 @@ FaceSplit split_brep_face_by_pcurves(
         throw;
     }
 
-    FaceSplit split;
-    split.faces.push_back(face_index);
-    for (int i = brep.face_count(); i < result.face_count(); ++i)
+    for (int i = faces; i < brep.face_count(); ++i)
         split.faces.push_back(i);
     for (const Piece& piece : pieces)
         split.edges.push_back({sources[piece.source].edge, sources[piece.source].section, piece.edge, piece.lo, piece.hi});
+    return split;
+}
+
+} // namespace
+
+FaceSplit split_brep_face_by_pcurves(
+    const BRep& brep, int face_index, const std::vector<FaceCut>& cutters,
+    double tolerance, ArrangementDiagnostic* diagnostic
+) {
+    BRep result = brep;
+    FaceSplit split = split_face(result, &brep, face_index, cutters, tolerance, diagnostic, false);
     split.brep = std::move(result);
     return split;
+}
+
+FaceSplit split_brep_face_in_place(
+    BRep& brep, int face_index, const std::vector<FaceCut>& cutters, double tolerance, bool validated
+) {
+    return split_face(brep, nullptr, face_index, cutters, tolerance, nullptr, validated);
 }
 
 BRep split_surface_by_curves(

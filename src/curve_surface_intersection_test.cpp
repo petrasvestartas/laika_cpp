@@ -1,5 +1,6 @@
 #include "nurbs_coincidence.h"
 #include "nurbs_interval.h"
+#include "nurbs_memo.h"
 #include "curve_surface_intersection.h"
 #include "brep.h"
 #include "intersection.h"
@@ -409,6 +410,26 @@ MINI_TEST("Curve Surface Native", "Same Parameter Certificates") {
         curve_surface_intersection::ParameterMatch::Unresolved);
 }
 
+MINI_TEST("Curve Surface Native", "Same Parameter Straight Edge On A Flat Face") {
+    const NurbsSurface face = test_plane().transformed(Xform::translation(2000, -2000, 2000) * Xform::rotation(Vector(1, 2, 3), 0.7));
+    const NurbsCurve pcurve = NurbsCurve::create(false, 1, {{0.1, 0.2, 0}, {0.9, 0.8, 0}});
+    const NurbsCurve edge = NurbsCurve::create(false, 1, {face.point_at(0.1, 0.2), face.point_at(0.9, 0.8)});
+    std::string diagnostic = "stale";
+    MINI_CHECK(curve_surface_intersection::same_parameter(edge, pcurve, face, 1e-7, &diagnostic) ==
+        curve_surface_intersection::ParameterMatch::Matched);
+    MINI_CHECK(diagnostic.empty());
+    const NurbsCurve past_rim = NurbsCurve::create(false, 1, {{1.0000000000000002, 0.2, 0}, {0.9, -8e-18, 0}});
+    const NurbsCurve rim_edge = NurbsCurve::create(false, 1, {face.point_at(1, 0.2), face.point_at(0.9, 0)});
+    MINI_CHECK(curve_surface_intersection::same_parameter(rim_edge, past_rim, face) ==
+        curve_surface_intersection::ParameterMatch::Matched);
+    const NurbsCurve lifted = edge.transformed(Xform::translation(0, 0, 3e-7));
+    MINI_CHECK(curve_surface_intersection::same_parameter(lifted, pcurve, face) ==
+        curve_surface_intersection::ParameterMatch::Mismatched);
+    const NurbsCurve reversed = NurbsCurve::create(false, 1, {face.point_at(0.9, 0.8), face.point_at(0.1, 0.2)});
+    MINI_CHECK(curve_surface_intersection::same_parameter(reversed, pcurve, face) ==
+        curve_surface_intersection::ParameterMatch::Mismatched);
+}
+
 MINI_TEST("Curve Surface Native", "Same Parameter Across Knots And Seams") {
     NurbsSurface surface = test_bowl();
     MINI_CHECK(surface.insert_nurbsknot(0, 0.37, 1));
@@ -423,8 +444,8 @@ MINI_TEST("Curve Surface Native", "Same Parameter Across Knots And Seams") {
         for (const BRepCurveOnSurface& record : edge.pcurves)
             for (const int index : {record.curve_2d_index, record.curve_2d_index_2})
                 if (index >= 0)
-                    MINI_CHECK(curve_surface_intersection::same_parameter(torus.m_curves_3d[edge.curve_3d_index],
-                        torus.m_curves_2d[index], torus.m_surfaces[record.surface_index]) ==
+                    MINI_CHECK(curve_surface_intersection::same_parameter(torus.m_curves_3d[edge.curve_3d_index].nurbs(),
+                        torus.m_curves_2d[index].nurbs(), torus.m_surfaces[record.surface_index].nurbs()) ==
                         curve_surface_intersection::ParameterMatch::Matched);
 }
 
@@ -913,6 +934,35 @@ MINI_TEST("Curve Surface Native", "Line Tangent To A Turned Cylinder Hits Once")
     }
 }
 
+MINI_TEST("Curve Surface Native", "Lines Through Recognised Surfaces Hit Where Their Forms Vanish") {
+    const Xform turn = Xform::rotation(Vector(0.3, -0.5, 0.8), 0.9);
+    const NurbsSurface surfaces[] = {Primitives::sphere_surface(0, 0, 0, 2).transformed(turn), Primitives::cylinder_surface(0, 0, -3, 2, 6).transformed(turn),
+        Primitives::cone_surface(0, 0, -3, 2, 6).transformed(turn), Primitives::torus_surface(0, 0, 0, 3, 1).transformed(turn)};
+    const NurbsCurve line = NurbsCurve::create(false, 1, {Point(-5, 0.31, 0.17).transformed(turn), Point(5, 0.31, 0.17).transformed(turn)});
+    const size_t expected[] = {2, 2, 2, 4};
+    for (int k = 0; k < 4; ++k) {
+        const auto events = curve_surface_intersection::intersect(line, surfaces[k], 1e-7);
+        MINI_CHECK(events.complete && events.overlaps.empty() && events.points.size() == expected[k]);
+        for (const auto& hit : events.points) {
+            MINI_CHECK(!hit.tangent);
+            MINI_CHECK(surfaces[k].point_at(hit.u, hit.v).distance(line.point_at(hit.t)) < 1e-9);
+        }
+    }
+    const NurbsCurve miss = NurbsCurve::create(false, 1, {Point(-5, 2.5, 0).transformed(turn), Point(5, 2.5, 0).transformed(turn)});
+    MINI_CHECK(curve_surface_intersection::intersect(miss, surfaces[0], 1e-7).points.empty());
+}
+
+MINI_TEST("Curve Surface Native", "Line Of Degree Eleven Through A Torus") {
+    // Its form along the line has degree 44, past the fixed buffers of the Bernstein routines: the general routine finds the hits.
+    const NurbsSurface torus = Primitives::torus_surface(0, 0, 0, 3, 1);
+    NurbsCurve line = NurbsCurve::create(false, 1, {Point(-5, 0.31, 0.17), Point(5, 0.31, 0.17)});
+    MINI_CHECK(line.increase_degree(11));
+    const auto events = curve_surface_intersection::intersect(line, torus, 1e-7);
+    MINI_CHECK(events.complete && events.overlaps.empty() && events.points.size() == 4);
+    for (const auto& hit : events.points)
+        MINI_CHECK(torus.point_at(hit.u, hit.v).distance(line.point_at(hit.t)) < 1e-9);
+}
+
 MINI_TEST("Curve Surface Native", "Crossing Cylinders Section Stays Small And Certified") {
     NurbsSurface drill = Primitives::cylinder_surface(0, 0, -150, 10, 300).transformed(Xform::rotation_x(0.5 * Tolerance::PI));
     drill = drill.transformed(Xform::translation(0, 0, 200));
@@ -925,6 +975,121 @@ MINI_TEST("Curve Surface Native", "Crossing Cylinders Section Stays Small And Ce
             == curve_surface_intersection::ParameterMatch::Matched);
         MINI_CHECK(curve_surface_intersection::same_parameter(std::get<0>(section), std::get<2>(section), drill, 1e-7)
             == curve_surface_intersection::ParameterMatch::Matched);
+    }
+}
+
+MINI_TEST("Curve Surface Native", "A Piece Of A Matched Curve Keeps The Certificate Of Its Spans") {
+    using curve_surface_intersection::ParameterMatch;
+    NurbsSurface drill = Primitives::cylinder_surface(0, 0, -150, 10, 300).transformed(Xform::rotation_x(0.5 * Tolerance::PI));
+    drill = drill.transformed(Xform::translation(0, 0, 200));
+    const NurbsSurface body = Primitives::cylinder_surface(0, 0, 0, 100, 425);
+    const auto sections = Intersection::surface_surface(body, drill, 1e-7, true);
+    MINI_CHECK(!sections.empty());
+    const NurbsCurve& world = std::get<0>(sections[0]);
+    const NurbsCurve& pcurve = std::get<1>(sections[0]);
+    MINI_CHECK(world.domain() == pcurve.domain() && world.span_count() > 8);
+    const double first = std::lerp(world.domain_start(), world.domain_end(), 0.21);
+    const double last = std::lerp(world.domain_start(), world.domain_end(), 0.68);
+    NurbsCurve piece = world, piece_pcurve = pcurve;
+    MINI_CHECK(piece.trim(first, last) && piece_pcurve.trim(first, last) && piece.domain() == piece_pcurve.domain());
+    // An end of the pcurve moved off its place by far more than the tolerance.
+    NurbsCurve moved = piece_pcurve;
+    const Point end = moved.get_cv(moved.cv_count() - 1);
+    MINI_CHECK(moved.set_cv(moved.cv_count() - 1, Point(end[0] + 1e-3, end[1] + 1e-3, 0)));
+    const ParameterMatch off = curve_surface_intersection::same_parameter(piece, moved, body, 1e-7);
+    MINI_CHECK(off != ParameterMatch::Matched);
+
+    nurbs_memo::Scope scope;
+    const auto spans = [&scope] {
+        size_t count = 0;
+        for (const auto& [surface, pairs] : scope.spans)
+            count += pairs.size();
+        return count;
+    };
+    MINI_CHECK(curve_surface_intersection::same_parameter(world, pcurve, body, 1e-7) == ParameterMatch::Matched);
+    const size_t whole = spans();
+    MINI_CHECK(whole >= static_cast<size_t>(world.span_count()));
+    // A tolerance above one already matched asks nothing new, and neither does the same curve again.
+    MINI_CHECK(curve_surface_intersection::same_parameter(world, pcurve, body, 1e-6) == ParameterMatch::Matched && spans() == whole);
+    // The piece is certified on the spans its two cuts made and on no other.
+    MINI_CHECK(curve_surface_intersection::same_parameter(piece, piece_pcurve, body, 1e-7) == ParameterMatch::Matched);
+    const size_t cut = spans() - whole;
+    MINI_CHECK(cut > 0 && cut * 2 < whole);
+    // The moved end is asked again and refused as it is without the scope; the spans away from it are not asked.
+    MINI_CHECK(curve_surface_intersection::same_parameter(piece, moved, body, 1e-7) == off && spans() == whole + cut);
+    for (double tolerance : {1e-7, 1e-9, 1e-11}) {
+        const ParameterMatch kept = curve_surface_intersection::same_parameter(world, pcurve, body, tolerance);
+        nurbs_memo::Scope fresh;
+        MINI_CHECK(kept == curve_surface_intersection::same_parameter(world, pcurve, body, tolerance));
+    }
+}
+
+MINI_TEST("Curve Surface Native", "A Piece Inherits The Certificate Of Its Whole Within The Rounding Of The Cut") {
+    using curve_surface_intersection::ParameterMatch;
+    NurbsSurface drill = Primitives::cylinder_surface(0, 0, -150, 10, 300).transformed(Xform::rotation_x(0.5 * Tolerance::PI));
+    drill = drill.transformed(Xform::translation(0, 0, 200));
+    const NurbsSurface body = Primitives::cylinder_surface(0, 0, 0, 100, 425);
+    const auto sections = Intersection::surface_surface(body, drill, 1e-7, true);
+    MINI_CHECK(!sections.empty());
+    const NurbsCurve& world = std::get<0>(sections[0]);
+    const NurbsCurve& pcurve = std::get<1>(sections[0]);
+    const double first = std::lerp(world.domain_start(), world.domain_end(), 0.21);
+    const double last = std::lerp(world.domain_start(), world.domain_end(), 0.68);
+    NurbsCurve piece = world, piece_pcurve = pcurve;
+    MINI_CHECK(piece.trim(first, last) && piece_pcurve.trim(first, last));
+    NurbsCurve moved = piece_pcurve;
+    const Point end = moved.get_cv(moved.cv_count() - 1);
+    MINI_CHECK(moved.set_cv(moved.cv_count() - 1, Point(end[0] + 1e-3, end[1] + 1e-3, 0)));
+
+    nurbs_memo::Scope scope;
+    const auto spans = [&scope] {
+        size_t count = 0;
+        for (const auto& [surface, pairs] : scope.spans)
+            count += pairs.size();
+        return count;
+    };
+    MINI_CHECK(curve_surface_intersection::same_parameter(world, pcurve, body, 1e-7) == ParameterMatch::Matched);
+    const size_t whole = spans();
+    // A moved end is not covered by the whole: its span is left to be asked, and refused.
+    curve_surface_intersection::inherit(piece, moved, world, pcurve, body, 1e-7);
+    MINI_CHECK(curve_surface_intersection::same_parameter(piece, moved, body, 1e-7) != ParameterMatch::Matched);
+    // The two spans the cuts made are covered without a certificate of their own.
+    const size_t before = spans();
+    curve_surface_intersection::inherit(piece, piece_pcurve, world, pcurve, body, 1e-7);
+    MINI_CHECK(spans() > before && spans() >= whole + 2);
+    const size_t inherited = spans();
+    MINI_CHECK(curve_surface_intersection::same_parameter(piece, piece_pcurve, body, 1e-7) == ParameterMatch::Matched && spans() == inherited);
+    // Nothing is inherited below the tolerance the whole reached.
+    NurbsCurve other = world;
+    MINI_CHECK(other.trim(first, std::lerp(world.domain_start(), world.domain_end(), 0.5)));
+    NurbsCurve other_pcurve = pcurve;
+    MINI_CHECK(other_pcurve.trim(first, std::lerp(world.domain_start(), world.domain_end(), 0.5)));
+    curve_surface_intersection::inherit(other, other_pcurve, world, pcurve, body, 1e-30);
+    MINI_CHECK(spans() == inherited);
+}
+
+MINI_TEST("Curve Surface Native", "A Witness On A Knot Line Is Bounded By Both Cells") {
+    using curve_surface_intersection::ParameterMatch;
+    const NurbsSurface cylinder = Primitives::cylinder_surface(0, 0, 0, 100, 425);
+    const int around = cylinder.get_span_vector(0).size() > 2 ? 0 : 1, along = 1 - around;
+    const std::vector<double> turns = cylinder.get_span_vector(around);
+    MINI_CHECK(turns.size() > 2);
+    const std::pair<double, double> height = cylinder.domain(along);
+    // A ruling on an inner knot line and one on the seam, with its straight pcurve; then the same lifted off the surface.
+    for (const double turn : {turns[1], turns.front(), turns.back()}) {
+        const NurbsCurve ruling = cylinder.iso_curve(along, turn);
+        NurbsCurve pcurve(3, false, 2, 2);
+        pcurve.m_nurbsknot = {height.first, height.second};
+        Point start, end;
+        start[around] = end[around] = turn;
+        start[along] = height.first;
+        end[along] = height.second;
+        MINI_CHECK(ruling.domain() == height && pcurve.set_cv(0, start) && pcurve.set_cv(1, end));
+        MINI_CHECK(curve_surface_intersection::same_parameter(ruling, pcurve, cylinder, 1e-7) == ParameterMatch::Matched);
+        const Point foot = ruling.point_at_start();
+        const NurbsCurve lifted = ruling.transformed(Xform::translation(foot[0] * 3e-9, foot[1] * 3e-9, 0));
+        MINI_CHECK(curve_surface_intersection::same_parameter(lifted, pcurve, cylinder, 1e-7) == ParameterMatch::Mismatched);
+        MINI_CHECK(curve_surface_intersection::same_parameter(lifted, pcurve, cylinder, 1e-6) == ParameterMatch::Matched);
     }
 }
 

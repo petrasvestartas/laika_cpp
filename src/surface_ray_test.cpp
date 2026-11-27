@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 using namespace laika_cpp;
@@ -113,7 +114,7 @@ MINI_TEST("Surface Ray", "Affine Nonuniform Domains") {
 }
 
 MINI_TEST("Surface Ray", "Rational Sphere Generic Rays") {
-    const NurbsSurface surface = BRep::create_sphere(1.0).m_surfaces[0];
+    const NurbsSurface surface = BRep::create_sphere(1.0).m_surfaces[0].nurbs();
     const Point origin(-2, 0.13, 0.21);
     const Vector direction(3, 0, 0);
     const auto result = run("rational_sphere", surface, origin, direction);
@@ -279,7 +280,7 @@ MINI_TEST("Surface Ray", "Origin Candidates Before Trim Classification") {
 
 MINI_TEST("Surface Ray", "Bore Supporting Plane Origin Candidates") {
     const BRep solid = BRep::create_block_with_hole(4, 4, 2, 1);
-    const auto& surface = solid.m_surfaces[solid.m_faces.back().surface_index];
+    const auto& surface = solid.m_surfaces[solid.m_faces.back().surface_index].nurbs();
     const std::array<Vector, 7> directions = {
         Vector(1.0, 0.371, 0.529), Vector(-0.217, 1.0, 0.413), Vector(0.319, -0.271, 1.0),
         Vector(-1.0, 0.723, -0.219), Vector(0.613, -1.0, -0.417), Vector(-0.531, -0.337, -1.0), Vector(1.0, 1.0, 1.0)
@@ -294,6 +295,93 @@ MINI_TEST("Surface Ray", "Bore Supporting Plane Origin Candidates") {
         MINI_CHECK(root.distance_enclosure[0] <= 0.0 && root.distance_enclosure[1] >= 0.0);
         MINI_CHECK(root.point.distance({0, 0, 1}) <= 1e-7);
     }
+}
+
+MINI_TEST("Surface Ray", "Flat Patches In Closed Form") {
+    const NurbsSurface surface = plane();
+    const Vector up(0, 0, 1);
+    const auto inside = run("flat_inside", surface, {0.3, -0.2, -1}, up);
+    complete(inside);
+    MINI_CHECK(inside.cells == 1 && inside.roots.size() == 1 && inside.roots[0].crossing == 1);
+    MINI_CHECK(std::abs(inside.roots[0].distance - 3.0) < 1e-12 && inside.roots[0].point.distance({0.3, -0.2, 2}) < 1e-12);
+    verify(surface, {0.3, -0.2, -1}, up, inside.roots[0], 1e-7);
+    const auto outside = run("flat_outside", surface, {1.5, 0, -1}, up);
+    MINI_CHECK(outside.complete && outside.cells == 1 && outside.roots.empty());
+    const auto edge = run("flat_edge", surface, {-1, 0.25, -1}, up);
+    MINI_CHECK(!edge.complete && edge.cells == 1 && edge.roots.empty());
+    const auto corner = run("flat_corner", surface, {1, 1, -1}, up);
+    MINI_CHECK(!corner.complete && corner.cells == 1 && corner.roots.empty());
+    const auto edge_behind = run("flat_edge_behind", surface, {-1, 0.25, 3}, up);
+    MINI_CHECK(edge_behind.complete && edge_behind.roots.empty());
+    const auto in_plane = run("flat_in_plane", surface, {-2, 0, 2}, {1, 0, 0});
+    MINI_CHECK(!in_plane.complete && in_plane.cells == 1);
+    const auto beside = run("flat_beside", surface, {-2, 0, 1}, {1, 0, 0});
+    MINI_CHECK(beside.complete && beside.cells == 1 && beside.roots.empty());
+    const auto on_plane = run("flat_on_plane", surface, {0, 0, 2}, {0.2, 0.3, 1}, 1e-7, {200000, 96, true});
+    complete(on_plane);
+    MINI_CHECK(on_plane.cells == 1 && on_plane.roots.size() == 1);
+    MINI_CHECK(on_plane.roots[0].distance_enclosure[0] <= 0.0 && on_plane.roots[0].distance_enclosure[1] >= 0.0);
+
+    const Xform placed = Xform::translation(2000, -2000, 2000) * Xform::rotation(Vector(1, 2, 3), 0.7);
+    const NurbsSurface turned = surface.transformed(placed);
+    const Point origin = Point(0.3, -0.2, -1).transformed(placed);
+    const Vector direction = Point(0.3, -0.2, 2).transformed(placed) - origin;
+    const auto far = run("flat_far", turned, origin, direction);
+    complete(far);
+    MINI_CHECK(far.cells == 1 && far.roots.size() == 1 && std::abs(far.roots[0].distance - 3.0) < 1e-9);
+    verify(turned, origin, direction, far.roots[0], 1e-7);
+
+    const NurbsSurface triangle = NurbsSurface::create(false, false, 1, 1, 2, 2,
+        {{-1, -1, 2}, {0, 1, 2}, {1, -1, 2}, {0, 1, 2}});
+    const auto in_triangle = run("triangle_inside", triangle, {0.1, -0.5, -1}, up);
+    complete(in_triangle);
+    MINI_CHECK(in_triangle.cells == 1 && in_triangle.roots.size() == 1);
+    MINI_CHECK(in_triangle.roots[0].point.distance({0.1, -0.5, 2}) < 1e-12);
+    verify(triangle, {0.1, -0.5, -1}, up, in_triangle.roots[0], 1e-7);
+    const auto off_triangle = run("triangle_outside", triangle, {0.9, 0.5, -1}, up);
+    MINI_CHECK(off_triangle.complete && off_triangle.cells == 1 && off_triangle.roots.empty());
+    const auto triangle_base = run("triangle_base", triangle, {0.25, -1, -1}, up);
+    MINI_CHECK(!triangle_base.complete && triangle_base.cells == 1);
+}
+
+MINI_TEST("Surface Ray", "Recognised Forms Beside The Search") {
+    const Xform placed = Xform::translation(3, -2, 1) * Xform::rotation(Vector(1, 2, 3), 0.7);
+    const std::array<BRep, 4> solids = {BRep::create_sphere(0.9), BRep::create_cylinder(0.6, 1.2), BRep::create_cone(0.7, 1.1),
+        BRep::create_torus(0.8, 0.25)};
+    for (int kind = 0; kind < 4; ++kind) {
+        const NurbsSurface surface = solids[kind].m_surfaces[0].nurbs().transformed(placed);
+        std::optional<surface_ray::Form> form;
+        surface_ray::Options options{200000, 96, true};
+        options.form = &form;
+        size_t roots = 0;
+        for (int k = 0; k < 40; ++k) {
+            const Point origin = Point(0.9 * std::sin(k), 0.9 * std::cos(3.0 * k), 0.4 + 0.5 * std::sin(7.0 * k)).transformed(placed);
+            const Vector direction(std::cos(5.0 * k), std::sin(2.0 * k), std::cos(11.0 * k));
+            const auto search = surface_ray::intersect(surface, origin, direction, 1e-7, {200000, 96, true});
+            const auto found = surface_ray::intersect(surface, origin, direction, 1e-7, options);
+            MINI_CHECK(found.complete == search.complete && found.failure == search.failure && found.roots.size() == search.roots.size());
+            for (size_t i = 0; i < std::min(found.roots.size(), search.roots.size()); ++i) {
+                const surface_ray::Root& a = found.roots[i];
+                const surface_ray::Root& b = search.roots[i];
+                MINI_CHECK(a.crossing == b.crossing);
+                MINI_CHECK(a.distance_enclosure[0] <= b.distance_enclosure[1] && b.distance_enclosure[0] <= a.distance_enclosure[1]);
+                MINI_CHECK(a.point.distance(b.point) <= 1e-7);
+            }
+            roots += found.roots.size();
+        }
+        MINI_CHECK(form && form->implicit.kind == kind + 2 && form->band <= form->gauge * 1e-7);
+        MINI_CHECK(roots >= 10);
+    }
+}
+
+MINI_TEST("Surface Ray", "Controls Clear The Ray") {
+    const NurbsSurface sphere = BRep::create_sphere(1.0).m_surfaces[0].nurbs();
+    const auto beside = run("controls_beside", sphere, {3, 0, 0}, {0, 1, 0});
+    MINI_CHECK(beside.complete && beside.roots.empty() && beside.cells == 0);
+    const auto behind = run("controls_behind", sphere, {3, 0.1, 0.2}, {1, 0, 0});
+    MINI_CHECK(behind.complete && behind.roots.empty() && behind.cells == 0);
+    const auto through = run("controls_through", sphere, {-3, 0.1, 0.2}, {1, 0, 0});
+    MINI_CHECK(through.complete && through.roots.size() == 2 && through.cells > 0);
 }
 
 MINI_TEST("Surface Ray", "Invalid Inputs") {

@@ -72,33 +72,7 @@ std::string& Vector::guid() {
 // ═══════════════════════════════════════════════════════════════════════════
 // Operators
 // ═══════════════════════════════════════════════════════════════════════════
-double& Vector::operator[](int index) {
-
-    _has_magnitude = false;
-
-    if (index == 0)
-        return _x;
-
-    if (index == 1)
-        return _y;
-
-    if (index == 2)
-        return _z;
-
-    throw std::out_of_range("Index out of range");
-}
-
-const double& Vector::operator[](int index) const {
-
-    if (index == 0)
-        return _x;
-
-    if (index == 1)
-        return _y;
-
-    if (index == 2)
-        return _z;
-
+void Vector::index_out_of_range() {
     throw std::out_of_range("Index out of range");
 }
 
@@ -212,10 +186,7 @@ void Vector::reverse() {
 }
 
 double Vector::compute_magnitude() const {
-    const double scale = std::max({std::abs(_x), std::abs(_y), std::abs(_z)});
-    if (scale > 0.0 && std::isfinite(scale))
-        return scale * std::hypot(_x / scale, _y / scale, _z / scale);
-    return std::hypot(_x, _y, _z);
+    return xyz{_x, _y, _z}.length();
 }
 
 double Vector::magnitude() const {

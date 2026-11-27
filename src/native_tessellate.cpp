@@ -33,10 +33,9 @@ bool measured(const NurbsSurface& surface, const TessellationTriangle& triangle,
             const double a = i * .25, b = j * .25, c = 1 - a - b;
             const double u = a * triangle.uv[0][0] + b * triangle.uv[1][0] + c * triangle.uv[2][0];
             const double v = a * triangle.uv[0][1] + b * triangle.uv[1][1] + c * triangle.uv[2][1];
-            const Point linear(a * triangle.points[0][0] + b * triangle.points[1][0] + c * triangle.points[2][0],
-                a * triangle.points[0][1] + b * triangle.points[1][1] + c * triangle.points[2][1],
-                a * triangle.points[0][2] + b * triangle.points[1][2] + c * triangle.points[2][2]);
-            const double error = surface.point_at(u, v).distance(linear);
+            // the chord is the surface's distance from the triangle's plane: a parametrization far from affine inside the
+            // triangle, as a planar patch collapsed at an apex, moves the point along the plane, not off it
+            const double error = std::abs((surface.point_at(u, v) - triangle.points[0]).dot(plane));
             if (!std::isfinite(error) || error > deflection)
                 return false;
             const double center_u = (triangle.uv[0][0] + triangle.uv[1][0] + triangle.uv[2][0]) / 3;
@@ -71,7 +70,7 @@ bool proposed_triangles(const BRep& brep, const std::vector<Mesh>& faces,
             return fail("empty_face");
         if (diagnostic)
             diagnostic->face = static_cast<int>(face);
-        const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face].surface_index];
+        const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face].surface_index].nurbs();
         const auto& triangulation = faces[face].get_triangulation();
         for (const std::pair<const size_t, std::vector<size_t>>& polygon : faces[face].face) {
             const std::vector<size_t>& keys = polygon.second;
@@ -143,7 +142,7 @@ bool closed_edge_incidence(const Mesh& mesh) {
         }
     }
     for (const std::pair<const std::pair<size_t, size_t>, std::pair<int, int>>& edge : uses)
-        if (edge.second.first != 2 || edge.second.second != 0)
+        if (edge.second.first % 2 || edge.second.second != 0)
             return false;
     return !uses.empty();
 }
@@ -194,6 +193,10 @@ Mesh joined(const std::vector<TessellationTriangle>& triangles) {
 }
 
 Mesh BRep::tessellate(double deflection, double angle) const {
+
+    if (!is_nurbs())
+        return as_nurbs().tessellate(deflection, angle);
+
     if (!std::isfinite(deflection) || !(deflection > 0)
         || !std::isfinite(angle) || !(angle > 0))
         throw std::invalid_argument("Native tessellation requires finite positive deflection and angle");
@@ -203,7 +206,7 @@ Mesh BRep::tessellate(double deflection, double angle) const {
         return {};
     Point low, high;
     bool first = true;
-    for (const NurbsSurface& surface : m_surfaces)
+    for (const NurbsSurface& surface : nurbs(m_surfaces))
         for (int i = 0; i < surface.m_cv_count[0]; ++i)
             for (int j = 0; j < surface.m_cv_count[1]; ++j) {
                 const Point point = surface.get_cv(i, j);
@@ -242,7 +245,7 @@ Mesh BRep::tessellate(double deflection, double angle) const {
         progress.phase("certification");
         bool acceptable = true;
         for (const TessellationTriangle& triangle : triangles) {
-            const NurbsSurface& surface = m_surfaces[m_faces[triangle.face].surface_index];
+            const NurbsSurface& surface = m_surfaces[m_faces[triangle.face].surface_index].nurbs();
             if (native_tessellate_diagnostics::observer) {
                 ++progress.state.visited;
                 progress.state.face = triangle.face;

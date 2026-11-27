@@ -5,8 +5,10 @@
 #include "brep_section.h"
 #include "surface_section.h"
 #include "nurbs_interval.h"
+#include "nurbs_implicit.h"
 #include "nurbs_hermite.h"
 #include "nurbs_coincidence.h"
+#include "nurbs_memo.h"
 #include "ssi_diagnostics.h"
 #include "nurbscurve.h"
 #include "nurbssurface.h"
@@ -19,9 +21,11 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <string_view>
 #include <tuple>
@@ -928,6 +932,10 @@ std::vector<double> bernstein_roots(const std::vector<double>& values) {
         return {};
 
     const double epsilon = 16.0 * std::numeric_limits<double>::epsilon() * scale * values.size();
+    // Coefficients of one sign and clear of zero: so is every value between them, and nothing below is a root.
+    const auto [low, high] = std::minmax_element(values.begin(), values.end());
+    if (*low > 2.0 * epsilon || *high < -2.0 * epsilon)
+        return {};
     std::vector<double> derivative;
     for (size_t i = 1; i < values.size(); ++i)
         derivative.push_back(values[i] - values[i - 1]);
@@ -1049,7 +1057,7 @@ std::vector<double> Intersection::curve_plane(const NurbsCurve& curve, const Pla
             curve.degree()
         );
         for (double root : bernstein_roots(coefficients)) {
-            const double t = start + (end - start) * root;
+            const double t = std::lerp(start, end, root);
             const Point point = curve.point_at(t);
             const double distance = normal.dot(point - origin);
             if (std::isfinite(distance) && std::abs(distance) <= tolerance)
@@ -1271,10 +1279,11 @@ double SurfacePlaneField::value(double u, double v) const {
 
 void SurfacePlaneField::value_and_gradient(double u, double v, double& val, double& gu, double& gv) const {
 
-    const std::vector<Vector> derivs = surface.evaluate(wrap_u(u), wrap_v(v), 1);
-    const Vector& S = derivs[0];
-    const Vector& Su = derivs[2];
-    const Vector& Sv = derivs[1];
+    std::array<xyz, 6> derivs{};
+    surface.jet(wrap_u(u), wrap_v(v), 1, derivs);
+    const xyz& S = derivs[0];
+    const xyz& Su = derivs[2];
+    const xyz& Sv = derivs[1];
     val = (S[0] - p0[0]) * pn[0] + (S[1] - p0[1]) * pn[1] + (S[2] - p0[2]) * pn[2];
     gu = Su[0] * pn[0] + Su[1] * pn[1] + Su[2] * pn[2];
     gv = Sv[0] * pn[0] + Sv[1] * pn[1] + Sv[2] * pn[2];
@@ -1690,6 +1699,12 @@ void unwrap_trace(const SurfacePlaneField& field, std::vector<std::pair<double, 
     }
 }
 
+/// Whether q lies within a grid cell of an open side of the domain, where snap_trace_end puts a trace end onto that side: such an end left the surface and closes nothing.
+bool ends_on_open_side(const SurfacePlaneField& field, const std::pair<double, double>& q) {
+    return (!field.closed_u && (std::abs(q.first - field.u0) < field.du || std::abs(q.first - field.u1) < field.du)) ||
+        (!field.closed_v && (std::abs(q.second - field.v0) < field.dv || std::abs(q.second - field.v1) < field.dv));
+}
+
 /// Trace one seed both ways into a trace; false when it is too short to keep.
 bool surface_plane_trace_seed(
     const SurfacePlaneField& field,
@@ -1723,7 +1738,9 @@ bool surface_plane_trace_seed(
 
     const Point p_first = field.point(uv_trace.front());
     const Point p_last = field.point(uv_trace.back());
-    const bool is_loop = fwd_closed || (uv_trace.size() >= 6 && p_first.distance(p_last) < field.close_tol_3d);
+    // As in close_traces, an arc from an open side is no loop, however near its ends lie.
+    const bool is_loop = fwd_closed || (uv_trace.size() >= 6 && p_first.distance(p_last) < field.close_tol_3d &&
+        !ends_on_open_side(field, uv_trace.front()) && !ends_on_open_side(field, uv_trace.back()));
 
     if (is_loop)
         uv_trace.pop_back();
@@ -1779,6 +1796,7 @@ void drop_covered_traces(const SurfacePlaneField& field, std::vector<SurfacePlan
     }
 }
 
+
 /// Append trace b to the end of trace a, reversed when requested, and close a when it meets itself.
 void append_trace(const SurfacePlaneField& field, SurfacePlaneTrace& a, SurfacePlaneTrace& b, bool reversed) {
 
@@ -1790,7 +1808,8 @@ void append_trace(const SurfacePlaneField& field, SurfacePlaneTrace& a, SurfaceP
     a.uv_trace.insert(a.uv_trace.end(), add.begin(), add.end());
     b.uv_trace.clear();
 
-    if (field.point(a.uv_trace.front()).distance(field.point(a.uv_trace.back())) < field.join_tol) {
+    if (!ends_on_open_side(field, a.uv_trace.front()) && !ends_on_open_side(field, a.uv_trace.back()) &&
+        field.point(a.uv_trace.front()).distance(field.point(a.uv_trace.back())) < field.join_tol) {
         a.is_loop = true;
         a.uv_trace.pop_back();
     }
@@ -1844,7 +1863,9 @@ void close_traces(const SurfacePlaneField& field, std::vector<SurfacePlaneTrace>
         if (t.is_loop || t.uv_trace.size() < 6)
             continue;
 
-        if (field.point(t.uv_trace.front()).distance(field.point(t.uv_trace.back())) < field.join_tol) {
+        // The join distance is a cell and a half, and on a surface of one span a cell is a quarter of it: an arc from one open side to another is no loop, however near its ends lie.
+        if (!ends_on_open_side(field, t.uv_trace.front()) && !ends_on_open_side(field, t.uv_trace.back()) &&
+            field.point(t.uv_trace.front()).distance(field.point(t.uv_trace.back())) < field.join_tol) {
             t.is_loop = true;
             t.uv_trace.pop_back();
             t.uv_unwrapped.pop_back();
@@ -1853,36 +1874,29 @@ void close_traces(const SurfacePlaneField& field, std::vector<SurfacePlaneTrace>
 }
 
 /// Snap one open trace end within a grid cell of the domain boundary onto it.
+/// An end the march left short of an open domain edge is put on the nearest such edge only: the other parameter stays where the march left it, a corner within a grid cell being no point of the section.
 void snap_trace_end(const SurfacePlaneField& field, std::pair<double, double>& q, std::pair<double, double>& qu) {
 
-    if (!field.closed_u) {
-        if (std::abs(q.first - field.u0) < field.du) {
-            q.first = field.u0;
-            qu.first = field.u0;
-        }
+    std::array<double, 4> reach = {std::abs(q.first - field.u0) / field.du, std::abs(q.first - field.u1) / field.du,
+        std::abs(q.second - field.v0) / field.dv, std::abs(q.second - field.v1) / field.dv};
+    for (int k = 0; k < 4; ++k)
+        if ((k < 2 ? field.closed_u : field.closed_v) || !(reach[k] < 1.0))
+            reach[k] = std::numeric_limits<double>::infinity();
+    const int nearest = static_cast<int>(std::min_element(reach.begin(), reach.end()) - reach.begin());
+    if (std::isfinite(reach[nearest])) {
+        const double edge = nearest == 0 ? field.u0 : nearest == 1 ? field.u1 : nearest == 2 ? field.v0 : field.v1;
+        (nearest < 2 ? q.first : q.second) = edge;
+        (nearest < 2 ? qu.first : qu.second) = edge;
+    }
 
-        if (std::abs(q.first - field.u1) < field.du) {
-            q.first = field.u1;
-            qu.first = field.u1;
-        }
-    } else {
+    if (field.closed_u) {
         if (q.first - field.u0 < field.du)
             q.first = field.u0;
         else if (field.u1 - q.first < field.du)
             q.first = field.u1;
     }
 
-    if (!field.closed_v) {
-        if (std::abs(q.second - field.v0) < field.dv) {
-            q.second = field.v0;
-            qu.second = field.v0;
-        }
-
-        if (std::abs(q.second - field.v1) < field.dv) {
-            q.second = field.v1;
-            qu.second = field.v1;
-        }
-    } else {
+    if (field.closed_v) {
         if (q.second - field.v0 < field.dv)
             q.second = field.v0;
         else if (field.v1 - q.second < field.dv)
@@ -2599,6 +2613,10 @@ std::vector<int> split_at_seams(
     std::vector<int> cross_idx;
     out_pts.push_back(pts[0]);
 
+    // A trace seeded on the seam starts there: a loop is cut at its start as at any other crossing.
+    if (pts.size() > 1 && snap_to_seam(field, pts[1], out_pts.back()))
+        cross_idx.push_back(0);
+
     for (size_t i = 1; i < pts.size(); i++) {
         const std::pair<double, double> pa = pts[i - 1];
         const std::pair<double, double> pb = pts[i];
@@ -2648,16 +2666,33 @@ std::vector<SurfacePlanePiece> seam_pieces(
         return pieces;
     }
 
+    // A loop cut at its start meets that seam point again at its first step and at its close: between two cuts on one point there is no piece.
+    const auto positive = [](const std::vector<std::pair<double, double>>& piece) {
+        double extent = 0.0, size = 1.0;
+
+        for (const std::pair<double, double>& p : piece) {
+            extent = std::max({extent, std::abs(p.first - piece.front().first), std::abs(p.second - piece.front().second)});
+            size = std::max({size, std::abs(p.first), std::abs(p.second)});
+        }
+
+        return extent > size * 1e-9;
+    };
+
     if (is_loop) {
-        for (size_t ci = 0; ci + 1 < cross_idx.size(); ci++)
-            pieces.push_back({{out_pts.begin() + cross_idx[ci], out_pts.begin() + cross_idx[ci + 1] + 1}, false});
+        for (size_t ci = 0; ci + 1 < cross_idx.size(); ci++) {
+            std::vector<std::pair<double, double>> piece(out_pts.begin() + cross_idx[ci], out_pts.begin() + cross_idx[ci + 1] + 1);
+
+            if (positive(piece))
+                pieces.push_back({std::move(piece), false});
+        }
 
         std::vector<std::pair<double, double>> wrap_piece(out_pts.begin() + cross_idx.back(), out_pts.end());
 
         for (int pi = 1; pi <= cross_idx[0]; pi++)
             wrap_piece.push_back({out_pts[pi].first + closure_du, out_pts[pi].second + closure_dv});
 
-        pieces.push_back({wrap_piece, false});
+        if (positive(wrap_piece))
+            pieces.push_back({wrap_piece, false});
 
         return pieces;
     }
@@ -2694,10 +2729,17 @@ std::vector<SurfacePlanePiece> trace_pieces(const SurfacePlaneField& field, cons
     return seam_pieces(out_pts, cross_idx, trace.is_loop, wrap_drift, closure_du, closure_dv);
 }
 
-/// Shift a piece by whole periods so its middle sample lies in the base domain.
+/// Shift a piece by whole periods so the middle of its extent lies in the base domain; a sample may sit on the seam itself.
 void shift_piece_to_domain(const SurfacePlaneField& field, std::vector<std::pair<double, double>>& piece_pts) {
 
-    const std::pair<double, double> mid = piece_pts[piece_pts.size() / 2];
+    std::pair<double, double> lowest = piece_pts.front(), highest = lowest;
+
+    for (const std::pair<double, double>& p : piece_pts) {
+        lowest = {std::min(lowest.first, p.first), std::min(lowest.second, p.second)};
+        highest = {std::max(highest.first, p.first), std::max(highest.second, p.second)};
+    }
+
+    const std::pair<double, double> mid = {std::midpoint(lowest.first, highest.first), std::midpoint(lowest.second, highest.second)};
 
     if (field.closed_u) {
         const int k_u = (int)std::floor((mid.first - field.u0) / field.range_u);
@@ -2812,6 +2854,322 @@ Point evaluate_valid_curve(const NurbsCurve& curve, double t) {
     return {point[0] / weight, point[1] / weight, point[2] / weight};
 }
 
+// The measured gap a fit is refined to. A volume moves with a trim's error times its reach, so the gap times
+// the reach keeps a share of the tolerance, down to what the coordinates resolve.
+static double fit_gap(double tolerance, double reach) {
+    return std::min(tolerance, std::max(tolerance * 0.02 / std::max(1.0, reach), reach * 64.0 * std::numeric_limits<double>::epsilon()));
+}
+
+// The same for a traced section, whose samples are within a ten thousandth of the tolerance or what the coordinates resolve: its fit
+// is asked for no less than 16 times that. At 64 times a drill through a wall of radius 2000 loses 1.8e-6 of its volume, at 16 times 5.6e-7.
+static double traced_gap(double tolerance, double reach) {
+    const double sampled = std::max(tolerance * 1e-4, reach * 64.0 * std::numeric_limits<double>::epsilon());
+    return std::min(tolerance, std::max(fit_gap(tolerance, reach), 16.0 * sampled));
+}
+
+/// First and second derivatives of a section and its two pcurves along the world arc.
+struct SectionJet {
+    Vector world_first, world_second, a_first, a_second, b_first, b_second;
+};
+
+/// The two surfaces, each given by its point and derivatives, fix the tangent and each the curvature along its own normal, so no neighbouring sample is needed.
+bool section_jet(const std::vector<Vector>& a, const std::vector<Vector>& b, const Vector& forward, SectionJet& jet) {
+    if (a.size() != 6 || b.size() != 6)
+        return false;
+    const auto in_surface = [](const Vector& su, const Vector& sv, const Vector& along, Vector& result) {
+        const double uu = su.dot(su), uv = su.dot(sv), vv = sv.dot(sv);
+        const double determinant = uu * vv - uv * uv;
+        if (!(determinant > 0.0))
+            return false;
+        const double p = along.dot(su), q = along.dot(sv);
+        result = Vector((p * vv - q * uv) / determinant, (q * uu - p * uv) / determinant, 0.0);
+        return true;
+    };
+    const auto bending = [](const std::vector<Vector>& s, const Vector& first) {
+        return s[5] * (first[0] * first[0]) + s[4] * (2.0 * first[0] * first[1]) + s[2] * (first[1] * first[1]);
+    };
+    Vector na = a[3].cross(a[1]);
+    Vector nb = b[3].cross(b[1]);
+    if (!na.normalize_self() || !nb.normalize_self())
+        return false;
+    Vector tangent = na.cross(nb);
+    if (tangent.magnitude() < 1e-3 || !tangent.normalize_self())
+        return false;
+    if (tangent.dot(forward) < 0.0)
+        tangent *= -1.0;
+    Vector a_first, b_first, a_second, b_second;
+    if (!in_surface(a[3], a[1], tangent, a_first) || !in_surface(b[3], b[1], tangent, b_first))
+        return false;
+    const Vector a_bend = bending(a, a_first);
+    const Vector b_bend = bending(b, b_first);
+    const Vector across_b = nb.cross(tangent);
+    const Vector across_a = tangent.cross(na);
+    const double volume = na.dot(across_b);
+    if (std::abs(volume) < 1e-6)
+        return false;
+    const Vector second = (across_b * a_bend.dot(na) + across_a * b_bend.dot(nb)) * (1.0 / volume);
+    if (!in_surface(a[3], a[1], second - a_bend, a_second) || !in_surface(b[3], b[1], second - b_bend, b_second))
+        return false;
+    jet = {tangent, second, a_first, a_second, b_first, b_second};
+    return true;
+}
+
+/// The arc of each quintic piece between two points with their jets, summed into parameters on 0 to 1 and the length of the whole.
+/// The curves of a section share t only if t runs with the true arc: a chord's error here is a fourth order error in the fit.
+bool section_arcs(const std::vector<Point>& points, const std::vector<SectionJet>& starts, const std::vector<SectionJet>& ends,
+    std::vector<double>& along, double& speed) {
+    // The rule NurbsCurve::length applies to the one span of the quintic, on its derivative's own control points.
+    static const double nodes[10] = {-0.9739065285171717, -0.8650633666889845, -0.6794095682990244, -0.4333953941292472, -0.1488743389816312,
+        0.1488743389816312, 0.4333953941292472, 0.6794095682990244, 0.8650633666889845, 0.9739065285171717};
+    static const double weights[10] = {0.0666713443086881, 0.1494513491505806, 0.2190863625159820, 0.2692667193099963, 0.2955242247147529,
+        0.2955242247147529, 0.2692667193099963, 0.2190863625159820, 0.1494513491505806, 0.0666713443086881};
+    std::vector<double> arcs(points.size(), 0.0);
+    for (size_t i = 1; i < points.size(); ++i) {
+        arcs[i] = points[i - 1].distance(points[i]);
+        for (int pass = 0; pass < 3; ++pass) {
+            const double h = arcs[i];
+            std::array<std::array<double, 3>, 5> hodograph;
+            for (int d = 0; d < 3; ++d) {
+                const double a = starts[i].world_first[d] * h, b = ends[i].world_first[d] * h;
+                const double p = starts[i].world_second[d] * (h * h), q = ends[i].world_second[d] * (h * h);
+                const double control[6] = {points[i - 1][d], points[i - 1][d] + a / 5, points[i - 1][d] + a * 2 / 5 + p / 20,
+                    points[i][d] - b * 2 / 5 + q / 20, points[i][d] - b / 5, points[i][d]};
+                for (int k = 0; k < 5; ++k)
+                    hodograph[k][d] = 5.0 * (control[k + 1] - control[k]);
+            }
+            double total = 0.0;
+            for (int part = 0; part < 4; ++part) {
+                double sum = 0.0;
+                for (int node = 0; node < 10; ++node) {
+                    const double t = (part + 0.5 + 0.5 * nodes[node]) / 4.0;
+                    std::array<std::array<double, 3>, 5> w = hodograph;
+                    for (int level = 4; level > 0; --level)
+                        for (int k = 0; k < level; ++k)
+                            for (int d = 0; d < 3; ++d)
+                                w[k][d] += t * (w[k + 1][d] - w[k][d]);
+                    sum += weights[node] * std::hypot(w[0][0], w[0][1], w[0][2]);
+                }
+                total += 0.125 * sum;
+            }
+            if (!std::isfinite(total))
+                return false;
+            arcs[i] = total;
+        }
+    }
+    speed = std::accumulate(arcs.begin(), arcs.end(), 0.0);
+    along.assign(points.size(), 0.0);
+    for (size_t i = 1; i < points.size(); ++i)
+        along[i] = i + 1 == points.size() ? 1.0 : along[i - 1] + arcs[i] / speed;
+    return true;
+}
+
+/// One curve of a section through its values at the arc parameters: a point with one jet joins C2.
+NurbsCurve section_track(const std::vector<Point>& values, const std::vector<double>& along, double speed,
+    const std::vector<SectionJet>& starts, const std::vector<SectionJet>& ends, Vector SectionJet::*first, Vector SectionJet::*second) {
+    std::vector<nurbs_hermite::QuinticSpan> spans;
+    for (size_t i = 1; i < values.size(); ++i)
+        spans.push_back({along[i - 1], along[i], values[i - 1], values[i], starts[i].*first * speed, ends[i].*first * speed,
+            starts[i].*second * (speed * speed), ends[i].*second * (speed * speed)});
+    return nurbs_hermite::quintic(spans);
+}
+
+/// Newton along the line of constant uv[axis] onto the zero set, as far as polish goes.
+bool polish_on_line(const SurfacePlaneField& field, Point& uv, int axis) {
+    double along = uv[1 - axis];
+    for (int iteration = 0; iteration < 8; ++iteration) {
+        double value, gu, gv;
+        if (axis == 0)
+            field.value_and_gradient(uv[0], along, value, gu, gv);
+        else
+            field.value_and_gradient(along, uv[1], value, gu, gv);
+        if (std::abs(value) <= std::min(1e-12, field.tolerance * 0.1)) {
+            uv[1 - axis] = along;
+            return true;
+        }
+        const double slope = axis == 0 ? gv : gu;
+        if (std::abs(slope) < 1e-14)
+            break;
+        along -= value / slope;
+    }
+    return false;
+}
+
+/// Nodes of a sixth order fit, chosen among samples until its measured gap is small enough. A sample's role is 0, 1 for a node, 2 for a node
+/// where the fit is not smooth. `fit` builds the fit on the nodes and gives their parameters, `gap` measures it at a parameter, `between`
+/// adds a sample before the one given.
+template <class Fit, class Gap, class Between>
+bool even_nodes(std::vector<int>& role, double enough, const Fit& fit, const Gap& gap, const Between& between) {
+    for (int pass = 0; pass < 24; ++pass) {
+        std::vector<size_t> nodes;
+        for (size_t i = 0; i < role.size(); ++i)
+            if (role[i])
+                nodes.push_back(i);
+        std::vector<double> along;
+        if (!fit(nodes, along))
+            return false;
+        // The parts each piece asks for: at sixth order the sixth root of its gap over the gap allowed.
+        std::vector<double> need(nodes.size(), 0.0);
+        bool fits = true;
+        for (size_t k = 1; k < nodes.size(); ++k) {
+            double off = 0.0;
+            for (double fraction : {0.25, 0.5, 0.75}) {
+                const double measured = gap(along[k - 1] + fraction * (along[k] - along[k - 1]));
+                off = std::isfinite(measured) ? std::max(off, measured) : std::numeric_limits<double>::infinity();
+            }
+            fits = fits && off <= enough;
+            need[k] = std::clamp(std::pow(off / enough, 1.0 / 6.0), 0.25, 8.0);
+        }
+        if (fits)
+            return true;
+        for (size_t last = nodes.size() - 1, first; last > 0; last = first) {
+            for (first = last - 1; role[nodes[first]] == 1;)
+                --first;
+            double total = 0.0;
+            bool off = false;
+            for (size_t k = first + 1; k <= last; ++k) {
+                total += need[k];
+                off = off || need[k] > 1.0;
+            }
+            if (!off)
+                continue;
+            const size_t parts = static_cast<size_t>(std::ceil(total * 1.1));
+            if (pass < 3 && parts <= nodes[last] - nodes[first]) {
+                // Between two creases the nodes move to where every piece carries the same share of the gap.
+                for (size_t k = first + 1; k < last; ++k)
+                    role[nodes[k]] = 0;
+                double before = 0.0;
+                for (size_t part = 1, k = first + 1; part < parts; ++part) {
+                    const double share = total * part / parts;
+                    for (; before + need[k] < share && k < last; ++k)
+                        before += need[k];
+                    const double within = std::min((share - before) / need[k], 1.0);
+                    if (const size_t node = nodes[k - 1] + std::llround((nodes[k] - nodes[k - 1]) * within); role[node] == 0)
+                        role[node] = 1;
+                }
+                continue;
+            }
+            // Then a piece still off is cut where it is, between two neighbours once no sample is left.
+            for (size_t k = last; k > first; --k) {
+                if (!(need[k] > 1.0))
+                    continue;
+                const size_t cuts = std::min(static_cast<size_t>(std::ceil(std::max(need[k], 2.0))), nodes[k] - nodes[k - 1]);
+                for (size_t cut = 1; cut < cuts; ++cut)
+                    role[nodes[k - 1] + (nodes[k] - nodes[k - 1]) * cut / cuts] = 1;
+                if (cuts > 1)
+                    continue;
+                if (!between(nodes[k]))
+                    return false;
+                role.insert(role.begin() + nodes[k], 1);
+            }
+        }
+    }
+    return false;
+}
+
+/// World curve and pcurve of a plane section as quintic pieces from its exact jets, sixth order where a spline through the samples is fourth.
+/// The pieces join C2, but where the pcurve crosses a knot of the surface, and take nodes until the lift keeps to the world curve.
+bool quintic_plane_piece(const SurfacePlaneField& field, std::vector<Point> uv, bool loop, NurbsCurve& crv3, NurbsCurve& pcurve) {
+    const NurbsSurface& surface = field.surface;
+    const double hair = 1e-9;
+    const auto apart = [hair](const Point& a, const Point& b) { return std::max(std::abs(a[0] - b[0]), std::abs(a[1] - b[1])) > hair; };
+    if (loop)
+        uv.back() = uv.front();
+    // 0 a sample, 1 a node of the fit, 2 a node where the pcurve is not smooth: an end, or a knot of the surface crossed.
+    std::vector<int> role(uv.size(), 0);
+    const std::array<std::vector<double>, 2> knots = {surface.get_span_vector(0), surface.get_span_vector(1)};
+    for (size_t i = 1; i < uv.size(); ++i)
+        for (int axis = 0; axis < 2; ++axis)
+            for (size_t k = 1; k + 1 < knots[axis].size(); ++k) {
+                const double before = uv[i - 1][axis] - knots[axis][k], after = uv[i][axis] - knots[axis][k];
+                if (after == 0.0)
+                    role[i] = 2;
+                if (!(before * after < 0.0))
+                    continue;
+                Point crossing = uv[i - 1] + (uv[i] - uv[i - 1]) * (before / (before - after));
+                const double chord = crossing[1 - axis];
+                crossing[axis] = knots[axis][k];
+                // A crossing is taken between its two samples only: near a tangency Newton can leave for another.
+                if (!polish_on_line(field, crossing, axis) ||
+                    std::abs(crossing[1 - axis] - chord) > std::abs(uv[i][1 - axis] - uv[i - 1][1 - axis]) + std::abs(before - after))
+                    continue;
+                uv.insert(uv.begin() + i, crossing);
+                role.insert(role.begin() + i, 2);
+            }
+    // Samples a hair apart are one, a crossing or the end kept: between them the fit would get a span of no length.
+    size_t kept = 0;
+    for (size_t i = 1; i < uv.size(); ++i) {
+        if (apart(uv[i], uv[kept]))
+            ++kept;
+        else if (kept == 0 || (role[i] != 2 && i + 1 != uv.size()))
+            continue;
+        uv[kept] = uv[i];
+        role[kept] = role[i];
+    }
+    uv.resize(kept + 1);
+    role.resize(kept + 1);
+    if (uv.size() < (loop ? 4u : 2u))
+        return false;
+    role.front() = role.back() = 2;
+    // The fit puts nodes where its error asks for them: a closed piece starts from four parts, or it has no chord to start from.
+    for (size_t part = 1; loop && part < 4; ++part)
+        if (const size_t node = (uv.size() - 1) * part / 4; role[node] == 0)
+            role[node] = 1;
+    double reach = 0.0;
+    for (int i = 0; i < surface.cv_count(0); ++i)
+        for (int j = 0; j < surface.cv_count(1); ++j) {
+            const Point point = surface.get_cv(i, j);
+            reach = std::max({reach, std::abs(point[0]), std::abs(point[1]), std::abs(point[2])});
+        }
+    // The plane as a surface: its point and derivatives in the order of evaluate, with no bending.
+    Vector across = field.pn.cross(std::abs(field.pn[0]) < 0.5 ? Vector(1.0, 0.0, 0.0) : Vector(0.0, 1.0, 0.0));
+    if (!across.normalize_self())
+        return false;
+    const std::vector<Vector> flat = {Vector(), field.pn.cross(across), Vector(), across, Vector(), Vector()};
+    // One-sided where the pcurve is not smooth: a rounding off the node towards the sample on that side.
+    const auto jet = [&](size_t node, int side, SectionJet& result) {
+        const Point& at = uv[node];
+        const Point& to = uv[node + side];
+        const bool crease = role[node] == 2;
+        const std::vector<Vector> s = surface.evaluate(crease ? std::nextafter(at[0], to[0]) : at[0],
+            crease ? std::nextafter(at[1], to[1]) : at[1], 2);
+        return s.size() == 6 && section_jet(s, flat, (s[3] * (to[0] - at[0]) + s[1] * (to[1] - at[1])) * side, result);
+    };
+    const auto fit = [&](const std::vector<size_t>& nodes, std::vector<double>& along) {
+        const size_t count = nodes.size();
+        std::vector<Point> points(count), values(count);
+        std::vector<SectionJet> starts(count), ends(count);
+        for (size_t k = 0; k < count; ++k) {
+            values[k] = uv[nodes[k]];
+            points[k] = field.point({values[k][0], values[k][1]});
+            if (k > 1 && role[nodes[k - 1]] == 1)
+                starts[k] = ends[k - 1];
+            else if (k > 0 && !jet(nodes[k - 1], 1, starts[k]))
+                return false;
+            if (k > 0 && !jet(nodes[k], -1, ends[k]))
+                return false;
+        }
+        double speed;
+        if (!section_arcs(points, starts, ends, along, speed))
+            return false;
+        crv3 = section_track(points, along, speed, starts, ends, &SectionJet::world_first, &SectionJet::world_second);
+        pcurve = section_track(values, along, speed, starts, ends, &SectionJet::a_first, &SectionJet::a_second);
+        return crv3.is_valid() && pcurve.is_valid();
+    };
+    const auto gap = [&](double t) {
+        const Point lifted = evaluate_valid_curve(pcurve, t);
+        return evaluate_valid_curve(crv3, t).distance(field.point({lifted[0], lifted[1]}));
+    };
+    // The middle of the chord of two neighbours, back on the section.
+    const auto between = [&](size_t index) {
+        Point middle = uv[index - 1] + (uv[index] - uv[index - 1]) * 0.5;
+        if (!field.polish(middle[0], middle[1]) || !apart(middle, uv[index - 1]) || !apart(middle, uv[index]))
+            return false;
+        uv.insert(uv.begin() + index, middle);
+        return true;
+    };
+    return even_nodes(role, traced_gap(field.tolerance, reach), fit, gap, between);
+}
+
 /// Refine intervals whose world and parameter-space fits disagree.
 bool refine_plane_fit(
     const SurfacePlaneField& field,
@@ -2853,9 +3211,34 @@ bool piece_curves(
 ) {
     shift_piece_to_domain(field, piece.uv);
     std::vector<Point> pts_uv = densify_piece(field, piece.uv);
-    for (Point& uv : pts_uv)
-        if (!field.polish(uv[0], uv[1]))
+    // An end on a seam or an open edge stays on it: polished freely it leaves a seam by what the cut was off the plane, and the piece ends outside its face while the next starts short of it; it leaves an open edge by what the march's last step was off the section, or runs past the domain, where the surface is clamped. A point on an edge whose free polish fails is polished along it too.
+    // Along an edge the point must stay within the domain's span of it: past a corner it left through the other edge.
+    const auto polish_on_edge = [&field](Point& uv) {
+        const std::array<double, 4> bounds = {field.u0, field.u1, field.v0, field.v1};
+        const std::array<bool, 2> closed = {field.closed_u, field.closed_v};
+        for (int axis = 0; axis < 2; ++axis) {
+            Point trial = uv;
+            if ((uv[axis] == bounds[2 * axis] || uv[axis] == bounds[2 * axis + 1]) && polish_on_line(field, trial, axis) &&
+                (closed[1 - axis] || (trial[1 - axis] >= bounds[2 - 2 * axis] && trial[1 - axis] <= bounds[3 - 2 * axis]))) {
+                uv = trial;
+                return true;
+            }
+        }
+        return false;
+    };
+    for (size_t i = 0; i < pts_uv.size(); ++i) {
+        if ((i == 0 || i + 1 == pts_uv.size()) && !piece.is_loop && polish_on_edge(pts_uv[i]))
+            continue;
+        const Point start = pts_uv[i];
+        if (field.polish(pts_uv[i][0], pts_uv[i][1]))
+            continue;
+        pts_uv[i] = start;
+        if (!polish_on_edge(pts_uv[i]))
             throw std::runtime_error("Native plane section point did not converge");
+    }
+    // Near a tangency the jets are not to be had, and the spline through the samples stands.
+    if (quintic_plane_piece(field, pts_uv, piece.is_loop, crv3, pcurve))
+        return true;
     for (int iteration = 0; iteration < 20 && pts_uv.size() <= 32768; ++iteration) {
         pts_uv.erase(std::unique(pts_uv.begin(), pts_uv.end(), [](const Point& a, const Point& b) {
             return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
@@ -2889,7 +3272,11 @@ bool solve_gauss(
     std::vector<double>& out
 ) {
 
-    std::vector<std::vector<double>> a(n, std::vector<double>(n + 1));
+    // Every system here has at most four unknowns.
+    std::array<std::array<double, 5>, 4> a;
+
+    if (n > 4)
+        return false;
 
     for (int r = 0; r < n; r++) {
         for (int c = 0; c < n; c++)
@@ -3548,7 +3935,7 @@ static void surface_mid_frame(const NurbsSurface& srf, Point& origin, Vector& no
 }
 
 /// Classify a surface as plane, cylinder, cone, sphere or torus within tol.
-static RecogSurface recognize_surface(const NurbsSurface& surface, double tol) {
+static RecogSurface fit_surface(const NurbsSurface& surface, double tol) {
 
     RecogSurface rs;
 
@@ -3597,6 +3984,20 @@ static RecogSurface recognize_surface(const NurbsSurface& surface, double tol) {
     rs.r = r1;
 
     return rs;
+}
+
+/// The form depends on the surface's bytes and the tolerance alone: within a memo scope each surface is recognised once.
+static RecogSurface recognize_surface(const NurbsSurface& surface, double tol) {
+    static thread_local std::pair<const nurbs_memo::Scope*, std::unordered_map<std::string, RecogSurface>> kept;
+    if (!nurbs_memo::Scope::active)
+        return fit_surface(surface, tol);
+    if (kept.first != nurbs_memo::Scope::active)
+        kept = {nurbs_memo::Scope::active, {}};
+    std::string key;
+    nurbs_memo::add(key, surface);
+    nurbs_memo::add(key, &tol, 1);
+    const auto found = kept.second.find(key);
+    return found != kept.second.end() ? found->second : kept.second.emplace(std::move(key), fit_surface(surface, tol)).first->second;
 }
 
 /// Parameters t where x0 + t d meets the double cone of the apex, unit axis w and half angle alpha.
@@ -4716,6 +5117,46 @@ static void clip_exact_conic_to_cone(const NurbsCurve& conic, const NurbsSurface
     }
 }
 
+/// The axial height above the apex of the support's cap nearer the apex: zero where the support reaches it.
+static double near_cap_height(const NurbsSurface& support, const PlaneConeSection& s) {
+    const double um = std::midpoint(support.domain(0).first, support.domain(0).second);
+    double height = std::numeric_limits<double>::infinity();
+    for (const double v : {support.domain(1).first, support.domain(1).second}) {
+        const Point p = support.point_at(um, v);
+        height = std::min(height, (p[0] - s.apex[0]) * s.w[0] + (p[1] - s.apex[1]) * s.w[1] + (p[2] - s.apex[2]) * s.w[2]);
+    }
+    return std::max(height, 0.0);
+}
+
+/// An open section curve built from the apex's side out to the far cap, cut where it passes the near cap of a frustum: the parts below it are off the support.
+static void clip_to_near_cap(const NurbsCurve& curve, const NurbsSurface& support, const PlaneConeSection& s, double tolerance,
+                             std::vector<NurbsCurve>& out) {
+    const double near = near_cap_height(support, s);
+    const auto above = [&](double t) {
+        const Point p = curve.point_at(t);
+        return (p[0] - s.apex[0]) * s.w[0] + (p[1] - s.apex[1]) * s.w[1] + (p[2] - s.apex[2]) * s.w[2] >= near;
+    };
+    if (!(near > tolerance)) {
+        out.push_back(curve);
+        return;
+    }
+    const Point base(s.apex[0] + near * s.w[0], s.apex[1] + near * s.w[1], s.apex[2] + near * s.w[2]);
+    std::vector<double> cuts = {curve.domain_start(), curve.domain_end()};
+    for (const double root : Intersection::curve_plane(curve, Plane::from_point_normal(base, Vector(s.w[0], s.w[1], s.w[2])), tolerance))
+        if (root > cuts.front() && root < cuts.back())
+            cuts.push_back(root);
+    std::sort(cuts.begin(), cuts.end());
+    for (size_t i = 1; i < cuts.size(); ++i) {
+        if (!above(std::midpoint(cuts[i - 1], cuts[i])))
+            continue;
+        NurbsCurve piece = curve;
+        if (cuts[i - 1] == curve.domain_start() && cuts[i] == curve.domain_end())
+            out.push_back(piece);
+        else if (piece.trim(cuts[i - 1], cuts[i]))
+            out.push_back(std::move(piece));
+    }
+}
+
 /// Exact plane-cone conic: circle, ellipse, parabola or hyperbola; false when none fits the cone.
 static bool plane_cone_exact(const PlaneConeSection& s, const NurbsSurface& support,
                              std::vector<NurbsCurve>& out, double tolerance) {
@@ -4747,7 +5188,7 @@ static bool plane_cone_exact(const PlaneConeSection& s, const NurbsSurface& supp
             std::array<double, 3> cc{apex[0] + dax * w[0], apex[1] + dax * w[1], apex[2] + dax * w[2]};
             NurbsCurve circ = exact_circle(cc[0], cc[1], cc[2], s.e1, s.e2, rr);
 
-            if (conic_within_cone(circ, apex, w, s.height))
+            if (conic_within_cone(circ, apex, w, s.height) && dax >= near_cap_height(support, s) - tolerance)
                 out.push_back(circ);
         }
 
@@ -4762,7 +5203,7 @@ static bool plane_cone_exact(const PlaneConeSection& s, const NurbsSurface& supp
     }
 
     if ((is_parabola || is_hyperbola) && build_exact_plane_cone_open(s.o, s.nu, s.apex, s.w, s.alpha, s.height, is_parabola, c3)) {
-        out.push_back(c3);
+        clip_to_near_cap(c3, support, s, tolerance, out);
 
         return true;
     }
@@ -4780,7 +5221,10 @@ static bool ssi_plane_cone(const RecogSurface& plane, const RecogSurface& cone, 
         return false;
 
     if (std::abs(s.d0) < 1e-6 * std::max(1.0, s.height)) {
-        plane_cone_through_apex(s, out);
+        std::vector<NurbsCurve> rays;
+        plane_cone_through_apex(s, rays);
+        for (const NurbsCurve& ray : rays)
+            clip_to_near_cap(ray, cone_srf, s, tolerance, out);
 
         return true;
     }
@@ -5351,6 +5795,63 @@ static bool bisect_height_v(
     return true;
 }
 
+/// Parameters of p on a planar bilinear patch, continued past its edges: a section piece may leave the face before the trims cut it, and a clamped closest point would lose it. False on the line where the patch collapses.
+static bool bilinear_plane_inverse(const NurbsSurface& srf, const Point& p, double tol, Point& uv) {
+
+    const Point p00 = srf.get_cv(0, 0), p10 = srf.get_cv(1, 0), p01 = srf.get_cv(0, 1), p11 = srf.get_cv(1, 1);
+    const Vector e = p10 - p00, f = p01 - p00, g = (p11 - p01) - e, h = p - p00;
+    Vector n = (p11 - p00).cross(p01 - p10);
+
+    if (!n.normalize_self())
+        return false;
+
+    const double a = -f.cross(g).dot(n), b = h.cross(g).dot(n) - f.cross(e).dot(n), c = h.cross(e).dot(n);
+    const double scale = std::max({std::abs(a), std::abs(b), std::abs(c)});
+    std::array<double, 2> roots{};
+    int count = 0;
+
+    if (std::abs(a) <= 1e-14 * scale) {
+        if (std::abs(b) > 1e-14 * scale)
+            roots[count++] = -c / b;
+    } else {
+        const double disc = b * b - 4 * a * c;
+
+        if (disc >= 0) {
+            const double q = -0.5 * (b + std::copysign(std::sqrt(disc), b));
+            roots[count++] = q / a;
+            if (q != 0)
+                roots[count++] = c / q;
+        }
+    }
+
+    const std::pair<double, double> du = srf.domain(0), dv = srf.domain(1);
+    double best = std::numeric_limits<double>::infinity();
+
+    for (int k = 0; k < count; ++k) {
+        const double v = roots[k];
+        const Vector d = e + g * v, r = h - f * v;
+        const double dd = d.dot(d);
+
+        if (!std::isfinite(v) || dd <= 1e-20 * (e.dot(e) + f.dot(f)))
+            continue;
+
+        const double u = r.dot(d) / dd;
+        const Point q = p00 + e * u + f * v + g * (u * v);
+
+        if (q.distance(p) > tol)
+            continue;
+
+        const double outside = std::max({-u, u - 1, -v, v - 1, 0.0});
+
+        if (outside < best) {
+            best = outside;
+            uv = Point(du.first + u * (du.second - du.first), dv.first + v * (dv.second - dv.first), 0.0);
+        }
+    }
+
+    return std::isfinite(best);
+}
+
 /// Pcurve on a planar face that is not its corner parallelogram: a polyline through 65 inverted points, invalid when the curve leaves the face.
 static NurbsCurve inverted_plane_pcurve(const NurbsSurface& srf, const FaceFrame& f, const NurbsCurve& c3d) {
 
@@ -5358,8 +5859,21 @@ static NurbsCurve inverted_plane_pcurve(const NurbsSurface& srf, const FaceFrame
     const double tol = 1e-6 * std::sqrt(f.exx + f.eyy);
     std::vector<Point> uvs;
 
+    const bool bilinear = srf.degree(0) == 1 && srf.degree(1) == 1 && srf.cv_count(0) == 2 && srf.cv_count(1) == 2 && !srf.is_rational();
+
     for (int i = 0; i <= 64; ++i) {
         const Point p = c3d.point_at(domain.first + (domain.second - domain.first) * i / 64.0);
+
+        if (bilinear) {
+            Point uv;
+
+            if (!bilinear_plane_inverse(srf, p, tol, uv))
+                return NurbsCurve();
+
+            uvs.push_back(uv);
+            continue;
+        }
+
         const std::tuple<double, double, double> closest = Closest::surface_point(srf, p, 0.0, 0.0, 0.0, 0.0);
 
         if (std::get<2>(closest) > tol)
@@ -5378,6 +5892,237 @@ static NurbsCurve inverted_plane_pcurve(const NurbsSurface& srf, const FaceFrame
     return pc.is_valid() ? pc : NurbsCurve{};
 }
 
+/// Homogeneous barycentric curve (b, c, w) of c3d in the triangle of a planar bilinear patch with one collapsed edge: b along the base, c towards the apex, in the curve's own basis. False when the patch is not such a triangle.
+static bool triangle_barycentric_curve(const NurbsSurface& srf, const NurbsCurve& c3d, NurbsCurve& bary, bool& along_u, bool& flipped) {
+
+    if (srf.degree(0) != 1 || srf.degree(1) != 1 || srf.cv_count(0) != 2 || srf.cv_count(1) != 2 || srf.is_rational())
+        return false;
+
+    const Point p00 = srf.get_cv(0, 0), p10 = srf.get_cv(1, 0), p01 = srf.get_cv(0, 1), p11 = srf.get_cv(1, 1);
+    const double size = p00.distance(p11) + p10.distance(p01);
+    const double same = 1e-14 * size;
+    Point base_a, base_b, apex;
+    along_u = true;
+    flipped = false;
+
+    if (p01.distance(p11) <= same) { base_a = p00; base_b = p10; apex = p01; }
+    else if (p00.distance(p10) <= same) { base_a = p01; base_b = p11; apex = p00; flipped = true; }
+    else if (p10.distance(p11) <= same) { base_a = p00; base_b = p01; apex = p10; along_u = false; }
+    else if (p00.distance(p01) <= same) { base_a = p10; base_b = p11; apex = p00; along_u = false; flipped = true; }
+    else return false;
+
+    const Vector eb = base_b - base_a, ec = apex - base_a;
+    const double bb = eb.dot(eb), bc = eb.dot(ec), cc = ec.dot(ec), det = bb * cc - bc * bc;
+
+    if (!(det > 1e-24 * size * size * size * size))
+        return false;
+
+    bary = NurbsCurve(3, false, c3d.order(), c3d.cv_count());
+    bary.m_nurbsknot = c3d.m_nurbsknot;
+
+    for (int i = 0; i < c3d.cv_count(); ++i) {
+        double x, y, z, w;
+        if (!c3d.get_cv_4d(i, x, y, z, w))
+            return false;
+        const Vector r(x - w * base_a[0], y - w * base_a[1], z - w * base_a[2]);
+        const double rb = r.dot(eb), rc = r.dot(ec);
+        if (!bary.set_cv(i, Point((cc * rb - bc * rc) / det, (bb * rc - bc * rb) / det, w)))
+            return false;
+    }
+
+    return true;
+}
+
+/// Parameter ranges of c3d where every coordinate is positive, cut where one changes sign between 64 samples a span; a range between them stays unless outside proves it away.
+template <size_t N, class Coordinates, class Outside>
+static std::vector<std::pair<double, double>> positive_ranges(const NurbsCurve& c3d, const Coordinates& coordinates, const Outside& outside) {
+
+    const std::vector<double> spans = c3d.get_span_vector();
+    std::vector<double> cuts{spans.front(), spans.back()};
+
+    for (size_t k = 0; k + 1 < spans.size(); ++k)
+        for (int i = 0; i < 64; ++i) {
+            const double lo = std::lerp(spans[k], spans[k + 1], i / 64.0), hi = std::lerp(spans[k], spans[k + 1], (i + 1) / 64.0);
+            const std::array<double, N> a = coordinates(lo), b = coordinates(hi);
+            for (size_t c = 0; c < N; ++c) {
+                if (!((a[c] < 0 && b[c] > 0) || (a[c] > 0 && b[c] < 0)))
+                    continue;
+                double x = lo, y = hi;
+                for (int step = 0; step < 80 && std::nextafter(x, y) < y; ++step) {
+                    const double m = std::midpoint(x, y);
+                    ((coordinates(m)[c] < 0) == (a[c] < 0) ? x : y) = m;
+                }
+                cuts.push_back(std::midpoint(x, y));
+            }
+        }
+
+    std::sort(cuts.begin(), cuts.end());
+    cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+    std::vector<std::pair<double, double>> ranges;
+
+    for (size_t k = 0; k + 1 < cuts.size(); ++k) {
+        const std::array<double, N> m = coordinates(std::midpoint(cuts[k], cuts[k + 1]));
+        if (std::any_of(m.begin(), m.end(), [](double x) { return x < 0; }) && outside(cuts[k], cuts[k + 1]))
+            continue;
+        if (!ranges.empty() && ranges.back().second == cuts[k])
+            ranges.back().second = cuts[k + 1];
+        else
+            ranges.push_back({cuts[k], cuts[k + 1]});
+    }
+
+    return ranges;
+}
+
+/// Parameter ranges of c3d inside the wedge of such a patch from its base to its apex, cut where a side is crossed; false when the patch is no triangle. Past the apex line the triangle chart has no pcurve, and no trim reaches there.
+static bool triangle_clip_ranges(const NurbsSurface& srf, const NurbsCurve& c3d, std::vector<std::pair<double, double>>& ranges) {
+
+    NurbsCurve bary;
+    bool along_u, flipped;
+
+    if (!triangle_barycentric_curve(srf, c3d, bary, along_u, flipped))
+        return false;
+
+    // A hair wider than the triangle, so that the trims and not these cuts place the ends: a cut a rounding away from a trim event is neither that event nor another.
+    const double margin = 1e-3;
+    ranges = positive_ranges<3>(c3d, [&](double t) {
+        const Point h = bary.point_at(t);
+        const double rest = h[2] - h[1];
+        return std::array<double, 3>{rest - h[0] + margin * rest, h[0] + margin * rest, h[1] + margin * h[2]};
+    }, [](double, double) { return true; });
+
+    return true;
+}
+
+/// Parameter ranges of a curved c3d inside the patch of a planar parallelogram, a hair wider, cut where a side is crossed; a range is left out only when its control points are all past one side. False when the patch is no parallelogram or c3d is straight.
+static bool parallelogram_clip_ranges(const NurbsSurface& srf, const NurbsCurve& c3d, std::vector<std::pair<double, double>>& ranges) {
+
+    if (c3d.degree() < 2 || srf.degree(0) != 1 || srf.degree(1) != 1 || srf.cv_count(0) != 2 || srf.cv_count(1) != 2 || srf.is_rational())
+        return false;
+
+    const FaceFrame f = face_frame(srf);
+
+    if (!is_parallelogram_face(srf, f) || std::abs(f.det) < 1e-18)
+        return false;
+
+    const auto fraction = [&f](const Point& p) {
+        std::array<double, 2> ab;
+        f.fraction(std::array<double, 3>{p[0] - f.o[0], p[1] - f.o[1], p[2] - f.o[2]}, ab[0], ab[1]);
+        return ab;
+    };
+    const double margin = 1e-3;
+    ranges = positive_ranges<4>(c3d, [&](double t) {
+        const std::array<double, 2> ab = fraction(c3d.point_at(t));
+        return std::array<double, 4>{ab[0] + margin, 1 + margin - ab[0], ab[1] + margin, 1 + margin - ab[1]};
+    }, [&](double lo, double hi) {
+        NurbsCurve piece = c3d;
+        if (!piece.trim(lo, hi))
+            return false;
+        std::array<int, 4> past{};
+        for (int i = 0; i < piece.cv_count(); ++i) {
+            if (piece.is_rational() && !(piece.weight(i) > 0))
+                return false;
+            const std::array<double, 2> ab = fraction(piece.get_cv(i));
+            past[0] += ab[0] < 0, past[1] += ab[0] > 1, past[2] += ab[1] < 0, past[3] += ab[1] > 1;
+        }
+        return std::find(past.begin(), past.end(), piece.cv_count()) != past.end();
+    });
+
+    return true;
+}
+
+/// Pieces of c3d inside the triangle or parallelogram of such a patch; c3d itself when it stays inside or the patch is neither.
+static std::vector<NurbsCurve> clip_curve_to_patch(const NurbsSurface& srf, const NurbsCurve& c3d) {
+
+    std::vector<std::pair<double, double>> ranges;
+
+    if (!(triangle_clip_ranges(srf, c3d, ranges) || parallelogram_clip_ranges(srf, c3d, ranges)) ||
+        (ranges.size() == 1 && ranges[0] == c3d.domain()))
+        return {c3d};
+
+    std::vector<NurbsCurve> pieces;
+
+    for (const std::pair<double, double>& range : ranges) {
+        NurbsCurve piece = c3d;
+        if (piece.trim(range.first, range.second))
+            pieces.push_back(std::move(piece));
+    }
+
+    return pieces;
+}
+
+/// Exact pcurve on a planar bilinear patch with one collapsed edge, a triangle: along the base u = b / (a + b) and towards the apex v = c in barycentric a, b, c, both rational in the curve, so over the common denominator the pcurve has twice the degree. Invalid when the patch is not such a triangle or the curve reaches the line through the apex parallel to the base.
+static NurbsCurve triangle_plane_pcurve(const NurbsSurface& srf, const NurbsCurve& c3d) {
+
+    NurbsCurve bary;
+    bool along_u, flipped;
+
+    if (!triangle_barycentric_curve(srf, c3d, bary, along_u, flipped))
+        return NurbsCurve();
+
+    const int degree = c3d.order() - 1;
+    const std::vector<double> spans = c3d.get_span_vector();
+    const int product = 2 * degree, nodes = product + 1;
+
+    if (spans.size() < 2 || degree < 1 || product > 12)
+        return NurbsCurve();
+
+    std::vector<double> binomial(nodes, 1.0);
+    for (int k = 1; k < nodes; ++k)
+        binomial[k] = binomial[k - 1] * (product - k + 1) / k;
+
+    const int pieces = static_cast<int>(spans.size()) - 1;
+    NurbsCurve pc(3, true, product + 1, pieces * product + 1);
+    pc.m_nurbsknot.clear();
+
+    for (int k = 0; k < pieces; ++k) {
+        // Bernstein coefficients of the three products from their values at uniform nodes.
+        std::vector<std::array<double, 16>> rows(nodes);
+        for (int i = 0; i < nodes; ++i) {
+            const double s = static_cast<double>(i) / product;
+            const Point h = bary.point_at(std::lerp(spans[k], spans[k + 1], s));
+            const double b = h[0], c = h[1], w = h[2], rest = w - c;
+            for (int j = 0; j < nodes; ++j)
+                rows[i][j] = binomial[j] * std::pow(s, j) * std::pow(1 - s, product - j);
+            rows[i][nodes] = b * w;
+            rows[i][nodes + 1] = flipped ? rest * rest : c * rest;
+            rows[i][nodes + 2] = w * rest;
+        }
+        for (int col = 0; col < nodes; ++col) {
+            int pivot = col;
+            for (int i = col + 1; i < nodes; ++i)
+                if (std::abs(rows[i][col]) > std::abs(rows[pivot][col]))
+                    pivot = i;
+            if (rows[pivot][col] == 0)
+                return NurbsCurve();
+            std::swap(rows[col], rows[pivot]);
+            for (int i = 0; i < nodes; ++i) {
+                if (i == col)
+                    continue;
+                const double factor = rows[i][col] / rows[col][col];
+                for (int j = col; j < nodes + 3; ++j)
+                    rows[i][j] -= factor * rows[col][j];
+            }
+        }
+        const std::pair<double, double> du = srf.domain(0), dv = srf.domain(1);
+        for (int j = k == 0 ? 0 : 1; j < nodes; ++j) {
+            const double along = rows[j][nodes] / rows[j][j], toward = rows[j][nodes + 1] / rows[j][j], weight = rows[j][nodes + 2] / rows[j][j];
+            if (!(weight > 0) || !std::isfinite(along) || !std::isfinite(toward))
+                return NurbsCurve();
+            const double u = along_u ? along : toward, v = along_u ? toward : along;
+            if (!pc.set_cv_4d(k * product + j, du.first * weight + (du.second - du.first) * u,
+                    dv.first * weight + (dv.second - dv.first) * v, 0.0, weight))
+                return NurbsCurve();
+        }
+        for (int j = 0; j < product; ++j)
+            pc.m_nurbsknot.push_back(spans[k]);
+    }
+
+    for (int j = 0; j < product; ++j)
+        pc.m_nurbsknot.push_back(spans.back());
+
+    return pc.is_valid() ? pc : NurbsCurve();
+}
+
 /// Plane pcurve: inverted points on a face that is not its corner parallelogram, else the control points mapped to its parameters.
 static NurbsCurve plane_pcurve(const NurbsSurface& srf, const NurbsCurve& c3d) {
 
@@ -5390,6 +6135,11 @@ static NurbsCurve plane_pcurve(const NurbsSurface& srf, const NurbsCurve& c3d) {
     FaceFrame f = face_frame(srf);
 
     if (!is_parallelogram_face(srf, f)) {
+        NurbsCurve triangle = triangle_plane_pcurve(srf, c3d);
+
+        if (triangle.is_valid())
+            return triangle;
+
         NurbsCurve inverted = inverted_plane_pcurve(srf, f, c3d);
 
         if (inverted.is_valid())
@@ -5799,7 +6549,7 @@ struct AngleProbe {
 
     /// Surface point at free parameter x.
     Point point(double x) const {
-        return x_is_u ? srf.point_at(x, fixed) : srf.point_at(fixed, x);
+        return x_is_u ? Point(srf.point(x, fixed)) : Point(srf.point(fixed, x));
     }
 
     /// Angle at free parameter x.
@@ -5884,7 +6634,7 @@ static void height_table(
     for (int k = 0; k <= nt; ++k) {
         double v = v0 + (v1 - v0) * k / nt;
         tv[k] = v;
-        th[k] = axis_height(srf.point_at(um, v), f.o, f.z);
+        th[k] = axis_height(Point(srf.point(um, v)), f.o, f.z);
     }
 }
 
@@ -5934,8 +6684,8 @@ static double sphere_refine_v(const NurbsSurface& srf, const AxisFrame& f, doubl
     for (int np = 0; np < 2; ++np) {
         double dv = (v1 - v0) * 1e-7;
         double vc = std::min(std::max(v, vlo), vhi);
-        double g0 = axis_height(srf.point_at(um, vc), f.o, f.z) - h;
-        double g1 = axis_height(srf.point_at(um, std::min(vc + dv, vhi)), f.o, f.z) - h;
+        double g0 = axis_height(Point(srf.point(um, vc)), f.o, f.z) - h;
+        double g1 = axis_height(Point(srf.point(um, std::min(vc + dv, vhi))), f.o, f.z) - h;
         double dg = (g1 - g0) / dv;
 
         if (std::abs(dg) < 1e-12)
@@ -6156,12 +6906,12 @@ static std::vector<PullbackRun> analytic_sphere_pullback(
 
     double um = 0.5 * (u0 + u1);
     double vm = 0.5 * (v0 + v1);
-    Point sp = srf.point_at(um, v0);
-    Point np = srf.point_at(um, v1);
+    Point sp(srf.point(um, v0));
+    Point np(srf.point(um, v1));
     std::array<double, 3> axis{np[0] - sp[0], np[1] - sp[1], np[2] - sp[2]};
     AxisFrame frame{};
 
-    if (!normalize_axis(axis) || !axis_frame(recog.p1, axis, srf.point_at(u0, vm), frame))
+    if (!normalize_axis(axis) || !axis_frame(recog.p1, axis, Point(srf.point(u0, vm)), frame))
         return {};
 
     AngleMap lon_map = angle_map(AngleProbe{srf, frame, vm, true, false, 0.0, 0.0}, u0, u1);
@@ -6611,7 +7361,8 @@ static PullbackRun run_span_samples(const std::vector<PullbackRun>& runs, double
 // Closest supplies proposals only. The complete same_parameter certificate is
 // the sole acceptance condition, for the entire original world interval.
 static Point pullback_proposal(const NurbsSurface& surface, const NurbsCurve& world, double parameter,
-                               const Point& seed, const Point& before, const Point& after) {
+                               const Point& seed, const Point& before, const Point& after,
+                               const NurbsSurface* conditioned = nullptr) {
     std::array<double, 4> window;
     for (int d = 0; d < 2; ++d) {
         const auto domain = surface.domain(d);
@@ -6621,16 +7372,22 @@ static Point pullback_proposal(const NurbsSurface& surface, const NurbsCurve& wo
     }
     // Closest's nonpositive window values mean "whole domain". Condition only
     // this proposal copy so shifted/negative raw charts retain the local window.
-    NurbsSurface proposal = surface;
-    if (!proposal.set_domain(0, 1, 2) || !proposal.set_domain(1, 1, 2))
-        throw std::runtime_error("Analytic pullback could not condition a projection proposal");
+    NurbsSurface copy;
+    if (!conditioned) {
+        copy = surface;
+        if (!copy.set_domain(0, 1, 2) || !copy.set_domain(1, 1, 2))
+            throw std::runtime_error("Analytic pullback could not condition a projection proposal");
+    }
+    const NurbsSurface& proposal = conditioned ? *conditioned : copy;
+    const bool closed[2] = {surface.is_closed(0), surface.is_closed(1)};
+    const Point target = world.point_at(parameter);
     for (int d = 0; d < 2; ++d) {
         const auto domain = surface.domain(d);
         for (int end = 0; end < 2; ++end)
             window[2 * d + end] =
                 std::clamp(1 + (window[2 * d + end] - domain.first) / (domain.second - domain.first), 1., 2.);
     }
-    const auto [u, v, gap] = Closest::surface_point(proposal, world.point_at(parameter), window[0], window[1],
+    const auto [u, v, gap] = Closest::surface_point(proposal, target, window[0], window[1],
                                                     window[2], window[3]);
     if (!std::isfinite(u) || !std::isfinite(v) || !std::isfinite(gap))
         throw std::runtime_error("Analytic pullback projection proposal is nonfinite");
@@ -6647,11 +7404,10 @@ static Point pullback_proposal(const NurbsSurface& surface, const NurbsCurve& wo
     // opposite window, then unwrap its raw coordinates near the original seed.
     // This is only a proposal: ORIGINAL surface evaluation chooses improvement,
     // and the unchanged whole-pair certificate decides agreement.
-    const Point target = world.point_at(parameter);
-    double best_gap = surface.point_at(result[0], result[1]).distance(target);
+    double best_gap = Point(surface.point(result[0], result[1])).distance(target);
     for (int d = 0; d < 2; ++d) {
         const double width = window[2*d+1] - window[2*d];
-        if (!surface.is_closed(d) || !(width > 0 && width < 1))
+        if (!closed[d] || !(width > 0 && width < 1))
             continue;
         auto opposite = window;
         if (window[2*d] == 1) {
@@ -6669,11 +7425,11 @@ static Point pullback_proposal(const NurbsSurface& surface, const NurbsCurve& wo
         for (int axis = 0; axis < 2; ++axis) {
             const auto domain = surface.domain(axis);
             candidate[axis] = std::lerp(domain.first, domain.second, coordinates[axis]-1);
-            if (surface.is_closed(axis))
+            if (closed[axis])
                 candidate[axis] = unwrap_period(candidate[axis], seed[axis], domain.second-domain.first);
         }
         if (!std::isfinite(candidate[0]) || !std::isfinite(candidate[1])) continue;
-        const double candidate_gap = surface.point_at(candidate[0], candidate[1]).distance(target);
+        const double candidate_gap = Point(surface.point(candidate[0], candidate[1])).distance(target);
         if (std::isfinite(candidate_gap) && candidate_gap < best_gap) {
             result = candidate;
             best_gap = candidate_gap;
@@ -6683,9 +7439,9 @@ static Point pullback_proposal(const NurbsSurface& surface, const NurbsCurve& wo
     // requested agreement tolerance. One ORIGINAL-chart Newton proposal also
     // corrects nonperiodic raw endspan aliases; all bounds and proof gates remain.
     if (std::isfinite(best_gap)) {
-        const auto derivatives = surface.evaluate(result[0], result[1], 1);
-        if (derivatives.size() >= 3) {
-            const Vector residual = target - surface.point_at(result[0], result[1]);
+        std::array<xyz, 6> derivatives;
+        if (surface.jet(result[0], result[1], 1, derivatives)) {
+            const Vector residual = target - Point(surface.point(result[0], result[1]));
             int a = 0, b = 1;
             double determinant = 0;
             for (int i = 0; i < 3; ++i)
@@ -6704,11 +7460,11 @@ static Point pullback_proposal(const NurbsSurface& surface, const NurbsCurve& wo
                     const auto domain = surface.domain(d);
                     const double pad = std::max(std::abs(after[d]-before[d])*2, (domain.second-domain.first)*.01);
                     bounded &= candidate[d] >= seed[d]-pad && candidate[d] <= seed[d]+pad;
-                    if (!surface.is_closed(d))
+                    if (!closed[d])
                         bounded &= candidate[d] >= domain.first && candidate[d] <= domain.second;
                 }
                 if (bounded) {
-                    const double improved_gap = surface.point_at(candidate[0], candidate[1]).distance(target);
+                    const double improved_gap = Point(surface.point(candidate[0], candidate[1])).distance(target);
                     if (std::isfinite(improved_gap) && improved_gap < best_gap)
                         result = candidate;
                 }
@@ -7033,10 +7789,13 @@ static bool refine_pullback_failure(PullbackRun& samples,
     return true;
 }
 
+/// Jets of the pullback by a node and, at a crease, the neighbour it is taken toward.
+using PullbackJets = std::map<std::array<double, 6>, std::array<Vector, 2>>;
+
 // Local higher-order proposals preserve every raw chart/world join. Derivatives
 // are one-sided proposals only; the original whole same_parameter is mandatory.
 static NurbsCurve quintic_run_proposal(const PullbackRun& samples, const std::vector<double>& cuts,
-                                       const NurbsSurface& surface, const NurbsCurve& world) {
+                                       const NurbsSurface& surface, const NurbsCurve& world, PullbackJets* known = nullptr) {
     std::vector<double> parameters = samples.ts;
     const double first = parameters.front(), last = parameters.back();
     for (double t : cuts)
@@ -7065,9 +7824,23 @@ static NurbsCurve quintic_run_proposal(const PullbackRun& samples, const std::ve
         }
     }
     const auto jets = [&](size_t i, size_t toward, Vector& first, Vector& second) {
-        const double t = std::nextafter(parameters[i], parameters[toward]);
-        const double u = std::nextafter(values[i][0], values[toward][0]);
-        const double v = std::nextafter(values[i][1], values[toward][1]);
+        // Off the ends, the chart cuts and the world's knots the pullback is smooth: one jet serves both sides and the join is C2.
+        const bool crease = i == 0 || i + 1 == parameters.size() ||
+            std::find(cuts.begin(), cuts.end(), parameters[i]) != cuts.end() ||
+            std::find(world.m_nurbsknot.begin(), world.m_nurbsknot.end(), parameters[i]) != world.m_nurbsknot.end();
+        const size_t from = crease ? toward : i;
+        const std::array<double, 6> key = {parameters[i], values[i][0], values[i][1], parameters[from], values[from][0], values[from][1]};
+        if (known)
+            if (const auto found = known->find(key); found != known->end()) {
+                first = found->second[0];
+                second = found->second[1];
+                return true;
+            }
+        // One-sided at a crease, a little inside the span: a crossing sample can sit a rounding beyond its knot.
+        const double inside = crease ? 1e-10 : 0.0;
+        const double t = parameters[i] + (parameters[toward] - parameters[i]) * inside;
+        const double u = values[i][0] + (values[toward][0] - values[i][0]) * inside;
+        const double v = values[i][1] + (values[toward][1] - values[i][1]) * inside;
         const auto w = world.evaluate(t, 2), s = surface.evaluate(u, v, 2);
         if (w.size() < 3 || s.size() < 6)
             return false;
@@ -7097,6 +7870,8 @@ static NurbsCurve quintic_run_proposal(const PullbackRun& samples, const std::ve
         for (int d = 0; d < 3; ++d)
             if (!std::isfinite(first[d]) || !std::isfinite(second[d]))
                 return false;
+        if (known)
+            known->emplace(key, std::array<Vector, 2>{first, second});
         return true;
     };
     std::vector<nurbs_hermite::QuinticSpan> spans;
@@ -7189,6 +7964,19 @@ static NurbsCurve certified_run_curve(const NurbsSurface& surface, const NurbsCu
     for (size_t i = 0; i < samples.ts.size(); ++i)
         if (!std::isfinite(samples.ts[i]) || (i && samples.ts[i] <= samples.ts[i - 1]))
             throw std::runtime_error("Analytic pullback raw parameters are not strictly ordered");
+    // A sample one rounding from its neighbour, as where a seam cut lands beside a sample, would be a span with no parameter inside: the ends stay, the sample between goes.
+    for (size_t i = 1; i < samples.ts.size() && samples.ts.size() > 2;) {
+        const double inside = std::midpoint(samples.ts[i - 1], samples.ts[i]);
+        if (inside > samples.ts[i - 1] && inside < samples.ts[i]) {
+            ++i;
+            continue;
+        }
+        const size_t drop = i + 1 == samples.ts.size() ? i - 1 : i;
+        samples.ts.erase(samples.ts.begin() + drop);
+        samples.uv.erase(samples.uv.begin() + drop);
+        if (drop < i)
+            --i;
+    }
     collapsed_boundary_endpoint_proposal(surface,world,samples,tolerance);
     // Preserve a valid analytic parameter law, including collapsed chart aliases
     // and original endspan extensions, before Closest can replace its proposals.
@@ -7196,21 +7984,21 @@ static NurbsCurve certified_run_curve(const NurbsSurface& surface, const NurbsCu
     affine_seed.m_nurbsknot = {world.domain_start(), world.domain_end()};
     affine_seed.set_cv(0, samples.uv.front());
     affine_seed.set_cv(1, samples.uv.back());
+    const char* capture = std::getenv("LAIKA_ANALYTIC_PULLBACK_FAILURE");
+    const bool observing = capture && *capture;
+    // A seed whose middle lies off the curve by more than the tolerance and a part in 1e9 of the coordinates for their rounding is no match: the certificate is asked only of one that may be.
+    const double middle = std::midpoint(world.domain_start(), world.domain_end());
+    const xyz seed_middle = affine_seed.point(middle), world_middle = world.point(middle), lifted = surface.point(seed_middle[0], seed_middle[1]);
+    const double size = std::max({std::abs(world_middle[0]), std::abs(world_middle[1]), std::abs(world_middle[2]),
+        std::abs(lifted[0]), std::abs(lifted[1]), std::abs(lifted[2])});
+    const bool apart = !observing && lifted.distance(world_middle) > tolerance + 1e-9 * size;
     std::string affine_diagnostic;
-    const auto affine_match = curve_surface_intersection::same_parameter(
+    const auto affine_match = apart ? curve_surface_intersection::ParameterMatch::Mismatched : curve_surface_intersection::same_parameter(
         world, affine_seed, surface, tolerance, &affine_diagnostic);
     if (affine_match == curve_surface_intersection::ParameterMatch::Matched)
         return affine_seed;
     const int prefix_attempts = 1; // Consumes one of the existing 20 proof attempts.
-    const char* capture = std::getenv("LAIKA_ANALYTIC_PULLBACK_FAILURE");
-    const bool observing = capture && *capture;
     const PullbackRun original_samples = observing ? samples : PullbackRun{};
-    for (size_t i = 0; i < samples.ts.size(); ++i) {
-        const auto before = samples.uv[i ? i - 1 : i],
-                   after = samples.uv[std::min(i + 1, samples.uv.size() - 1)];
-        samples.uv[i] = pullback_proposal(surface, world, samples.ts[i], samples.uv[i], before, after);
-    }
-    const PullbackRun projected_samples = observing ? samples : PullbackRun{};
     // A volume moves with a trim's error times its reach, so a trim within the model tolerance is not yet a measured one.
     {
         double reach = 0.0;
@@ -7218,33 +8006,30 @@ static NurbsCurve certified_run_curve(const NurbsSurface& surface, const NurbsCu
             const Point point = world.get_cv(i);
             reach = std::max({reach, std::abs(point[0]), std::abs(point[1]), std::abs(point[2])});
         }
-        const double tight = std::min(tolerance, std::max(tolerance * 1e-4, reach * 64.0 * std::numeric_limits<double>::epsilon()));
-        // The certificate proves the model tolerance and stays mandatory; the measured gap only chooses how many spans are enough.
-        const auto gap = [&surface, &world](const NurbsCurve& candidate) {
+        const double enough = fit_gap(tolerance, reach);
+        // The certificate proves the model tolerance and stays mandatory; the measured gap only chooses which spans are halved.
+        const auto gap = [&surface, &world](const NurbsCurve& candidate, double from, double to) {
             double worst = 0.0;
-            const std::vector<double> spans = candidate.get_span_vector();
-            for (size_t i = 1; i < spans.size(); ++i)
-                for (int k = 0; k < 8; ++k) {
-                    const double t = spans[i - 1] + (spans[i] - spans[i - 1]) * (k + 0.5) / 8.0;
-                    const Point uv = candidate.point_at(t);
-                    worst = std::max(worst, surface.point_at(uv[0], uv[1]).distance(world.point_at(t)));
-                }
+            for (int k = 0; k < 8; ++k) {
+                const double t = from + (to - from) * (k + 0.5) / 8.0;
+                const xyz uv = candidate.point(t);
+                worst = std::max(worst, surface.point(uv[0], uv[1]).distance(world.point(t)));
+            }
             return worst;
         };
-        // From a few given samples, so that the measured gap and not the marching step sets the size of the curve.
-        PullbackRun run;
-        const size_t stride = std::max<size_t>((samples.ts.size() - 1) / 2, 1);
-        for (size_t i = 0; i < samples.ts.size(); i += stride) {
-            run.ts.push_back(samples.ts[i]);
-            run.uv.push_back(samples.uv[i]);
-        }
-        if (run.ts.back() != samples.ts.back()) {
-            run.ts.push_back(samples.ts.back());
-            run.uv.push_back(samples.uv.back());
-        }
+        // A node is projected from the given samples around it, so its seed is never far from the curve; only the nodes are projected, on one conditioned copy of the surface.
+        NurbsSurface conditioned = surface;
+        const NurbsSurface* proposal = conditioned.set_domain(0, 1, 2) && conditioned.set_domain(1, 1, 2) ? &conditioned : nullptr;
+        const auto at = [&](double t) {
+            const size_t i = static_cast<size_t>(std::lower_bound(samples.ts.begin(), samples.ts.end(), t) - samples.ts.begin());
+            if (samples.ts[i] == t)
+                return pullback_proposal(surface, world, t, samples.uv[i], samples.uv[i ? i - 1 : i], samples.uv[std::min(i + 1, samples.uv.size() - 1)], proposal);
+            const double f = (t - samples.ts[i - 1]) / (samples.ts[i] - samples.ts[i - 1]);
+            return pullback_proposal(surface, world, t, samples.uv[i - 1] + (samples.uv[i] - samples.uv[i - 1]) * f, samples.uv[i - 1], samples.uv[i], proposal);
+        };
         // The parameters are only as smooth as the surface's knots, so the spans end where the curve crosses them.
         const std::vector<double> knots = pullback_breaks(surface, world, tolerance);
-        // The fit breaks at the samples, the world's knots and the crossings: any two a hair apart are one,
+        // The fit breaks at the world's knots and the crossings: any two a hair apart are one,
         // the world's own knot kept, or the fit gets a span of no length.
         const double hair = 1e-9 * (world.domain_end() - world.domain_start());
         const std::vector<double>& world_knots = world.m_nurbsknot;
@@ -7262,40 +8047,65 @@ static NurbsCurve certified_run_curve(const NurbsSurface& surface, const NurbsCu
             }
             breaks.push_back(t);
         }
-        for (int pass = 0; pass < 7 && run.ts.size() <= 129; ++pass) {
-            PullbackRun apart;
-            for (size_t i = 0; i < run.ts.size(); ++i) {
-                const bool end = i == 0 || i + 1 == run.ts.size();
-                const bool near = std::any_of(breaks.begin(), breaks.end(), [&](double knot) {
-                    return knot != run.ts[i] && std::abs(knot - run.ts[i]) <= hair;
-                });
-                if (end || !near) {
-                    apart.ts.push_back(run.ts[i]);
-                    apart.uv.push_back(run.uv[i]);
-                }
-            }
-            const NurbsCurve proposal = quintic_run_proposal(apart, breaks, surface, world);
-            if (proposal.is_valid() && proposal.domain() == world.domain() && gap(proposal) <= tight &&
-                curve_surface_intersection::same_parameter(world, proposal, surface, tolerance) ==
-                    curve_surface_intersection::ParameterMatch::Matched)
-                return proposal;
-            PullbackRun finer;
-            finer.ts.push_back(run.ts.front());
-            finer.uv.push_back(run.uv.front());
-            for (size_t i = 1; i < run.ts.size(); ++i) {
-                const double middle = std::midpoint(run.ts[i - 1], run.ts[i]);
-                if (middle == run.ts[i - 1] || middle == run.ts[i])
-                    break;
-                finer.ts.push_back(middle);
-                finer.uv.push_back(pullback_proposal(surface, world, middle, run.uv[i - 1] + (run.uv[i] - run.uv[i - 1]) * .5, run.uv[i - 1], run.uv[i]));
-                finer.ts.push_back(run.ts[i]);
-                finer.uv.push_back(run.uv[i]);
-            }
-            if (finer.ts.size() != 2 * run.ts.size() - 1)
+        // From the ends and the breaks alone, so that the measured gap and not the marching step sets the size of the curve.
+        PullbackRun run;
+        run.ts.push_back(samples.ts.front());
+        run.ts.insert(run.ts.end(), breaks.begin(), breaks.end());
+        run.ts.push_back(samples.ts.back());
+        for (double t : run.ts)
+            run.uv.push_back(at(t));
+        std::map<double, double> parents; // Middle of each span halved in the last pass, with that span's gap.
+        std::unordered_map<std::string, double> gaps; // By the bytes of a span's polynomial: a span the last pass left as it was is not measured again.
+        PullbackJets jets;
+        for (int pass = 0; pass < 16 && run.ts.size() <= 129; ++pass) {
+            const NurbsCurve proposal = quintic_run_proposal(run, breaks, surface, world, &jets);
+            if (!proposal.is_valid() || proposal.domain() != world.domain())
                 break;
-            run = std::move(finer);
+            const std::vector<double> spans = proposal.get_span_vector();
+            std::vector<double> halved;
+            std::map<double, double> halves;
+            for (size_t i = 1; i < spans.size(); ++i) {
+                std::string key;
+                nurbs_memo::add_span(key, proposal, std::midpoint(spans[i - 1], spans[i]));
+                const auto known = gaps.find(key);
+                const double measured = known != gaps.end() ? known->second : gaps[key] = gap(proposal, spans[i - 1], spans[i]);
+                if (!(measured > enough))
+                    continue;
+                // A half no closer than its whole is held off by the curve leaving the surface, not by the fit: halving it again gains nothing.
+                const auto parent = parents.count(spans[i - 1]) ? parents.find(spans[i - 1]) : parents.find(spans[i]);
+                if (parent != parents.end() && measured >= 0.5 * parent->second)
+                    continue;
+                halved.push_back(std::midpoint(spans[i - 1], spans[i]));
+                halves[halved.back()] = measured;
+            }
+            parents = std::move(halves);
+            if (halved.empty()) {
+                if (curve_surface_intersection::same_parameter(world, proposal, surface, tolerance) ==
+                        curve_surface_intersection::ParameterMatch::Matched)
+                    return proposal;
+                // The gap is probed, the certificate is not: what it refuses is halved everywhere.
+                for (size_t i = 1; i < spans.size(); ++i)
+                    halved.push_back(std::midpoint(spans[i - 1], spans[i]));
+            }
+            bool room = true;
+            for (double t : halved) {
+                const size_t i = static_cast<size_t>(std::lower_bound(run.ts.begin(), run.ts.end(), t) - run.ts.begin());
+                room = room && i > 0 && i < run.ts.size() && t - run.ts[i - 1] > hair && run.ts[i] - t > hair;
+                if (!room)
+                    break;
+                run.uv.insert(run.uv.begin() + i, at(t));
+                run.ts.insert(run.ts.begin() + i, t);
+            }
+            if (!room)
+                break;
         }
     }
+    for (size_t i = 0; i < samples.ts.size(); ++i) {
+        const auto before = samples.uv[i ? i - 1 : i],
+                   after = samples.uv[std::min(i + 1, samples.uv.size() - 1)];
+        samples.uv[i] = pullback_proposal(surface, world, samples.ts[i], samples.uv[i], before, after);
+    }
+    const PullbackRun projected_samples = observing ? samples : PullbackRun{};
     NurbsCurve first_fit, final_fit;
     bool has_first_fit = false;
     std::vector<nlohmann::ordered_json> history;
@@ -8615,6 +9425,16 @@ static AnalyticResult analytic_ssi(const NurbsSurface& a, const NurbsSurface& b,
     if (!analytic_curves(a, ra, b, rb, c3_list, tolerance))
         return res;
 
+    for (const NurbsSurface* plane : {ra.kind == RecogSurface::PLANE ? &a : nullptr, rb.kind == RecogSurface::PLANE ? &b : nullptr}) {
+        if (!plane)
+            continue;
+        std::vector<NurbsCurve> clipped;
+        for (const NurbsCurve& curve : c3_list)
+            for (NurbsCurve& piece : clip_curve_to_patch(*plane, curve))
+                clipped.push_back(std::move(piece));
+        c3_list = std::move(clipped);
+    }
+
     for (const NurbsCurve& cc3 : c3_list) {
         const SectionSide sa{a, ra, analytic_side_runs(a, ra, cc3, tolerance)};
         const SectionSide sb{b, rb, analytic_side_runs(b, rb, cc3, tolerance)};
@@ -8855,6 +9675,24 @@ std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> planar_section_tripl
 
     for (const std::pair<NurbsCurve, NurbsCurve>& section : Intersection::surface_plane_uv(other, surface_mid_plane(planar), tolerance)) {
         const NurbsCurve& c3 = section.first;
+        std::vector<std::pair<double, double>> ranges;
+
+        if (triangle_clip_ranges(planar, c3, ranges)) {
+            for (const std::pair<double, double>& range : ranges) {
+                NurbsCurve world = c3, other_uv = section.second;
+                if (!world.trim(range.first, range.second) || !other_uv.trim(range.first, range.second))
+                    continue;
+                NurbsCurve triangle_uv = triangle_plane_pcurve(planar, world);
+                if (!triangle_uv.is_valid())
+                    continue;
+                if (planar_first)
+                    result.push_back({std::move(world), std::move(triangle_uv), std::move(other_uv)});
+                else
+                    result.push_back({std::move(world), std::move(other_uv), std::move(triangle_uv)});
+            }
+            continue;
+        }
+
         NurbsCurve pp = plane_pcurve(planar, c3);
 
         if (!pp.is_valid())
@@ -8946,7 +9784,10 @@ double cell_diagonal(const std::vector<std::array<double, 12>>& boxes) {
     return sizes[sizes.size() / 2];
 }
 
+struct ImplicitCell;
+
 struct SurfaceSurfaceGraph {
+    std::shared_ptr<const ImplicitCell> cell; // Set where the graph was proved in the two parameters of one surface.
     int fixed = -1;
     std::array<int, 3> free{};
     std::array<double, 4> lower{}, upper{}, center{};
@@ -8989,6 +9830,7 @@ public:
     bool chart_pieces = false; // Cut sections at crease knots and fit each piece from exact jets, for trims a volume is measured on.
     int max_steps; // Marching step cap per direction.
     double close_tol; // 3D distance that closes a loop.
+    mutable std::array<std::shared_ptr<nurbs_implicit::Patches>, 2> bezier; // Bezier forms of the knot cells, taken as charts ask for them and shared by copies.
 
     /// Sample both domains into cell boxes and derive the marching scales.
     SurfaceSurfaceField(const NurbsSurface& a_, const NurbsSurface& b_, double tolerance_);
@@ -9089,18 +9931,20 @@ double SurfaceSurfaceField::wrap(int k, double t) const {
 
 void SurfaceSurfaceField::eval_a(double u, double v, Vector& s, Vector& su, Vector& sv) const {
 
-    const std::vector<Vector> d = a.evaluate(wrap(0, u), wrap(1, v), 1);
-    s = d[0];
-    su = d[2];
-    sv = d[1];
+    std::array<xyz, 6> d{};
+    a.jet(wrap(0, u), wrap(1, v), 1, d);
+    s = Vector(d[0]);
+    su = Vector(d[2]);
+    sv = Vector(d[1]);
 }
 
 void SurfaceSurfaceField::eval_b(double u, double v, Vector& s, Vector& su, Vector& sv) const {
 
-    const std::vector<Vector> d = b.evaluate(wrap(2, u), wrap(3, v), 1);
-    s = d[0];
-    su = d[2];
-    sv = d[1];
+    std::array<xyz, 6> d{};
+    b.jet(wrap(2, u), wrap(3, v), 1, d);
+    s = Vector(d[0]);
+    su = Vector(d[2]);
+    sv = Vector(d[1]);
 }
 
 std::array<double, 3> SurfaceSurfaceField::point(const std::array<double, 4>& q) const {
@@ -9253,6 +10097,8 @@ bool SurfaceSurfaceField::correct_on_seam(std::array<double, 4>& x, int k, const
         if (c != k)
             free[j++] = c;
 
+    double accepted = std::numeric_limits<double>::infinity();
+
     for (int it = 0; it < 24; it++) {
         if (chart)
             for (int c = 0; c < 4; ++c)
@@ -9261,11 +10107,17 @@ bool SurfaceSurfaceField::correct_on_seam(std::array<double, 4>& x, int k, const
         eval_a(y[0], y[1], sa, sau, sav);
         eval_b(y[2], y[3], sb, sbu, sbv);
         std::vector<double> res = {sa[0] - sb[0], sa[1] - sb[1], sa[2] - sb[2]};
+        const double gap = std::sqrt(res[0] * res[0] + res[1] * res[1] + res[2] * res[2]);
 
-        if (std::sqrt(res[0] * res[0] + res[1] * res[1] + res[2] * res[2]) < conv_tol) {
+        // Inside the tolerance the crossing can still sit a tolerance along the curve from where it meets the seam, and the piece would end beside its own end: step on while a step still narrows the gap.
+        if (gap < conv_tol) {
+            if (!(gap < accepted)) {
+                if (gap < accepted)
+                    x = y;
+                return true;
+            }
+            accepted = gap;
             x = y;
-
-            return true;
         }
 
         const Vector cols[4] = {sau, sav, -sbu, -sbv};
@@ -9288,6 +10140,9 @@ bool SurfaceSurfaceField::correct_on_seam(std::array<double, 4>& x, int k, const
 
         clamp_open(y);
     }
+
+    if (std::isfinite(accepted))
+        return true;
 
     if (chart)
         for (int c = 0; c < 4; ++c)
@@ -9488,6 +10343,17 @@ using SsiInterval = nurbs_interval::Interval;
 using SsiHomogeneous = nurbs_interval::Homogeneous;
 using SsiPatchBounds = nurbs_interval::SurfaceBounds;
 
+/// The enclosure of a - b at one point of the joint parameters, about a's value there.
+bool point_gap(const SurfaceSurfaceField& field, const std::array<double, 4>& x, std::array<SsiInterval, 3>& gap) {
+    const std::array<double, 3> origin = field.point(x);
+    SsiPatchBounds a, b;
+    if (!surface_point_bounds(field.a, x[0], x[1], origin, a) || !surface_point_bounds(field.b, x[2], x[3], origin, b))
+        return false;
+    for (int d = 0; d < 3; ++d)
+        gap[d] = a.point[d] - b.point[d];
+    return true;
+}
+
 std::array<double, 12> bound_seed_cell(const NurbsSurface& surface, std::array<double, 12> box) {
     ssi_diagnostics::Timer timer(ssi_diagnostics::Stage::Bounds);
     const Point point = surface.get_cv(0, 0);
@@ -9519,17 +10385,9 @@ SsiInterval project_seed_controls(const std::vector<SsiHomogeneous>& controls, c
     return result;
 }
 
-/// Separating axes reject disjoint positive-rational control hulls despite overlapping AABBs.
-bool seed_cell_separated(const SurfaceSurfaceField& field, const SeedCellPair& pair) {
-    ssi_diagnostics::Timer timer(ssi_diagnostics::Stage::Separation);
-    const std::array<double, 3> origin = field.point({pair.a[6], pair.a[7], pair.b[6], pair.b[7]});
-    const auto a = nurbs_interval::surface_controls(field.a, {pair.a[8], pair.a[9], pair.a[10], pair.a[11]}, origin);
-    const auto b = nurbs_interval::surface_controls(field.b, {pair.b[8], pair.b[9], pair.b[10], pair.b[11]}, origin);
-    if (a.empty() || b.empty())
-        throw std::runtime_error("Native SSI could not bound candidate projections");
-    Vector point, au, av, bu, bv;
-    field.eval_a(pair.a[6], pair.a[7], point, au, av);
-    field.eval_b(pair.b[6], pair.b[7], point, bu, bv);
+/// Whether one of ten axes built on the surfaces' directions keeps two control hulls more than `gap` apart along it.
+bool hulls_separated(const std::vector<SsiHomogeneous>& a, const std::vector<SsiHomogeneous>& b,
+    Vector au, Vector av, Vector bu, Vector bv, double gap) {
     for (Vector* derivative : {&au, &av, &bu, &bv}) {
         const double scale = std::max({std::abs((*derivative)[0]), std::abs((*derivative)[1]), std::abs((*derivative)[2])});
         if (std::isfinite(scale) && scale > 0.0)
@@ -9548,10 +10406,102 @@ bool seed_cell_separated(const SurfaceSurfaceField& field, const SeedCellPair& p
         axis /= scale;
         const SsiInterval first = project_seed_controls(a, axis);
         const SsiInterval second = project_seed_controls(b, axis);
-        if (nurbs_interval::finite(first) && nurbs_interval::finite(second) && (first.hi < second.lo || second.hi < first.lo))
+        if (nurbs_interval::finite(first) && nurbs_interval::finite(second) && (first.hi + gap < second.lo || second.hi + gap < first.lo))
             return true;
     }
     return false;
+}
+
+/// Separating axes reject disjoint positive-rational control hulls despite overlapping AABBs.
+bool seed_cell_separated(const SurfaceSurfaceField& field, const SeedCellPair& pair) {
+    ssi_diagnostics::Timer timer(ssi_diagnostics::Stage::Separation);
+    const std::array<double, 3> origin = field.point({pair.a[6], pair.a[7], pair.b[6], pair.b[7]});
+    const auto a = nurbs_interval::surface_controls(field.a, {pair.a[8], pair.a[9], pair.a[10], pair.a[11]}, origin);
+    const auto b = nurbs_interval::surface_controls(field.b, {pair.b[8], pair.b[9], pair.b[10], pair.b[11]}, origin);
+    if (a.empty() || b.empty())
+        throw std::runtime_error("Native SSI could not bound candidate projections");
+    Vector point, au, av, bu, bv;
+    field.eval_a(pair.a[6], pair.a[7], point, au, av);
+    field.eval_b(pair.b[6], pair.b[7], point, bu, bv);
+    return hulls_separated(a, b, au, av, bu, bv, 0.0);
+}
+
+/// Two surfaces of one knot cell each whose control hulls an axis keeps apart by more than a section is looked for within: nothing of either comes near the other.
+bool patches_apart(const NurbsSurface& a, const NurbsSurface& b, double tolerance) {
+    const NurbsSurface* surfaces[2] = {&a, &b};
+    std::array<std::array<xyz, 6>, 2> jet;
+    std::array<std::vector<SsiHomogeneous>, 2> controls;
+    double reach = 0.0;
+    for (int side = 0; side < 2; ++side) {
+        const std::pair<double, double> u = surfaces[side]->domain(0), v = surfaces[side]->domain(1);
+        if (!surfaces[side]->jet(std::midpoint(u.first, u.second), std::midpoint(v.first, v.second), 1, jet[side]))
+            return false;
+        controls[side] = nurbs_interval::surface_controls(*surfaces[side], {u.first, u.second, v.first, v.second},
+            {jet[0][0][0], jet[0][0][1], jet[0][0][2]});
+        for (int i = 0; i < surfaces[side]->cv_count(0); ++i)
+            for (int j = 0; j < surfaces[side]->cv_count(1); ++j) {
+                const Point point = surfaces[side]->get_cv(i, j);
+                reach = std::max({reach, std::abs(point[0]), std::abs(point[1]), std::abs(point[2])});
+            }
+    }
+    // An axis here is up to the square root of three long, and the section search reaches twice the tolerance or a part in 1e9 of the coordinates.
+    // A tolerance the coordinates do not resolve is left to that search to refuse.
+    return !controls[0].empty() && !controls[1].empty() && reach * 32.0 * std::numeric_limits<double>::epsilon() <= tolerance * 0.25 &&
+        hulls_separated(controls[0], controls[1], Vector(jet[0][2]), Vector(jet[0][1]), Vector(jet[1][2]), Vector(jet[1][1]),
+            4.0 * std::max(2.0 * tolerance, 1e-9 * reach));
+}
+
+/// Two surfaces on recognised spheres, each within the band its form keeps on it, with the balls about them apart or one inside the other by more than a section is looked for within.
+bool spheres_apart(const NurbsSurface& a, const NurbsSurface& b, double tolerance) {
+    using nurbs_interval::Interval;
+    const NurbsSurface* surfaces[2] = {&a, &b};
+    double reach = 0.0;
+    for (const NurbsSurface* surface : surfaces)
+        for (int i = 0; i < surface->cv_count(0); ++i)
+            for (int j = 0; j < surface->cv_count(1); ++j) {
+                const xyz point = surface->control(i, j);
+                reach = std::max({reach, std::abs(point[0]), std::abs(point[1]), std::abs(point[2])});
+            }
+    if (!(reach * 32.0 * std::numeric_limits<double>::epsilon() <= tolerance * 0.25))
+        return false;
+    std::array<nurbs_memo::Recognised*, 2> kept;
+    std::array<std::optional<surface_ray::Form>, 2> own;
+    std::array<std::optional<surface_ray::Form>*, 2> slot;
+    std::array<nurbs_implicit::Implicit, 2> recognised;
+    for (int side = 0; side < 2; ++side) {
+        kept[side] = nurbs_memo::recognised(*surfaces[side], tolerance);
+        slot[side] = kept[side] ? &kept[side]->form : &own[side];
+        recognised[side] = *slot[side] ? (*slot[side])->implicit : nurbs_implicit::recognize(*surfaces[side], tolerance);
+        if (recognised[side].kind != RecogSurface::SPHERE)
+            return false;
+    }
+    // A form is that of the centre and squared radius it was composed with, each a rounding off the recognised ones: its surface lies between the two radii.
+    std::array<std::array<Interval, 3>, 2> centre;
+    std::array<double, 2> inner, outer;
+    for (int side = 0; side < 2; ++side) {
+        if (!*slot[side])
+            slot[side]->emplace(kept[side] ? kept[side]->surface : *surfaces[side], recognised[side]);
+        const surface_ray::Form& form = **slot[side];
+        for (int d = 0; d < 3; ++d)
+            centre[side][d] = Interval(form.patches.origin[d]) - Interval(form.patches.origin[d] - form.implicit.point[d]);
+        const Interval squared(form.implicit.radius * form.implicit.radius), least = squared - Interval(form.band), most = squared + Interval(form.band);
+        if (!nurbs_interval::finite(least) || !nurbs_interval::finite(most) || !(least.lo > 0.0))
+            return false;
+        inner[side] = nurbs_interval::next_down(std::sqrt(least.lo));
+        outer[side] = nurbs_interval::next_up(std::sqrt(most.hi));
+    }
+    Interval squared;
+    for (int d = 0; d < 3; ++d) {
+        const Interval offset = centre[0][d] - centre[1][d];
+        squared = squared + offset * offset;
+    }
+    if (!nurbs_interval::finite(squared))
+        return false;
+    const Interval distance = nurbs_interval::outward(std::sqrt(std::max(squared.lo, 0.0)), std::sqrt(squared.hi));
+    const double gap = 4.0 * std::max(2.0 * tolerance, 1e-9 * reach);
+    const std::array<Interval, 3> clear = {distance - Interval(outer[0]) - Interval(outer[1]),
+        Interval(inner[0]) - distance - Interval(outer[1]), Interval(inner[1]) - distance - Interval(outer[0])};
+    return std::any_of(clear.begin(), clear.end(), [gap](Interval value) { return nurbs_interval::finite(value) && value.lo > gap; });
 }
 
 bool ssi_continuous(const NurbsSurface& surface, const std::array<double, 4>& rectangle) {
@@ -9786,8 +10736,12 @@ bool ssi_graph_domain_connected(const SurfaceSurfaceField& field, const std::arr
     return true;
 }
 
+bool implicit_root_box(const SurfaceSurfaceGraph& graph, const std::array<double, 4>& x, std::array<SsiInterval, 4>& box);
+
 bool graph_root_box(const SurfaceSurfaceField& field, const SurfaceSurfaceGraph& graph,
-    const std::array<double, 4>& point, std::array<SsiInterval, 4>& box) {
+    const std::array<double, 4>& point, std::array<SsiInterval, 4>& box, const std::array<SsiInterval, 3>* known = nullptr) {
+    if (graph.cell)
+        return implicit_root_box(graph, point, box);
     for (int k = 0; k < 4; ++k)
         if (!std::isfinite(point[k]) ||
             (field.closed[k] && (point[k] < field.lo[k] || point[k] > field.hi[k])) ||
@@ -9798,16 +10752,16 @@ bool graph_root_box(const SurfaceSurfaceField& field, const SurfaceSurfaceGraph&
             box[k] = SsiInterval(std::max(box[k].lo, graph.image[k].lo), std::min(box[k].hi, graph.image[k].hi));
         return graph_contains(graph, box);
     }
-    const std::array<double, 3> origin = field.point(point);
-    SsiPatchBounds a, b;
-    if (!nurbs_interval::surface_bounds(field.a, {point[0], point[0], point[1], point[1]}, origin, a, false, true) ||
-        !nurbs_interval::surface_bounds(field.b, {point[2], point[2], point[3], point[3]}, origin, b, false, true))
+    std::array<SsiInterval, 3> gap;
+    if (known)
+        gap = *known;
+    else if (!point_gap(field, point, gap))
         return false;
     double displacement = 0.0;
     for (int r = 0; r < 3; ++r) {
         SsiInterval residual;
         for (int d = 0; d < 3; ++d)
-            residual = residual - SsiInterval(graph.inverse[r][d]) * (a.point[d] - b.point[d]);
+            residual = residual - SsiInterval(graph.inverse[r][d]) * gap[d];
         if (!nurbs_interval::finite(residual))
             return false;
         displacement = std::max(displacement, nurbs_interval::magnitude(residual));
@@ -9844,6 +10798,55 @@ bool graph_root_box(const SurfaceSurfaceField& field, const SurfaceSurfaceGraph&
     return graph_contains(graph, box);
 }
 
+/// The bounds nurbs_interval::surface_bounds gives one surface of the field over a rectangle, from the Bezier form of the knot cell holding it, taken once: the rectangle widened by a few roundings, cut from the cell by de Casteljau steps that only blend. A rectangle reaching past the domain from an end cell takes that cell's polynomial in one piece; one across a knot, or without width where derivatives are asked for, is bounded by surface_bounds.
+bool field_bounds(const SurfaceSurfaceField& field, int side, const std::array<double, 4>& rectangle, const std::array<double, 3>& origin,
+    SsiPatchBounds& result, bool derivatives) {
+    const NurbsSurface& surface = side ? field.b : field.a;
+    if (std::max(surface.degree(0), surface.degree(1)) > nurbs_implicit::degree_limit)
+        return nurbs_interval::surface_bounds(surface, rectangle, origin, result, derivatives, true);
+    const double rounding = 4.0 * std::numeric_limits<double>::epsilon();
+    std::array<int, 2> cell;
+    std::array<std::array<double, 2>, 2> local;
+    std::array<SsiInterval, 2> width;
+    for (int d = 0; d < 2; ++d) {
+        const std::vector<double>& knots = field.knots[2 * side + d];
+        cell[d] = std::clamp(static_cast<int>(std::upper_bound(knots.begin(), knots.end(), rectangle[2 * d]) - knots.begin()) - 1, 0, static_cast<int>(knots.size()) - 2);
+        const double lo = knots[cell[d]], hi = knots[cell[d] + 1];
+        if (!(rectangle[2 * d] >= lo && rectangle[2 * d + 1] <= hi && (derivatives ? rectangle[2 * d] < rectangle[2 * d + 1] : rectangle[2 * d] <= rectangle[2 * d + 1])))
+            return nurbs_interval::bezier_bounds(surface, rectangle, origin, result, derivatives, true) ||
+                nurbs_interval::surface_bounds(surface, rectangle, origin, result, derivatives, true);
+        local[d] = {std::max(0.0, (rectangle[2 * d] - lo) / (hi - lo) - rounding), std::min(1.0, (rectangle[2 * d + 1] - lo) / (hi - lo) + rounding)};
+        local[d][1] = local[d][0] < 1.0 ? std::min(1.0, (local[d][1] - local[d][0]) / (1.0 - local[d][0]) * (1.0 + rounding)) : 0.0;
+        width[d] = SsiInterval(local[d][1]) * (SsiInterval(1.0) - SsiInterval(local[d][0])) * (SsiInterval(hi) - SsiInterval(lo));
+    }
+    std::shared_ptr<nurbs_implicit::Patches>& patches = field.bezier[side];
+    if (!patches) {
+        std::array<double, 3> middle;
+        const std::vector<std::array<double, 12>>& boxes = side ? field.boxes_b : field.boxes_a;
+        for (int d = 0; d < 3; ++d)
+            middle[d] = std::midpoint(boxes.front()[d], boxes.back()[d + 3]);
+        patches = std::make_shared<nurbs_implicit::Patches>(surface, middle);
+    }
+    const std::array<nurbs_implicit::Bernstein, 4>* h = patches->at(cell[0], cell[1]);
+    if (!h)
+        return nurbs_interval::surface_bounds(surface, rectangle, origin, result, derivatives, true);
+    std::array<nurbs_implicit::Bernstein, 4> piece = *h;
+    for (nurbs_implicit::Bernstein& f : piece)
+        for (int d = 0; d < 2; ++d)
+            if (local[d][0] > 0.0 || local[d][1] < 1.0)
+                f = nurbs_implicit::part(f, d, local[d][0], local[d][1]);
+    std::array<SsiInterval, 3> point;
+    std::array<std::array<SsiInterval, 3>, 2> derivative;
+    if (!nurbs_implicit::bounds(piece, point, derivative))
+        return nurbs_interval::surface_bounds(surface, rectangle, origin, result, derivatives, true);
+    for (int d = 0; d < 3; ++d) {
+        result.point[d] = point[d] + (SsiInterval(patches->origin[d]) - SsiInterval(origin[d]));
+        for (int k = 0; k < 2 && derivatives; ++k)
+            result.derivative[k][d] = derivative[k][d] / width[k];
+    }
+    return true;
+}
+
 /// Every root in this candidate belongs to one continuous, regular parameter graph.
 bool seed_cell_covered(const SurfaceSurfaceField& field, const SeedCellPair& pair,
     const std::array<double, 4>& root, SurfaceSurfaceGraph* provenance = nullptr,
@@ -9871,9 +10874,12 @@ bool seed_cell_covered(const SurfaceSurfaceField& field, const SeedCellPair& pai
     field.eval_b(root[2], root[3], point, bu, bv);
     const Vector columns[4] = {au, av, -bu, -bv};
     SsiPatchBounds root_a, root_b;
-    const bool root_enclosed =
-        nurbs_interval::surface_bounds(field.a, {root[0], root[0], root[1], root[1]}, origin, root_a, false) &&
-        nurbs_interval::surface_bounds(field.b, {root[2], root[2], root[3], root[3]}, origin, root_b, false);
+    const bool root_a_enclosed = surface_point_bounds(field.a, root[0], root[1], origin, root_a);
+    const bool root_b_enclosed = surface_point_bounds(field.b, root[2], root[3], origin, root_b);
+    const bool root_enclosed = root_a_enclosed && root_b_enclosed;
+    std::array<SsiInterval, 3> root_gap;
+    for (int d = 0; d < 3; ++d)
+        root_gap[d] = root_a.point[d] - root_b.point[d];
     for (int fixed : seed_isoparameters(field, root)) {
         if (required_fixed >= 0 && fixed != required_fixed)
             continue;
@@ -9940,19 +10946,74 @@ bool seed_cell_covered(const SurfaceSurfaceField& field, const SeedCellPair& pai
             (*chart)["upper"] = upper;
             (*chart)["scale"] = scale;
         }
+        // The contraction bounded over the chart is no less than the derivatives at a point inside it give: where four such points
+        // of each surface already put it at one, the bounds are not taken.
+        std::array<std::array<double, 2>, 3> least{};
+        double size = 1.0;
+        for (int corner = 0; corner < 4; ++corner) {
+            const auto inside = [&](int k, bool far) {
+                return std::clamp(std::lerp(lower[k], upper[k], far ? 0.9375 : 0.0625), field.lo[k], field.hi[k]);
+            };
+            std::array<std::array<xyz, 6>, 2> jet{};
+            if (!field.a.jet(inside(0, corner & 1), inside(1, corner & 2), 1, jet[0]) ||
+                !field.b.jet(inside(2, corner & 1), inside(3, corner & 2), 1, jet[1]))
+                continue;
+            for (int r = 0; r < 3; ++r) {
+                std::array<double, 2> sum{};
+                for (int c = 0; c < 3; ++c) {
+                    const int k = free[c];
+                    double entry = r == c ? 1.0 : 0.0;
+                    for (int d = 0; d < 3; ++d) {
+                        const double term = inverse[r][d] * jet[k / 2][2 - k % 2][d] * scale[c];
+                        entry += k < 2 ? -term : term;
+                        size += std::abs(term);
+                    }
+                    sum[k / 2] += std::abs(entry);
+                }
+                for (int side = 0; side < 2; ++side)
+                    least[r][side] = std::max(least[r][side], sum[side]);
+            }
+        }
+        if (std::any_of(least.begin(), least.end(), [size](const std::array<double, 2>& row) { return row[0] + row[1] > 1.0 + 1e-9 * size; }))
+            continue;
         SsiPatchBounds a, b;
-        if (!nurbs_interval::surface_bounds(field.a, {lower[0], upper[0], lower[1], upper[1]}, origin, a, true, true) ||
-            !nurbs_interval::surface_bounds(field.b, {lower[2], upper[2], lower[3], upper[3]}, origin, b, true, true))
+        if (!field_bounds(field, 0, {lower[0], upper[0], lower[1], upper[1]}, origin, a, true) ||
+            !field_bounds(field, 1, {lower[2], upper[2], lower[3], upper[3]}, origin, b, true))
+            continue;
+        SsiInterval matrix[3][3];
+        double contraction_bound = 0.0;
+        bool covered = true;
+        for (int r = 0; r < 3; ++r) {
+            SsiInterval contraction;
+            for (int c = 0; c < 3; ++c) {
+                matrix[r][c] = SsiInterval(r == c ? 1.0 : 0.0);
+                const int k = free[c];
+                for (int d = 0; d < 3; ++d) {
+                    const SsiInterval derivative = k < 2 ? a.derivative[k][d] : SsiInterval(-1.0) * b.derivative[k - 2][d];
+                    matrix[r][c] = matrix[r][c] - SsiInterval(inverse[r][d]) * derivative * SsiInterval(scale[c]);
+                }
+                contraction = contraction + SsiInterval(nurbs_interval::magnitude(matrix[r][c]));
+            }
+            contraction_bound = std::max(contraction_bound, contraction.hi);
+            covered = covered && contraction.hi < 1.0;
+        }
+        if (chart) {
+            (*chart)["status"] = "krawczyk_inclusion_unproved";
+            (*chart)["contraction"] = contraction_bound;
+        }
+        // The residual along the fixed parameter is bounded only for a chart that contracts.
+        if (!covered)
             continue;
         std::array<double, 4> center_lo = root;
         std::array<double, 4> center_hi = root;
         center_lo[fixed] = lo[fixed];
         center_hi[fixed] = hi[fixed];
-        SsiPatchBounds a0, b0;
+        // The surface whose parameters both stay at the root has the root's enclosure, bounded above.
+        SsiPatchBounds a0 = root_a, b0 = root_b;
         if (chart)
             (*chart)["status"] = "center_residual_bounds_unproved";
-        if (!nurbs_interval::surface_bounds(field.a, {center_lo[0], center_hi[0], center_lo[1], center_hi[1]}, origin, a0, false) ||
-            !nurbs_interval::surface_bounds(field.b, {center_lo[2], center_hi[2], center_lo[3], center_hi[3]}, origin, b0, false))
+        if (fixed < 2 ? !root_b_enclosed || !field_bounds(field, 0, {center_lo[0], center_hi[0], center_lo[1], center_hi[1]}, origin, a0, false)
+            : !root_a_enclosed || !field_bounds(field, 1, {center_lo[2], center_hi[2], center_lo[3], center_hi[3]}, origin, b0, false))
             continue;
         std::array<SsiInterval, 3> domain;
         std::array<SsiInterval, 3> interior;
@@ -9962,11 +11023,8 @@ bool seed_cell_covered(const SurfaceSurfaceField& field, const SeedCellPair& pai
             domain[c] = {first.lo, last.hi};
             interior[c] = {first.hi, last.lo};
         }
-        bool covered = true;
         std::array<SsiInterval, 3> image;
         std::array<SsiInterval, 3> forcing;
-        SsiInterval matrix[3][3];
-        double contraction_bound = 0.0;
         for (int r = 0; r < 3; ++r) {
             SsiInterval center_residual, fixed_derivative;
             for (int d = 0; d < 3; ++d) {
@@ -9989,23 +11047,12 @@ bool seed_cell_covered(const SurfaceSurfaceField& field, const SeedCellPair& pai
                     image[r] = common;
                 }
             }
-            SsiInterval contraction;
-            for (int c = 0; c < 3; ++c) {
-                matrix[r][c] = SsiInterval(r == c ? 1.0 : 0.0);
-                const int k = free[c];
-                for (int d = 0; d < 3; ++d) {
-                    const SsiInterval derivative = k < 2 ? a.derivative[k][d] : SsiInterval(-1.0) * b.derivative[k - 2][d];
-                    matrix[r][c] = matrix[r][c] - SsiInterval(inverse[r][d]) * derivative * SsiInterval(scale[c]);
-                }
-                contraction = contraction + SsiInterval(nurbs_interval::magnitude(matrix[r][c]));
+            for (int c = 0; c < 3; ++c)
                 image[r] = image[r] + matrix[r][c] * domain[c];
-            }
-            contraction_bound = std::max(contraction_bound, contraction.hi);
-            covered = covered && contraction.hi < 1.0 && image[r].lo > interior[r].lo && image[r].hi < interior[r].hi;
+            covered = covered && image[r].lo > interior[r].lo && image[r].hi < interior[r].hi;
         }
         if (chart) {
             (*chart)["status"] = "krawczyk_inclusion_unproved";
-            (*chart)["contraction"] = contraction_bound;
             (*chart)["image"] = {{image[0].lo, image[0].hi}, {image[1].lo, image[1].hi}, {image[2].lo, image[2].hi}};
             (*chart)["interior"] = {{interior[0].lo, interior[0].hi}, {interior[1].lo, interior[1].hi}, {interior[2].lo, interior[2].hi}};
         }
@@ -10053,7 +11100,7 @@ bool seed_cell_covered(const SurfaceSurfaceField& field, const SeedCellPair& pai
                     graph.boundary_fixed_width = free_width;
                     graph.boundary_anchor_certified = std::isfinite(free_width) && free_width > 0.0 &&
                         normalized_graph_derivative(matrix, forcing, contraction_bound, graph.boundary_derivative);
-                } else if (!graph_root_box(field, graph, root, graph.anchor)) {
+                } else if (!graph_root_box(field, graph, root, graph.anchor, root_enclosed ? &root_gap : nullptr)) {
                     continue;
                 }
                 bool retained = true;
@@ -10413,14 +11460,22 @@ bool march_predict(const SurfaceSurfaceField& field, SurfaceSurfaceMarch& m, std
     return true;
 }
 
-/// Whether the step from p_prev to p_cur turns more than acos(0.985) from the previous direction.
-bool march_turns_sharply(const SurfaceSurfaceMarch& m) {
+/// Whether the step from p_prev to p_cur turns more than acos(0.985) from the previous direction, on a first step from its own, or ends where the curve runs back against it. A step is judged from the first one on, as OCCT's IntWalk_PWalking::TestDeflection does: unjudged, a first step of full length lands across a hairpin on the returning leg.
+bool march_turns_sharply(const SurfaceSurfaceField& field, const SurfaceSurfaceMarch& m, double dir_sign) {
 
+    const std::array<double, 3>& from = m.have_prev_d ? m.prev_d : m.d;
     double sd0 = (m.p_cur[0] - m.p_prev[0]) / m.step_len;
     double sd1 = (m.p_cur[1] - m.p_prev[1]) / m.step_len;
     double sd2 = (m.p_cur[2] - m.p_prev[2]) / m.step_len;
 
-    return sd0 * m.prev_d[0] + sd1 * m.prev_d[1] + sd2 * m.prev_d[2] < 0.985;
+    if (sd0 * from[0] + sd1 * from[1] + sd2 * from[2] < 0.985)
+        return true;
+
+    std::array<double, 3> ahead;
+    Vector sa, sau, sav, sbu, sbv;
+
+    return field.tangent(m.xn, dir_sign, ahead, sa, sau, sav, sbu, sbv) &&
+        ahead[0] * m.d[0] + ahead[1] * m.d[1] + ahead[2] * m.d[2] < 0.0;
 }
 
 bool correct_boundary_step(const SurfaceSurfaceField& field, SurfaceSurfaceMarch& m) {
@@ -10436,7 +11491,7 @@ bool correct_boundary_step(const SurfaceSurfaceField& field, SurfaceSurfaceMarch
 }
 
 /// Up to seven attempts at one step, halving h after a failed corrector or a sharp turn.
-bool march_step(const SurfaceSurfaceField& field, SurfaceSurfaceMarch& m) {
+bool march_step(const SurfaceSurfaceField& field, SurfaceSurfaceMarch& m, double dir_sign) {
 
     int attempts = 0;
 
@@ -10462,7 +11517,7 @@ bool march_step(const SurfaceSurfaceField& field, SurfaceSurfaceMarch& m) {
         m.p_cur = field.point(m.xn);
         m.step_len = triple_distance(m.p_cur, m.p_prev);
 
-        if (m.have_prev_d && m.step_len > 1e-14 && march_turns_sharply(m) && attempts < 6 && m.boundary < 0) {
+        if (m.step_len > 1e-14 && attempts < 6 && m.boundary < 0 && march_turns_sharply(field, m, dir_sign)) {
             m.why = "angle";
             m.h *= 0.5;
             attempts += 1;
@@ -10513,7 +11568,7 @@ bool trace_dir(
     std::array<double, 3> start_direction = {};
 
     for (int step_i = 0; step_i < field.max_steps; step_i++) {
-        if (!march_direction(field, m, dir_sign) || !march_step(field, m))
+        if (!march_direction(field, m, dir_sign) || !march_step(field, m, dir_sign))
             break;
 
         if (step_i == 0)
@@ -10623,6 +11678,31 @@ bool boundary_trace_start(const SurfaceSurfaceField& field,
 }
 
 /// Trace both directions from a seed into one unwrapped run; false when it is too short.
+/// One point where the walk has two a rounding apart, as on either side of a seam it stepped onto: the one inside the domain stays. OCCT's IntWalk_PWalking does not append a point that has not left the previous one. Left in, the pair is a step with no length that no seam cut divides.
+void drop_repeated_points(const SurfaceSurfaceField& field, std::vector<std::array<double, 4>>& quad) {
+    const auto inside = [&field](const std::array<double, 4>& q) {
+        for (int k = 0; k < 4; ++k)
+            if (q[k] < field.lo[k] || q[k] > field.hi[k])
+                return false;
+        return true;
+    };
+    std::vector<std::array<double, 4>> distinct;
+
+    for (const std::array<double, 4>& q : quad) {
+        bool repeated = !distinct.empty();
+
+        for (int k = 0; k < 4 && repeated; ++k)
+            repeated = std::abs(q[k] - distinct.back()[k]) <= field.range[k] * 1e-12;
+
+        if (!repeated)
+            distinct.push_back(q);
+        else if (!inside(distinct.back()) && inside(q))
+            distinct.back() = q;
+    }
+
+    quad = std::move(distinct);
+}
+
 bool trace_seed(
     const SurfaceSurfaceField& field,
     const std::array<double, 4>& x0,
@@ -10660,6 +11740,7 @@ bool trace_seed(
         return false;
 
     unwrap_quad(field, quad);
+
     is_loop = fwd_closed;
 
     if (is_loop)
@@ -10797,6 +11878,10 @@ bool snap_quad_to_seam(const SurfaceSurfaceField& field, const std::array<double
 
         if (std::abs(p[k] - seam) < field.range[k] * 1e-9 && std::abs(p[k] - prev[k]) > field.range[k] * 1e-9) {
             p[k] = seam;
+            // A snapped point must still be on the curve, or the piece ending there can not be certified up to its end.
+            std::array<double, 4> solved = p;
+            if (field.correct_on_seam(solved, k) && solved[k] == seam)
+                p = solved;
             on_seam = true;
         }
     }
@@ -10977,10 +12062,21 @@ std::vector<std::pair<std::vector<std::array<double, 4>>, bool>> quad_pieces(
     return pieces;
 }
 
-/// Shift closed parameters of a piece by whole periods so its middle sample lies in the domain.
+/// Shift closed parameters of a piece by whole periods so the middle of its extent lies in the domain: a sample may sit on the seam itself, where either period is as good, and a short piece between a crease and the seam has no other.
 void shift_quad_piece(const SurfaceSurfaceField& field, std::vector<std::array<double, 4>>& piece_pts) {
 
-    const std::array<double, 4> mid = piece_pts[piece_pts.size() / 2];
+    std::array<double, 4> mid;
+
+    for (int k = 0; k < 4; k++) {
+        double lowest = piece_pts.front()[k], highest = lowest;
+
+        for (const std::array<double, 4>& p : piece_pts) {
+            lowest = std::min(lowest, p[k]);
+            highest = std::max(highest, p[k]);
+        }
+
+        mid[k] = std::midpoint(lowest, highest);
+    }
 
     for (int k = 0; k < 4; k++) {
         if (!field.closed[k])
@@ -11153,100 +12249,57 @@ bool certified_surface_fit(const SurfaceSurfaceField& field,
                field.tolerance) == ParameterMatch::Matched;
 }
 
-/// First and second derivatives of a section and its two pcurves along the world arc.
-struct SectionJet {
-    Vector world_first, world_second, a_first, a_second, b_first, b_second;
-};
-
-/// The two surfaces fix the tangent and each the curvature along its own normal, so no neighbouring sample is needed.
 bool section_jet(const SurfaceSurfaceField& field, const std::array<double, 4>& x, const Vector& forward, SectionJet& jet) {
-    const std::vector<Vector> a = field.a.evaluate(field.wrap(0, x[0]), field.wrap(1, x[1]), 2);
-    const std::vector<Vector> b = field.b.evaluate(field.wrap(2, x[2]), field.wrap(3, x[3]), 2);
-    if (a.size() != 6 || b.size() != 6)
-        return false;
-    const auto in_surface = [](const Vector& su, const Vector& sv, const Vector& along, Vector& result) {
-        const double uu = su.dot(su), uv = su.dot(sv), vv = sv.dot(sv);
-        const double determinant = uu * vv - uv * uv;
-        if (!(determinant > 0.0))
-            return false;
-        const double p = along.dot(su), q = along.dot(sv);
-        result = Vector((p * vv - q * uv) / determinant, (q * uu - p * uv) / determinant, 0.0);
-        return true;
-    };
-    const auto bending = [](const std::vector<Vector>& s, const Vector& first) {
-        return s[5] * (first[0] * first[0]) + s[4] * (2.0 * first[0] * first[1]) + s[2] * (first[1] * first[1]);
-    };
-    Vector na = a[3].cross(a[1]);
-    Vector nb = b[3].cross(b[1]);
-    if (!na.normalize_self() || !nb.normalize_self())
-        return false;
-    Vector tangent = na.cross(nb);
-    if (tangent.magnitude() < 1e-3 || !tangent.normalize_self())
-        return false;
-    if (tangent.dot(forward) < 0.0)
-        tangent *= -1.0;
-    Vector a_first, b_first, a_second, b_second;
-    if (!in_surface(a[3], a[1], tangent, a_first) || !in_surface(b[3], b[1], tangent, b_first))
-        return false;
-    const Vector a_bend = bending(a, a_first);
-    const Vector b_bend = bending(b, b_first);
-    const Vector across_b = nb.cross(tangent);
-    const Vector across_a = tangent.cross(na);
-    const double volume = na.dot(across_b);
-    if (std::abs(volume) < 1e-6)
-        return false;
-    const Vector second = (across_b * a_bend.dot(na) + across_a * b_bend.dot(nb)) * (1.0 / volume);
-    if (!in_surface(a[3], a[1], second - a_bend, a_second) || !in_surface(b[3], b[1], second - b_bend, b_second))
-        return false;
-    jet = {tangent, second, a_first, a_second, b_first, b_second};
-    return true;
+    return section_jet(field.a.evaluate(field.wrap(0, x[0]), field.wrap(1, x[1]), 2),
+        field.b.evaluate(field.wrap(2, x[2]), field.wrap(3, x[3]), 2), forward, jet);
 }
 
-/// A quintic Bezier per sample interval from the exact section jets: sixth order, where a spline through the points is fourth.
+/// A quintic piece per sample interval from the exact section jets: sixth order, where a spline through the points is fourth.
+/// The parameters become the arc, so that one jet serves both sides of an inner sample and the join is C2.
 bool quintic_section(
     const SurfaceSurfaceField& field,
     const std::vector<std::array<double, 4>>& samples,
-    const std::vector<double>& parameters,
+    std::vector<double>& parameters,
     std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>& triple
 ) {
-    std::vector<nurbs_hermite::QuinticSpan> world, first, second;
     const double inside = 1e-10;
-    const auto world_point = [&field](const std::array<double, 4>& x) {
-        const std::array<double, 3> p = field.point(x);
-        return Point(p[0], p[1], p[2]);
-    };
-    for (size_t i = 1; i < samples.size(); ++i) {
-        std::array<double, 4> head = samples[i - 1], tail = samples[i];
-        // one-sided at a crease: a little inside the interval
-        for (int k = 0; k < 4; ++k) {
-            head[k] += (samples[i][k] - samples[i - 1][k]) * inside;
-            tail[k] -= (samples[i][k] - samples[i - 1][k]) * inside;
-        }
-        const Point p0 = world_point(samples[i - 1]), p1 = world_point(samples[i]);
-        const Vector forward = p1 - p0;
-        SectionJet s, e;
-        if (!section_jet(field, head, forward, s) || !section_jet(field, tail, forward, e))
-            return false;
-        const double t0 = parameters[i - 1], t1 = parameters[i];
-        // The three curves share t only if t runs with the true arc: a chord's error here is a fourth order error in the fit.
-        double arc = forward.magnitude();
-        for (int pass = 0; pass < 3; ++pass) {
-            const double speed = arc / (t1 - t0);
-            const NurbsCurve trial = nurbs_hermite::quintic({{t0, t1, p0, p1, s.world_first * speed, e.world_first * speed,
-                s.world_second * (speed * speed), e.world_second * (speed * speed)}});
-            if (!trial.is_valid())
-                return false;
-            arc = trial.length();
-        }
-        const double speed = arc / (t1 - t0), bend = speed * speed;
-        world.push_back({t0, t1, p0, p1, s.world_first * speed, e.world_first * speed, s.world_second * bend, e.world_second * bend});
-        first.push_back({t0, t1, Point(samples[i - 1][0], samples[i - 1][1], 0.0), Point(samples[i][0], samples[i][1], 0.0),
-            s.a_first * speed, e.a_first * speed, s.a_second * bend, e.a_second * bend});
-        second.push_back({t0, t1, Point(samples[i - 1][2], samples[i - 1][3], 0.0), Point(samples[i][2], samples[i][3], 0.0),
-            s.b_first * speed, e.b_first * speed, s.b_second * bend, e.b_second * bend});
+    const size_t count = samples.size();
+    std::vector<Point> points(count), first(count), second(count);
+    for (size_t i = 0; i < count; ++i) {
+        const std::array<double, 3> p = field.point(samples[i]);
+        points[i] = Point(p[0], p[1], p[2]);
+        first[i] = Point(samples[i][0], samples[i][1], 0.0);
+        second[i] = Point(samples[i][2], samples[i][3], 0.0);
     }
-    triple = {nurbs_hermite::quintic(world), nurbs_hermite::quintic(first), nurbs_hermite::quintic(second)};
-    return std::get<0>(triple).is_valid() && std::get<1>(triple).is_valid() && std::get<2>(triple).is_valid();
+    std::vector<SectionJet> starts(count), ends(count);
+    for (size_t i = 1; i < count; ++i) {
+        const Vector forward = points[i] - points[i - 1];
+        std::array<double, 4> head = samples[i - 1], tail = samples[i];
+        // one-sided at an end, which may lie on a crease: a little inside the interval
+        for (int k = 0; k < 4; ++k) {
+            if (i == 1)
+                head[k] += (samples[i][k] - samples[i - 1][k]) * inside;
+            if (i + 1 == count)
+                tail[k] -= (samples[i][k] - samples[i - 1][k]) * inside;
+        }
+        if (i > 1)
+            starts[i] = ends[i - 1];
+        else if (!section_jet(field, head, forward, starts[i]))
+            return false;
+        if (!section_jet(field, tail, forward, ends[i]))
+            return false;
+    }
+    std::vector<double> along;
+    double speed;
+    if (!section_arcs(points, starts, ends, along, speed))
+        return false;
+    triple = {section_track(points, along, speed, starts, ends, &SectionJet::world_first, &SectionJet::world_second),
+        section_track(first, along, speed, starts, ends, &SectionJet::a_first, &SectionJet::a_second),
+        section_track(second, along, speed, starts, ends, &SectionJet::b_first, &SectionJet::b_second)};
+    if (!std::get<0>(triple).is_valid() || !std::get<1>(triple).is_valid() || !std::get<2>(triple).is_valid())
+        return false;
+    parameters = std::move(along);
+    return true;
 }
 
 /// Section triple of one seam-free piece with adaptive paired-lift residual checks.
@@ -11270,6 +12323,7 @@ bool piece_triple(
         return false;
 
     SurfaceSurfaceField refined = field;
+    double enough = 0.0;
     if (field.chart_pieces) {
         // Samples far tighter than the tolerance: the volume under a trim moves with the trim's error times its reach.
         double reach = 0.0;
@@ -11280,6 +12334,7 @@ bool piece_triple(
                     reach = std::max({reach, std::abs(point[0]), std::abs(point[1]), std::abs(point[2])});
                 }
         refined.conv_tol = std::min(field.conv_tol, std::max(field.tolerance * 1e-4, reach * 64.0 * std::numeric_limits<double>::epsilon()));
+        enough = traced_gap(field.tolerance, reach);
     }
     const std::array<double, 3> dummy = {0.0, 0.0, 0.0};
     for (size_t i = 0; i < piece_pts.size(); ++i) {
@@ -11287,6 +12342,12 @@ bool piece_triple(
         int pinned = -1;
         if (i == 0 || i + 1 == piece_pts.size())
             for (int k = 0; k < 4; ++k) {
+                // An end a rounding off a seam is on it: left beside it, the piece ends outside the domain.
+                if (refined.closed[k]) {
+                    const double seam = refined.lo[k] + std::round((piece_pts[i][k] - refined.lo[k]) / refined.range[k]) * refined.range[k];
+                    if (std::abs(piece_pts[i][k] - seam) <= 64.0 * std::numeric_limits<double>::epsilon() * refined.range[k])
+                        piece_pts[i][k] = seam;
+                }
                 const double value = refined.wrap(k, piece_pts[i][k]);
                 if (value == refined.lo[k] || value == refined.hi[k] ||
                     std::find(refined.creases[k].begin(), refined.creases[k].end(), value) != refined.creases[k].end())
@@ -11296,20 +12357,36 @@ bool piece_triple(
             throw std::runtime_error("Native surface section point could not be refined");
 
     }
-    // The fit puts samples where its error asks for them: start from few.
-    if (!field.chart_pieces)
-        refine_quad_piece(refined, piece_pts);
-    const std::vector<std::array<double, 4>> marched = piece_pts;
-    if (field.chart_pieces && piece_pts.size() > 17) {
-        std::vector<std::array<double, 4>> sparse;
-        const size_t stride = (piece_pts.size() - 1) / 16;
-        for (size_t i = 0; i + stride < piece_pts.size(); i += stride)
-            sparse.push_back(piece_pts[i]);
-        sparse.push_back(piece_pts.back());
-        piece_pts = std::move(sparse);
+    if (field.chart_pieces) {
+        // The fit puts nodes where its error asks for them, among the marched samples: a closed piece starts from four parts.
+        std::vector<std::array<double, 4>> samples = piece_pts;
+        samples.erase(std::unique(samples.begin(), samples.end()), samples.end());
+        std::vector<int> role(samples.size(), 0);
+        role.front() = role.back() = 2;
+        for (size_t part = 1; piece_loop && part < 4; ++part)
+            if (const size_t node = (samples.size() - 1) * part / 4; role[node] == 0)
+                role[node] = 1;
+        const auto fit = [&](const std::vector<size_t>& nodes, std::vector<double>& along) {
+            std::vector<std::array<double, 4>> picked;
+            for (size_t node : nodes)
+                picked.push_back(samples[node]);
+            return quintic_section(refined, picked, along, triple);
+        };
+        const auto between = [&](size_t index) {
+            std::array<double, 4> middle;
+            for (int k = 0; k < 4; ++k)
+                middle[k] = std::midpoint(samples[index - 1][k], samples[index][k]);
+            if (!refined.correct(middle, false, dummy, dummy) || middle == samples[index - 1] || middle == samples[index])
+                return false;
+            samples.insert(samples.begin() + index, middle);
+            return true;
+        };
+        if (samples.size() > (piece_loop ? 3u : 1u) &&
+            even_nodes(role, enough, fit, [&](double t) { return surface_fit_error(field, triple, t); }, between))
+            return true;
     }
-    bool jets = field.chart_pieces;
-    bool chord_refined = !field.chart_pieces;
+    // Near a tangency the jets are not to be had, and the spline through the samples stands.
+    refine_quad_piece(refined, piece_pts);
     for (int iteration = 0; iteration < 20 && piece_pts.size() <= 32768; ++iteration) {
         piece_pts.erase(std::unique(piece_pts.begin(), piece_pts.end()), piece_pts.end());
         if (piece_pts.size() < (piece_loop ? 4u : 2u))
@@ -11330,17 +12407,8 @@ bool piece_triple(
         }
         try {
             ssi_diagnostics::Timer interpolation(ssi_diagnostics::Stage::Interpolation);
-            jets = jets && quintic_section(refined, piece_pts, parameters, triple);
-            if (!jets && !chord_refined) {
-                piece_pts = marched;
-                refine_quad_piece(refined, piece_pts);
-                chord_refined = true;
-                iteration = 0;
-                continue;
-            }
-            if (!jets)
-                triple = {fit_surface_track(pts3, parameters, piece_loop), fit_surface_track(pts_pa, parameters, piece_loop),
-                    fit_surface_track(pts_pb, parameters, piece_loop)};
+            triple = {fit_surface_track(pts3, parameters, piece_loop), fit_surface_track(pts_pa, parameters, piece_loop),
+                fit_surface_track(pts_pb, parameters, piece_loop)};
         } catch (section_fit::Error& error) {
             error.world_samples = pts3;
             error.pcurve_samples = pts_pa;
@@ -11348,13 +12416,203 @@ bool piece_triple(
             throw;
         }
         ssi_diagnostics::Timer refinement(ssi_diagnostics::Stage::Refinement);
-        // Sixth order reaches a trim the volume can not feel; the spline, near a tangency, stops at the tolerance's own share.
-        if (!refine_surface_fit(refined, triple, parameters, piece_pts, jets ? 0.02 : 0.5))
+        if (!refine_surface_fit(refined, triple, parameters, piece_pts, 0.5))
             return true;
     }
     if (certified_surface_fit(field, triple))
         return true;
     throw std::runtime_error(surface_fit_failure(field, triple, piece_pts.size()));
+}
+
+/// The recognised plane, sphere, cylinder, cone or torus of a surface with a unit axis: kind 0 where there is none, or where composed on patches of `degree` it passes the degree limit.
+nurbs_implicit::Implicit recognised_form(const NurbsSurface& surface, double tolerance, int degree) {
+    const RecogSurface recognised = recognize_surface(surface, tolerance);
+    nurbs_implicit::Implicit f = {static_cast<int>(recognised.kind), recognised.p1, recognised.p2, recognised.r, recognised.r2};
+    const double length = std::hypot(f.axis[0], f.axis[1], f.axis[2]);
+    if (f.kind == RecogSurface::NONE || (f.kind != RecogSurface::SPHERE && !(length > 0.0)) || (f.kind != RecogSurface::PLANE && !(f.radius > 0.0)) ||
+        (f.kind == RecogSurface::TORUS && !(f.minor > 0.0 && f.minor < f.radius)) || f.degree() * degree > nurbs_implicit::degree_limit)
+        return {};
+    if (f.kind != RecogSurface::SPHERE)
+        for (double& value : f.axis)
+            value /= length;
+    return f;
+}
+
+/// A bound of the slope of a polynomial along one parameter of its square.
+SsiInterval bernstein_slope(const nurbs_implicit::Bernstein& f, int direction) {
+    double change = 0.0;
+    for (int i = 0; i + (direction == 0) <= f.m; ++i)
+        for (int j = 0; j + (direction == 1) <= f.n; ++j)
+            change = std::max(change, std::abs(f.at(i + (direction == 0), j + (direction == 1)) - f.at(i, j)));
+    return SsiInterval(direction ? f.n : f.m) * (nurbs_interval::outward(change, change) + SsiInterval(4.0 * f.error));
+}
+
+/// The gradient of the polynomial `compose` writes for the form, over a box of points about the origin.
+std::array<SsiInterval, 3> implicit_gradient(const nurbs_implicit::Implicit& f, const std::array<double, 3>& origin, const std::array<SsiInterval, 3>& x) {
+    std::array<SsiInterval, 3> d, gradient;
+    SsiInterval along, square;
+    for (int k = 0; k < 3; ++k) {
+        d[k] = x[k] + SsiInterval(origin[k] - f.point[k]);
+        along = along + SsiInterval(f.axis[k]) * d[k];
+        square = square + d[k] * d[k];
+    }
+    const double cosine = std::cos(f.radius), major = f.radius * f.radius;
+    for (int k = 0; k < 3; ++k) {
+        const SsiInterval radial = d[k] - along * SsiInterval(f.axis[k]);
+        gradient[k] = f.kind == RecogSurface::PLANE ? SsiInterval(f.axis[k]) : f.kind == RecogSurface::SPHERE ? SsiInterval(2.0) * d[k] :
+            f.kind == RecogSurface::CYLINDER ? SsiInterval(2.0) * radial :
+            f.kind == RecogSurface::CONE ? SsiInterval(2.0) * along * SsiInterval(f.axis[k]) + SsiInterval(2.0 * -(cosine * cosine)) * d[k] :
+            SsiInterval(4.0) * (square + SsiInterval(major - f.minor * f.minor)) * d[k] + SsiInterval(2.0 * (-4.0 * major)) * radial;
+    }
+    return gradient;
+}
+
+/// The recognised form of surface q composed on the Bezier patches of surface p, both about one origin: what the walk certificate reads in the two parameters of p.
+struct ImplicitWalk {
+    const SurfaceSurfaceField& field;
+    int p, q;
+    nurbs_implicit::Implicit f;
+    std::array<double, 3> origin;
+    std::array<nurbs_implicit::Patches, 2> patches;
+    mutable std::vector<std::optional<nurbs_implicit::Bernstein>> forms;
+    mutable std::vector<std::optional<std::array<double, 3>>> rims;
+
+    ImplicitWalk(const SurfaceSurfaceField& field, int q, const nurbs_implicit::Implicit& f, const std::array<double, 3>& origin)
+        : field(field), p(1 - q), q(q), f(f), origin(origin), patches{{{field.a, origin}, {field.b, origin}}},
+          forms(patches[p].count(0) * patches[p].count(1)), rims(patches[q].count(0) * patches[q].count(1)) {}
+
+    /// The form on a patch of p, null where the patch has no Bezier form.
+    const nurbs_implicit::Bernstein* form(int i, int j) const {
+        std::optional<nurbs_implicit::Bernstein>& slot = forms[i * patches[p].count(1) + j];
+        if (!slot) {
+            const std::array<nurbs_implicit::Bernstein, 4>* h = patches[p].at(i, j);
+            slot = h ? nurbs_implicit::compose(*h, f, origin) : nurbs_implicit::Bernstein(-1, 0);
+        }
+        return slot->m < 0 ? nullptr : &*slot;
+    }
+
+    /// On a patch of q, bounds of how far the form strays from zero and of its slope along each parameter of the patch's square.
+    const std::array<double, 3>* rim(int i, int j) const {
+        std::optional<std::array<double, 3>>& slot = rims[i * patches[q].count(1) + j];
+        if (!slot) {
+            slot = std::array<double, 3>{-1.0, 0.0, 0.0};
+            if (const std::array<nurbs_implicit::Bernstein, 4>* h = patches[q].at(i, j)) {
+                const nurbs_implicit::Bernstein form = nurbs_implicit::compose(*h, f, origin);
+                const nurbs_implicit::Bernstein& weight = (*h)[3];
+                const SsiInterval stray = SsiInterval(form.peak()) + SsiInterval(form.error);
+                const SsiInterval light = SsiInterval(*std::min_element(weight.c.begin(), weight.c.end())) - SsiInterval(weight.error);
+                const SsiInterval heavy = SsiInterval(weight.peak()) + SsiInterval(weight.error);
+                SsiInterval power(1.0);
+                for (int k = 0; k < f.degree(); ++k)
+                    power = power * light;
+                if (light.lo > 0.0) {
+                    (*slot)[0] = (stray / power).hi;
+                    for (int direction = 0; direction < 2; ++direction)
+                        (*slot)[1 + direction] = ((bernstein_slope(form, direction) * heavy +
+                            SsiInterval(f.degree()) * stray * bernstein_slope(weight, direction)) / (power * light)).hi;
+                }
+            }
+        }
+        return (*slot)[0] >= 0.0 && std::isfinite((*slot)[0] + (*slot)[1] + (*slot)[2]) ? &*slot : nullptr;
+    }
+};
+
+/// The middle of where the two surfaces' cell boxes overlap.
+std::array<double, 3> overlap_middle(const SurfaceSurfaceField& field) {
+    std::array<double, 3> middle;
+    for (int d = 0; d < 3; ++d) {
+        std::array<double, 4> extent = {field.boxes_a.front()[d], field.boxes_a.front()[d + 3], field.boxes_b.front()[d], field.boxes_b.front()[d + 3]};
+        for (int side = 0; side < 2; ++side)
+            for (const std::array<double, 12>& box : side ? field.boxes_b : field.boxes_a) {
+                extent[2 * side] = std::min(extent[2 * side], box[d]);
+                extent[2 * side + 1] = std::max(extent[2 * side + 1], box[d + 3]);
+            }
+        middle[d] = std::midpoint(std::max(extent[0], extent[2]), std::min(extent[1], extent[3]));
+    }
+    return middle;
+}
+
+/// The recognised form of either surface composed on the other's patches: first the side whose other has no pole, then the lower degree.
+std::vector<ImplicitWalk> implicit_walks(const SurfaceSurfaceField& field) {
+    const NurbsSurface* surfaces[2] = {&field.a, &field.b};
+    std::array<nurbs_implicit::Implicit, 2> forms;
+    std::vector<std::pair<double, int>> order;
+    for (int q = 0; q < 2; ++q) {
+        const NurbsSurface& other = *surfaces[1 - q];
+        forms[q] = recognised_form(*surfaces[q], field.tolerance, std::max(other.degree(0), other.degree(1)));
+        if (forms[q].kind == RecogSurface::NONE)
+            continue;
+        const bool pole = other.is_singular(0) || other.is_singular(1) || other.is_singular(2) || other.is_singular(3);
+        order.push_back({(pole ? 1e6 : 1.0) * (forms[q].degree() * other.degree(0) + 1.0) * (forms[q].degree() * other.degree(1) + 1.0), q});
+    }
+    std::sort(order.begin(), order.end());
+    std::vector<ImplicitWalk> walks;
+    walks.reserve(2);
+    const std::array<double, 3> origin = overlap_middle(field);
+    for (const auto& [work, q] : order)
+        walks.emplace_back(field, q, forms[q], origin);
+    return walks;
+}
+
+/// A walk arc proved in the two parameters (u, v) of p. On a cell of a patch of p the form N(u, v) = w^k F(S_p(u, v)) of q's recognised polynomial F is monotone across the parameter `d` and keeps one sign beyond `band` + its rounding on each side across it. Every point of the cell lifts to exactly one point of a box of q's parameters with the same two coordinates along the `tangents` (Krawczyk), and F's gradient is not normal to them between the two: a point of the cell and its lift are one point of the section exactly where N equals w^k F(S_q) of the lift, which strays from zero by at most `band` and turns across d by at most what `slope` is net of. So the section in the cell and the box is one arc, a graph over d across the whole cell.
+struct ImplicitCell {
+    const ImplicitWalk* walk = nullptr;
+    int d = 0;
+    std::array<int, 2> patch{};
+    std::array<SsiInterval, 4> start, end;
+    nurbs_implicit::Bernstein form;
+    double slope = 0.0, band = 0.0, drift = 0.0, inverse = 0.0;
+    std::array<std::array<double, 3>, 2> tangents{};
+
+    /// An enclosure, about the origin, of a surface's point at two of the joint parameters, on p's cell patch or q's patch that holds them.
+    std::array<SsiInterval, 3> point(int side, const std::array<double, 4>& x) const {
+        const nurbs_implicit::Patches& patches = walk->patches[side];
+        std::array<int, 2> at = patch;
+        std::array<SsiInterval, 2> unit;
+        for (int r = 0; r < 2; ++r) {
+            const std::vector<double>& spans = patches.spans[r];
+            if (side == walk->q)
+                at[r] = std::clamp(static_cast<int>(std::upper_bound(spans.begin(), spans.end(), x[2 * side + r]) - spans.begin()) - 1, 0, patches.count(r) - 1);
+            unit[r] = (SsiInterval(x[2 * side + r]) - SsiInterval(spans[at[r]])) / (SsiInterval(spans[at[r] + 1]) - SsiInterval(spans[at[r]]));
+        }
+        const std::array<nurbs_implicit::Bernstein, 4>& h = *patches.at(at[0], at[1]);
+        const SsiInterval weight = nurbs_implicit::value(h[3], unit[0], unit[1]);
+        std::array<SsiInterval, 3> result;
+        for (int k = 0; k < 3; ++k)
+            result[k] = nurbs_implicit::value(h[k], unit[0], unit[1]) / weight;
+        return result;
+    }
+};
+
+/// The box about a point of the joint parameters that holds the arc's point at its value of the parameter the arc is a graph over.
+bool implicit_root_box(const SurfaceSurfaceGraph& graph, const std::array<double, 4>& x, std::array<SsiInterval, 4>& box) {
+    const ImplicitCell& cell = *graph.cell;
+    const int p = cell.walk->p, q = cell.walk->q, e = 1 - cell.d;
+    for (int k = 0; k < 4; ++k)
+        if (!(x[k] >= graph.lower[k] && x[k] <= graph.upper[k]))
+            return false;
+    std::array<SsiInterval, 2> local;
+    for (int r = 0; r < 2; ++r)
+        local[r] = (SsiInterval(x[2 * p + r]) - cell.start[2 * p + r]) / (cell.end[2 * p + r] - cell.start[2 * p + r]);
+    const SsiInterval value = nurbs_implicit::value(cell.form, local[0], local[1]);
+    const double move = ((SsiInterval(nurbs_interval::magnitude(value)) + SsiInterval(cell.band)) / SsiInterval(cell.slope)).hi;
+    const SsiInterval across = nurbs_interval::outward(std::max(0.0, local[e].lo - move), std::min(1.0, local[e].hi + move));
+    const std::array<SsiInterval, 3> sp = cell.point(p, x), sq = cell.point(q, x);
+    double gap = 0.0;
+    for (const std::array<double, 3>& tangent : cell.tangents) {
+        SsiInterval along;
+        for (int k = 0; k < 3; ++k)
+            along = along + SsiInterval(tangent[k]) * (sp[k] - sq[k]);
+        gap = std::max(gap, nurbs_interval::magnitude(along));
+    }
+    const double reach = (SsiInterval(cell.inverse) * (SsiInterval(gap) + SsiInterval(cell.drift) * (SsiInterval(across.hi) - SsiInterval(across.lo)))).hi;
+    box[2 * p + cell.d] = SsiInterval(x[2 * p + cell.d]);
+    box[2 * p + e] = cell.start[2 * p + e] + across * (cell.end[2 * p + e] - cell.start[2 * p + e]);
+    for (int r = 0; r < 2; ++r)
+        box[2 * q + r] = SsiInterval(x[2 * q + r]) + SsiInterval(-reach, reach);
+    for (int k = 0; k < 4; ++k)
+        box[k] = SsiInterval(std::max(box[k].lo, graph.image[k].lo), std::min(box[k].hi, graph.image[k].hi));
+    return graph_contains(graph, box);
 }
 
 struct SurfaceSurfaceArc {
@@ -11364,9 +12622,263 @@ struct SurfaceSurfaceArc {
     std::array<SsiInterval, 4> first, last;
 };
 
+/// The enclosure of a - b at the points of a walk: a point ends one arc and starts the next.
+using PointGaps = std::map<std::array<double, 4>, std::array<SsiInterval, 3>>;
+
+/// The walk certificate of two march points in two parameters (ImplicitCell). False where it does not decide: the points on two patches of p, a turn or a touching in the cell, a lift that leaves q's domain or does not contract.
+bool implicit_arc(const ImplicitWalk& walk, const std::array<double, 4>& first, const std::array<double, 4>& last, SurfaceSurfaceArc& arc) {
+    using nurbs_implicit::Bernstein;
+    const int p = walk.p, q = walk.q;
+    const SurfaceSurfaceField& field = walk.field;
+    const auto cell = std::make_shared<ImplicitCell>();
+    cell->walk = &walk;
+    const auto locate = [&](int side, int r, double x) {
+        const std::vector<double>& spans = walk.patches[side].spans[r];
+        return std::clamp(static_cast<int>(std::upper_bound(spans.begin(), spans.end(), x) - spans.begin()) - 1, 0, walk.patches[side].count(r) - 1);
+    };
+    const auto knot = [&](int side, int r, int i, SsiInterval t) {
+        const std::vector<double>& spans = walk.patches[side].spans[r];
+        return SsiInterval(spans[i]) + t * (SsiInterval(spans[i + 1]) - SsiInterval(spans[i]));
+    };
+    const auto restrict = [](const std::array<Bernstein, 4>& h, const std::array<double, 2>& lo, const std::array<double, 2>& share) {
+        std::array<Bernstein, 4> result;
+        for (int k = 0; k < 4; ++k)
+            result[k] = nurbs_implicit::part(nurbs_implicit::part(h[k], 0, lo[0], share[0]), 1, lo[1], share[1]);
+        return result;
+    };
+    const auto project = [&](const std::array<SsiInterval, 3>& x, int r) {
+        SsiInterval along;
+        for (int k = 0; k < 3; ++k)
+            along = along + SsiInterval(cell->tangents[r][k]) * x[k];
+        return along;
+    };
+    // The cell of p, on one patch: the two points padded as the proof in four parameters pads them, the arc a graph over the parameter it moves more along.
+    for (int k = 0; k < 4; ++k) {
+        const std::vector<double>& spans = walk.patches[k / 2].spans[k % 2];
+        if (!(std::min(first[k], last[k]) >= spans.front() && std::max(first[k], last[k]) <= spans.back()))
+            return false;
+    }
+    for (int r = 0; r < 2; ++r) {
+        cell->patch[r] = locate(p, r, std::min(first[2 * p + r], last[2 * p + r]));
+        if (std::max(first[2 * p + r], last[2 * p + r]) > walk.patches[p].spans[r][cell->patch[r] + 1])
+            return false;
+    }
+    const std::array<Bernstein, 4>* hp = walk.patches[p].at(cell->patch[0], cell->patch[1]);
+    const Bernstein* whole = walk.form(cell->patch[0], cell->patch[1]);
+    if (!hp || !whole)
+        return false;
+    Vector point, du, dv;
+    if (p)
+        field.eval_b(first[2], first[3], point, du, dv);
+    else
+        field.eval_a(first[0], first[1], point, du, dv);
+    const std::array<double, 2> speed = {du.magnitude(), dv.magnitude()};
+    const std::array<double, 2> change = {last[2 * p] - first[2 * p], last[2 * p + 1] - first[2 * p + 1]};
+    const int d = cell->d = std::abs(change[0]) * speed[0] >= std::abs(change[1]) * speed[1] ? 0 : 1, e = 1 - d;
+    const double distance = std::hypot(change[0] * speed[0], change[1] * speed[1]);
+    std::array<double, 2> lo, share;
+    for (int r = 0; r < 2; ++r) {
+        const int k = 2 * p + r;
+        const double k0 = walk.patches[p].spans[r][cell->patch[r]], width = walk.patches[p].spans[r][cell->patch[r] + 1] - k0;
+        const double padding = std::max(128.0 * std::numeric_limits<double>::epsilon() * std::max(std::abs(first[k]), std::abs(last[k])),
+            std::min(width / 16.0, std::max(distance, field.tolerance) / (8.0 * std::max(speed[r], 1e-300))));
+        lo[r] = std::max(0.0, (std::min(first[k], last[k]) - padding - k0) / width);
+        const double hi = std::min(1.0, (std::max(first[k], last[k]) + padding - k0) / width);
+        if (!(lo[r] < hi))
+            return false;
+        share[r] = std::min(1.0, nurbs_interval::next_up((hi - lo[r]) / (1.0 - lo[r])));
+        cell->start[k] = knot(p, r, cell->patch[r], SsiInterval(lo[r]));
+        cell->end[k] = knot(p, r, cell->patch[r], SsiInterval(lo[r]) + SsiInterval(share[r]) * (SsiInterval(1.0) - SsiInterval(lo[r])));
+    }
+    cell->form = nurbs_implicit::part(nurbs_implicit::part(*whole, 0, lo[0], share[0]), 1, lo[1], share[1]);
+    const Bernstein& form = cell->form;
+    const int count = e ? form.n : form.m;
+    double low = std::numeric_limits<double>::infinity(), high = -low;
+    for (int i = 0; i + (e == 0) <= form.m; ++i)
+        for (int j = 0; j + (e == 1) <= form.n; ++j) {
+            const double step = form.at(i + (e == 0), j + (e == 1)) - form.at(i, j);
+            low = std::min(low, step);
+            high = std::max(high, step);
+        }
+    const double sign = low > 0.0 ? 1.0 : high < 0.0 ? -1.0 : 0.0;
+    if (count == 0 || sign == 0.0)
+        return false;
+    const SsiInterval rise = SsiInterval(count) * ((sign > 0.0 ? nurbs_interval::outward(low, low) : SsiInterval(0.0) - nurbs_interval::outward(high, high)) -
+        SsiInterval(2.0 * form.error));
+    const std::array<Bernstein, 4> hpc = restrict(*hp, lo, share);
+    std::array<SsiInterval, 3> sp, sq;
+    std::array<std::array<SsiInterval, 3>, 2> dp;
+    if (!nurbs_implicit::bounds(hpc, sp, dp))
+        return false;
+    // Two directions across the form's gradient at the first point: the lift keeps them.
+    std::array<SsiInterval, 3> here;
+    for (int k = 0; k < 3; ++k)
+        here[k] = SsiInterval(point[k] - walk.origin[k]);
+    const std::array<SsiInterval, 3> gradient = implicit_gradient(walk.f, walk.origin, here);
+    Vector normal(std::midpoint(gradient[0].lo, gradient[0].hi), std::midpoint(gradient[1].lo, gradient[1].hi), std::midpoint(gradient[2].lo, gradient[2].hi));
+    if (!(normal.magnitude() > 0.0) || !std::isfinite(normal.magnitude()))
+        return false;
+    normal /= normal.magnitude();
+    const int least = std::abs(normal[0]) <= std::abs(normal[1]) && std::abs(normal[0]) <= std::abs(normal[2]) ? 0 : std::abs(normal[1]) <= std::abs(normal[2]) ? 1 : 2;
+    Vector first_tangent = normal.cross(Vector(least == 0, least == 1, least == 2));
+    first_tangent /= first_tangent.magnitude();
+    const Vector second_tangent = normal.cross(first_tangent);
+    cell->tangents = {{{first_tangent[0], first_tangent[1], first_tangent[2]}, {second_tangent[0], second_tangent[1], second_tangent[2]}}};
+    const std::array<SsiInterval, 2> target = {project(sp, 0), project(sp, 1)};
+    // The lift: a Krawczyk test on a box of q's parameters, across its knots, for the two coordinates of every point of p's cell, widened until it holds.
+    std::array<double, 4> middle;
+    for (int k = 0; k < 4; ++k)
+        middle[k] = std::midpoint(first[k], last[k]);
+    Vector at_middle, qu, qv;
+    if (q)
+        field.eval_b(middle[2], middle[3], at_middle, qu, qv);
+    else
+        field.eval_a(middle[0], middle[1], at_middle, qu, qv);
+    const Vector columns[2] = {qu, qv};
+    double jacobian[2][2];
+    for (int r = 0; r < 2; ++r)
+        for (int s = 0; s < 2; ++s)
+            jacobian[r][s] = cell->tangents[r][0] * columns[s][0] + cell->tangents[r][1] * columns[s][1] + cell->tangents[r][2] * columns[s][2];
+    const double determinant = jacobian[0][0] * jacobian[1][1] - jacobian[0][1] * jacobian[1][0];
+    const double inverse[2][2] = {{jacobian[1][1] / determinant, -jacobian[0][1] / determinant}, {-jacobian[1][0] / determinant, jacobian[0][0] / determinant}};
+    if (!std::isfinite(inverse[0][0] + inverse[0][1] + inverse[1][0] + inverse[1][1]))
+        return false;
+    const std::array<SsiInterval, 3> centre = cell->point(q, middle);
+    std::array<SsiInterval, 2> image;
+    std::array<double, 2> reach;
+    for (int r = 0; r < 2; ++r) {
+        image[r] = SsiInterval(middle[2 * q + r]) - (SsiInterval(inverse[r][0]) * (project(centre, 0) - target[0]) + SsiInterval(inverse[r][1]) * (project(centre, 1) - target[1]));
+        reach[r] = 1.25 * nurbs_interval::magnitude(image[r] - SsiInterval(middle[2 * q + r])) + 64.0 * std::numeric_limits<double>::epsilon() * (1.0 + std::abs(middle[2 * q + r]));
+    }
+    const NurbsSurface& surface = q ? field.b : field.a;
+    double contraction = 1.0;
+    std::array<double, 3> stray{};
+    bool lifted = false;
+    for (int round = 0; round < 4 && !lifted; ++round) {
+        // Each patch the box meets, as a part of its square: the first from where the box starts, the last up to where it ends.
+        std::array<std::vector<std::array<double, 3>>, 2> parts;
+        std::array<double, 2> qlo, qhi;
+        for (int r = 0; r < 2; ++r) {
+            const std::vector<double>& spans = walk.patches[q].spans[r];
+            qlo[r] = std::max(spans.front(), middle[2 * q + r] - reach[r]);
+            qhi[r] = std::min(spans.back(), middle[2 * q + r] + reach[r]);
+            const int i0 = locate(q, r, qlo[r]), i1 = std::max(i0, static_cast<int>(std::lower_bound(spans.begin(), spans.end(), qhi[r]) - spans.begin()) - 1);
+            for (int i = i0; i <= i1; ++i) {
+                const double width = spans[i + 1] - spans[i];
+                const double from = i == i0 ? std::clamp((qlo[r] - spans[i]) / width, 0.0, 1.0) : 0.0;
+                const double to = i == i1 ? std::clamp((qhi[r] - spans[i]) / width, 0.0, 1.0) : 1.0;
+                if (!(from < to))
+                    return false;
+                parts[r].push_back({static_cast<double>(i), from, i == i1 ? std::min(1.0, nurbs_interval::next_up((to - from) / (1.0 - from))) : 1.0});
+            }
+            cell->start[2 * q + r] = knot(q, r, i0, SsiInterval(parts[r].front()[1]));
+            const std::array<double, 3>& final = parts[r].back();
+            cell->end[2 * q + r] = knot(q, r, i1, SsiInterval(final[1]) + SsiInterval(final[2]) * (SsiInterval(1.0) - SsiInterval(final[1])));
+        }
+        if ((parts[0].size() > 1 || parts[1].size() > 1) && !ssi_continuous(surface, {qlo[0], qhi[0], qlo[1], qhi[1]}))
+            return false;
+        SsiInterval slopes[2][2];
+        bool started = false;
+        for (const std::array<double, 3>& along : parts[0])
+            for (const std::array<double, 3>& over : parts[1]) {
+                const int i = static_cast<int>(along[0]), j = static_cast<int>(over[0]);
+                const std::array<Bernstein, 4>* hq = walk.patches[q].at(i, j);
+                const std::array<double, 3>* rim = walk.rim(i, j);
+                std::array<SsiInterval, 3> box;
+                std::array<std::array<SsiInterval, 3>, 2> dq;
+                if (!hq || !rim || !nurbs_implicit::bounds(restrict(*hq, {along[1], over[1]}, {along[2], over[2]}), box, dq))
+                    return false;
+                for (int s = 0; s < 2; ++s) {
+                    const std::array<double, 3>& piece = s ? over : along;
+                    const int index = s ? j : i;
+                    const SsiInterval scale = SsiInterval(piece[2]) * (SsiInterval(1.0) - SsiInterval(piece[1])) *
+                        (SsiInterval(walk.patches[q].spans[s][index + 1]) - SsiInterval(walk.patches[q].spans[s][index]));
+                    stray[1 + s] = std::max(stray[1 + s], (SsiInterval((*rim)[1 + s]) / (SsiInterval(walk.patches[q].spans[s][index + 1]) - SsiInterval(walk.patches[q].spans[s][index]))).hi);
+                    for (int r = 0; r < 2; ++r) {
+                        const SsiInterval slope = project(dq[s], r) / scale;
+                        slopes[r][s] = started ? nurbs_interval::interval_hull(slopes[r][s], slope) : slope;
+                    }
+                }
+                stray[0] = std::max(stray[0], (*rim)[0]);
+                for (int k = 0; k < 3; ++k)
+                    sq[k] = started ? nurbs_interval::interval_hull(sq[k], box[k]) : box[k];
+                started = true;
+            }
+        contraction = 0.0;
+        lifted = true;
+        for (int r = 0; r < 2; ++r) {
+            SsiInterval row, krawczyk = image[r];
+            for (int s = 0; s < 2; ++s) {
+                const SsiInterval entry = SsiInterval(r == s ? 1.0 : 0.0) - (SsiInterval(inverse[r][0]) * slopes[0][s] + SsiInterval(inverse[r][1]) * slopes[1][s]);
+                row = row + SsiInterval(nurbs_interval::magnitude(entry));
+                krawczyk = krawczyk + entry * (SsiInterval(cell->start[2 * q + s].lo, cell->end[2 * q + s].hi) - SsiInterval(middle[2 * q + s]));
+            }
+            contraction = std::max(contraction, row.hi);
+            lifted = lifted && krawczyk.lo > cell->start[2 * q + r].hi && krawczyk.hi < cell->end[2 * q + r].lo;
+            reach[r] = std::max(reach[r], 1.25 * nurbs_interval::magnitude(krawczyk - SsiInterval(middle[2 * q + r])));
+        }
+        lifted = lifted && contraction < 1.0;
+    }
+    if (!lifted)
+        return false;
+    // F's gradient is nowhere between the two normal to the two directions: a point and its lift that agree along them and in F are one point.
+    std::array<SsiInterval, 3> both, kernel;
+    for (int k = 0; k < 3; ++k)
+        both[k] = nurbs_interval::interval_hull(sp[k], sq[k]);
+    const std::array<SsiInterval, 3> across = implicit_gradient(walk.f, walk.origin, both);
+    SsiInterval transverse;
+    for (int k = 0; k < 3; ++k) {
+        const int i = (k + 1) % 3, j = (k + 2) % 3;
+        kernel[k] = SsiInterval(cell->tangents[0][i]) * SsiInterval(cell->tangents[1][j]) - SsiInterval(cell->tangents[0][j]) * SsiInterval(cell->tangents[1][i]);
+        transverse = transverse + across[k] * kernel[k];
+    }
+    if (!(transverse.lo > 0.0 || transverse.hi < 0.0))
+        return false;
+    // How far w^k F(S_q) of the lift strays from zero and turns across d, against how steeply N rises.
+    const double rows[2] = {(SsiInterval(std::abs(inverse[0][0])) + SsiInterval(std::abs(inverse[0][1]))).hi,
+        (SsiInterval(std::abs(inverse[1][0])) + SsiInterval(std::abs(inverse[1][1]))).hi};
+    cell->inverse = (SsiInterval(std::max(rows[0], rows[1])) / (SsiInterval(1.0) - SsiInterval(contraction))).hi;
+    cell->drift = std::max(nurbs_interval::magnitude(project(dp[e], 0)), nurbs_interval::magnitude(project(dp[e], 1)));
+    const SsiInterval heavy = SsiInterval(hpc[3].peak()) + SsiInterval(hpc[3].error);
+    SsiInterval power(1.0);
+    for (int k = 1; k < walk.f.degree(); ++k)
+        power = power * heavy;
+    cell->band = (power * heavy * SsiInterval(stray[0])).hi;
+    const SsiInterval turn = SsiInterval(walk.f.degree()) * power * bernstein_slope(hpc[3], e) * SsiInterval(stray[0]) +
+        power * heavy * (SsiInterval(stray[1]) + SsiInterval(stray[2])) * SsiInterval(cell->inverse) * SsiInterval(cell->drift);
+    cell->slope = (rise - turn).lo;
+    if (!(cell->slope > 0.0) || !std::isfinite(cell->band))
+        return false;
+    const double beyond = (SsiInterval(form.error) + SsiInterval(cell->band)).hi;
+    for (int end = 0; end < 2; ++end)
+        for (double value : nurbs_implicit::side(form, d, end).c)
+            if (!((end ? sign : -sign) * value > beyond))
+                return false;
+    SurfaceSurfaceGraph& graph = arc.graph;
+    graph = SurfaceSurfaceGraph{};
+    graph.cell = cell;
+    graph.fixed = 2 * p + d;
+    for (int k = 0, n = 0; k < 4; ++k) {
+        if (k != graph.fixed)
+            graph.free[n++] = k;
+        graph.lower[k] = cell->start[k].hi;
+        graph.upper[k] = cell->end[k].lo;
+        graph.image[k] = SsiInterval(cell->start[k].lo, cell->end[k].hi);
+        if (!(graph.lower[k] <= graph.upper[k]))
+            return false;
+    }
+    graph.center = first;
+    arc.start = first;
+    arc.end = last;
+    if (!implicit_root_box(graph, first, arc.first) || !implicit_root_box(graph, last, arc.last))
+        return false;
+    graph.anchor = arc.first;
+    return true;
+}
+
 bool continuation_arc(const SurfaceSurfaceField& field, const std::array<double, 4>& first,
     const std::array<double, 4>& last, std::array<double, 4>& middle, SurfaceSurfaceArc& arc,
-    nlohmann::ordered_json* diagnostic = nullptr) {
+    nlohmann::ordered_json* diagnostic = nullptr, PointGaps* gaps = nullptr) {
     arc.start = first;
     arc.end = last;
     const std::array<double, 3> dummy = {};
@@ -11413,7 +12925,14 @@ bool continuation_arc(const SurfaceSurfaceField& field, const std::array<double,
     arc.failure = "endpoint_roots_unproved";
     if (diagnostic)
         (*diagnostic)["status"] = arc.failure;
-    return graph_root_box(field, arc.graph, first, arc.first) && graph_root_box(field, arc.graph, last, arc.last);
+    const auto held = [&](const std::array<double, 4>& point, std::array<SsiInterval, 4>& box) {
+        std::array<SsiInterval, 3> gap;
+        PointGaps::iterator known = gaps ? gaps->find(point) : PointGaps::iterator();
+        if (gaps && known == gaps->end() && point_gap(field, point, gap))
+            known = gaps->emplace(point, gap).first;
+        return graph_root_box(field, arc.graph, point, box, gaps && known != gaps->end() ? &known->second : nullptr);
+    };
+    return held(first, arc.first) && held(last, arc.last);
 }
 
 bool retained_root(const SurfaceSurfaceField& field, const std::array<SsiInterval, 4>& root) {
@@ -11514,7 +13033,7 @@ void record_continuation_failure(
 
 /// Each neighbouring walking pair must belong to one connected, unique root graph.
 std::vector<SurfaceSurfaceArc> continuation_arcs(const SurfaceSurfaceField& field,
-    const std::vector<std::array<double, 4>>& points, bool loop) {
+    const std::vector<std::array<double, 4>>& points, bool loop, const std::vector<ImplicitWalk>& walks = {}) {
     ssi_diagnostics::Timer timer(ssi_diagnostics::Stage::Continuation);
     const SurfaceSurfaceField precise = precise_surface_field(field);
     struct Segment { std::array<double, 4> first, last; int depth; };
@@ -11524,13 +13043,15 @@ std::vector<SurfaceSurfaceArc> continuation_arcs(const SurfaceSurfaceField& fiel
     for (size_t i = points.size() - 1; i > 0; --i)
         work.push_back({points[i - 1], points[i], 0});
     std::vector<SurfaceSurfaceArc> result;
+    PointGaps gaps;
     size_t attempts = 0;
     while (!work.empty()) {
         const Segment segment = work.back();
         work.pop_back();
         std::array<double, 4> middle;
         SurfaceSurfaceArc arc;
-        if (continuation_arc(precise, segment.first, segment.last, middle, arc)) {
+        if (std::any_of(walks.begin(), walks.end(), [&](const ImplicitWalk& walk) { return implicit_arc(walk, segment.first, segment.last, arc); }) ||
+            continuation_arc(precise, segment.first, segment.last, middle, arc, nullptr, &gaps)) {
             if (!result.empty() && !connected_arcs(field, result.back(), arc))
                 throw std::runtime_error("Native SSI could not certify adjacent walking graphs: " +
                     nlohmann::ordered_json({{"previous", graph_diagnostic(result.back())},
@@ -11543,7 +13064,10 @@ std::vector<SurfaceSurfaceArc> continuation_arcs(const SurfaceSurfaceField& fiel
         record_continuation_failure(precise, segment.first, segment.last, middle, segment.depth, arc.failure);
         if (++attempts >= 32768 || segment.depth >= 48 || middle == segment.first || middle == segment.last) {
             nlohmann::ordered_json diagnostic = {{"first", segment.first}, {"last", segment.last},
-                {"middle", middle}, {"depth", segment.depth}};
+                {"middle", middle}, {"depth", segment.depth}, {"piece_points", points.size()},
+                {"piece_first", points.front()}, {"piece_second", points[1]},
+                {"piece_before_last", points[points.size() - 2]}, {"piece_last", points.back()},
+                {"domain_lo", field.lo}, {"domain_hi", field.hi}};
             continuation_arc(precise, segment.first, segment.last, middle, arc, &diagnostic);
             throw std::runtime_error("Native SSI could not certify walking continuation: " + diagnostic.dump());
         }
@@ -11672,16 +13196,40 @@ bool same_boundary_point(const SurfaceSurfaceField& field,
     return graph_contains(source, image);
 }
 
+/// Whether the root at x is proved to lie in the unique root graph of one of the arcs, a point a rounding off a seam taken at either end of it.
+bool arcs_hold_root(const SurfaceSurfaceField& field, const std::array<double, 4>& x, const std::vector<SurfaceSurfaceArc>& arcs) {
+    for (const SurfaceSurfaceArc& arc : arcs)
+        for (int turn = 0; turn < 16; ++turn) {
+            std::array<double, 4> y = x;
+            bool seam = true;
+            for (int k = 0; k < 4 && seam; ++k)
+                if (turn >> k & 1) {
+                    const double margin = 64.0 * std::numeric_limits<double>::epsilon() * field.range[k];
+                    seam = field.closed[k] && (x[k] - field.lo[k] <= margin || field.hi[k] - x[k] <= margin);
+                    y[k] = x[k] - field.lo[k] <= margin ? field.hi[k] : field.lo[k];
+                }
+            std::array<SsiInterval, 4> root;
+            if (seam && graph_root_box(field, arc.graph, y, root))
+                return true;
+        }
+    return false;
+}
+
 /// Identity is certified in four parameters; the old residual allowances only check fit coverage.
+/// Arcs proved in two parameters end at the edge of a patch: a seed on the section a little beyond one is held by the arcs proved in four, `walked`, before it is refused.
 void consume_section_seeds(const SurfaceSurfaceField& field,
     const std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>& triple,
-    const std::vector<SurfaceSurfaceArc>& arcs, std::vector<SurfaceSurfaceSeed>& seeds) {
+    const std::vector<SurfaceSurfaceArc>& arcs, std::vector<SurfaceSurfaceSeed>& seeds,
+    const std::function<const std::vector<SurfaceSurfaceArc>&()>& walked = nullptr) {
     ssi_diagnostics::Timer timer(ssi_diagnostics::Stage::SectionConsumption);
     const auto spans = section_spans(triple);
     for (SurfaceSurfaceSeed& seed : seeds) {
         if (seed.used)
             continue;
-        const bool same_branch = std::any_of(seed.graphs.begin(), seed.graphs.end(), [&](const auto& graph) {
+        // A seed found without a chart is on this section when its root is proved to lie in the root graph of one of the arcs.
+        if (seed.graphs.empty() && (seed.used = arcs_hold_root(field, {seed.u, seed.v, seed.s, seed.t}, arcs)))
+            continue;
+        const bool same_branch = seed.graphs.empty() || std::any_of(seed.graphs.begin(), seed.graphs.end(), [&](const auto& graph) {
             return std::any_of(arcs.begin(), arcs.end(), [&](const auto& arc) { return same_graph(graph, arc.graph) ||
                 same_boundary_point(field, graph, arc.graph); });
         });
@@ -11720,6 +13268,8 @@ void consume_section_seeds(const SurfaceSurfaceField& field,
             for (int k = 0; k < 4; ++k)
                 matches = matches && parameter_difference(field, k, x[k], y[k]) <= allowed[k];
             if (matches) {
+                if (seed.graphs.empty() && !(walked && arcs_hold_root(field, x, walked())))
+                    throw std::runtime_error("Native SSI seed lies on a fitted section without a shared root graph");
                 seed.used = true;
                 if (ssi_diagnostics::active)
                     ssi_diagnostics::active->consumed_seeds.push_back({x, y});
@@ -11729,12 +13279,664 @@ void consume_section_seeds(const SurfaceSurfaceField& field,
     }
 }
 
+/// Whether a parameter sits on a seam or a crease knot.
+bool on_chart_line(const SurfaceSurfaceField& field, const std::array<double, 4>& x) {
+    for (int k = 0; k < 4; ++k) {
+        const double margin = field.range[k] * 1e-12;
+        if (field.closed[k] && (x[k] <= field.lo[k] + margin || x[k] >= field.hi[k] - margin))
+            return true;
+        for (double knot : field.creases[k])
+            if (std::abs(x[k] - knot) <= margin)
+                return true;
+    }
+    return false;
+}
+
+/// One step along the section off a seam or a crease knot: a walk that starts on one leaves the piece through its start uncut there. The seed the walk came from must still be found on the fitted pieces.
+void leave_chart_line(const SurfaceSurfaceField& field, std::array<double, 4>& x) {
+    for (double way : {1.0, -1.0}) {
+        if (!on_chart_line(field, x))
+            return;
+        SurfaceSurfaceMarch m = start_march(field, x, field.point(x));
+        if (march_direction(field, m, way) && march_step(field, m, way) && m.boundary < 0)
+            for (int k = 0; k < 4; ++k)
+                x[k] = field.wrap(k, m.xn[k]);
+    }
+}
+
+/// The section point near x, with parameter `fixed` held where it is not negative, added unless a seed holds it already. False where the corrector does not resolve it or carries it further than the tolerance: it may have left its branch.
+bool add_seed(const SurfaceSurfaceField& field, const SurfaceSurfaceField& precise, std::array<double, 4> x, int fixed,
+    std::vector<SurfaceSurfaceSeed>& seeds) {
+    const std::array<double, 3> found = field.point(x), dummy = {};
+    std::array<double, 4> polished = x;
+    if (fixed >= 0 ? precise.correct_on_seam(polished, fixed) : precise.correct(polished, false, dummy, dummy))
+        x = polished;
+    else if (!(fixed >= 0 ? field.correct_on_seam(x, fixed) : field.correct(x, false, dummy, dummy)))
+        return false;
+    if (!(triple_distance(found, field.point(x)) <= field.tolerance))
+        return false;
+    for (int k = 0; k < 4; ++k)
+        x[k] = field.wrap(k, x[k]);
+    for (const SurfaceSurfaceSeed& seed : seeds) {
+        const std::array<double, 4> other = {seed.u, seed.v, seed.s, seed.t};
+        bool same = true;
+        for (int k = 0; k < 4 && same; ++k)
+            same = parameter_difference(field, k, x[k], other[k]) <= field.range[k] * 1e-10;
+        if (same)
+            return true;
+    }
+    seeds.push_back({x[0], x[1], x[2], x[3], false, {}});
+    return true;
+}
+
+/// A rectangle of one surface's parameters inside a Bezier patch, with the patch there and its normal times the cube of the weight.
+struct FreeformCell {
+    int side;
+    std::array<double, 4> box;
+    std::array<nurbs_implicit::Bernstein, 4> h;
+    std::array<nurbs_implicit::Bernstein, 3> n;
+    std::array<double, 6> hull{};
+    std::array<SsiInterval, 3> normal{};
+    double spread = 0.0, size = 0.0;
+    int children = -1;
+};
+
+FreeformCell freeform_cell(int side, const std::array<double, 4>& box, std::array<nurbs_implicit::Bernstein, 4> h, std::array<nurbs_implicit::Bernstein, 3> n) {
+    FreeformCell cell{side, box, std::move(h), std::move(n)};
+    cell.hull = nurbs_implicit::hull(cell.h);
+    double middle = 0.0, width = 0.0;
+    for (int d = 0; d < 3; ++d) {
+        const auto [low, high] = std::minmax_element(cell.n[d].c.begin(), cell.n[d].c.end());
+        cell.normal[d] = nurbs_interval::outward(*low - cell.n[d].error, *high + cell.n[d].error);
+        middle = std::hypot(middle, std::midpoint(cell.normal[d].lo, cell.normal[d].hi));
+        width = std::hypot(width, cell.normal[d].hi - cell.normal[d].lo);
+    }
+    cell.size = std::hypot(cell.hull[3] - cell.hull[0], cell.hull[4] - cell.hull[1], cell.hull[5] - cell.hull[2]);
+    cell.spread = middle > 0.0 ? width / middle : std::numeric_limits<double>::infinity();
+    return cell;
+}
+
+/// The span of a patch's control points along an axis, widened by their error and rounding: the patch lies in it where its weights are positive.
+SsiInterval freeform_reach(const std::array<nurbs_implicit::Bernstein, 4>& h, const std::array<double, 3>& axis) {
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (size_t k = 0; k < h[3].c.size(); ++k) {
+        const double weight = h[3].c[k] - h[3].error;
+        if (!(weight > 0.0))
+            return {-std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+        double value = 0.0, error = 0.0;
+        for (int d = 0; d < 3; ++d) {
+            value += axis[d] * h[d].c[k];
+            error += std::abs(axis[d]) * (h[d].error + 8.0 * nurbs_implicit::rounding * std::abs(h[d].c[k]));
+        }
+        value /= h[3].c[k];
+        error = (error + std::abs(value) * h[3].error) / weight + 8.0 * nurbs_implicit::rounding * std::abs(value);
+        lo = std::min(lo, value - error);
+        hi = std::max(hi, value + error);
+    }
+    return nurbs_interval::outward(lo, hi);
+}
+
+/// The two halves of a cell cut at the middle of its first (direction 0) or second parameter.
+std::array<FreeformCell, 2> freeform_halves(const FreeformCell& cell, int direction) {
+    std::array<std::array<nurbs_implicit::Bernstein, 4>, 2> h;
+    std::array<std::array<nurbs_implicit::Bernstein, 3>, 2> n;
+    for (int d = 0; d < 4; ++d)
+        nurbs_implicit::halve(cell.h[d], direction, h[0][d], h[1][d]);
+    for (int d = 0; d < 3; ++d)
+        nurbs_implicit::halve(cell.n[d], direction, n[0][d], n[1][d]);
+    std::array<std::array<double, 4>, 2> boxes = {cell.box, cell.box};
+    boxes[0][2 * direction + 1] = boxes[1][2 * direction] = std::midpoint(cell.box[2 * direction], cell.box[2 * direction + 1]);
+    return {freeform_cell(cell.side, boxes[0], std::move(h[0]), std::move(n[0])), freeform_cell(cell.side, boxes[1], std::move(h[1]), std::move(n[1]))};
+}
+
+bool freeform_overlap(const std::array<double, 6>& a, const std::array<double, 6>& b) {
+    for (int d = 0; d < 3; ++d)
+        if (a[d] > b[d + 3] || b[d] > a[d + 3])
+            return false;
+    return true;
+}
+
+/// Every crossing of a curve, as homogeneous Bernstein coordinates of one parameter, with a cell, as the curve's parameter in [0, 1] and the cell's two: halved a few times, every piece of each is kept off every piece of the other by their boxes, along the cell's normal or across it, or holds one crossing by the Krawczyk test on the three parameters. False where a pair of pieces stays undecided: a touching, a crossing on a piece's side.
+bool freeform_crossings(const std::array<nurbs_implicit::Bernstein, 4>& curve, const FreeformCell& cell, std::vector<std::array<SsiInterval, 3>>& found) {
+    struct Piece {
+        std::array<nurbs_implicit::Bernstein, 4> c, h;
+        std::array<double, 2> t;
+        std::array<double, 4> box;
+        int depth;
+    };
+    std::vector<Piece> work = {{curve, cell.h, {0.0, 1.0}, cell.box, 0}};
+    while (!work.empty()) {
+        Piece piece = std::move(work.back());
+        work.pop_back();
+        const std::array<double, 6> hull = nurbs_implicit::hull(piece.c), patch = nurbs_implicit::hull(piece.h);
+        if (!freeform_overlap(hull, patch))
+            continue;
+        // The axes only steer the search: the normal of the corner controls, and across it along the curve's chord.
+        std::array<double, 3> normal, chord, across, first, second;
+        const size_t last = piece.c[3].c.size() - 1;
+        const int n = piece.h[0].n;
+        const auto at = [&](const std::array<nurbs_implicit::Bernstein, 4>& h, size_t k, int d) { return h[d].c[k] / h[3].c[k]; };
+        for (int d = 0; d < 3; ++d) {
+            first[d] = at(piece.h, piece.h[0].m * (n + 1), d) - at(piece.h, 0, d);
+            second[d] = at(piece.h, n, d) - at(piece.h, 0, d);
+            chord[d] = at(piece.c, last, d) - at(piece.c, 0, d);
+        }
+        for (int d = 0; d < 3; ++d)
+            normal[d] = first[(d + 1) % 3] * second[(d + 2) % 3] - first[(d + 2) % 3] * second[(d + 1) % 3];
+        for (int d = 0; d < 3; ++d)
+            across[d] = chord[(d + 1) % 3] * normal[(d + 2) % 3] - chord[(d + 2) % 3] * normal[(d + 1) % 3];
+        bool apart = false;
+        for (const std::array<double, 3>& axis : {normal, across}) {
+            const SsiInterval reach = freeform_reach(piece.c, axis), other = freeform_reach(piece.h, axis);
+            apart = apart || reach.hi < other.lo || other.hi < reach.lo;
+        }
+        if (apart)
+            continue;
+        // c(s) - h(a, b) = 0 on the unit cube: its Jacobian bounded over the cube, its value at the middle, and the Krawczyk image of the cube.
+        std::array<SsiInterval, 3> point, gap;
+        std::array<std::array<SsiInterval, 3>, 2> along, sides;
+        if (!nurbs_implicit::bounds(piece.c, point, along) || !nurbs_implicit::bounds(piece.h, point, sides))
+            return false;
+        std::array<std::array<SsiInterval, 3>, 3> jacobian;
+        double middle[3][3];
+        for (int d = 0; d < 3; ++d) {
+            jacobian[d] = {along[0][d], SsiInterval(-1.0) * sides[0][d], SsiInterval(-1.0) * sides[1][d]};
+            const SsiInterval half(0.5);
+            gap[d] = nurbs_implicit::value(piece.c[d], half, half) / nurbs_implicit::value(piece.c[3], half, half) -
+                nurbs_implicit::value(piece.h[d], half, half) / nurbs_implicit::value(piece.h[3], half, half);
+            for (int k = 0; k < 3; ++k)
+                middle[d][k] = std::midpoint(jacobian[d][k].lo, jacobian[d][k].hi);
+        }
+        const double determinant = middle[0][0] * (middle[1][1] * middle[2][2] - middle[1][2] * middle[2][1]) -
+            middle[0][1] * (middle[1][0] * middle[2][2] - middle[1][2] * middle[2][0]) + middle[0][2] * (middle[1][0] * middle[2][1] - middle[1][1] * middle[2][0]);
+        bool inside = std::isfinite(determinant) && determinant != 0.0;
+        std::array<SsiInterval, 3> image;
+        for (int r = 0; r < 3 && inside; ++r) {
+            double inverse[3];
+            for (int d = 0; d < 3; ++d)
+                inverse[d] = (middle[(d + 1) % 3][(r + 1) % 3] * middle[(d + 2) % 3][(r + 2) % 3] -
+                    middle[(d + 1) % 3][(r + 2) % 3] * middle[(d + 2) % 3][(r + 1) % 3]) / determinant;
+            image[r] = SsiInterval(0.5);
+            for (int d = 0; d < 3; ++d)
+                image[r] = image[r] - SsiInterval(inverse[d]) * gap[d];
+            for (int k = 0; k < 3; ++k) {
+                SsiInterval entry(r == k ? 1.0 : 0.0);
+                for (int d = 0; d < 3; ++d)
+                    entry = entry - SsiInterval(inverse[d]) * jacobian[d][k];
+                image[r] = image[r] + entry * SsiInterval(-0.5, 0.5);
+            }
+            inside = nurbs_interval::finite(image[r]) && image[r].lo > 0.0 && image[r].hi < 1.0;
+        }
+        if (inside) {
+            found.push_back({SsiInterval(std::lerp(piece.t[0], piece.t[1], image[0].lo), std::lerp(piece.t[0], piece.t[1], image[0].hi)),
+                SsiInterval(std::lerp(piece.box[0], piece.box[1], image[1].lo), std::lerp(piece.box[0], piece.box[1], image[1].hi)),
+                SsiInterval(std::lerp(piece.box[2], piece.box[3], image[2].lo), std::lerp(piece.box[2], piece.box[3], image[2].hi))});
+            continue;
+        }
+        if (piece.depth >= 24 || work.size() > 256)
+            return false;
+        const double length = std::hypot(hull[3] - hull[0], hull[4] - hull[1], hull[5] - hull[2]);
+        const double size = std::hypot(patch[3] - patch[0], patch[4] - patch[1], patch[5] - patch[2]);
+        const int direction = std::hypot(first[0], first[1], first[2]) >= std::hypot(second[0], second[1], second[2]) ? 0 : 1;
+        std::array<std::array<nurbs_implicit::Bernstein, 4>, 2> halves;
+        for (int d = 0; d < 4; ++d)
+            nurbs_implicit::halve(length >= size ? piece.c[d] : piece.h[d], length >= size ? 0 : direction, halves[0][d], halves[1][d]);
+        for (int half = 0; half < 2; ++half) {
+            Piece next = {length >= size ? std::move(halves[half]) : piece.c, length >= size ? piece.h : std::move(halves[half]), piece.t, piece.box, piece.depth + 1};
+            if (length >= size)
+                next.t[1 - half] = std::midpoint(piece.t[0], piece.t[1]);
+            else
+                next.box[2 * direction + 1 - half] = std::midpoint(piece.box[2 * direction], piece.box[2 * direction + 1]);
+            work.push_back(std::move(next));
+        }
+    }
+    return true;
+}
+
+/// The iso-curve of a cell along one side, as homogeneous Bernstein coordinates of one parameter: direction 0 runs along the first parameter, at the start (end 0) or the end of the second.
+std::array<nurbs_implicit::Bernstein, 4> freeform_side(const FreeformCell& cell, int direction, int end) {
+    std::array<nurbs_implicit::Bernstein, 4> curve;
+    for (int d = 0; d < 4; ++d)
+        curve[d] = nurbs_implicit::side(cell.h[d], direction, end);
+    return curve;
+}
+
+/// Seeds on every branch of the section of two surfaces neither of which is recognised.
+/// A branch that meets a cut, an iso-curve of one surface along a domain edge, a knot or a cell's middle, is met where that curve crosses the other surface, every crossing certified. A pair of cells, one of each surface, is cut no further where an axis p keeps the triple product p . (n_a x n_b) of their normals from zero: the section there is regular and its tangent, along n_a x n_b, moves along p one way only, so none of it closes inside the pair; or where their control points are apart. Pairs still undecided at the size of the tolerance are searched in four parameters.
+/// False where a cut is not certified, the work runs out or a weight is not proved positive: the search in four parameters then stands.
+bool freeform_seeds(const SurfaceSurfaceField& field, std::vector<SurfaceSurfaceSeed>& seeds) {
+    const NurbsSurface* surfaces[2] = {&field.a, &field.b};
+    // The normal w^3 (x_u x x_v) has degree 3 p - 1 along a parameter of degree p: past the Bernstein kernels' limit the search in four parameters stands.
+    for (const NurbsSurface* surface : surfaces)
+        if (3 * std::max(surface->degree(0), surface->degree(1)) - 1 > nurbs_implicit::degree_limit)
+            return false;
+    const double infinity = std::numeric_limits<double>::infinity();
+    std::array<double, 3> origin;
+    for (int d = 0; d < 3; ++d) {
+        std::array<double, 4> extent = {infinity, -infinity, infinity, -infinity};
+        for (int side = 0; side < 2; ++side)
+            for (const std::array<double, 12>& box : side ? field.boxes_b : field.boxes_a) {
+                extent[2 * side] = std::min(extent[2 * side], box[d]);
+                extent[2 * side + 1] = std::max(extent[2 * side + 1], box[d + 3]);
+            }
+        origin[d] = std::midpoint(std::max(extent[0], extent[2]), std::min(extent[1], extent[3]));
+    }
+    const SurfaceSurfaceField precise = precise_surface_field(field);
+    std::vector<std::pair<std::array<double, 4>, int>> met;
+    std::vector<FreeformCell> cells;
+    std::array<std::vector<int>, 2> roots;
+    // Every crossing of one surface's iso-curve, at `value` of parameter `fixed` and over `range` of the other, with the other surface. Given as Bernstein coordinates along a cell's side, the curve's crossings with every patch are taken from them, each polished on the surfaces and kept in the box that holds it alone; else the general curve and surface intersection.
+    const auto cut = [&](int side, int fixed, double value, std::array<double, 2> range, const std::array<nurbs_implicit::Bernstein, 4>* bezier) {
+        if (bezier) {
+            std::vector<std::pair<std::array<double, 4>, int>> crossings;
+            bool decided = true;
+            for (int other : roots[1 - side]) {
+                std::vector<std::array<SsiInterval, 3>> found;
+                decided = decided && freeform_crossings(*bezier, cells[other], found);
+                for (const std::array<SsiInterval, 3>& box : found) {
+                    std::array<SsiInterval, 4> x;
+                    x[2 * side + fixed] = SsiInterval(value);
+                    x[2 * side + 1 - fixed] = SsiInterval(std::lerp(range[0], range[1], box[0].lo), std::lerp(range[0], range[1], box[0].hi));
+                    x[2 - 2 * side] = box[1];
+                    x[3 - 2 * side] = box[2];
+                    std::array<double, 4> root;
+                    for (int k = 0; k < 4; ++k)
+                        root[k] = std::midpoint(x[k].lo, x[k].hi);
+                    decided = decided && (precise.correct_on_seam(root, 2 * side + fixed) || field.correct_on_seam(root, 2 * side + fixed));
+                    for (int k = 0; k < 4 && decided; ++k)
+                        decided = root[k] >= x[k].lo && root[k] <= x[k].hi;
+                    crossings.push_back({root, 2 * side + fixed});
+                }
+            }
+            if (decided) {
+                met.insert(met.end(), crossings.begin(), crossings.end());
+                return true;
+            }
+        }
+        NurbsCurve curve = surfaces[side]->iso_curve(1 - fixed, value);
+        if (!curve.is_valid() || (range != std::array<double, 2>{curve.domain_start(), curve.domain_end()} && !curve.trim(range[0], range[1])))
+            return false;
+        const curve_surface_intersection::Result crossed = curve_surface_intersection::intersect(curve, *surfaces[1 - side], field.tolerance);
+        if (!crossed.complete || !crossed.overlaps.empty())
+            return false;
+        for (const curve_surface_intersection::Hit& hit : crossed.points) {
+            std::array<double, 4> x;
+            x[2 * side + fixed] = value;
+            x[2 * side + 1 - fixed] = hit.t;
+            x[2 - 2 * side] = hit.u;
+            x[3 - 2 * side] = hit.v;
+            met.push_back({x, 2 * side + fixed});
+        }
+        return true;
+    };
+    std::array<std::array<double, 6>, 2> whole;
+    for (int side = 0; side < 2; ++side) {
+        const nurbs_implicit::Patches patches(*surfaces[side], origin);
+        whole[side] = {infinity, infinity, infinity, -infinity, -infinity, -infinity};
+        for (int i = 0; i < patches.count(0); ++i)
+            for (int j = 0; j < patches.count(1); ++j) {
+                const std::array<nurbs_implicit::Bernstein, 4>* h = patches.at(i, j);
+                if (!h || !(*std::min_element((*h)[3].c.begin(), (*h)[3].c.end()) > (*h)[3].error))
+                    return false;
+                roots[side].push_back(static_cast<int>(cells.size()));
+                cells.push_back(freeform_cell(side, {patches.spans[0][i], patches.spans[0][i + 1], patches.spans[1][j], patches.spans[1][j + 1]},
+                    *h, nurbs_implicit::normal(*h)));
+                for (int d = 0; d < 3; ++d) {
+                    whole[side][d] = std::min(whole[side][d], cells.back().hull[d]);
+                    whole[side][d + 3] = std::max(whole[side][d + 3], cells.back().hull[d + 3]);
+                }
+            }
+    }
+    // The domain edges, a seam once, and the knots.
+    for (int side = 0; side < 2; ++side)
+        for (int fixed = 0; fixed < 2; ++fixed) {
+            const std::vector<double>& knots = field.knots[2 * side + fixed];
+            for (size_t k = 0; k + (field.closed[2 * side + fixed] ? 1 : 0) < knots.size(); ++k) {
+                const std::array<nurbs_implicit::Bernstein, 4> edge = freeform_side(cells[roots[side][0]], 1 - fixed, static_cast<int>(k));
+                if (!cut(side, fixed, knots[k], {field.lo[2 * side + 1 - fixed], field.hi[2 * side + 1 - fixed]}, roots[side].size() == 1 ? &edge : nullptr))
+                    return false;
+            }
+        }
+    const auto overlap = freeform_overlap;
+    struct Pair {
+        int a, b, depth;
+    };
+    std::vector<Pair> work, undecided;
+    for (int a : roots[0])
+        for (int b : roots[1])
+            if (overlap(cells[a].hull, whole[1]) && overlap(cells[b].hull, whole[0]))
+                work.push_back({a, b, 0});
+    size_t budget = 100000;
+    while (!work.empty()) {
+        if (budget-- == 0)
+            return false;
+        const Pair pair = work.back();
+        work.pop_back();
+        if (!overlap(cells[pair.a].hull, cells[pair.b].hull))
+            continue;
+        const FreeformCell& a = cells[pair.a];
+        const FreeformCell& b = cells[pair.b];
+        std::array<double, 3> na, nb, axis;
+        for (int d = 0; d < 3; ++d) {
+            na[d] = std::midpoint(a.normal[d].lo, a.normal[d].hi);
+            nb[d] = std::midpoint(b.normal[d].lo, b.normal[d].hi);
+        }
+        SsiInterval triple;
+        for (int d = 0; d < 3; ++d) {
+            axis[d] = na[(d + 1) % 3] * nb[(d + 2) % 3] - na[(d + 2) % 3] * nb[(d + 1) % 3];
+            triple = triple + a.normal[d] * (b.normal[(d + 1) % 3] * SsiInterval(axis[(d + 2) % 3]) - b.normal[(d + 2) % 3] * SsiInterval(axis[(d + 1) % 3]));
+        }
+        if (nurbs_interval::finite(triple) && (triple.lo > 0.0 || triple.hi < 0.0))
+            continue;
+        bool apart = false;
+        for (const std::array<double, 3>& direction : {na, nb, axis}) {
+            const SsiInterval first = freeform_reach(a.h, direction), second = freeform_reach(b.h, direction);
+            apart = apart || first.hi < second.lo || second.hi < first.lo;
+        }
+        if (apart)
+            continue;
+        if (pair.depth >= 96 || std::max(a.size, b.size) <= 16.0 * field.tolerance) {
+            undecided.push_back(pair);
+            continue;
+        }
+        const int index = a.spread * a.size >= b.spread * b.size ? pair.a : pair.b;
+        if (cells[index].children < 0) {
+            const FreeformCell& cell = cells[index];
+            std::array<double, 2> extent{};
+            for (int i = 0; i <= cell.h[0].m; ++i)
+                for (int j = 0; j <= cell.h[0].n; ++j)
+                    for (int direction = 0; direction < 2; ++direction)
+                        if (direction ? j < cell.h[0].n : i < cell.h[0].m) {
+                            const int k = i * (cell.h[0].n + 1) + j, next = k + (direction ? 1 : cell.h[0].n + 1);
+                            double step = 0.0;
+                            for (int d = 0; d < 3; ++d)
+                                step = std::hypot(step, cell.h[d].c[next] / cell.h[3].c[next] - cell.h[d].c[k] / cell.h[3].c[k]);
+                            extent[direction] = std::max(extent[direction], step);
+                        }
+            const int direction = extent[0] >= extent[1] ? 0 : 1;
+            std::array<FreeformCell, 2> halves = freeform_halves(cell, direction);
+            const std::array<nurbs_implicit::Bernstein, 4> middle = freeform_side(halves[0], 1 - direction, 1);
+            if (!cut(cell.side, direction, halves[0].box[2 * direction + 1], {cell.box[2 - 2 * direction], cell.box[3 - 2 * direction]}, &middle))
+                return false;
+            cells[index].children = static_cast<int>(cells.size());
+            for (FreeformCell& half : halves)
+                cells.push_back(std::move(half));
+        }
+        for (int half = 0; half < 2; ++half) {
+            const int child = cells[index].children + half;
+            work.push_back(index == pair.a ? Pair{child, pair.b, pair.depth + 1} : Pair{pair.a, child, pair.depth + 1});
+        }
+    }
+    seeds.clear();
+    for (const std::pair<std::array<double, 4>, int>& x : met)
+        if (!add_seed(field, precise, x.first, x.second, seeds))
+            return false;
+    size_t remaining = 200000;
+    for (const Pair& pair : undecided) {
+        std::array<std::array<double, 12>, 2> boxes;
+        for (int side = 0; side < 2; ++side) {
+            const FreeformCell& cell = cells[side ? pair.b : pair.a];
+            boxes[side][6] = std::midpoint(cell.box[0], cell.box[1]);
+            boxes[side][7] = std::midpoint(cell.box[2], cell.box[3]);
+            std::copy(cell.box.begin(), cell.box.end(), boxes[side].begin() + 8);
+            boxes[side] = bound_seed_cell(*surfaces[side], boxes[side]);
+        }
+        seed_cell_pair(precise, {boxes[0], boxes[1], 0}, seeds, remaining);
+    }
+    return true;
+}
+
+/// Seeds on every branch of the section when one surface is a recognised plane, sphere, cylinder, cone or torus, searched in the two parameters of the other.
+/// The recognised form on a Bezier patch of the other surface is one polynomial: its zeros along every patch edge are isolated in one parameter, a closed curve inside a patch is met on an edge of a cell the polynomial is monotone along, and a branch that ends on the recognised surface's own edge is met where that edge crosses the other surface. A point of the zero set that is not on the recognised patch is proved off it and dropped.
+/// False where a sign, a slope or a point stays undecided: a touching, a pole or an apex on the other surface, an edge lying in it. The search in four parameters then stands.
+bool boundary_first_seeds(const SurfaceSurfaceField& field, std::vector<SurfaceSurfaceSeed>& seeds) {
+    using nurbs_implicit::Bernstein;
+    seeds.clear();
+    const NurbsSurface* surfaces[2] = {&field.a, &field.b};
+    const double infinity = std::numeric_limits<double>::infinity();
+    const int degree = std::max({field.a.degree(0), field.a.degree(1), field.b.degree(0), field.b.degree(1)});
+    std::array<nurbs_implicit::Implicit, 2> model;
+    std::array<bool, 2> known{};
+    for (int side = 0; side < 2; ++side)
+        known[side] = (model[side] = recognised_form(*surfaces[side], field.tolerance, degree)).kind != RecogSurface::NONE;
+    // A knot of more than full multiplicity tears a surface: its two sides do not share the edge searched once for both.
+    if (!ssi_continuous(field.a, {field.lo[0], field.hi[0], field.lo[1], field.hi[1]}) ||
+        !ssi_continuous(field.b, {field.lo[2], field.hi[2], field.lo[3], field.hi[3]}))
+        return false;
+    const auto freeform = [&] {
+        try {
+            return freeform_seeds(field, seeds);
+        } catch (const std::exception&) {
+            return false;
+        }
+    };
+    if (!known[0] && !known[1])
+        return freeform();
+    const std::vector<std::array<double, 12>>* cells[2] = {&field.boxes_a, &field.boxes_b};
+    std::array<std::array<double, 6>, 2> extent;
+    std::array<double, 3> origin;
+    double margin = 2.0 * field.tolerance;
+    for (int d = 0; d < 3; ++d) {
+        for (int side = 0; side < 2; ++side) {
+            extent[side][d] = extent[side][d + 3] = cells[side]->front()[d];
+            for (const std::array<double, 12>& box : *cells[side]) {
+                extent[side][d] = std::min(extent[side][d], box[d]);
+                extent[side][d + 3] = std::max(extent[side][d + 3], box[d + 3]);
+            }
+            margin = std::max({margin, 1e-9 * std::abs(extent[side][d]), 1e-9 * std::abs(extent[side][d + 3])});
+        }
+        origin[d] = std::midpoint(std::max(extent[0][d], extent[1][d]), std::min(extent[0][d + 3], extent[1][d + 3]));
+    }
+    const nurbs_implicit::Patches patches[2] = {{field.a, origin}, {field.b, origin}};
+    // A patch none of whose sixteen cell boxes comes near the other surface's box is left as it is: the boxes come from trimmed copies, good to far less than the margin.
+    const auto near = [&](int side, int i, int j) {
+        const int row = 4 * patches[side].count(1);
+        for (int k = 0; k < 16; ++k) {
+            const std::array<double, 12>& box = (*cells[side])[(4 * i + k / 4) * row + 4 * j + k % 4];
+            bool apart = false;
+            for (int d = 0; d < 3; ++d)
+                apart = apart || box[d] > extent[1 - side][d + 3] + margin || extent[1 - side][d] > box[d + 3] + margin;
+            if (!apart)
+                return true;
+        }
+        return false;
+    };
+    std::array<std::vector<std::array<double, 6>>, 2> cover;
+    std::array<std::array<double, 6>, 2> hull;
+    for (int side = 0; side < 2; ++side) {
+        hull[side] = {infinity, infinity, infinity, -infinity, -infinity, -infinity};
+        for (int i = 0; i < patches[side].count(0); ++i)
+            for (int j = 0; j < patches[side].count(1); ++j) {
+                cover[side].push_back({infinity, infinity, infinity, -infinity, -infinity, -infinity});
+                if (!near(side, i, j))
+                    continue;
+                const std::array<Bernstein, 4>* h = patches[side].at(i, j);
+                if (!h)
+                    return false;
+                cover[side].back() = nurbs_implicit::hull(*h);
+                for (int d = 0; d < 3; ++d) {
+                    hull[side][d] = std::min(hull[side][d], cover[side].back()[d]);
+                    hull[side][d + 3] = std::max(hull[side][d + 3], cover[side].back()[d + 3]);
+                }
+            }
+    }
+    // A section point lies in a patch of each surface whose box reaches the other surface's box.
+    const auto live = [&](int side, int i, int j) {
+        const std::array<double, 6>& box = cover[side][i * patches[side].count(1) + j];
+        for (int d = 0; d < 3; ++d)
+            if (box[d] > hull[1 - side][d + 3] || hull[1 - side][d] > box[d + 3])
+                return false;
+        return true;
+    };
+    for (int side = 0; side < 2; ++side) {
+        bool reached = false;
+        for (int i = 0; i < patches[side].count(0); ++i)
+            for (int j = 0; j < patches[side].count(1); ++j)
+                reached = reached || live(side, i, j);
+        if (!reached)
+            return true;
+    }
+    // The recognised form on its own surface stays within `slack`: so does it at a point of the other surface on it, and a cell is cleared only beyond that. A form that strays from its surface by more than the corrector resolves is not used.
+    std::array<double, 2> slack{};
+    for (int side = 0; side < 2; ++side) {
+        if (!known[side])
+            continue;
+        const nurbs_implicit::Implicit& f = model[side];
+        double gauge = f.kind == RecogSurface::PLANE ? 1.0 : 2.0 * f.radius, weight = infinity;
+        if (f.kind == RecogSurface::TORUS)
+            gauge = 8.0 * f.radius * (f.radius - f.minor) * f.minor;
+        if (f.kind == RecogSurface::CONE) {
+            double reach = 0.0;
+            for (int d = 0; d < 3; ++d)
+                reach = std::hypot(reach, std::max(std::abs(hull[side][d] + origin[d] - f.point[d]), std::abs(hull[side][d + 3] + origin[d] - f.point[d])));
+            gauge = reach * std::sin(2.0 * f.radius);
+        }
+        for (int i = 0; i < patches[side].count(0); ++i)
+            for (int j = 0; j < patches[side].count(1); ++j) {
+                if (!live(side, i, j))
+                    continue;
+                const std::array<Bernstein, 4>& h = *patches[side].at(i, j);
+                const Bernstein form = nurbs_implicit::compose(h, f, origin);
+                slack[side] = std::max(slack[side], form.peak() + form.error);
+                weight = std::min(weight, *std::min_element(h[3].c.begin(), h[3].c.end()) - h[3].error);
+            }
+        slack[side] /= std::pow(weight, f.degree());
+        known[side] = weight > 0.0 && slack[side] <= gauge * field.conv_tol;
+    }
+    // The form of the surface whose other side has no pole, then the one with less to bound.
+    int q = -1;
+    double least = infinity;
+    for (int side = 0; side < 2; ++side) {
+        if (!known[side])
+            continue;
+        const NurbsSurface& other = *surfaces[1 - side];
+        double work = patches[1 - side].count(0) * patches[1 - side].count(1) *
+            (model[side].degree() * other.degree(0) + 1.0) * (model[side].degree() * other.degree(1) + 1.0);
+        if (other.is_singular(0) || other.is_singular(1) || other.is_singular(2) || other.is_singular(3))
+            work *= 1e6;
+        if (work < least) {
+            least = work;
+            q = side;
+        }
+    }
+    if (q < 0)
+        return freeform();
+    const int p = 1 - q;
+    struct Candidate {
+        std::array<double, 2> uv;
+        int side, fixed;
+    };
+    std::array<std::vector<Candidate>, 3> candidates;
+    std::vector<std::pair<std::array<double, 4>, int>> met;
+    size_t budget = 20000;
+    const nurbs_implicit::Patches& grid = patches[p];
+    for (int i = 0; i < grid.count(0); ++i)
+        for (int j = 0; j < grid.count(1); ++j) {
+            if (!live(p, i, j))
+                continue;
+            const std::array<Bernstein, 4>& h = *grid.at(i, j);
+            const Bernstein form = nurbs_implicit::compose(h, model[q], origin);
+            const double band = slack[q] * std::pow(h[3].peak() + h[3].error, model[q].degree());
+            // An edge is shared with the patch before it and searched once; the last edge of an open direction closes the domain.
+            for (int direction = 0; direction < 2; ++direction)
+                for (int end = 0; end < 2; ++end) {
+                    const int fixed = 1 - direction, index = fixed ? j : i;
+                    if (end == 1 && (index + 1 < grid.count(fixed) || grid.closed[fixed]))
+                        continue;
+                    std::vector<double> roots;
+                    if (!nurbs_implicit::edge_roots(nurbs_implicit::side(form, direction, end), band, budget, roots))
+                        return false;
+                    const bool open = !grid.closed[fixed] && (end == 1 || index == 0);
+                    for (double t : roots)
+                        candidates[open ? 1 : 2].push_back({grid.parameters(i, j, direction ? end : t, direction ? t : end), p, open ? fixed : -1});
+                }
+            std::vector<std::array<double, 2>> roots;
+            if (!nurbs_implicit::loop_roots(form, band, budget, roots))
+                return false;
+            for (const std::array<double, 2>& local : roots)
+                candidates[0].push_back({grid.parameters(i, j, local[0], local[1]), p, -1});
+        }
+    // The recognised surface's own open edges against the other surface, and its poles proved off it.
+    const nurbs_implicit::Patches& rim = patches[q];
+    for (int fixed = 0; fixed < 2; ++fixed)
+        for (int end = 0; end < 2; ++end) {
+            if (rim.closed[fixed])
+                continue;
+            const int direction = 1 - fixed;
+            const double value = end ? rim.spans[fixed].back() : rim.spans[fixed].front();
+            if (surfaces[q]->is_singular(fixed ? 2 * end : 3 - 2 * end)) {
+                const Point pole = fixed ? surfaces[q]->point_at(rim.spans[0].front(), value) : surfaces[q]->point_at(value, rim.spans[1].front());
+                std::array<double, 2> uv;
+                if (nurbs_implicit::invert(grid, cover[p], {pole[0], pole[1], pole[2]}, field.conv_tol, uv) != 0)
+                    return false;
+                continue;
+            }
+            if (!known[p]) {
+                const NurbsCurve curve = surfaces[q]->iso_curve(direction, value);
+                if (!curve.is_valid())
+                    return false;
+                const curve_surface_intersection::Result crossed = curve_surface_intersection::intersect(curve, *surfaces[p], field.tolerance);
+                if (!crossed.complete || !crossed.overlaps.empty())
+                    return false;
+                for (const curve_surface_intersection::Hit& hit : crossed.points) {
+                    std::array<double, 4> x;
+                    x[2 * p] = hit.u;
+                    x[2 * p + 1] = hit.v;
+                    x[2 * q + direction] = hit.t;
+                    x[2 * q + fixed] = value;
+                    met.push_back({x, 2 * q + fixed});
+                }
+                continue;
+            }
+            for (int k = 0; k < rim.count(direction); ++k) {
+                const int i = fixed ? k : end * (rim.count(0) - 1), j = fixed ? end * (rim.count(1) - 1) : k;
+                if (!live(q, i, j))
+                    continue;
+                const std::array<Bernstein, 4>& h = *rim.at(i, j);
+                const std::array<Bernstein, 4> edge = {nurbs_implicit::side(h[0], direction, end), nurbs_implicit::side(h[1], direction, end),
+                    nurbs_implicit::side(h[2], direction, end), nurbs_implicit::side(h[3], direction, end)};
+                const Bernstein form = nurbs_implicit::compose(edge, model[p], origin);
+                std::vector<double> roots;
+                if (!nurbs_implicit::edge_roots(form, slack[p] * std::pow(edge[3].peak() + edge[3].error, model[p].degree()), budget, roots))
+                    return false;
+                for (double t : roots)
+                    candidates[1].push_back({rim.parameters(i, j, direction ? end : t, direction ? t : end), q, fixed});
+            }
+        }
+    const SurfaceSurfaceField precise = precise_surface_field(field);
+    const auto add = [&](const std::array<double, 4>& x, int fixed) { return add_seed(field, precise, x, fixed, seeds); };
+    for (size_t group = 0; group < candidates.size(); ++group) {
+        for (const Candidate& candidate : candidates[group]) {
+            const Point world = surfaces[candidate.side]->point_at(candidate.uv[0], candidate.uv[1]);
+            std::array<double, 2> other;
+            const int found = nurbs_implicit::invert(patches[1 - candidate.side], cover[1 - candidate.side], {world[0], world[1], world[2]}, field.conv_tol, other);
+            if (found < 0)
+                return false;
+            if (found == 0)
+                continue;
+            std::array<double, 4> x;
+            x[2 * candidate.side] = candidate.uv[0];
+            x[2 * candidate.side + 1] = candidate.uv[1];
+            x[2 - 2 * candidate.side] = other[0];
+            x[3 - 2 * candidate.side] = other[1];
+            if (!add(x, candidate.fixed < 0 ? -1 : 2 * candidate.side + candidate.fixed))
+                return false;
+        }
+        if (group == 1)
+            for (const std::pair<std::array<double, 4>, int>& x : met)
+                if (!add(x.first, x.second))
+                    return false;
+    }
+    return true;
+}
+
 /// Section triples of two freeform surfaces by seeding, marching and fitting every trace.
 std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> marched_section_triples(
     const NurbsSurface& a,
     const NurbsSurface& b,
     double tolerance,
-    bool chart_pieces
+    bool chart_pieces,
+    bool* boundary_first = nullptr
 ) {
 
     ssi_diagnostics::Timer total(ssi_diagnostics::Stage::Total);
@@ -11743,7 +13945,10 @@ std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> marched_section_trip
     field.chart_pieces = chart_pieces;
     initialize.stop();
     const std::array<double, 3> dummy3 = {0.0, 0.0, 0.0};
-    std::vector<SurfaceSurfaceSeed> seeds = surface_surface_seeds(field);
+    std::vector<SurfaceSurfaceSeed> seeds;
+    if (!boundary_first || !(*boundary_first = boundary_first_seeds(field, seeds)))
+        seeds = surface_surface_seeds(field);
+    const std::vector<ImplicitWalk> walks = seeds.empty() ? std::vector<ImplicitWalk>() : implicit_walks(field);
     std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> result;
 
     for (size_t si = 0; si < seeds.size(); si++) {
@@ -11762,11 +13967,14 @@ std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> marched_section_trip
         if (!field.correct(x0, false, dummy3, dummy3))
             throw std::runtime_error("Native SSI seed did not produce a resolved section");
         boundary_trace_start(field, seeds[si].graphs, x0);
+        if (seeds[si].graphs.empty())
+            leave_chart_line(field, x0);
         if (!trace_seed(field, x0, quad, is_loop))
             throw std::runtime_error("Native SSI seed did not produce a resolved section");
         trace.stop();
         ssi_diagnostics::Timer densify(ssi_diagnostics::Stage::DensifyAndSeams);
         densify_quad(field, quad);
+        drop_repeated_points(field, quad);
         const std::array<double, 4> closure = close_quad(field, quad, is_loop);
         std::vector<std::array<double, 4>> out_pts;
         std::vector<int> cross_idx;
@@ -11779,8 +13987,24 @@ std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> marched_section_trip
             std::tuple<NurbsCurve, NurbsCurve, NurbsCurve> triple;
 
             if (piece.first.size() >= 2 && piece_triple(field, piece.first, piece.second, triple)) {
-                const auto arcs = continuation_arcs(field, piece.first, piece.second);
-                consume_section_seeds(field, triple, arcs, seeds);
+                std::vector<SurfaceSurfaceArc> arcs;
+                // Arcs proved in two parameters stand beside what the proof in four does: a walk they do not certify is certified without them.
+                try {
+                    arcs = continuation_arcs(field, piece.first, piece.second, walks);
+                } catch (const std::runtime_error&) {
+                    if (walks.empty())
+                        throw;
+                    arcs = continuation_arcs(field, piece.first, piece.second);
+                }
+                std::optional<std::vector<SurfaceSurfaceArc>> walked;
+                std::function<const std::vector<SurfaceSurfaceArc>&()> without;
+                if (!walks.empty())
+                    without = [&]() -> const std::vector<SurfaceSurfaceArc>& {
+                        if (!walked)
+                            walked = continuation_arcs(field, piece.first, piece.second);
+                        return *walked;
+                    };
+                consume_section_seeds(field, triple, arcs, seeds, without);
                 result.push_back(std::move(triple));
             }
         }
@@ -11895,6 +14119,16 @@ static bool parallelogram_plane(const NurbsSurface& planar, const NurbsSurface& 
         planar.is_planar(nullptr, 1e-9) && is_parallelogram_face(planar, face_frame(planar));
 }
 
+/// A plane on a bilinear patch collapsed to a triangle, whose section with a curved surface is cut from the whole plane section by its three sides.
+static bool triangle_plane(const NurbsSurface& planar, const NurbsSurface& other) {
+    if (other.is_planar(nullptr, 1e-9) || !planar.is_planar(nullptr, 1e-9))
+        return false;
+    NurbsCurve probe(3, false, 2, 2), bary;
+    probe.m_nurbsknot = {0, 1};
+    bool along_u, flipped;
+    return triangle_barycentric_curve(planar, probe, bary, along_u, flipped);
+}
+
 std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> Intersection::surface_surface(
     const NurbsSurface& a,
     const NurbsSurface& b,
@@ -11911,12 +14145,43 @@ std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> Intersection::surfac
     for (int side = 0; side < 2; ++side) {
         const NurbsSurface& planar = side == 0 ? a : b;
         const NurbsSurface& other = side == 0 ? b : a;
+        if (triangle_plane(planar, other)) {
+            std::optional<std::vector<std::pair<NurbsCurve, NurbsCurve>>> exact =
+                surface_section::extrusion_plane(other, surface_mid_plane(planar), tolerance);
+            if (!exact)
+                exact = surface_section::ruling_plane(other, surface_mid_plane(planar), tolerance);
+            if (!exact)
+                continue;
+            std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> result;
+            for (const std::pair<NurbsCurve, NurbsCurve>& section : *exact) {
+                std::vector<std::pair<double, double>> ranges;
+                triangle_clip_ranges(planar, section.first, ranges);
+                for (const std::pair<double, double>& range : ranges) {
+                    NurbsCurve world = section.first;
+                    NurbsCurve other_uv = section.second;
+                    if (!world.trim(range.first, range.second) || !other_uv.trim(range.first, range.second))
+                        throw std::runtime_error("Exact extrusion section could not trim shared parameters");
+                    NurbsCurve plane_uv = triangle_plane_pcurve(planar, world);
+                    if (!plane_uv.is_valid())
+                        throw std::runtime_error("Exact extrusion section has no valid triangle plane parameters");
+                    if (side == 0)
+                        result.push_back({std::move(world), std::move(plane_uv), std::move(other_uv)});
+                    else
+                        result.push_back({std::move(world), std::move(other_uv), std::move(plane_uv)});
+                }
+            }
+            drop_point_sections(result, tolerance);
+            return result;
+        }
         if (!parallelogram_plane(planar, other))
             continue;
         std::optional<std::vector<std::pair<NurbsCurve, NurbsCurve>>> exact =
             surface_section::extrusion_plane(other, surface_mid_plane(planar), tolerance);
         if (!exact)
             exact = surface_section::ruling_plane(other, surface_mid_plane(planar), tolerance);
+        // Across the axis of a cone, sphere or torus the section is one of the surface's own circles: taken as that circle it is the rim it may lie on, bit for bit, where a circle computed afresh is a rounding off it.
+        if (!exact && (other.is_closed(0) || other.is_closed(1)))
+            exact = iso_plane_sections(other, surface_mid_plane(planar), tolerance);
         if (!exact)
             continue;
         std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> result;
@@ -11931,7 +14196,11 @@ std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> Intersection::surfac
                     Vector normal(0, 0, 0);
                     origin[direction] = bound;
                     normal[direction] = 1.0;
-                    const double error = 128 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(bound));
+                    // The root is checked on the curve's coordinate, rounded as the curve's size is, not as the bound's.
+                    double reach = std::max(1.0, std::abs(bound));
+                    for (int i = 0; i < planar_parameters.cv_count(); ++i)
+                        reach = std::max(reach, std::abs(planar_parameters.get_cv(i)[direction]));
+                    const double error = 128 * std::numeric_limits<double>::epsilon() * reach;
                     const std::vector<double> roots = Intersection::curve_plane(planar_parameters,
                         Plane::from_point_normal(origin, normal), error);
                     cuts.insert(cuts.end(), roots.begin(), roots.end());
@@ -11959,7 +14228,13 @@ std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> Intersection::surfac
         return result;
     }
 
-    AnalyticResult analytic = analytic_ssi(a, b, tolerance);
+    // Where the exact curve's pcurves are not certified on a support, the sampled and marched routes below take the pair: they certify their own.
+    AnalyticResult analytic;
+    try {
+        analytic = analytic_ssi(a, b, tolerance);
+    } catch (const std::runtime_error&) {
+        analytic = AnalyticResult();
+    }
 
     if (analytic.status != AnalyticResult::NOT_ANALYTIC) {
         drop_point_sections(analytic.triples, tolerance);
@@ -11976,6 +14251,14 @@ std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> Intersection::surfac
     if (auto crossing = surface_section::bilinear_crossing(a, b, tolerance))
         return *crossing;
 
+    // Seeds found in two parameters first; where they are undecided, or do not carry the walk through, the search in four.
+    bool boundary_first = true;
+    try {
+        return marched_section_triples(a, b, tolerance, chart_pieces, &boundary_first);
+    } catch (const std::runtime_error&) {
+        if (!boundary_first)
+            throw;
+    }
     return marched_section_triples(a, b, tolerance, chart_pieces);
 }
 
@@ -13777,6 +16060,57 @@ std::optional<surface_section::PointEvent> isolated_support_corner(const NurbsSu
 }
 } // namespace
 
+bool surface_section::on_flat_patch(const NurbsCurve& world, const NurbsCurve& pcurve, const NurbsSurface& surface,
+                                    double tolerance) {
+    using nurbs_interval::Interval;
+    if (surface.is_rational() || surface.dimension() != 3 || surface.order(0) != 2 || surface.order(1) != 2 ||
+        surface.cv_count(0) != 2 || surface.cv_count(1) != 2 || world.dimension() != 3 || pcurve.dimension() < 2 ||
+        world.order() != pcurve.order() || world.is_rational() != pcurve.is_rational() ||
+        world.m_nurbsknot != pcurve.m_nurbsknot || !(tolerance > 0.0) || !world.is_valid() || !pcurve.is_valid() ||
+        !surface.is_valid())
+        return false;
+    // The patch is its corner, two sides and a twist: c00 + s e + r f + s r g. A curve and a parameter curve of one basis
+    // differ from it by a combination of their controls' differences, and by the twist at most as far as s and r reach.
+    std::array<std::array<Interval, 3>, 2> side;
+    std::array<Interval, 3> twist;
+    std::array<Interval, 2> start, width;
+    for (int d = 0; d < 3; ++d) {
+        side[0][d] = Interval(surface.cv(1, 0)[d]) - Interval(surface.cv(0, 0)[d]);
+        side[1][d] = Interval(surface.cv(0, 1)[d]) - Interval(surface.cv(0, 0)[d]);
+        twist[d] = Interval(surface.cv(1, 1)[d]) - Interval(surface.cv(1, 0)[d]) - side[1][d];
+    }
+    for (int k = 0; k < 2; ++k) {
+        start[k] = surface.domain(k).first;
+        width[k] = Interval(surface.domain(k).second) - start[k];
+    }
+    std::array<double, 3> off{};
+    std::array<double, 2> reach{};
+    for (int i = 0; i < world.cv_count(); ++i) {
+        const double weight = world.is_rational() ? world.weight(i) : 1.0;
+        if (!(weight > 0.0) || (world.is_rational() && pcurve.weight(i) != weight))
+            return false;
+        std::array<Interval, 2> fraction;
+        for (int k = 0; k < 2; ++k) {
+            fraction[k] = (Interval(pcurve.cv(i)[k]) / Interval(weight) - start[k]) / width[k];
+            reach[k] = std::max(reach[k], nurbs_interval::magnitude(fraction[k]));
+        }
+        for (int d = 0; d < 3; ++d) {
+            const Interval gap = Interval(world.cv(i)[d]) / Interval(weight) - Interval(surface.cv(0, 0)[d]) -
+                fraction[0] * side[0][d] - fraction[1] * side[1][d];
+            if (!nurbs_interval::finite(gap))
+                return false;
+            off[d] = std::max(off[d], nurbs_interval::magnitude(gap));
+        }
+    }
+    Interval squared;
+    for (int d = 0; d < 3; ++d) {
+        const Interval bound = Interval(off[d]) + Interval(reach[0]) * Interval(reach[1]) * Interval(nurbs_interval::magnitude(twist[d]));
+        squared = squared + bound * bound;
+    }
+    const Interval allowed = Interval(tolerance) * Interval(tolerance);
+    return nurbs_interval::finite(squared) && nurbs_interval::finite(allowed) && squared.hi <= allowed.lo;
+}
+
 surface_section::Result surface_section::intersect(const NurbsSurface& a, const NurbsSurface& b,
                                                     double tolerance) {
     Result result;
@@ -13820,13 +16154,30 @@ surface_section::Result surface_section::intersect(const NurbsSurface& a, const 
                 result.coverage=Coverage::CoincidentUnverified;
             } else {
                 // Section curves are fitted well inside the model tolerance, so what they sum to across a boundary stays within it.
-                result.curves=Intersection::surface_surface(a,b,std::max(tolerance*.125,std::min(tolerance,1e-7)),true);
-                for (const auto& section:result.curves)
-                    if (curve_surface_intersection::same_parameter(std::get<0>(section),std::get<1>(section),a,tolerance)
-                            !=curve_surface_intersection::ParameterMatch::Matched ||
-                        curve_surface_intersection::same_parameter(std::get<0>(section),std::get<2>(section),b,tolerance)
-                            !=curve_surface_intersection::ParameterMatch::Matched)
-                        throw std::runtime_error("Support inventory curve lacks original paired agreement");
+                const double fitted=std::max(tolerance*.125,std::min(tolerance,1e-7));
+                result.curves=Intersection::surface_surface(a,b,fitted,true);
+                const auto agrees=[tolerance](const NurbsCurve& world,const NurbsCurve& pcurve,const NurbsSurface& surface) {
+                    if (!on_flat_patch(world,pcurve,surface,tolerance))
+                        return curve_surface_intersection::same_parameter(world,pcurve,surface,tolerance)
+                            ==curve_surface_intersection::ParameterMatch::Matched;
+                    // Kept as same_parameter keeps what it matched, for the same question asked of the untrimmed section later.
+                    if (nurbs_memo::Scope* memo=nurbs_memo::Scope::active) {
+                        std::string key;
+                        nurbs_memo::add(key,world);
+                        nurbs_memo::add(key,pcurve);
+                        nurbs_memo::add(key,surface);
+                        nurbs_memo::add(key,&tolerance,1);
+                        memo->matched.insert(std::move(key));
+                    }
+                    return true;
+                };
+                const auto paired=[&] {
+                    for (const auto& section:result.curves)
+                        if (!agrees(std::get<0>(section),std::get<1>(section),a) ||
+                            !agrees(std::get<0>(section),std::get<2>(section),b))
+                            throw std::runtime_error("Support inventory curve lacks original paired agreement");
+                };
+                paired();
                 const auto whole_section=[&](const NurbsSurface& planar,const NurbsSurface& other) {
                     return parallelogram_plane(planar,other) &&
                         (surface_section::extrusion_plane(other,surface_mid_plane(planar),tolerance).has_value() ||
@@ -13835,16 +16186,32 @@ surface_section::Result surface_section::intersect(const NurbsSurface& a, const 
                 if (!result.curves.empty()) {
                     // Do not pretend returned-locus agreement proves every original branch.
                     result.coverage=Coverage::LegacyLocusOnly;
-                } else if (whole_section(a,b) || whole_section(b,a)) {
-                    // The closed form is the whole locus and none of it lies in the patch, a patch edge tangent to it included.
+                } else if (whole_section(a,b) || whole_section(b,a) || patches_apart(a,b,tolerance) || spheres_apart(a,b,tolerance)) {
+                    // The closed form is the whole locus and none of it lies in the patch, a patch edge tangent to it included: or the patches are apart.
                     result.coverage=Coverage::OriginalDomainExcluded;
                 } else {
                     const SurfaceSurfaceField original(a,b,tolerance);
                     // A root that leaves both patches at once is a boundary contact and adds nothing to what the edges meeting there already own.
-                    for (const SurfaceSurfaceSeed& seed:surface_surface_seeds(original))
-                        if (!isolated_boundary_seed(original,seed))
+                    std::vector<SurfaceSurfaceSeed> roots;
+                    if (!boundary_first_seeds(original,roots) || !roots.empty())
+                        roots=surface_surface_seeds(original);
+                    // A root no edge owns is a branch the sampled routes in front of the marched one passed by: the marched route seeds it with proof.
+                    if (std::all_of(roots.begin(),roots.end(),[&](const SurfaceSurfaceSeed& seed) { return isolated_boundary_seed(original,seed); }))
+                        result.coverage=Coverage::OriginalDomainExcluded;
+                    else {
+                        bool boundary_first=true;
+                        try {
+                            result.curves=marched_section_triples(a,b,fitted,true,&boundary_first);
+                        } catch (const std::runtime_error&) {
+                            if (!boundary_first)
+                                throw;
+                            result.curves=marched_section_triples(a,b,fitted,true);
+                        }
+                        if (result.curves.empty())
                             throw std::runtime_error("Empty support inventory has unowned original root graphs");
-                    result.coverage=Coverage::OriginalDomainExcluded;
+                        paired();
+                        result.coverage=Coverage::LegacyLocusOnly;
+                    }
                 }
             }
         }
@@ -13858,6 +16225,11 @@ surface_section::Result surface_section::intersect(const NurbsSurface& a, const 
         }
     }
     return result;
+}
+
+nurbs_implicit::Implicit nurbs_implicit::recognize(const NurbsSurface& surface, double tolerance) {
+    const RecogSurface recognised = recognize_surface(surface, tolerance);
+    return {static_cast<int>(recognised.kind), recognised.p1, recognised.p2, recognised.r, recognised.r2};
 }
 
 } // namespace laika_cpp

@@ -31,6 +31,10 @@ Point& Point::operator=(const Point& other) {
     return *this;
 }
 
+void Point::index_out_of_range() {
+    throw std::out_of_range("Index out of range");
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // Accessors
 // ═══════════════════════════════════════════════════════════════════════════
@@ -57,34 +61,6 @@ void Point::refresh_guid() {
 // ═══════════════════════════════════════════════════════════════════════════
 // Operators
 // ═══════════════════════════════════════════════════════════════════════════
-double& Point::operator[](int index) {
-
-    if (index == 0)
-        return _x;
-
-    if (index == 1)
-        return _y;
-
-    if (index == 2)
-        return _z;
-
-    throw std::out_of_range("Index out of range");
-}
-
-const double& Point::operator[](int index) const {
-
-    if (index == 0)
-        return _x;
-
-    if (index == 1)
-        return _y;
-
-    if (index == 2)
-        return _z;
-
-    throw std::out_of_range("Index out of range");
-}
-
 bool Point::operator==(const Point& other) const {
 
     return name == other.name && is_visible == other.is_visible && is_locked == other.is_locked &&
@@ -200,27 +176,7 @@ Point Point::mid_point(const Point& a, const Point& b) {
 }
 
 double Point::distance(const Point& p, double double_min) const {
-
-    double dx = std::abs(_x - p[0]);
-    double dy = std::abs(_y - p[1]);
-    double dz = std::abs(_z - p[2]);
-
-    if (dy >= dx && dy >= dz)
-        std::swap(dx, dy);
-    else if (dz >= dx && dz >= dy)
-        std::swap(dx, dz);
-
-    if (dx > double_min) {
-        dy /= dx;
-        dz /= dx;
-
-        return dx * std::sqrt(1.0 + dy * dy + dz * dz);
-    }
-
-    if (dx > 0.0 && std::isfinite(dx))
-        return dx;
-
-    return 0.0;
+    return xyz{_x, _y, _z}.distance(p, double_min);
 }
 
 double Point::distance(const Point& a, const Point& b, double double_min) {
