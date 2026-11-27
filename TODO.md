@@ -1,6 +1,6 @@
-# TODO — BRep booleans (branch `brep-booleans`)
+# TODO — BRep booleans
 
-This branch holds the native BRep boolean work from the Claude Fable cloud session
+This holds the native BRep boolean work from the Claude Fable cloud session
 (`session_cpp` branch `claude/clever-ramanujan-dkse3b`, last commit 2026-11-27),
 merged with `main` and renamed from Session to Laika.
 
@@ -29,12 +29,11 @@ merged with `main` and renamed from Session to Laika.
 - [ ] Speed: drilled block against torus takes about 280 s per mode.
 - [ ] Viewer images of the chairs.
 
-### Before merging into `main`
-- [ ] Build and run the full suite on this branch. `main` was merged in; the one conflict
+### Before calling it done
+- [ ] Build and run the full suite. `main` was merged in; the one conflict
       (`src/remesh_cdt_test.cpp`, two new tests in the same place) was resolved by keeping both.
 - [ ] CI green on Linux, Windows and macOS.
-- [ ] Rebase or merge again if `main` has moved.
 
-### After merging
+### Next
 - [ ] Port the analytic surface/curve types (`Surface`, `Curve`, `Curve2d`) and the boolean core to `laika_rs` and `laika_py`.
 - [ ] Update `docs/native_brep_plan.md` with the final status, and remove its local machine paths (`C:/pc/tmp/...`).
