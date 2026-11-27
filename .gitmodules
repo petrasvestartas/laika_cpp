@@ -1,0 +1,6 @@
+[submodule "laika_proto"]
+	path = laika_proto
+	url = https://github.com/petrasvestartas/laika_proto.git
+[submodule "laika_data"]
+	path = laika_data
+	url = https://github.com/petrasvestartas/laika_data.git

@@ -1,0 +1,480 @@
+cmake_minimum_required(VERSION 3.22)
+project(MyProject VERSION 1.0 LANGUAGES CXX)
+
+set(CMAKE_BUILD_TYPE Release)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED True)
+
+#############################################################################################
+# BUILD SPEED OPTIMIZATIONS (Unity Build + PCH)
+#############################################################################################
+# Unity Build: Combines multiple .cpp files into single compilation units.
+# - Reduces 59 compilations to ~6, headers parsed once per batch
+# - Faster for header changes, slightly slower for single .cpp changes
+#
+# Precompiled Headers (PCH): Pre-parses stable STL headers once.
+# - Defined in src/pch.h, contains only STL headers
+# - Speeds up incremental builds by 20-40%
+#
+# WORKFLOW FOR ACTIVE DEVELOPMENT:
+# --------------------------------
+# Files under active development should be EXCLUDED from Unity Build.
+# This allows faster incremental builds when editing those specific files.
+#
+# To exclude a file from Unity Build (for active development):
+#   set_source_files_properties(src/myclass.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+#
+# To re-include a file (when development is complete):
+#   Remove the set_source_files_properties line for that file
+#
+# ADDING NEW CLASSES:
+# -------------------
+# 1. During active development: Add to UNITY_BUILD_EXCLUDE list below
+# 2. When stable: Remove from UNITY_BUILD_EXCLUDE list
+#
+# PCH NOTES:
+# ----------
+# - Only add stable STL/external headers to src/pch.h
+# - Do NOT add project headers under active development
+# - After modifying pch.h, delete build/CMakeFiles to force rebuild
+#############################################################################################
+
+# Unity on in CI (fewer compiles from scratch), off locally: an edited .cpp then recompiles alone (6 s, not its 10-file batch at 16 s).
+if(DEFINED ENV{CI})
+    option(ENABLE_UNITY_BUILD "Enable unity build for faster compilation" ON)
+else()
+    option(ENABLE_UNITY_BUILD "Enable unity build for faster compilation" OFF)
+endif()
+option(ENABLE_PCH "Enable precompiled headers" ON)
+
+# Files under active development - excluded from Unity Build for faster iteration
+# Move files here when actively developing, remove when stable
+set(UNITY_BUILD_EXCLUDE
+    src/nurbscurve.cpp
+    src/nurbssurface.cpp
+    src/nurbssurface_trimmed.cpp
+    src/nurbsknot.cpp
+    src/mesh.cpp
+    src/brep.cpp
+    src/brep_hollow.cpp
+    src/native_tessellate.cpp
+    src/brep_offset.cpp
+    src/brep_offset_inward.cpp
+    src/brep_offset_join.cpp
+    src/intersection.cpp
+    src/graph.cpp
+    src/tree.cpp
+    src/session.cpp
+    src/element.cpp
+    src/yaml/yaml.cpp
+    src/file_xyz.cpp
+)
+
+#############################################################################################
+# COMPILER CACHE (sccache/ccache)
+#############################################################################################
+find_program(SCCACHE_PROGRAM sccache)
+find_program(CCACHE_PROGRAM ccache)
+if(SCCACHE_PROGRAM AND NOT MSVC)
+    message(STATUS "Using sccache: ${SCCACHE_PROGRAM}")
+    set(CMAKE_C_COMPILER_LAUNCHER "${SCCACHE_PROGRAM}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${SCCACHE_PROGRAM}")
+elseif(CCACHE_PROGRAM AND NOT MSVC)
+    message(STATUS "Using ccache: ${CCACHE_PROGRAM}")
+    set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+endif()
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set(LAIKA_COMPILE_OPTIONS -Wall -Wextra -Wpedantic)
+    # -march=native bakes the BUILD machine's instruction set into the objects. That is fine on one
+    # developer machine and unsafe anywhere the artefacts can move: CI caches laika_cpp/build/,
+    # and GitHub's ubuntu-22.04 fleet is a mix of CPU models, so objects compiled where AVX-512
+    # exists get reused where it does not. The binary then dies on its first instruction -
+    # "Illegal instruction (core dumped)", exit 132 - after a build that looked completely healthy,
+    # which makes it read as a test failure rather than a toolchain one.
+    #
+    # Default off, so a build is portable to any machine that can run the compiler's baseline.
+    # Turn it on for local number-crunching: cmake -DLAIKA_NATIVE_ARCH=ON
+    # (A portable middle ground, if the baseline ever proves too slow, is -march=x86-64-v2: SSE4.2
+    # and POPCNT, present on anything since ~2009, and safe across every runner.)
+    option(LAIKA_NATIVE_ARCH
+           "Optimise for THIS machine's CPU (-march=native). Local builds only." OFF)
+    if(LAIKA_NATIVE_ARCH)
+        set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -march=native")
+    else()
+        set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3")
+    endif()
+elseif(MSVC)
+    set(LAIKA_COMPILE_OPTIONS /W4 /utf-8 /external:W0)
+endif()
+
+#############################################################################################
+# PROTOBUF - BUILD FROM SOURCE (ensures MSVC version compatibility)
+#############################################################################################
+
+include(FetchContent)
+set(FETCHCONTENT_QUIET OFF)
+set(PROTOC_VERSION "36.2")
+
+# Option C: generated .pb.cc/.pb.h are committed under generated/. The runtime
+# (libprotobuf) is still required to link against them, but protoc + libprotoc
+# are NOT built — saves substantial CMake configure + compile time.
+#
+# To regenerate after editing ../laika_proto/*.proto, run:
+#   cmake --build build --target regen_proto
+# (the target is defined only when LAIKA_REGEN_PROTO=ON, which also
+#  re-enables protoc compilation).
+option(LAIKA_REGEN_PROTO "Build protoc and add a regen_proto target" OFF)
+
+set(protobuf_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(protobuf_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(protobuf_MSVC_STATIC_RUNTIME OFF CACHE BOOL "" FORCE)
+set(protobuf_WITH_ZLIB OFF CACHE BOOL "" FORCE)
+if(LAIKA_REGEN_PROTO)
+    set(protobuf_BUILD_PROTOC_BINARIES ON CACHE BOOL "" FORCE)
+    set(protobuf_BUILD_LIBPROTOC ON CACHE BOOL "" FORCE)
+else()
+    set(protobuf_BUILD_PROTOC_BINARIES OFF CACHE BOOL "" FORCE)
+    set(protobuf_BUILD_LIBPROTOC OFF CACHE BOOL "" FORCE)
+endif()
+set(ABSL_PROPAGATE_CXX_STD ON CACHE BOOL "" FORCE)
+
+# Prebuilt protobuf + abseil from laika/bash/deps_protobuf.sh: no clone and no third-party compile per build dir.
+# LAIKA_DEPS_PREFIX (cache or env) names an install, else ~/.cache/laika-deps/protobuf-<version> when present,
+# else (CI, a fresh machine) FetchContent as before; outside CI it reuses the sources that script cloned.
+set(LAIKA_DEPS_PREFIX "$ENV{LAIKA_DEPS_PREFIX}" CACHE PATH "Prebuilt protobuf+abseil prefix (laika/bash/deps_protobuf.sh)")
+if(DEFINED ENV{LAIKA_DEPS_ROOT})
+    set(LAIKA_DEPS_ROOT "$ENV{LAIKA_DEPS_ROOT}")
+else()
+    set(LAIKA_DEPS_ROOT "$ENV{HOME}/.cache/laika-deps")
+endif()
+set(LAIKA_PROTOBUF_PREFIX "${LAIKA_DEPS_PREFIX}")
+# CI never picks up a local prefix; global imported targets (wood links them from its own scope) need CMake 3.24
+if(NOT LAIKA_PROTOBUF_PREFIX AND NOT DEFINED ENV{CI} AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.24
+   AND EXISTS "${LAIKA_DEPS_ROOT}/protobuf-${PROTOC_VERSION}/.laika-deps-ok")
+    set(LAIKA_PROTOBUF_PREFIX "${LAIKA_DEPS_ROOT}/protobuf-${PROTOC_VERSION}")
+endif()
+
+if(LAIKA_PROTOBUF_PREFIX AND CMAKE_VERSION VERSION_LESS 3.24)
+    message(FATAL_ERROR "LAIKA_DEPS_PREFIX needs CMake 3.24 or newer (global imported targets)")
+endif()
+
+if(LAIKA_PROTOBUF_PREFIX)
+    message(STATUS "Protocol Buffers: prebuilt at ${LAIKA_PROTOBUF_PREFIX}")
+    list(PREPEND CMAKE_PREFIX_PATH "${LAIKA_PROTOBUF_PREFIX}")
+    set(CMAKE_FIND_PACKAGE_TARGETS_GLOBAL ON)
+    find_package(Protobuf CONFIG REQUIRED)
+    set(CMAKE_FIND_PACKAGE_TARGETS_GLOBAL OFF)
+    if(NOT Protobuf_VERSION VERSION_EQUAL PROTOC_VERSION)
+        message(FATAL_ERROR "${LAIKA_PROTOBUF_PREFIX} holds protobuf ${Protobuf_VERSION}, this tree pins ${PROTOC_VERSION}")
+    endif()
+    add_library(libprotobuf ALIAS protobuf::libprotobuf)
+    add_executable(protoc ALIAS protobuf::protoc)
+else()
+    message(STATUS "Protocol Buffers: building from source")
+    if(NOT DEFINED ENV{CI} AND EXISTS "${LAIKA_DEPS_ROOT}/src/protobuf-${PROTOC_VERSION}/.laika-deps-clone-ok")
+        set(FETCHCONTENT_SOURCE_DIR_PROTOBUF "${LAIKA_DEPS_ROOT}/src/protobuf-${PROTOC_VERSION}")
+        file(STRINGS "${FETCHCONTENT_SOURCE_DIR_PROTOBUF}/cmake/dependencies.cmake" ABSL_VERSION REGEX "abseil-cpp-version")
+        string(REGEX MATCH "[0-9]+\\.[0-9]+" ABSL_VERSION "${ABSL_VERSION}")
+        if(EXISTS "${LAIKA_DEPS_ROOT}/src/abseil-cpp-${ABSL_VERSION}/.laika-deps-clone-ok")
+            set(FETCHCONTENT_SOURCE_DIR_ABSL "${LAIKA_DEPS_ROOT}/src/abseil-cpp-${ABSL_VERSION}")
+        endif()
+    endif()
+    FetchContent_Declare(protobuf
+        GIT_REPOSITORY https://github.com/protocolbuffers/protobuf.git
+        GIT_TAG v${PROTOC_VERSION}
+        GIT_SHALLOW TRUE
+    )
+    # protobuf sets CMP0141 to OLD, which CMake reports as deprecated on every configure.
+    set(CMAKE_WARN_DEPRECATED OFF)
+    FetchContent_MakeAvailable(protobuf)
+    unset(CMAKE_WARN_DEPRECATED)
+endif()
+
+# Suppress warnings from protobuf and absl third-party libraries
+if(MSVC)
+    set(THIRD_PARTY_COMPILE_OPTIONS /w)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set(THIRD_PARTY_COMPILE_OPTIONS -w)
+endif()
+# Every target defined in a directory and its subdirectories; abseil defines one per absl/<module>/.
+function(COLLECT_TARGETS DIR OUT)
+    get_property(FOUND DIRECTORY "${DIR}" PROPERTY BUILDSYSTEM_TARGETS)
+    get_property(SUBDIRS DIRECTORY "${DIR}" PROPERTY SUBDIRECTORIES)
+    foreach(SUB IN LISTS SUBDIRS)
+        COLLECT_TARGETS("${SUB}" SUB_FOUND)
+        list(APPEND FOUND ${SUB_FOUND})
+    endforeach()
+    set(${OUT} ${FOUND} PARENT_SCOPE)
+endfunction()
+
+if(THIRD_PARTY_COMPILE_OPTIONS AND NOT LAIKA_PROTOBUF_PREFIX)
+    set(THIRD_PARTY_TARGETS libprotobuf libprotobuf-lite utf8_validity utf8_range libupb)
+    COLLECT_TARGETS("${absl_SOURCE_DIR}" ABSL_TARGETS)
+    list(APPEND THIRD_PARTY_TARGETS ${ABSL_TARGETS})
+    foreach(TGT IN LISTS THIRD_PARTY_TARGETS)
+        if(NOT TARGET ${TGT})
+            continue()
+        endif()
+        get_target_property(TGT_TYPE ${TGT} TYPE)
+        if(TGT_TYPE STREQUAL "STATIC_LIBRARY" OR TGT_TYPE STREQUAL "OBJECT_LIBRARY")
+            target_compile_options(${TGT} PRIVATE ${THIRD_PARTY_COMPILE_OPTIONS})
+        endif()
+        # -w above only quiets building these libraries; consumers that include their headers
+        # get them as system headers too, or -Wpedantic floods on absl/numeric/int128.h.
+        get_target_property(TGT_INCLUDES ${TGT} INTERFACE_INCLUDE_DIRECTORIES)
+        if(TGT_INCLUDES)
+            set_property(TARGET ${TGT} APPEND PROPERTY INTERFACE_SYSTEM_INCLUDE_DIRECTORIES ${TGT_INCLUDES})
+        endif()
+    endforeach()
+endif()
+
+
+# Where laika_cpp's OWN files live.
+#
+# CMAKE_CURRENT_LIST_DIR, never CMAKE_SOURCE_DIR. CMAKE_SOURCE_DIR is the TOP-LEVEL
+# project's directory - whoever ran cmake - so it only happens to be right when
+# laika_cpp is the top-level project. Under add_subdirectory() from a consumer it
+# becomes the CONSUMER's root, and laika_cpp then hunts for its own generated
+# protobufs inside that consumer.
+#
+# That is why wood and wood_nano each mirrored laika_cpp/generated into their own
+# root: a workaround for this line, not a requirement of theirs. The mirror is also
+# what made a schema change corrupt the heap - file(COPY) preserves timestamps, so a
+# refreshed element.pb.h could be older than the objects built against the previous
+# one, and the build then linked two different layouts of laika_proto::Element
+# together. With the paths anchored here, no consumer needs a copy at all.
+set(LAIKA_CPP_ROOT "${CMAKE_CURRENT_LIST_DIR}")
+
+# Laika proto directory
+set(LAIKA_PROTO_DIR "${LAIKA_CPP_ROOT}/../laika_proto")
+if(NOT EXISTS "${LAIKA_PROTO_DIR}")
+    FetchContent_Declare(laika_proto_files
+        GIT_REPOSITORY https://github.com/petrasvestartas/laika_proto.git
+        GIT_TAG main
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(laika_proto_files)
+    set(LAIKA_PROTO_DIR "${laika_proto_files_SOURCE_DIR}")
+endif()
+
+# Option C: consume committed .pb.cc/.pb.h from laika_cpp/generated/.
+# No protoc invocation at build time.
+set(GENERATED_DIR "${LAIKA_CPP_ROOT}/generated")
+
+file(GLOB PROTO_SOURCES "${GENERATED_DIR}/*.pb.cc")
+file(GLOB PROTO_HEADERS "${GENERATED_DIR}/*.pb.h")
+
+if(NOT PROTO_SOURCES)
+    message(FATAL_ERROR
+        "No generated protobuf files found in ${GENERATED_DIR}. "
+        "Run `cmake -B build -DLAIKA_REGEN_PROTO=ON && cmake --build build --target regen_proto` "
+        "to regenerate from ${LAIKA_PROTO_DIR}.")
+endif()
+
+# Optional regen target — only wired when protoc was actually built.
+if(LAIKA_REGEN_PROTO AND TARGET protoc)
+    file(GLOB PROTO_FILES "${LAIKA_PROTO_DIR}/*.proto")
+    add_custom_target(regen_proto
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${GENERATED_DIR}"
+        COMMAND $<TARGET_FILE:protoc>
+                --cpp_out=${GENERATED_DIR}
+                --proto_path=${LAIKA_PROTO_DIR}
+                ${PROTO_FILES}
+        DEPENDS protoc ${PROTO_FILES}
+        WORKING_DIRECTORY "${LAIKA_CPP_ROOT}"
+        COMMENT "Regenerating committed .pb.cc/.pb.h into generated/"
+        VERBATIM
+    )
+endif()
+
+# Proto library with suppressed warnings
+add_library(proto_objects OBJECT ${PROTO_SOURCES})
+target_include_directories(proto_objects PUBLIC ${GENERATED_DIR})
+target_link_libraries(proto_objects PUBLIC libprotobuf)
+if(MSVC)
+    target_compile_options(proto_objects PRIVATE /W1 /wd4005 /wd4996 /wd4244 /wd4267 /wd4100 /wd4127)
+else()
+    target_compile_options(proto_objects PRIVATE -w)
+endif()
+
+function(LINK_PROTOBUF target_name)
+    target_include_directories(${target_name} PRIVATE ${GENERATED_DIR})
+    target_link_libraries(${target_name} PRIVATE $<TARGET_OBJECTS:proto_objects> libprotobuf)
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(${target_name} PRIVATE pthread)
+    endif()
+    if(APPLE)
+        find_library(COREFOUNDATION CoreFoundation REQUIRED)
+        target_link_libraries(${target_name} PRIVATE ${COREFOUNDATION})
+    endif()
+endfunction()
+
+
+#############################################################################################
+# PROJECT SOURCES
+#############################################################################################
+file(GLOB PROJECT_SOURCES "src/*.cpp")
+list(FILTER PROJECT_SOURCES EXCLUDE REGEX ".*_test\\.cpp$")
+list(FILTER PROJECT_SOURCES EXCLUDE REGEX ".*_minitest\\.cpp$")
+# tiny-yaml lives in src/yaml/ — non-recursive glob misses it.
+list(APPEND PROJECT_SOURCES "${PROJECT_SOURCE_DIR}/src/yaml/yaml.cpp")
+
+add_library(laika_core OBJECT ${PROJECT_SOURCES})
+target_compile_options(laika_core PRIVATE ${LAIKA_COMPILE_OPTIONS})
+if(MSVC)
+    target_compile_definitions(laika_core PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+target_include_directories(laika_core PUBLIC
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/src/fmt/include
+    ${PROJECT_SOURCE_DIR}/src/json/include
+    ${PROJECT_SOURCE_DIR}/src/guid/include
+    ${PROJECT_SOURCE_DIR}/src/yaml
+)
+
+# Unity Build - applied only to laika_core (not dependencies)
+if(ENABLE_UNITY_BUILD)
+    set_target_properties(laika_core PROPERTIES UNITY_BUILD ON)
+    set_target_properties(laika_core PROPERTIES UNITY_BUILD_BATCH_SIZE 10)
+    # Exclude actively developed files from Unity Build
+    foreach(EXCLUDED_FILE ${UNITY_BUILD_EXCLUDE})
+        set_source_files_properties(${EXCLUDED_FILE} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+    endforeach()
+endif()
+
+# Precompiled headers - stable STL headers only
+if(ENABLE_PCH)
+    target_precompile_headers(laika_core PRIVATE ${PROJECT_SOURCE_DIR}/src/pch.h)
+endif()
+
+target_include_directories(laika_core SYSTEM PUBLIC
+    ${GENERATED_DIR}
+    $<$<BOOL:${protobuf_SOURCE_DIR}>:${protobuf_SOURCE_DIR}/src>
+)
+target_link_libraries(laika_core PUBLIC libprotobuf)
+add_dependencies(laika_core proto_objects)
+
+option(LAIKA_BUILD_EXAMPLES "Build demo, benchmark and local scratch executables" OFF)
+if(LAIKA_BUILD_EXAMPLES)
+    # main_3 — session/quaternion/plane demo driver.
+    add_executable(main_3 main_3.cpp)
+    target_compile_options(main_3 PRIVATE ${LAIKA_COMPILE_OPTIONS})
+    target_link_libraries(main_3 PRIVATE laika_core)
+    LINK_PROTOBUF(main_3)
+    if(ENABLE_PCH)
+        target_precompile_headers(main_3 PRIVATE ${PROJECT_SOURCE_DIR}/src/pch.h)
+    endif()
+
+    # laika_bench — undo/redo cost of the tombstone kernel, printed, never asserted.
+    add_executable(laika_bench examples/bench.cpp)
+    target_compile_options(laika_bench PRIVATE ${LAIKA_COMPILE_OPTIONS})
+    target_link_libraries(laika_bench PRIVATE laika_core)
+    LINK_PROTOBUF(laika_bench)
+endif()
+
+#############################################################################################
+# TESTS
+#############################################################################################
+set(MINITEST_SOURCES
+    src/point_test.cpp src/color_test.cpp src/vector_test.cpp src/tolerance_test.cpp src/session_config_test.cpp
+    src/line_test.cpp src/polyline_test.cpp src/plane_test.cpp src/pointcloud_test.cpp
+    src/split_test.cpp src/split_direction_test.cpp src/split_parameter_contract_test.cpp
+    src/xform_test.cpp src/mesh_test.cpp src/nurbsknot_test.cpp src/nurbscurve_test.cpp src/nurbssurface_test.cpp
+    src/nurbs_surface_span_test.cpp
+    src/closest_test.cpp
+    src/primitives_test.cpp
+    src/nurbssurface_trimmed_test.cpp
+    src/remesh_cdt_test.cpp
+    src/remesh_nurbssurface_adaptive_test.cpp
+    src/remesh_nurbssurface_grid_test.cpp
+    src/obb_test.cpp
+    src/spatial_bvh_test.cpp
+    src/spatial_rtree_test.cpp
+    src/aabb_test.cpp
+    src/spatial_aabbtree_test.cpp
+    src/file_encoders_test.cpp
+    src/graph_test.cpp
+    src/intersection_test.cpp
+    src/curve_intersection_test.cpp
+    src/curve_self_intersection_test.cpp
+    src/curve_surface_intersection_test.cpp
+    src/brep_section_test.cpp
+    src/brep_assemble_test.cpp
+    src/brep_hollow_test.cpp
+    src/native_tessellate_test.cpp
+    src/brep_thicken_test.cpp
+    src/brep_measure_test.cpp
+    src/brep_offset_test.cpp
+    src/brep_offset_inward_test.cpp
+    src/brep_offset_mixed_test.cpp
+    src/surface_ray_test.cpp
+    src/brep_boolean_test.cpp
+    src/nurbs_offset_test.cpp
+    src/surface_section_test.cpp
+    src/file_obj_test.cpp
+    src/file_xyz_test.cpp
+    src/file_step_test.cpp
+    src/objects_test.cpp
+    src/collection_test.cpp
+    src/quaternion_test.cpp
+    src/session_test.cpp
+    src/history_test.cpp
+    src/tree_test.cpp
+    src/brep_test.cpp
+    src/brep_classify_test.cpp
+    src/element_test.cpp
+    src/matrix_test.cpp
+    src/convex_hull_test.cpp
+    src/spatial_kdtree_test.cpp
+    src/spatial_octree_test.cpp
+    src/boolean_polyline_test.cpp
+    # src/elementfeature_test.cpp  # removed: source file does not exist (stale reference)
+    src/instance_ref_test.cpp
+    src/interaction_test.cpp
+    src/text_test.cpp
+)
+add_executable(point_minitest src/mini_test.cpp ${MINITEST_SOURCES})
+# A plain build of this project makes the tests; a consumer that adds it as a subdirectory does not.
+if(NOT PROJECT_IS_TOP_LEVEL)
+    set_target_properties(point_minitest PROPERTIES EXCLUDE_FROM_ALL ON)
+endif()
+if(MSVC)
+    target_compile_definitions(point_minitest PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+target_compile_options(point_minitest PRIVATE ${LAIKA_COMPILE_OPTIONS})
+target_link_libraries(point_minitest PRIVATE laika_core)
+LINK_PROTOBUF(point_minitest)
+if(ENABLE_PCH)
+    if(MSVC)
+        target_precompile_headers(point_minitest REUSE_FROM laika_core)
+    else()
+        target_precompile_headers(point_minitest PRIVATE ${PROJECT_SOURCE_DIR}/src/pch.h)
+    endif()
+endif()
+
+option(LAIKA_BUILD_NATIVE_EVIDENCE "Build the native geometry evidence driver" OFF)
+if(LAIKA_BUILD_NATIVE_EVIDENCE)
+    add_executable(native_geometry_evidence
+        examples/native_geometry_evidence.cpp
+        examples/native_chair_booleans.cpp
+        examples/native_chair_sections.cpp
+        examples/native_viewer_evidence.cpp)
+    target_compile_options(native_geometry_evidence PRIVATE ${LAIKA_COMPILE_OPTIONS})
+    target_link_libraries(native_geometry_evidence PRIVATE laika_core)
+    LINK_PROTOBUF(native_geometry_evidence)
+    if(MSVC)
+        target_compile_definitions(native_geometry_evidence PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+endif()
+
+# Optional local scratch driver (untracked): drop a main_dbg.cpp next to this file to get a
+# quick executable linked against the kernel without touching the test targets.
+if(LAIKA_BUILD_EXAMPLES AND EXISTS "${PROJECT_SOURCE_DIR}/main_dbg.cpp")
+    add_executable(main_dbg main_dbg.cpp)
+    target_compile_options(main_dbg PRIVATE ${LAIKA_COMPILE_OPTIONS})
+    target_link_libraries(main_dbg PRIVATE laika_core)
+    LINK_PROTOBUF(main_dbg)
+endif()
