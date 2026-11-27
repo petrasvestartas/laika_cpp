@@ -1,0 +1,91 @@
+# Build directories
+build/
+build_*/
+build_rel/
+target/
+dist/
+out/
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+CMakeScripts/
+cmake_install.cmake
+# CMake generated Makefiles (but not Sphinx Makefiles)
+laika_cpp/Makefile
+laika_cpp/build/Makefile
+*.cmake
+
+# C++ build artifacts
+*.o
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+.env
+
+# Rust
+target/
+**/target/
+Cargo.lock
+**/*.rs.bk
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Documentation output directories
+docs_output/
+_build/
+html/
+
+# Logs
+*.log
+
+# Project-specific build outputs
+target/
+docs_output/
+
+__pycache__/
+docs_output/
+./build/
+dist/
+*.egg-info/
+
+build/
+docs_output/
+build2/
+.claude/
+serialization/boolean_steps/
+.protoc/
+
+# Test roundtrip artifacts: rewritten by every minitest run (fresh random GUIDs =
+# perpetual churn) and regenerated on the first run of a fresh clone. step_import/
+# and boolean_steps/ stay tracked - they are checked-in INPUT/ground-truth data.
+serialization/test_*
