@@ -35,5 +35,7 @@ merged with `main` and renamed from Session to Laika.
 - [ ] CI green on Linux, Windows and macOS.
 
 ### Next
+- [ ] Rerun `laika_data/brep_boolean_bench` to get the per-case list; the saved results are from 2026-11-14.
+- [ ] Offsets, hollowing and thickening, once the booleans are accepted (paused by the plan).
 - [ ] Port the analytic surface/curve types (`Surface`, `Curve`, `Curve2d`) and the boolean core to `laika_rs` and `laika_py`.
 - [ ] Update `docs/native_brep_plan.md` with the final status, and remove its local machine paths (`C:/pc/tmp/...`).
