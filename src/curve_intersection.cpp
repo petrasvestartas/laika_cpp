@@ -1,6 +1,7 @@
 #include "curve_intersection.h"
 #include "closest.h"
 #include "nurbs_interval.h"
+#include "nurbs_memo.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -35,12 +36,14 @@ std::pair<double, double> unresolved_parameters() {
 }
 
 struct Bounds {
-    Point lo;
-    Point hi;
+    xyz lo;
+    xyz hi;
 
-    explicit Bounds(const NurbsCurve& curve) : lo(curve.get_cv(0)), hi(lo) {
-        for (int i = 1; i < curve.cv_count(); ++i) {
-            const Point p = curve.get_cv(i);
+    explicit Bounds(const NurbsCurve& curve) : Bounds(curve, 0, curve.cv_count()) {}
+
+    Bounds(const NurbsCurve& curve, int first, int count) : lo(curve.control(first)), hi(lo) {
+        for (int i = first + 1; i < first + count; ++i) {
+            const xyz p = curve.control(i);
             for (int d = 0; d < 3; ++d) {
                 lo[d] = std::min(lo[d], p[d]);
                 hi[d] = std::max(hi[d], p[d]);
@@ -120,7 +123,10 @@ bool finite_positive(const NurbsCurve& curve) {
 }
 
 NurbsCurve interval(const NurbsCurve& curve, double a, double b) {
-    NurbsCurve result = curve;
+    NurbsCurve result;
+    if (trim_piece(curve, a, b, result))
+        return result;
+    result = curve;
     if ((a > curve.domain_start() || b < curve.domain_end()) && !result.trim(a, b))
         throw std::runtime_error("Curve intersection could not trim a parameter interval");
 
@@ -128,13 +134,13 @@ NurbsCurve interval(const NurbsCurve& curve, double a, double b) {
 }
 
 double flatness(const NurbsCurve& curve) {
-    const Point a = curve.point_at_start();
-    const Vector chord = curve.point_at_end() - a;
+    const xyz a = curve.point(curve.domain_start());
+    const xyz chord = curve.point(curve.domain_end()) - a;
     const double length2 = chord.dot(chord);
     double distance = 0.0;
     double previous = 0.0;
     for (int i = 0; i < curve.cv_count(); ++i) {
-        const Point p = curve.get_cv(i);
+        const xyz p = curve.control(i);
         const double t = length2 > 0.0 ? std::clamp((p - a).dot(chord) / length2, 0.0, 1.0) : 0.0;
         if (t + epsilon * 64.0 < previous)
             return Bounds(curve).size();
@@ -151,8 +157,9 @@ double closest_parameter(const NurbsCurve& curve, const Point& point) {
     const double lo = curve.domain_start();
     const double hi = curve.domain_end();
     for (int i = 0; i < 32; ++i) {
-        const std::vector<Vector> d = curve.evaluate(t, 2);
-        const Vector r = curve.point_at(t) - point;
+        std::array<xyz, 3> d{};
+        curve.jet(t, 2, d);
+        const xyz r = curve.point(t) - point;
         const double den = d[1].dot(d[1]) + r.dot(d[2]);
         if (den <= 0.0)
             break;
@@ -243,18 +250,32 @@ bool same_geometry(const NurbsCurve& a, const NurbsCurve& b, double tolerance) {
     return same_parameterization(first, second, tolerance);
 }
 
+/// Farther than the tolerance and the rounding of a point on the curve from the control box that holds it.
+bool beyond(const Bounds& box, const Point& p, double reach) {
+    for (int d = 0; d < 3; ++d)
+        if (p[d] < box.lo[d] - reach || p[d] > box.hi[d] + reach)
+            return true;
+    return false;
+}
+
 std::vector<std::pair<double, double>> endpoint_matches(const Pair& pair, double tolerance) {
     std::vector<std::pair<double, double>> matches;
+    const Bounds first(pair.a), second(pair.b);
+    const double reach = tolerance + epsilon * 1024.0 * std::max(first.magnitude(), second.magnitude());
     for (const double ta : {pair.a.domain_start(), pair.a.domain_end()}) {
         const Point p = pair.a.point_at(ta);
+        if (beyond(second, p, reach))
+            continue;
         const double tb = closest_parameter(pair.b, p);
-        if (p.distance(pair.b.point_at(tb)) <= tolerance)
+        if (xyz(p).distance(pair.b.point(tb)) <= tolerance)
             matches.emplace_back(ta, tb);
     }
     for (const double tb : {pair.b.domain_start(), pair.b.domain_end()}) {
         const Point p = pair.b.point_at(tb);
+        if (beyond(first, p, reach))
+            continue;
         const double ta = closest_parameter(pair.a, p);
-        if (p.distance(pair.a.point_at(ta)) <= tolerance)
+        if (xyz(p).distance(pair.a.point(ta)) <= tolerance)
             matches.emplace_back(ta, tb);
     }
     std::sort(matches.begin(), matches.end());
@@ -311,11 +332,13 @@ std::vector<double> split_parameters(const NurbsCurve& curve, double a, double b
 void remaining_pairs(const Pair& pair, const Overlap& shared, std::vector<Pair>& work) {
     const std::vector<double> a = split_parameters(pair.a, shared.a0, shared.a1);
     const std::vector<double> b = split_parameters(pair.b, shared.b0, shared.b1);
-    const double b0 = std::min(shared.b0, shared.b1);
-    const double b1 = std::max(shared.b0, shared.b1);
+    // An end of the common range nearer a piece's end than split_parameters cuts is that end.
+    const double near = epsilon * 32.0;
+    const double b0 = std::min(shared.b0, shared.b1) - near;
+    const double b1 = std::max(shared.b0, shared.b1) + near;
     for (size_t i = 1; i < a.size(); ++i)
         for (size_t j = 1; j < b.size(); ++j) {
-            if (a[i - 1] >= shared.a0 && a[i] <= shared.a1 && b[j - 1] >= b0 && b[j] <= b1)
+            if (a[i - 1] >= shared.a0 - near && a[i] <= shared.a1 + near && b[j - 1] >= b0 && b[j] <= b1)
                 continue;
 
             work.push_back({interval(pair.a, a[i - 1], a[i]), interval(pair.b, b[j - 1], b[j])});
@@ -491,11 +514,11 @@ bool subdivide(const Pair& pair, bool first, std::vector<Pair>& work) {
         return false;
 
     if (first) {
-        work.push_back({left, pair.b, pair.depth + 1});
-        work.push_back({right, pair.b, pair.depth + 1});
+        work.push_back({std::move(left), pair.b, pair.depth + 1});
+        work.push_back({std::move(right), pair.b, pair.depth + 1});
     } else {
-        work.push_back({pair.a, left, pair.depth + 1});
-        work.push_back({pair.a, right, pair.depth + 1});
+        work.push_back({pair.a, std::move(left), pair.depth + 1});
+        work.push_back({pair.a, std::move(right), pair.depth + 1});
     }
     return true;
 }
@@ -618,8 +641,15 @@ bool process(const Pair& pair, double tolerance, size_t& budget, Result& result)
     Overlap shared{};
     if (!overlap(pair, proof, shared)) {
         // Certified within tolerance along their whole length, two curves overlap however curved they are.
+        // Ends of the two curves apart by more than the tolerance fail the proof at its first or last coefficient.
+        const double reach = tolerance + epsilon * 1024.0 * std::max(a.magnitude(), b.magnitude());
+        const auto ends_meet = [&](bool reverse) {
+            return !pair.a.is_clamped() || !pair.b.is_clamped() ||
+                (pair.a.get_cv(0).distance(pair.b.get_cv(reverse ? pair.b.cv_count() - 1 : 0)) <= reach &&
+                 pair.a.get_cv(pair.a.cv_count() - 1).distance(pair.b.get_cv(reverse ? 0 : pair.b.cv_count() - 1)) <= reach);
+        };
         for (bool reverse : {false, true})
-            if (certified_parameter_range(pair, tolerance, reverse)) {
+            if (ends_meet(reverse) && certified_parameter_range(pair, tolerance, reverse)) {
                 result.overlaps.push_back({pair.a.domain_start(), pair.a.domain_end(),
                     reverse ? pair.b.domain_end() : pair.b.domain_start(),
                     reverse ? pair.b.domain_start() : pair.b.domain_end()});
@@ -643,16 +673,24 @@ bool process(const Pair& pair, double tolerance, size_t& budget, Result& result)
 struct SpanBounds {
     nurbs_interval::CurveBounds box;
     bool valid;
+    bool known;
 };
 
-std::vector<SpanBounds> span_bounds(const NurbsCurve& curve, const std::vector<double>& knots) {
-    std::vector<SpanBounds> result;
-    for (size_t i = 1; i < knots.size(); ++i) {
-        SpanBounds span{};
-        span.valid = nurbs_interval::curve_bounds(curve, {knots[i - 1], knots[i]}, {0, 0, 0}, span.box);
-        result.push_back(span);
-    }
+/// The box of the controls active on each span, which holds the span.
+std::vector<Bounds> span_hulls(const NurbsCurve& curve, const std::vector<double>& knots) {
+    std::vector<Bounds> result;
+    for (size_t i = 1; i < knots.size(); ++i)
+        result.emplace_back(curve, nurbsknot::find_span(curve.order(), curve.cv_count(), curve.m_nurbsknot,
+            std::midpoint(knots[i - 1], knots[i])), curve.order());
     return result;
+}
+
+/// The outward bounds of one span, taken when first asked for.
+const SpanBounds& span_bounds(std::vector<SpanBounds>& spans, const NurbsCurve& curve, const std::vector<double>& knots, size_t i) {
+    SpanBounds& span = spans[i - 1];
+    if (!span.known)
+        span = {{}, false, true}, span.valid = nurbs_interval::curve_bounds(curve, {knots[i - 1], knots[i]}, {0, 0, 0}, span.box);
+    return span;
 }
 
 bool separated(const SpanBounds& a, const SpanBounds& b, double tolerance) {
@@ -727,9 +765,7 @@ void map_result(const NurbsCurve& a, const NurbsCurve& b, Result& result) {
     }
 }
 
-}
-
-Result intersect(const NurbsCurve& a, const NurbsCurve& b, double tolerance) {
+Result intersect_once(const NurbsCurve& a, const NurbsCurve& b, double tolerance) {
     if (!std::isfinite(tolerance) || tolerance <= 0.0 || !a.is_valid() || !b.is_valid())
         throw std::invalid_argument("Curve intersection requires valid curves and a positive finite tolerance");
 
@@ -782,11 +818,15 @@ Result intersect(const NurbsCurve& a, const NurbsCurve& b, double tolerance) {
 
     const std::vector<double> av = first.get_span_vector();
     const std::vector<double> bv = second.get_span_vector();
-    const auto ab = span_bounds(first, av), bb = span_bounds(second, bv);
+    // Two spans whose control boxes are apart by the tolerance and more than the rounding of the outward bounds have separated outward bounds: those are left untaken.
+    const auto ha = span_hulls(first, av), hb = span_hulls(second, bv);
+    const double reach = tolerance + epsilon * 1048576.0 * std::max(bounds_a.magnitude(), bounds_b.magnitude());
+    std::vector<SpanBounds> ab(ha.size(), SpanBounds{}), bb(hb.size(), SpanBounds{});
     size_t budget = 0;
     for (size_t i = 1; i < av.size() && result.complete; ++i)
         for (size_t j = 1; j < bv.size() && result.complete; ++j) {
-            if (separated(ab[i - 1], bb[j - 1], tolerance))
+            if (!ha[i - 1].overlaps(hb[j - 1], reach) ||
+                separated(span_bounds(ab, first, av, i), span_bounds(bb, second, bv, j), tolerance))
                 continue;
             const Pair pair{interval(first, av[i - 1], av[i]), interval(second, bv[j - 1], bv[j])};
             result.complete = budget++ < work_limit && process(pair, tolerance, budget, result);
@@ -796,6 +836,247 @@ Result intersect(const NurbsCurve& a, const NurbsCurve& b, double tolerance) {
         result.failure = "Curve intersection exceeded its subdivision or floating-point resolution limit";
 
     map_result(a, b, result);
+    return result;
+}
+
+}
+
+namespace {
+
+using Triple = std::array<double, 3>;
+
+struct Segment {
+    Triple p0;
+    Triple p1;
+    double t0;
+    double t1;
+};
+
+Triple difference(const Triple& a, const Triple& b) {
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+}
+
+double product(const Triple& a, const Triple& b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+Triple normal(const Triple& a, const Triple& b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+
+Triple along(const Segment& s, double t) {
+    return {std::lerp(s.p0[0], s.p1[0], t), std::lerp(s.p0[1], s.p1[1], t), std::lerp(s.p0[2], s.p1[2], t)};
+}
+
+double apart(const Triple& a, const Triple& b) {
+    const Triple d = difference(a, b);
+    return std::sqrt(product(d, d));
+}
+
+// A valid curve of two control points on one span, without weights or with equal ones.
+bool straight(const NurbsCurve& curve, Segment& s) {
+    if (curve.m_order != 2 || curve.m_cv_count != 2 || curve.m_dim < 2 || curve.m_dim > 3 ||
+        curve.m_nurbsknot.size() != 2 || curve.m_cv_stride < curve.cv_size() ||
+        static_cast<int>(curve.m_cv.size()) < curve.m_cv_stride + curve.cv_size())
+        return false;
+    s.t0 = curve.m_nurbsknot[0];
+    s.t1 = curve.m_nurbsknot[1];
+    if (!std::isfinite(s.t0) || !std::isfinite(s.t1) || !(s.t0 < s.t1))
+        return false;
+    for (const double value : curve.m_cv)
+        if (!std::isfinite(value))
+            return false;
+    const double* a = &curve.m_cv[0];
+    const double* b = &curve.m_cv[curve.m_cv_stride];
+    const double weight = curve.m_is_rat ? a[curve.m_dim] : 1.0;
+    if (curve.m_is_rat && (!(weight > 0.0) || b[curve.m_dim] != weight))
+        return false;
+    for (int d = 0; d < 3; ++d) {
+        s.p0[d] = d < curve.m_dim ? a[d] / weight : 0.0;
+        s.p1[d] = d < curve.m_dim ? b[d] / weight : 0.0;
+    }
+    return true;
+}
+
+// Two straight pieces in closed form: the answer of the general routine wherever each of its decisions is clear of its threshold by more than rounding, false to leave the pair to it.
+bool straight_pair(const NurbsCurve& first, const NurbsCurve& second, double tolerance, Result& result) {
+    Segment a, b;
+    if (!std::isfinite(tolerance) || tolerance <= 0.0 || !straight(first, a) || !straight(second, b))
+        return false;
+    double magnitude = 0.0;
+    for (const Triple* point : {&a.p0, &a.p1, &b.p0, &b.p1})
+        for (const double value : *point)
+            magnitude = std::max(magnitude, std::abs(value));
+    const double band = epsilon * 16.0 * magnitude;
+    const Triple u = difference(a.p1, a.p0), v = difference(b.p1, b.p0);
+    const double uu = product(u, u), vv = product(v, v);
+    const double la = std::sqrt(uu), lb = std::sqrt(vv);
+    if (tolerance < band * 16.0 || !(std::min(la, lb) >= tolerance * 64.0))
+        return false;
+    const double limit = tolerance + band;
+    const auto parameter = [](const Segment& s, double t) { return std::clamp(s.t0 + t * (s.t1 - s.t0), s.t0, s.t1); };
+    const auto foot = [](const Segment& s, const Triple& d, double dd, const Triple& p, double& t) {
+        t = std::clamp(product(difference(p, s.p0), d) / dd, 0.0, 1.0);
+        return apart(p, along(s, t));
+    };
+    // The four ends on the other piece, as (parameter on a, parameter on b) and the distance.
+    std::array<std::pair<double, double>, 4> ends = {{{0.0, 0.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 1.0}}};
+    const std::array<double, 4> off = {foot(b, v, vv, a.p0, ends[0].second), foot(b, v, vv, a.p1, ends[1].second),
+        foot(a, u, uu, b.p0, ends[2].first), foot(a, u, uu, b.p1, ends[3].first)};
+    const double nearest = *std::min_element(off.begin(), off.end());
+    const Triple c = normal(u, v), w = difference(b.p0, a.p0);
+    const double cc = product(c, c);
+    const double sine = std::sqrt(cc / (uu * vv));
+    const auto hit = [&](double ta, double tb, bool tangent) {
+        const Triple pa = along(a, ta), pb = along(b, tb);
+        result.points.push_back({Point(pa[0] + (pb[0] - pa[0]) * 0.5, pa[1] + (pb[1] - pa[1]) * 0.5,
+            pa[2] + (pb[2] - pa[2]) * 0.5), parameter(a, ta), parameter(b, tb), tangent});
+    };
+    if (sine >= 1e-3) {
+        const double s = product(normal(w, v), c) / cc, t = product(normal(w, u), c) / cc;
+        const bool inside = s >= 0.0 && s <= 1.0 && t >= 0.0 && t <= 1.0;
+        if ((inside ? std::min(nearest, std::abs(product(w, c)) / std::sqrt(cc)) : nearest) > limit)
+            return true;
+        // Two ends on the other piece more than a rounding apart on both start the overlap search.
+        for (int i = 0; i < 4; ++i)
+            for (int j = i + 1; j < 4; ++j)
+                if (off[i] <= limit && off[j] <= limit && std::abs(ends[i].first - ends[j].first) > epsilon * 16.0 &&
+                    std::abs(ends[i].second - ends[j].second) > epsilon * 16.0)
+                    return false;
+        // Past an end the general search stops at each parameter clamped on its own, when its Newton step is taken at all.
+        if (!inside && cc < 1e-13)
+            return false;
+        double ta = std::clamp(s, 0.0, 1.0), tb = std::clamp(t, 0.0, 1.0);
+        bool clear = true;
+        const auto within = [&clear](double value, double threshold, double slack) {
+            clear = clear && std::abs(value - threshold) > slack;
+            return value <= threshold;
+        };
+        for (const double ea : {0.0, 1.0})
+            for (const double eb : {0.0, 1.0})
+                if (within(apart(along(a, ea), along(b, eb)), tolerance, band) &&
+                    within(apart(along(a, ta), along(a, ea)), tolerance * 4.0, band) &&
+                    within(apart(along(b, tb), along(b, eb)), tolerance * 4.0, band)) {
+                    ta = ea;
+                    tb = eb;
+                }
+        for (const double end : {0.0, 1.0})
+            if (within(apart(along(a, ta), along(a, end)), band * 4.0, band * 0.25))
+                ta = end;
+        for (const double end : {0.0, 1.0})
+            if (within(apart(along(b, tb), along(b, end)), band * 4.0, band * 0.25))
+                tb = end;
+        const bool met = within(apart(along(a, ta), along(b, tb)), tolerance, band);
+        if (!clear)
+            return false;
+        if (met)
+            hit(ta, tb, false);
+        return true;
+    }
+    if (nearest - std::min(la, lb) * sine > limit)
+        return true;
+    if (sine * std::max(la, lb) > band)
+        return false;
+    // Parallel to rounding: an end lies on the other piece to rounding or clear of it.
+    int count = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (off[i] > band && off[i] <= limit)
+            return false;
+        if (off[i] <= band)
+            ends[count++] = ends[i];
+    }
+    if (count == 0)
+        return false;
+    std::fill(ends.begin() + count, ends.end(), std::pair<double, double>{2.0, 2.0});
+    std::sort(ends.begin(), ends.end());
+    for (int i = 0; i < count; ++i)
+        for (int j = count; j-- > i + 1;) {
+            const double a0 = ends[i].first, a1 = ends[j].first, b0 = ends[i].second, b1 = ends[j].second;
+            if (a1 - a0 <= epsilon * 16.0 || std::abs(b1 - b0) <= epsilon * 16.0)
+                continue;
+            for (const double t : {a0, a1, b0, b1})
+                if (t != 0.0 && t != 1.0 && (t < 1e-9 || t > 1.0 - 1e-9))
+                    return false;
+            if (a1 - a0 < 1e-9 || std::abs(b1 - b0) < 1e-9 || (a1 - a0) * la < tolerance * 64.0)
+                return false;
+            result.overlaps.push_back({parameter(a, a0), parameter(a, a1), parameter(b, b0), parameter(b, b1)});
+            return true;
+        }
+    // Two pieces in a row share one end.
+    const double ea = std::round(ends[0].first), eb = std::round(ends[0].second);
+    for (int i = 0; i < count; ++i)
+        if (std::abs(ends[i].first - ea) > epsilon * 16.0 || std::abs(ends[i].second - eb) > epsilon * 16.0)
+            return false;
+    hit(ea, eb, true);
+    return true;
+}
+
+}
+
+// NurbsCurve::trim inserts each end as a knot and keeps the range between: every step reads the controls and knots of the span of that end and of no other. On a copy of those spans, with one more span either side so that neither end is an end of the copy, it takes the same steps on the same numbers.
+bool trim_piece(const NurbsCurve& curve, double first, double last, NurbsCurve& piece) {
+    const int p = curve.degree(), n = curve.cv_count(), size = curve.cv_size();
+    const std::vector<double>& knots = curve.m_nurbsknot;
+    if (n <= curve.order() || !curve.is_valid() || !(first < last) || knots.front() != knots[p - 1] || knots[n - 1] != knots.back() ||
+        first < knots.front() || last > knots.back())
+        return false;
+    // Trim takes a parameter this near a knot for the knot, and counts knots this near each other as one: so the two ends, once knots.
+    const double near = 4.0 * epsilon * std::max({std::abs(knots.front()), std::abs(knots.back()), knots.back() - knots.front()});
+    if (!(last - first > near))
+        return false;
+    for (const double t : {first, last}) {
+        const auto above = std::lower_bound(knots.begin(), knots.end(), t);
+        if (*above != t && (*above - t <= near || t - *(above - 1) <= near))
+            return false;
+    }
+    int lo = static_cast<int>(std::upper_bound(knots.begin(), knots.end(), first) - knots.begin());
+    int hi = static_cast<int>(std::lower_bound(knots.begin(), knots.end(), last) - knots.begin());
+    if (lo < p || hi > n - 1 || lo > hi)
+        return false;
+    if (lo > p)
+        do --lo; while (lo > p && !(knots[lo - 1] < knots[lo]));
+    if (hi < n - 1)
+        do ++hi; while (hi < n - 1 && !(knots[hi - 1] < knots[hi]));
+    const int count = hi - lo + p + 1;
+    if (count == n)
+        return false;
+    for (int i = lo - p + 1; i < hi + p; ++i)
+        if (knots[i] > knots[i - 1] && knots[i] - knots[i - 1] <= near)
+            return false;
+    // Neither the curve nor the copy is one whose last controls repeat its first: trim treats that as a closed loop of knots.
+    const auto open = [&](int a, int b) {
+        for (int d = 0; d < size; ++d)
+            if (std::abs(curve.cv(a)[d] - curve.cv(b)[d]) > 1e-9)
+                return true;
+        return false;
+    };
+    if (p > 1 && (!open(0, n - p) || (count >= 2 * p && !open(lo - p, hi - p + 1))))
+        return false;
+    piece = curve;
+    piece.m_cv_count = count;
+    piece.m_nurbsknot.assign(knots.begin() + lo - p, knots.begin() + hi + p);
+    piece.m_cv.assign(curve.m_cv.begin() + (lo - p) * curve.m_cv_stride,
+        curve.m_cv.begin() + std::min<size_t>((hi + 1) * curve.m_cv_stride, curve.m_cv.size()));
+    return piece.trim(first, last);
+}
+
+Result intersect(const NurbsCurve& a, const NurbsCurve& b, double tolerance) {
+    Result straight_result;
+    if (straight_pair(a, b, tolerance, straight_result))
+        return straight_result;
+    nurbs_memo::Scope* memo = nurbs_memo::Scope::active;
+    if (!memo)
+        return intersect_once(a, b, tolerance);
+    std::string key;
+    nurbs_memo::add(key, a);
+    nurbs_memo::add(key, b);
+    nurbs_memo::add(key, &tolerance, 1);
+    const auto found = memo->curve_pairs.find(key);
+    if (found != memo->curve_pairs.end())
+        return found->second;
+    Result result = intersect_once(a, b, tolerance);
+    if (result.complete)
+        memo->curve_pairs.emplace(std::move(key), result);
     return result;
 }
 

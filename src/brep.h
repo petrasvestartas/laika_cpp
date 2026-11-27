@@ -1,6 +1,7 @@
 #pragma once
 
 #include "color.h"
+#include "curve.h"
 #include "guid.h"
 #include "json.h"
 #include "mesh.h"
@@ -9,7 +10,11 @@
 #include "plane.h"
 #include "point.h"
 #include "polyline.h"
+#include "surface.h"
 #include "xform.h"
+#include <array>
+#include <functional>
+#include <ranges>
 #include <string>
 #include <vector>
 
@@ -18,6 +23,35 @@ class BRep;
 }
 
 namespace laika_cpp {
+
+/// A pool read as NURBS, for consumers not yet on Surface, Curve and Curve2d
+template <typename T>
+auto nurbs(const std::vector<T>& pool) {
+    return pool | std::views::transform([](const T& item) -> decltype(auto) { return item.nurbs(); });
+}
+
+/// A pooled surface or curve edited as NURBS by a consumer not yet on the types: the copy is stored back when the handle goes
+template <typename T>
+struct NurbsEdit {
+    T& item;
+    std::remove_cvref_t<decltype(item.nurbs())> value = item.nurbs();
+    ~NurbsEdit() { item = T(value); }
+    auto* operator->() { return &value; }
+    auto& operator*() { return value; }
+};
+
+template <typename T>
+NurbsEdit<T> edit(T& item) {
+    return {item};
+}
+
+class BRep;
+
+/// The pcurve of a curve lying on a plane: the same line, circle or ellipse in the plane's parameters over the same parameter, the affine image of any other curve
+Curve2d plane_pcurve(const Surface& plane, const Curve& c);
+
+/// The pcurve of an edge curve on a surface in its true parameters, by closed-form inversion along the curve: each periodic parameter on the turn nearest `guess` (a rough uv at a curve parameter), which also gives the angle where it is free. A 2D line over its own length where the image is one at even speed, the same conic on a plane, else a cubic fit over the curve's parameter. `deviation` is the largest distance found from the curve to the surface
+Curve2d true_pcurve(const Surface& surface, const Curve& world, const std::function<Point(double)>& guess, double& deviation);
 
 /// TopAbs_Orientation: carried by the parent -> child reference, never by the shape
 enum class BRepOrientation {
@@ -56,6 +90,8 @@ struct BRepCurveOnSurface {
     int surface_index = -1; // Surface the pcurve lies on.
     int curve_2d_index = -1; // Pcurve of the forward use.
     int curve_2d_index_2 = -1; // Reversed use on a seam, else -1.
+    std::array<double, 2> range = {0.0, 0.0}; // Part of the pcurve in use, the whole pcurve when empty; it maps linearly onto the edge's range.
+    std::array<double, 2> range_2 = {0.0, 0.0}; // The same for the reversed use.
 };
 
 /// BRep_TEdge: curve_3d_index is -1 for a degenerated edge (sphere pole, cone apex)
@@ -66,6 +102,7 @@ struct BRepEdge {
     double tolerance = 0.0; // Edge tolerance.
     bool degenerated = false; // True for a pole or apex edge.
     std::vector<BRepCurveOnSurface> pcurves; // One per surface.
+    std::array<double, 2> range = {0.0, 0.0}; // Part of the 3D curve the edge runs over, the whole curve when empty: split edges share a curve and differ in range.
 };
 
 /// TopoDS_TWire
@@ -104,9 +141,9 @@ public:
     bool is_locked = false; // Whether a viewer keeps it from moving.
     double width = 1.0; // Display width.
     Color surfacecolor = Color::lightgrey(); // Display color of the faces.
-    std::vector<NurbsSurface> m_surfaces; // Surface pool.
-    std::vector<NurbsCurve> m_curves_3d; // 3D edge curve pool.
-    std::vector<NurbsCurve> m_curves_2d; // Pcurve pool.
+    std::vector<Surface> m_surfaces; // Surface pool.
+    std::vector<Curve> m_curves_3d; // 3D edge curve pool.
+    std::vector<Curve2d> m_curves_2d; // Pcurve pool.
     std::vector<BRepVertex> m_vertices; // Vertex table.
     std::vector<BRepEdge> m_edges; // Edge table.
     std::vector<BRepWire> m_wires; // Wire table.
@@ -143,6 +180,9 @@ public:
 
     /// Cone along +Z: base circle at z=0, apex at z=height (degenerated apex edge), planar base
     static BRep create_cone(double radius, double height);
+
+    /// Truncated cone along +Z: base circle of radius_base at z=0, top circle of radius_top at z=height, two planar caps; a cone when radius_top is zero
+    static BRep create_frustum(double radius_base, double radius_top, double height);
 
     /// Square pyramid: base edge `base` centered at the origin in z=0, apex at (0,0,height)
     static BRep create_pyramid(double base, double height);
@@ -225,13 +265,13 @@ public:
     /// Return the number of solids.
     int solid_count() const;
 
-    /// Check finite geometry, table references, tolerances, and connected closed boundary wires.
+    /// brep_check::check finds nothing but shell and solid statuses or how edges, vertices and pcurves agree and loops turn: what the old pipeline admits (bop judges its results by the whole check).
     bool is_valid() const;
 
-    /// BRep_Tool::IsClosed(shell): every non-degenerated edge is used exactly twice by the shell's faces (a seam counts twice through its two pcurves)
+    /// BRep_Tool::IsClosed(shell): every non-degenerated edge is used an even number of times by the shell's faces (a seam counts twice through its two pcurves; four times where two parts of the shell touch along it)
     bool is_closed(int shell_index) const;
 
-    /// Check valid topology and closed shells with opposite boundary-edge uses.
+    /// is_valid with at least one solid whose shells are closed and orientable; the sign of the volume is left to its readers (face_planes flips it).
     bool is_solid() const;
 
     /// Compose the first solid-shell-face orientation; Forward for a free face.
@@ -255,7 +295,40 @@ public:
     /// The plane of every face face_polylines emits: centroid origin, Newell normal flipped for a Reversed face, and the whole set flipped when a closed solid encloses negative volume so normals point outward; free faces keep the wire's sign
     std::vector<Plane> face_planes() const;
 
-    /// BRepLib::UpdateTolerances: raise every edge tolerance to the worst gap between its curve ends (3D and lifted pcurves) and its vertices, every vertex to its worst edge; returns the largest
+    /// BRep_Tool::Range: the part of its 3D curve an edge runs over, the curve's domain when the edge has no range
+    std::pair<double, double> edge_range(int edge_index) const;
+
+    /// The part of a pcurve an edge use runs over (the reversed use of a seam with second), the pcurve's domain when it has no range
+    std::pair<double, double> pcurve_range(const BRepCurveOnSurface& use, bool second = false) const;
+
+    /// An edge's 3D curve over its range
+    Curve edge_curve(int edge_index) const;
+
+    /// A pcurve over its range
+    Curve2d pcurve(const BRepCurveOnSurface& use, bool second = false) const;
+
+    /// An edge's 3D curve over its range as NURBS: for consumers not yet on ranges
+    NurbsCurve edge_nurbs(int edge_index) const;
+
+    /// A pcurve over its range as NURBS
+    NurbsCurve pcurve_nurbs(const BRepCurveOnSurface& use, bool second = false) const;
+
+    /// Whether an edge or a pcurve use runs over a part of its curve.
+    bool has_ranges() const;
+
+    /// A copy in which every edge and pcurve use owns its whole curve (ranges cut into curves of their own, of the same kind)
+    BRep unshared() const;
+
+    /// Whether every surface, curve and pcurve is freeform, with or without ranges.
+    bool is_freeform() const;
+
+    /// Whether every surface, curve and pcurve is freeform and no edge has a range: what a consumer of NURBS can read as it is.
+    bool is_nurbs() const;
+
+    /// The bridge for consumers of NURBS: the same solid with every surface and curve as its NURBS and every pcurve in the parameter of that NURBS, over the parameter of its edge's NURBS; exact for lines on planes and for circles and rulings of a surface, fitted otherwise with the distance left put into the edge tolerance. An angle becomes a parameter of one unit a quarter turn; a length runs from 0 to 1, or without unit_lengths keeps its parameter. Itself when is_nurbs()
+    BRep as_nurbs(bool unit_lengths = true) const;
+
+    /// BRepLib::SameParameter + UpdateTolerances: raise an edge tolerance brep_check::deviation exceeds to it (the check allows a margin), every vertex tolerance to its edges' and to the worst gap between their curve ends (3D and lifted pcurves) and it; returns the largest
     double update_tolerances();
 
     /// Volume of the tessellated boundary (divergence theorem); meaningful for solids only
@@ -268,22 +341,22 @@ public:
     // Building
     // ═══════════════════════════════════════════════════════════════════════════
     /// Append a surface to the pool; returns its index.
-    int add_surface(const NurbsSurface& srf);
+    int add_surface(const Surface& srf);
 
     /// Append a 3D curve to the pool; returns its index.
-    int add_curve_3d(const NurbsCurve& crv);
+    int add_curve_3d(const Curve& crv);
 
     /// Append a pcurve to the pool; returns its index.
-    int add_curve_2d(const NurbsCurve& crv);
+    int add_curve_2d(const Curve2d& crv);
 
     /// MakeVertex
     int add_vertex(const Point& pt, double tolerance = 0.0);
 
     /// MakeEdge: curve_3d_index -1 makes a degenerated edge (start == end vertex)
-    int add_edge(int curve_3d_index, int start_vertex, int end_vertex, double tolerance = 0.0);
+    int add_edge(int curve_3d_index, int start_vertex, int end_vertex, double tolerance = 0.0, const std::array<double, 2>& range = {0.0, 0.0});
 
     /// UpdateEdge(E, pcurve, S): attach a pcurve on a surface, curve_2d_index_2 for the reversed use on a closed surface; replaces an existing record for the same surface
-    void add_pcurve(int edge_index, int surface_index, int curve_2d_index, int curve_2d_index_2 = -1);
+    void add_pcurve(int edge_index, int surface_index, int curve_2d_index, int curve_2d_index_2 = -1, const std::array<double, 2>& range = {0.0, 0.0}, const std::array<double, 2>& range_2 = {0.0, 0.0});
 
     /// MakeWire + Add(edges)
     int add_wire(const std::vector<BRepRef>& edges);

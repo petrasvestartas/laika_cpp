@@ -39,6 +39,42 @@ The previous OCCT-backed results establish reference data, not native completion
 Keep that evidence separate. Do not silently fall back to OCCT on native failure.
 Do not count skipped, unsupported, or inconclusive cases as passes.
 
+## Checkpoint — 2026-11-12, Linux, branch `claude/clever-ramanujan-dkse3b`
+
+Main at `3326d89b` passes `brep_boolean_test` 58/58 and `brep_test` 72/72 on Linux, the seven
+Rhino families and all five freeform chair operations included. The 6 November range-foundation
+packets (`codex/native-brep-recovery-20261112`) are not applied: main passes the tests they
+were written for.
+
+`examples/native_boolean_fuzz.cpp` (option `LAIKA_BUILD_BOOLEAN_FUZZ`, sweep script beside
+it) runs random pairs of the seven primitives through all five operations and checks validity,
+volume identities and point membership. It found six failure classes the fixtures miss; each is
+fixed with a test that was red before:
+
+- collapsed triangle faces of a pyramid: exact rational pcurve, sections clipped to the wedge;
+- section ends meeting on an edge of the other solid: joined whatever the pcurve weights;
+- a marched seam piece between a knot line and the seam: period from its extent;
+- world curve and pcurve knots a rounding apart: an exact trim names the cut on all three;
+- a plane-section loop seeded on a seam: cut at its start;
+- a plane-section end cut on a seam: polished along the seam only.
+
+Later the same day, with OCCT `d3056ef8` read where a case was not obvious:
+
+- macOS only: a fitted pcurve with two knots one rounding apart; curve self-intersection passes over a span with no parameter inside;
+- a marched seam crossing is stepped on past the convergence tolerance until it sits on the curve;
+- every marching step is judged for turning, the first from its own tangent, as `IntWalk_PWalking::TestDeflection` judges from the first point;
+- a pullback sample one rounding from its neighbour is dropped before the fit;
+- a plane trace ending on open sides of the domain is never closed into a loop by the join distance.
+
+After them: the whole suite 1580/1581 on Linux, the one failure reading the bunny from
+`laika_data`, which is not checked out there. CI green on Linux, Windows and macOS at
+`f778d5db`. Sweep of 49 ordered pairs on seeds 1, 2 and 3: 147/147 generic poses and 147/147
+axis-parallel poses give valid results in all five operations; drilled block against torus needs
+about 280 s in each mode.
+
+Open: `volume_exact` exceeds its fixed work budget on some torus results, whose fitted pcurves
+have hundreds of spans; the speed of drilled block against torus; Viewer images of the chairs.
+
 ## Groundwork first — 2026-11-01
 
 The user has paused individual Rhino-case repairs until the shared Boolean

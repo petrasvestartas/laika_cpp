@@ -29,7 +29,7 @@ struct Bounds {
 
     explicit Bounds(const NurbsCurve& curve) : lo(curve.get_cv(0)), hi(lo) {
         for (int i = 1; i < curve.cv_count(); ++i) {
-            const Point p = curve.get_cv(i);
+            const xyz p = curve.control(i);
             for (int d = 0; d < 3; ++d) {
                 lo[d] = std::min(lo[d], p[d]);
                 hi[d] = std::max(hi[d], p[d]);
@@ -65,6 +65,7 @@ struct Source {
     int operand = -1;
     int original = -1;
     int section = -1;
+    bool exact = false; // No other source lies along it or crosses it, but one cut from the same section curve.
     std::vector<double> cuts;
     std::vector<Piece> pieces;
     std::vector<ParameterRelation> parameters;
@@ -79,6 +80,8 @@ struct Surface {
 struct Canonical {
     size_t source;
     int edge;
+    double first;
+    double last;
 };
 
 struct PcurveUse {
@@ -103,7 +106,7 @@ void require(bool condition, const std::string& message) {
 
 const NurbsCurve& world(const Source& source) {
     const BRepEdge& edge = source.brep->m_edges[source.edge];
-    return source.brep->m_curves_3d[edge.curve_3d_index];
+    return source.brep->m_curves_3d[edge.curve_3d_index].nurbs();
 }
 
 bool degenerated(const Source& source) {
@@ -129,6 +132,7 @@ void add_source(Assembly& assembly, const FaceUse& face, int edge) {
             if (piece.edge == edge) {
                 source.original = piece.source_edge;
                 source.section = piece.section;
+                source.exact = piece.exact;
                 break;
             }
 
@@ -140,9 +144,13 @@ void add_source(Assembly& assembly, const FaceUse& face, int edge) {
 }
 
 void collect(Assembly& assembly, const std::vector<FaceUse>& faces) {
+    std::vector<const BRep*> checked;
     for (size_t i = 0; i < faces.size(); ++i) {
         const FaceUse& face = faces[i];
-        require(face.brep && face.brep->is_valid(), "invalid source BRep");
+        if (std::find(checked.begin(), checked.end(), face.brep) == checked.end()) {
+            require(face.brep && face.brep->is_valid(), "invalid source BRep");
+            checked.push_back(face.brep);
+        }
         require(face.face >= 0 && face.face < face.brep->face_count(), "invalid selected face");
         for (size_t j = 0; j < i; ++j)
             require(faces[j].brep != face.brep || faces[j].face != face.face, "duplicate selected face");
@@ -166,7 +174,18 @@ void synchronize(Assembly& assembly) {
         for (size_t j = i + 1; j < assembly.sources.size(); ++j) {
             require(++work < 2000000, "edge interference work limit exceeded");
             Source& b = assembly.sources[j];
-            if (degenerated(b) || !bounds.overlaps(Bounds(world(b)), assembly.tolerance))
+            if (degenerated(b))
+                continue;
+            // Two exact sources meet at their ends only, unless both are cut from one section curve: then each takes the other's ends, parameter for parameter.
+            if (a.exact && b.exact) {
+                if (a.section >= 0 && a.section == b.section)
+                    for (const auto& [from, to] : {std::pair<Source*, Source*>{&a, &b}, std::pair<Source*, Source*>{&b, &a}})
+                        for (const double t : {world(*from).domain_start(), world(*from).domain_end()})
+                            if (t > world(*to).domain_start() && t < world(*to).domain_end())
+                                to->cuts.push_back(t);
+                continue;
+            }
+            if (!bounds.overlaps(Bounds(world(b)), assembly.tolerance))
                 continue;
 
             const curve_intersection::Result intersections = curve_intersection::intersect(world(a), world(b), assembly.tolerance);
@@ -314,14 +333,24 @@ bool equivalent(const NurbsCurve& a, const NurbsCurve& b, double tolerance, bool
 Piece add_piece(Assembly& assembly, size_t index, double a, double b) {
     const Source& source = assembly.sources[index];
     const NurbsCurve curve = interval(world(source), a, b);
-    for (int pass = 0; pass < 2; ++pass)
+    // An exact piece is the edge already made from the same section curve over the same range, or a new edge: nothing is intersected unless ranges disagree.
+    bool placed = source.exact;
+    for (const Canonical& candidate : assembly.canonical) {
+        const Source& other = assembly.sources[candidate.source];
+        if (!source.exact || !other.exact || source.section < 0 || source.section != other.section)
+            continue;
+        if (candidate.first == a && candidate.last == b)
+            return {candidate.edge, a, b, false};
+        placed = placed && !(candidate.first < b && a < candidate.last);
+    }
+    for (int pass = 0; pass < 2 && !placed; ++pass)
         for (const Canonical& candidate : assembly.canonical) {
             const bool identity = same_identity(source, assembly.sources[candidate.source]);
             if (identity != (pass == 0))
                 continue;
 
             const BRepEdge& edge = assembly.result.m_edges[candidate.edge];
-            const NurbsCurve& stored = assembly.result.m_curves_3d[edge.curve_3d_index];
+            const NurbsCurve& stored = assembly.result.m_curves_3d[edge.curve_3d_index].nurbs();
             bool reverse = false;
             const VertexCaps caps{&assembly.result.m_vertices[edge.start_vertex],
                 &assembly.result.m_vertices[edge.end_vertex]};
@@ -333,7 +362,7 @@ Piece add_piece(Assembly& assembly, size_t index, double a, double b) {
     const int last = vertex(assembly, curve.point_at_end());
     const double tolerance = std::max(assembly.tolerance, source.brep->m_edges[source.edge].tolerance);
     const int edge = assembly.result.add_edge(assembly.result.add_curve_3d(curve), first, last, tolerance);
-    assembly.canonical.push_back({index, edge});
+    assembly.canonical.push_back({index, edge, a, b});
     return {edge, a, b, false};
 }
 
@@ -361,7 +390,7 @@ int surface_index(Assembly& assembly, const FaceUse& face) {
         if (surface.brep == face.brep && surface.source == index)
             return surface.target;
 
-    const int target = assembly.result.add_surface(face.brep->m_surfaces[index]);
+    const int target = assembly.result.add_surface(face.brep->m_surfaces[index].nurbs());
     assembly.surfaces.push_back({face.brep, index, target});
     return target;
 }
@@ -416,8 +445,8 @@ bool source_parameterized(
     for (const auto& relation : source.parameters)
         if (relation.pcurve == pcurve && relation.surface == surface)
             return relation.matched;
-    const bool matched = curve_surface_intersection::same_parameter(world(source), source.brep->m_curves_2d[pcurve],
-        source.brep->m_surfaces[surface], tolerance) == curve_surface_intersection::ParameterMatch::Matched;
+    const bool matched = curve_surface_intersection::same_parameter(world(source), source.brep->m_curves_2d[pcurve].nurbs(),
+        source.brep->m_surfaces[surface].nurbs(), tolerance) == curve_surface_intersection::ParameterMatch::Matched;
     source.parameters.push_back({pcurve, surface, matched});
     return matched;
 }
@@ -445,11 +474,11 @@ NurbsCurve piece_pcurve(
 ) {
     const int index = source.brep->pcurve_index(source.edge, face.face, use.orientation);
     require(index >= 0, "selected face has no edge pcurve");
-    NurbsCurve result = source.brep->m_curves_2d[index];
+    NurbsCurve result = source.brep->m_curves_2d[index].nurbs();
     if (!degenerated(source)) {
         const NurbsCurve& curve = world(source);
         const int surface_index = source.brep->m_faces[face.face].surface_index;
-        const NurbsSurface& surface = source.brep->m_surfaces[surface_index];
+        const NurbsSurface& surface = source.brep->m_surfaces[surface_index].nurbs();
         const double lo = result.domain_start();
         const double ga = corresponding_parameter(curve, result, piece.first);
         const double gb = corresponding_parameter(curve, result, piece.last);
@@ -497,27 +526,39 @@ NurbsCurve parameterized_pcurve(
     const NurbsCurve& world,
     NurbsCurve pcurve,
     const NurbsSurface& surface,
-    double tolerance
+    double& tolerance
 ) {
     const curve_surface_intersection::ParameterMatch match =
         curve_surface_intersection::same_parameter(world, pcurve, surface, tolerance);
+    // A loose edge holds its pcurve within more than its recorded tolerance: as OCCT's BRepLib_ValidateEdge
+    // and UpdateTolerance, the edge's tolerance grows to the agreement its certificate proves, up to a thousandfold.
+    const auto grown = [&]() {
+        for (double wider = 2.0 * tolerance; wider <= 1024.0 * tolerance; wider *= 2.0)
+            if (curve_surface_intersection::same_parameter(world, pcurve, surface, wider) ==
+                curve_surface_intersection::ParameterMatch::Matched) {
+                tolerance = wider;
+                return true;
+            }
+        return false;
+    };
     if (match == curve_surface_intersection::ParameterMatch::Mismatched) {
         const curve_surface_intersection::Result result = curve_surface_intersection::intersect(world, surface, tolerance);
-        if (!result.complete)
-            throw ParameterError("pcurve reparameterization is unresolved: " + result.failure,
-                world, pcurve, surface, tolerance, match);
         bool repaired = false;
         for (const curve_surface_intersection::Overlap& overlap : result.overlaps)
-            if (covers(overlap.t0, overlap.t1, world) && same_uv_trace(pcurve, overlap.pcurve) &&
+            if (result.complete && covers(overlap.t0, overlap.t1, world) && same_uv_trace(pcurve, overlap.pcurve) &&
                 curve_surface_intersection::same_parameter(world, overlap.pcurve, surface, tolerance) ==
                     curve_surface_intersection::ParameterMatch::Matched) {
                 pcurve = overlap.pcurve;
                 repaired = true;
                 break;
             }
-        if (!repaired)
+        if (!repaired && !grown()) {
+            if (!result.complete)
+                throw ParameterError("pcurve reparameterization is unresolved: " + result.failure,
+                    world, pcurve, surface, tolerance, match);
             throw ParameterError("edge and pcurve disagree inside their ranges", world, pcurve, surface, tolerance, match);
-    } else if (match != curve_surface_intersection::ParameterMatch::Matched)
+        }
+    } else if (match != curve_surface_intersection::ParameterMatch::Matched && !grown())
         throw ParameterError("pcurve same-parameter certification is unresolved", world, pcurve, surface, tolerance, match);
     require(pcurve.set_domain(world.domain_start(), world.domain_end()), "pcurve same-range conversion failed");
     return pcurve;
@@ -532,9 +573,15 @@ void attach_pcurve(
 ) {
     BRepEdge& boundary = assembly.result.m_edges[edge];
     NurbsCurve pcurve = curve;
-    if (!boundary.degenerated)
-        pcurve = parameterized_pcurve(assembly.result.m_curves_3d[boundary.curve_3d_index],
-            pcurve, assembly.result.m_surfaces[surface], boundary.tolerance);
+    if (!boundary.degenerated) {
+        const double recorded = boundary.tolerance;
+        pcurve = parameterized_pcurve(assembly.result.m_curves_3d[boundary.curve_3d_index].nurbs(),
+            pcurve, assembly.result.m_surfaces[surface].nurbs(), boundary.tolerance);
+        // OCCT's CorrectVertexTolerance: the vertices of a grown edge are at least as loose as it.
+        for (const int end : {boundary.start_vertex, boundary.end_vertex})
+            if (boundary.tolerance > recorded)
+                assembly.result.m_vertices[end].tolerance = std::max(assembly.result.m_vertices[end].tolerance, boundary.tolerance);
+    }
     for (BRepCurveOnSurface& record : boundary.pcurves) {
         if (record.surface_index != surface)
             continue;
@@ -544,7 +591,7 @@ void attach_pcurve(
                 if (record.curve_2d_index_2 >= 0 || first.orientation == orientation) {
                     const int previous = record.curve_2d_index_2 >= 0 && orientation == reversed ?
                         record.curve_2d_index_2 : record.curve_2d_index;
-                    require(same_uv_trace(assembly.result.m_curves_2d[previous], pcurve),
+                    require(same_uv_trace(assembly.result.m_curves_2d[previous].nurbs(), pcurve),
                         "distinct pcurve branches share one edge orientation");
                     return;
                 }
@@ -607,7 +654,7 @@ void drop_point_edges(Assembly& assembly, const std::vector<BRepOrientation>& or
         const BRepEdge& candidate = brep.m_edges[edge];
         if (candidate.degenerated || candidate.start_vertex != candidate.end_vertex)
             continue;
-        const NurbsCurve& curve = brep.m_curves_3d[candidate.curve_3d_index];
+        const NurbsCurve& curve = brep.m_curves_3d[candidate.curve_3d_index].nurbs();
         if (!within_vertex(curve, curve.domain_start(), curve.domain_end(), assembly.tolerance))
             continue;
         int uses = 0;
@@ -662,9 +709,9 @@ Vector face_binormal(const BRep& brep, int edge, const BRepRef& use,
     const BRepOrientation local = brep_compose(orientations[use.index], use.orientation);
     const int index = brep.pcurve_index(edge, use.index, local);
     require(index >= 0, "missing pcurve at a multi-face edge");
-    const NurbsCurve& curve = brep.m_curves_2d[index];
+    const NurbsCurve& curve = brep.m_curves_2d[index].nurbs();
     const Point uv = curve.point_at_middle();
-    const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[use.index].surface_index];
+    const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[use.index].surface_index].nurbs();
     const auto derivatives = surface.evaluate(uv[0], uv[1], 1);
     require(derivatives.size() == 3, "undefined normal at a multi-face edge");
     Vector normal = derivatives[2].cross(derivatives[1]);
@@ -684,7 +731,7 @@ bool rectangular_trim(const BRep& brep, int face) {
     const BRepFace& region = brep.m_faces[face];
     if (region.wires.size() != 1)
         return false;
-    const NurbsSurface& surface = brep.m_surfaces[region.surface_index];
+    const NurbsSurface& surface = brep.m_surfaces[region.surface_index].nurbs();
     if (surface.dimension() != 3)
         return false;
     const std::vector<BRepRef> uses = brep.wire_edges(region.wires.front());
@@ -698,7 +745,7 @@ bool rectangular_trim(const BRep& brep, int face) {
         const int index = brep.pcurve_index(use.index, face, use.orientation);
         if (index < 0)
             return false;
-        const NurbsCurve& pc = brep.m_curves_2d[index];
+        const NurbsCurve& pc = brep.m_curves_2d[index].nurbs();
         if (pc.degree() != 1 || pc.cv_count() != 2 || pc.is_rational())
             return false;
         const Point a = pc.get_cv(use.orientation == forward ? 0 : 1);
@@ -785,12 +832,12 @@ bool seam_domain(const BRep& brep, int edge, const BRepRef& use,
                        const Point& start, const Point& end, double height, TransverseDomain& region) {
     if (!rectangular_trim(brep, use.index))
         return false;
-    const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[use.index].surface_index];
+    const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[use.index].surface_index].nurbs();
     const BRepOrientation local = brep_compose(orientations[use.index], use.orientation);
     const int index = brep.pcurve_index(edge, use.index, local);
     if (index < 0)
         return false;
-    const NurbsCurve& pc = brep.m_curves_2d[index];
+    const NurbsCurve& pc = brep.m_curves_2d[index].nurbs();
     const Point a = pc.get_cv(0), b = pc.get_cv(1);
     const int generator = a[0] == b[0] ? 1 : a[1] == b[1] ? 0 : -1;
     if (generator < 0)
@@ -822,7 +869,7 @@ bool transverse_prefix(const BRep& brep, int edge, const BRepRef& use,
     TransverseDomain region;
     if (!seam_domain(brep, edge, use, orientations, axis, start, end, height, region))
         return false;
-    const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[use.index].surface_index];
+    const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[use.index].surface_index].nurbs();
     const std::vector<nurbs_interval::Homogeneous> data = nurbs_interval::surface_controls(surface, region.rectangle, {0, 0, 0});
     const int first = (axis + 1) % 3, second = (axis + 2) % 3;
     for (int i = 0; i <= surface.degree(region.angular); ++i) {
@@ -911,7 +958,7 @@ bool certified_transverse_directions(const BRep& brep, int edge, const std::vect
                                     const std::vector<BRepOrientation>& orientations, std::vector<Vector>& directions) {
     if (uses.size() != 4)
         return false;
-    const NurbsCurve& world = brep.m_curves_3d[brep.m_edges[edge].curve_3d_index];
+    const NurbsCurve& world = brep.m_curves_3d[brep.m_edges[edge].curve_3d_index].nurbs();
     if (world.dimension() != 3 || world.degree() != 1 || world.cv_count() != 2 || world.is_rational())
         return false;
     const Point start = world.get_cv(0), end = world.get_cv(1), origin = world.point_at_middle();
@@ -983,7 +1030,7 @@ std::vector<int> edge_mates(const BRep& brep, int edge, const std::vector<BRepRe
                            const std::vector<BRepOrientation>& orientations) {
     if (uses.size() == 2)
         return {1, 0};
-    const NurbsCurve& curve = brep.m_curves_3d[brep.m_edges[edge].curve_3d_index];
+    const NurbsCurve& curve = brep.m_curves_3d[brep.m_edges[edge].curve_3d_index].nurbs();
     Vector tangent = curve.evaluate(curve.domain_middle(), 1)[1];
     require(tangent.normalize_self(), "singular tangent at a multi-face edge");
     std::vector<Vector> directions;
@@ -1033,33 +1080,34 @@ void build_shells(BRep& brep, const std::vector<BRepOrientation>& orientations) 
     }
 }
 
-bool interior_uv(const BRep& brep, int face, const Point& uv) {
-    const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face].surface_index];
+bool interior_uv(const brep_classify::Solid& solid, int face, const Point& uv) {
+    const NurbsSurface& surface = solid.brep.m_surfaces[solid.brep.m_faces[face].surface_index].nurbs();
     const std::pair<double, double> u = surface.domain(0);
     const std::pair<double, double> v = surface.domain(1);
     const double scale = std::max({std::abs(u.first), std::abs(u.second), std::abs(v.first),
         std::abs(v.second), u.second - u.first, v.second - v.first});
-    return brep_classify::face_uv(brep, face, uv, epsilon * scale * 128.0) == brep_classify::State::Inside;
+    return brep_classify::face_uv(solid, face, uv, epsilon * scale * 128.0) == brep_classify::State::Inside;
 }
 
 template <typename Probe>
-bool visit_face_parameters(const BRep& brep, int face, Probe&& probe) {
+bool visit_face_parameters(const brep_classify::Solid& solid, int face, Probe&& probe) {
+    const BRep& brep = solid.brep;
     const BRepFace& boundary = brep.m_faces[face];
-    const NurbsSurface& surface = brep.m_surfaces[boundary.surface_index];
+    const NurbsSurface& surface = brep.m_surfaces[boundary.surface_index].nurbs();
     const std::pair<double, double> u = surface.domain(0);
     const std::pair<double, double> v = surface.domain(1);
     for (int i = 1; i < 8; ++i)
         for (int j = 1; j < 8; ++j) {
             const Point uv(u.first + (u.second - u.first) * i / 8.0,
                 v.first + (v.second - v.first) * j / 8.0, 0.0);
-            if (interior_uv(brep, face, uv) && probe(uv))
+            if (interior_uv(solid, face, uv) && probe(uv))
                 return true;
         }
     const double scale = std::max(u.second - u.first, v.second - v.first);
     for (const BRepRef& edge : brep.wire_edges(boundary.wires.front())) {
         const int index = brep.pcurve_index(edge.index, face, edge.orientation);
         require(index >= 0, "missing probe pcurve");
-        const NurbsCurve& curve = brep.m_curves_2d[index];
+        const NurbsCurve& curve = brep.m_curves_2d[index].nurbs();
         const Point midpoint = curve.point_at_middle();
         const Vector tangent = curve.evaluate(curve.domain_middle(), 1)[1];
         Vector normal(-tangent[1], tangent[0], 0.0);
@@ -1070,7 +1118,7 @@ bool visit_face_parameters(const BRep& brep, int face, Probe&& probe) {
         for (int i = 0; i < 10; ++i) {
             for (const double sign : {-1.0, 1.0}) {
                 const Point uv = midpoint + normal * (distance * sign);
-                if (interior_uv(brep, face, uv) && probe(uv))
+                if (interior_uv(solid, face, uv) && probe(uv))
                     return true;
             }
             distance *= 0.1;
@@ -1079,18 +1127,11 @@ bool visit_face_parameters(const BRep& brep, int face, Probe&& probe) {
     return false;
 }
 
-BRep shell_solid(const BRep& brep, int shell) {
-    BRep result = brep;
-    result.m_solids.clear();
-    result.add_solid({{shell, forward}});
-    return result;
-}
-
 std::array<nurbs_interval::Interval, 3> shell_bounds(const BRep& brep, int shell) {
     std::array<nurbs_interval::Interval, 3> bounds;
     bool first = true;
     for (const BRepRef& face : brep.m_shells[shell].faces) {
-        const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face.index].surface_index];
+        const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face.index].surface_index].nurbs();
         for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j) {
                 double x, y, z, w;
@@ -1133,29 +1174,40 @@ int first_crossing(const brep_classify::RayResult& result, std::string* reason =
     return first->crossing;
 }
 
-bool outward(const BRep& brep, int shell, double tolerance,
-             std::vector<OrientationAttempt>* attempts) {
-    const BRep region = shell_solid(brep, shell);
-    const std::array<nurbs_interval::Interval, 3> bounds = shell_bounds(brep, shell);
+/// Leave the rays of a solid laid out over every shell to one shell's faces.
+void confine(brep_classify::Solid& solid, int shell) {
+    for (brep_classify::Face& face : solid.faces)
+        face.active = false;
+    for (const BRepRef& face : solid.brep.m_shells[shell].faces)
+        solid.faces[face.index].active = true;
+}
+
+/// Whether a shell's faces point away from what it bounds: the first crossing of a ray from just outside its box. The rays run in general directions, as a ray along an axis meets the seam or pole of a surface laid along that axis, where no root is isolated, and start close, as the farther a ray starts the wider the stretches a recognised form has to clear.
+bool outward(const brep_classify::Solid& solid, int shell, const std::array<nurbs_interval::Interval, 3>& bounds,
+             double tolerance, std::vector<OrientationAttempt>* attempts) {
+    const BRep& brep = solid.brep;
+    const std::array<Vector, 3> directions = {Vector(1.0, 0.371, 0.529), Vector(-0.217, 1.0, 0.413), Vector(0.319, -0.271, 1.0)};
+    double reach = tolerance;
+    for (int d = 0; d < 3; ++d)
+        reach = std::max(reach, bounds[d].hi - bounds[d].lo);
     for (const BRepRef& face : brep.m_shells[shell].faces) {
-        const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face.index].surface_index];
+        const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face.index].surface_index].nurbs();
         bool orientation = false;
-        const bool resolved = visit_face_parameters(brep, face.index, [&](const Point& uv) {
+        const bool resolved = visit_face_parameters(solid, face.index, [&](const Point& uv) {
             const Point target = surface.point_at(uv[0], uv[1]);
             for (int d = 0; d < 3; ++d)
                 for (int side : {-1, 1}) {
-                    const nurbs_interval::Interval span = bounds[d] - nurbs_interval::Interval(bounds[d].lo);
-                    const double margin = std::max(span.hi, tolerance);
-                    const nurbs_interval::Interval exterior = side < 0
-                        ? nurbs_interval::Interval(bounds[d].lo) - nurbs_interval::Interval(margin)
-                        : nurbs_interval::Interval(bounds[d].hi) + nurbs_interval::Interval(margin);
-                    if (!nurbs_interval::finite(exterior))
+                    const Vector toward = directions[d] * side;
+                    double exit = std::numeric_limits<double>::infinity();
+                    for (int k = 0; k < 3; ++k)
+                        exit = std::min(exit, toward[k] > 0.0 ? (target[k] - bounds[k].lo) / toward[k] : (bounds[k].hi - target[k]) / -toward[k]);
+                    const Point origin = target - toward * (exit + reach);
+                    bool exterior = false;
+                    for (int k = 0; k < 3; ++k)
+                        exterior = exterior || origin[k] < bounds[k].lo || origin[k] > bounds[k].hi;
+                    if (!exterior)
                         continue;
-                    Point origin = target;
-                    origin[d] = side < 0 ? exterior.lo : exterior.hi;
-                    if (!(side < 0 ? origin[d] < bounds[d].lo : origin[d] > bounds[d].hi))
-                        continue;
-                    auto ray = brep_classify::ray(region, origin, target - origin, tolerance);
+                    auto ray = brep_classify::ray(solid, origin, target - origin, tolerance);
                     std::string reason;
                     const int crossing = first_crossing(ray, attempts ? &reason : nullptr);
                     if (attempts)
@@ -1179,21 +1231,36 @@ void nest_shells(BRep& brep, double tolerance, std::vector<OrientationAttempt>* 
     const int count = brep.shell_count();
     std::vector<std::vector<bool>> inside(count, std::vector<bool>(count, false));
     std::vector<int> depth(count, 0);
+    std::vector<std::array<nurbs_interval::Interval, 3>> boxes;
+    for (int i = 0; i < count; ++i)
+        boxes.push_back(shell_bounds(brep, i));
+    brep_classify::Solid solid(brep);
     for (int i = 0; i < count; ++i) {
         for (int j = 0; j < count; ++j) {
-            if (i == j)
+            // A shell is outside another whose box its box is clear of: no point is asked.
+            bool apart = false;
+            for (int d = 0; d < 3; ++d)
+                apart = apart || boxes[i][d].hi + 4.0 * tolerance < boxes[j][d].lo || boxes[j][d].hi + 4.0 * tolerance < boxes[i][d].lo;
+            if (i == j || apart)
                 continue;
 
-            const BRep reference = shell_solid(brep, j);
+            confine(solid, j);
             brep_classify::State state = brep_classify::State::Unknown;
+            // A point clear of the box of every control of a shell is outside it: no ray is asked.
+            const auto clear = [&](const Point& point) {
+                for (int d = 0; d < 3; ++d)
+                    if (point[d] < boxes[j][d].lo - 2.0 * tolerance || point[d] > boxes[j][d].hi + 2.0 * tolerance)
+                        return true;
+                return false;
+            };
             // As before, containment assumes arranged, noncrossing shell interiors.
             // Shared-boundary probes do not establish a relation; only the existing
             // strict solid classifier can accept a later interior-face proposal.
             for (const BRepRef& face : brep.m_shells[i].faces) {
-                const NurbsSurface& support = brep.m_surfaces[brep.m_faces[face.index].surface_index];
-                if (visit_face_parameters(brep, face.index, [&](const Point& uv) {
+                const NurbsSurface& support = brep.m_surfaces[brep.m_faces[face.index].surface_index].nurbs();
+                if (visit_face_parameters(solid, face.index, [&](const Point& uv) {
                     const Point point = support.point_at(uv[0], uv[1]);
-                    state = brep_classify::point(reference, point, tolerance);
+                    state = clear(point) ? brep_classify::State::Outside : brep_classify::point(solid, point, tolerance);
                     if (containment)
                         containment->push_back({i, j, face.index, uv, point, state});
                     return state == brep_classify::State::Inside || state == brep_classify::State::Outside;
@@ -1206,15 +1273,19 @@ void nest_shells(BRep& brep, double tolerance, std::vector<OrientationAttempt>* 
             depth[i] += inside[i][j] ? 1 : 0;
         }
     }
+    std::vector<bool> outer(count);
     for (int i = 0; i < count; ++i) {
         require(!inside[i][i], "cyclic shell containment");
         for (int j = i + 1; j < count; ++j)
             require(!inside[i][j] || !inside[j][i], "intersecting shell interiors");
 
-        if (!outward(brep, i, tolerance, attempts))
+        confine(solid, i);
+        outer[i] = outward(solid, i, boxes[i], tolerance, attempts);
+    }
+    for (int i = 0; i < count; ++i)
+        if (!outer[i])
             for (BRepRef& face : brep.m_shells[i].faces)
                 face.orientation = brep_reverse(face.orientation);
-    }
     brep.m_solids.clear();
     for (int i = 0; i < count; ++i) {
         if (depth[i] % 2 != 0)

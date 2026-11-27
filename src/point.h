@@ -4,12 +4,14 @@
 #include "json.h"
 #include "vector.h"
 #include "xform.h"
+#include "xyz.h"
 #include "fmt/core.h"
 #include <cmath>
 #include <fstream>
 #include <ostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace laika_proto {
@@ -25,6 +27,9 @@ private:
     double _x = 0.0; // X coordinate.
     double _y = 0.0; // Y coordinate.
     double _z = 0.0; // Z coordinate.
+
+    /// Throw std::out_of_range for operator[], out of line so the operator inlines.
+    [[noreturn]] static void index_out_of_range();
 
 public:
     std::string name = "my_point"; // Point name.
@@ -42,6 +47,9 @@ public:
     /// Construct from coordinates and a name.
     Point(double x, double y, double z, std::string name = "my_point")
         : _x(x), _y(y), _z(z), name(std::move(name)) {}
+
+    /// Construct from a plain coordinate triple.
+    explicit Point(const xyz& coordinates) : _x(coordinates.x), _y(coordinates.y), _z(coordinates.z) {}
 
     /// Copy with a new guid and the same data.
     Point(const Point& other);
@@ -72,14 +80,33 @@ public:
     /// Clear the guid so a fresh one mints lazily on the next read.
     void refresh_guid();
 
+    /// Return the plain coordinate triple.
+    operator xyz() const {
+        return {_x, _y, _z};
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // Operators
     // ═══════════════════════════════════════════════════════════════════════════
     /// Return the mutable coordinate by index (0=x, 1=y, 2=z).
-    double& operator[](int index);
+    double& operator[](int index) {
+        return const_cast<double&>(std::as_const(*this)[index]);
+    }
 
     /// Return the coordinate by index (0=x, 1=y, 2=z).
-    const double& operator[](int index) const;
+    const double& operator[](int index) const {
+
+        if (index == 0)
+            return _x;
+
+        if (index == 1)
+            return _y;
+
+        if (index != 2)
+            index_out_of_range();
+
+        return _z;
+    }
 
     /// Compare name, coordinates, width and color within rounding.
     bool operator==(const Point& other) const;

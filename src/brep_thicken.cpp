@@ -22,7 +22,7 @@ void require(bool condition, const char* message) {
 }
 
 const NurbsCurve& world(const BRep& source, int edge) {
-    return source.m_curves_3d[source.m_edges[edge].curve_3d_index];
+    return source.m_curves_3d[source.m_edges[edge].curve_3d_index].nurbs();
 }
 
 NurbsCurve normalized(NurbsCurve curve) {
@@ -228,6 +228,8 @@ void append_walls(
 }
 
 BRep face(const BRep& source, double thickness, double tolerance) {
+    if (!source.is_nurbs())
+        return face(source.as_nurbs(), thickness, tolerance);
     if (!source.is_valid() || source.face_count() != 1 || source.solid_count() != 0)
         throw std::invalid_argument("Face thickening requires one valid trimmed open face");
     if (!std::isfinite(thickness) || !std::isfinite(tolerance) || tolerance <= 0 || std::abs(thickness) <= 2 * tolerance)
