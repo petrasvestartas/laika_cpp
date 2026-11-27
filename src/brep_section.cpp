@@ -11,6 +11,7 @@
 #include "nurbs_interval.h"
 #include <map>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -104,7 +105,7 @@ void trim_parameters(
             const int index = brep.pcurve_index(edge.index, face, edge.orientation);
             if (index < 0)
                 throw std::runtime_error("Native section encountered a missing face pcurve");
-            const NurbsCurve& boundary = brep.m_curves_2d[index];
+            const NurbsCurve& boundary = brep.m_curves_2d[index].nurbs();
             NurbsCurve local_section = pcurve, local_boundary = boundary;
             const Point origin = boundary.get_cv(0);
             const bool exact = translate_parameters_exact(local_section, origin)
@@ -125,7 +126,7 @@ void trim_parameters(
                         saved["boundary_edge"] = edge.index;
                         saved["uv_tolerance"] = tolerance;
                         saved["section_pcurve"] = pcurve.jsondump();
-                        saved["boundary_pcurve"] = brep.m_curves_2d[index].jsondump();
+                        saved["boundary_pcurve"] = brep.m_curves_2d[index].nurbs().jsondump();
                         output << saved.dump() << '\n';
                         if (!output)
                             throw std::runtime_error("cannot write capture record");
@@ -170,11 +171,15 @@ void sort_parameters(std::vector<double>& parameters) {
     }), parameters.end());
 }
 
-bool retained(const BRep& brep, int face, const NurbsCurve& pcurve, double t, double tolerance) {
+brep_classify::State trim_state(const BRep& brep, int face, const NurbsCurve& pcurve, double t, double tolerance) {
     const brep_classify::State state = brep_classify::face_uv(brep, face, pcurve.point_at(t), tolerance);
     if (state == brep_classify::State::Unknown)
         throw std::runtime_error("Native section could not classify a trimming interval");
-    return state != brep_classify::State::Outside;
+    return state;
+}
+
+bool retained(const BRep& brep, int face, const NurbsCurve& pcurve, double t, double tolerance) {
+    return trim_state(brep, face, pcurve, t, tolerance) != brep_classify::State::Outside;
 }
 
 NurbsCurve trimmed(const NurbsCurve& curve, double first, double last) {
@@ -248,7 +253,7 @@ CurveResult curve(const NurbsCurve& input, const BRep& brep, double tolerance) {
     CurveResult result;
     try {
         for (int face : active_faces(brep)) {
-            const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face].surface_index];
+            const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face].surface_index].nurbs();
             const double uv_tol = uv_tolerance(surface, tolerance);
             const curve_surface_intersection::Result events = curve_surface_intersection::intersect(input, surface, tolerance);
             if (!events.complete)
@@ -280,12 +285,12 @@ FaceResult faces(const BRep& first, const BRep& second, double tolerance) {
     try {
         for (int a : active_faces(first)) {
             first_face = a;
-            const NurbsSurface& sa = first.m_surfaces[first.m_faces[a].surface_index];
+            const NurbsSurface& sa = first.m_surfaces[first.m_faces[a].surface_index].nurbs();
             const Bounds box(sa);
             const double ta = uv_tolerance(sa, tolerance);
             for (int b : active_faces(second)) {
                 second_face = b;
-                const NurbsSurface& sb = second.m_surfaces[second.m_faces[b].surface_index];
+                const NurbsSurface& sb = second.m_surfaces[second.m_faces[b].surface_index].nurbs();
                 if (!box.overlaps(Bounds(sb), tolerance))
                     continue;
                 nurbs_coincidence::ParameterMap mapping;
@@ -403,6 +408,12 @@ NurbsCurve exact_trim(const NurbsCurve& curve, double lo, double hi) {
     if (!(lo < hi))
         throw std::runtime_error("Interference requires a positive original raw interval");
     NurbsCurve result = trimmed(curve, lo, hi);
+    // The world curve and its two pcurves can hold one knot a rounding apart, and trim keeps each its own: the cut names all three.
+    const double resolution = trim_resolution(curve);
+    const double first = result.domain_start(), last = result.domain_end();
+    if (std::abs(first - lo) <= resolution && std::abs(last - hi) <= resolution)
+        for (double& knot : result.m_nurbsknot)
+            knot = knot == first ? lo : knot == last ? hi : knot;
     if (result.domain_start() != lo || result.domain_end() != hi)
         throw std::runtime_error("Interference trim lost a required original raw event");
     return result;
@@ -586,7 +597,7 @@ void paired(const FaceCurve& curve,const BRep& a,const BRep& b,double tolerance)
         const auto& pc=side?curve.second_pcurve:curve.first_pcurve;
         if (curve.world.domain()!=pc.domain() ||
             curve_surface_intersection::same_parameter(curve.world,pc,
-                owner.m_surfaces[owner.m_faces[face].surface_index],tolerance)
+                owner.m_surfaces[owner.m_faces[face].surface_index].nurbs(),tolerance)
                 !=curve_surface_intersection::ParameterMatch::Matched)
             throw std::runtime_error("Interference lacks whole original paired agreement");
     }
@@ -594,8 +605,8 @@ void paired(const FaceCurve& curve,const BRep& a,const BRep& b,double tolerance)
 
 void support_curves(FaceResult& result,int a,int b,const BRep& first,const BRep& second,
                     const surface_section::Result& events,double tolerance) {
-    const double ta=uv_tolerance(first.m_surfaces[first.m_faces[a].surface_index],tolerance);
-    const double tb=uv_tolerance(second.m_surfaces[second.m_faces[b].surface_index],tolerance);
+    const double ta=uv_tolerance(first.m_surfaces[first.m_faces[a].surface_index].nurbs(),tolerance);
+    const double tb=uv_tolerance(second.m_surfaces[second.m_faces[b].surface_index].nurbs(),tolerance);
     for (const auto& [world,ua,ub]:events.curves) {
         if (world.domain()!=ua.domain() || world.domain()!=ub.domain())
             throw std::runtime_error("Interference support law has different raw domains");
@@ -613,15 +624,22 @@ void support_curves(FaceResult& result,int a,int b,const BRep& first,const BRep&
                 throw std::runtime_error("Interference trim interval has no interior representative");
             if (!whole_short && point_sized(world,cuts[i-1],cuts[i],tolerance))
                 continue;
-            if (!retained(first,a,ua,mid,ta) || !retained(second,b,ub,mid,tb))
+            const auto in_first=trim_state(first,a,ua,mid,ta);
+            if (in_first==brep_classify::State::Outside)
+                continue;
+            const auto in_second=trim_state(second,b,ub,mid,tb);
+            if (in_second==brep_classify::State::Outside)
                 continue;
             FaceCurve curve{a,b,exact_trim(world,cuts[i-1],cuts[i]),
                 exact_trim(ua,cuts[i-1],cuts[i]),exact_trim(ub,cuts[i-1],cuts[i])};
-            end_on_surface(curve.first_pcurve,first.m_surfaces[first.m_faces[a].surface_index]);
-            end_on_surface(curve.second_pcurve,second.m_surfaces[second.m_faces[b].surface_index]);
+            curve.interior=in_first==brep_classify::State::Inside && in_second==brep_classify::State::Inside;
+            end_on_surface(curve.first_pcurve,first.m_surfaces[first.m_faces[a].surface_index].nurbs());
+            end_on_surface(curve.second_pcurve,second.m_surfaces[second.m_faces[b].surface_index].nurbs());
+            curve_surface_intersection::inherit(curve.world,curve.first_pcurve,world,ua,first.m_surfaces[first.m_faces[a].surface_index].nurbs(),tolerance);
+            curve_surface_intersection::inherit(curve.world,curve.second_pcurve,world,ub,second.m_surfaces[second.m_faces[b].surface_index].nurbs(),tolerance);
             paired(curve,first,second,tolerance);
-            curve.touching=touching_only(curve,first.m_surfaces[first.m_faces[a].surface_index],
-                                         second.m_surfaces[second.m_faces[b].surface_index],tolerance);
+            curve.touching=touching_only(curve,first.m_surfaces[first.m_faces[a].surface_index].nurbs(),
+                                         second.m_surfaces[second.m_faces[b].surface_index].nurbs(),tolerance);
             result.curves.push_back(std::move(curve));
         }
     }
@@ -637,13 +655,13 @@ void observe_boundary_failure(const BRep& source, const NurbsSurface& target, in
     try {
         const auto& edge = source.m_edges[edge_index];
         const int own_face = operand ? second_face : first_face;
-        const auto& world = source.m_curves_3d[edge.curve_3d_index];
+        const auto& world = source.m_curves_3d[edge.curve_3d_index].nurbs();
         nlohmann::ordered_json selected = nlohmann::ordered_json::array();
         for (const auto& use : uses)
             selected.push_back({{"face",use.face},{"wire",use.wire},{"occurrence",use.occurrence},
                 {"pcurve_index",use.pcurve},{"orientation",static_cast<int>(use.orientation)},
                 {"wire_orientation",static_cast<int>(use.wire_orientation)},
-                {"pcurve",source.m_curves_2d.at(use.pcurve).jsondump()}});
+                {"pcurve",source.m_curves_2d.at(use.pcurve).nurbs().jsondump()}});
         nlohmann::ordered_json aliases = nlohmann::ordered_json::array();
         for (const auto& association : edge.pcurves) {
             nlohmann::ordered_json row{{"surface_index",association.surface_index},
@@ -651,7 +669,7 @@ void observe_boundary_failure(const BRep& source, const NurbsSurface& target, in
             for (const auto& entry : {std::pair{"primary",association.curve_2d_index},
                                     std::pair{"secondary",association.curve_2d_index_2}})
                 if (entry.second >= 0)
-                    row[entry.first] = source.m_curves_2d.at(entry.second).jsondump();
+                    row[entry.first] = source.m_curves_2d.at(entry.second).nurbs().jsondump();
             aliases.push_back(std::move(row));
         }
         const nlohmann::ordered_json row{{"first_face",first_face},{"second_face",second_face},
@@ -659,7 +677,7 @@ void observe_boundary_failure(const BRep& source, const NurbsSurface& target, in
             {"start_vertex",edge.start_vertex},{"end_vertex",edge.end_vertex},
             {"world",world.jsondump()},{"world_domain",world.domain()},
             {"selected_uses",selected},{"aliases",aliases},
-            {"source_surface",source.m_surfaces[source.m_faces[own_face].surface_index].jsondump()},
+            {"source_surface",source.m_surfaces[source.m_faces[own_face].surface_index].nurbs().jsondump()},
             {"target_surface",target.jsondump()},{"tolerance",tolerance},{"failure",failure}};
         std::ofstream output;
         output.exceptions(std::ios::failbit | std::ios::badbit);
@@ -706,7 +724,7 @@ bool append_original_boundary_aliases(curve_surface_intersection::Result& result
             continue; // An absent secondary seam alias is optional.
         if (index >= static_cast<int>(owner.m_curves_2d.size()))
             return false;
-        auto original = owner.m_curves_2d[index];
+        auto original = owner.m_curves_2d[index].nurbs();
         if (!original.set_domain(world.domain_start(),world.domain_end()) ||
             curve_surface_intersection::same_parameter(world,original,source,tolerance) !=
                 curve_surface_intersection::ParameterMatch::Matched)
@@ -742,7 +760,7 @@ bool original_boundary_overlap(curve_surface_intersection::Result& result, const
     for (const auto& association : edge.pcurves) {
         if (association.surface_index < 0 || association.surface_index >= static_cast<int>(owner.m_surfaces.size()))
             return false;
-        const auto& source = owner.m_surfaces[association.surface_index];
+        const auto& source = owner.m_surfaces[association.surface_index].nurbs();
         nurbs_coincidence::ParameterMap mapping;
         const bool mapped = nurbs_coincidence::parameter_mapping(source,target,tolerance,mapping);
         if (!mapped && !nurbs_coincidence::common_basis_agreement(source,target,tolerance))
@@ -753,24 +771,36 @@ bool original_boundary_overlap(curve_surface_intersection::Result& result, const
     return !result.overlaps.empty();
 }
 
+// An edge meets a surface of the other operand once, whichever of its faces asks: operand, edge and surface name the result.
+using EdgeHits=std::map<std::array<int,3>,curve_surface_intersection::Result>;
+
 // This pass preserves every original edge use; it does not choose one owning face.
 void boundary_pair(FaceResult& result,const BRep& first,const BRep& second,int a,int b,
-                   int operand,double tolerance) {
+                   int operand,double tolerance,EdgeHits& met) {
     const BRep& source=operand?second:first;
     const BRep& other=operand?first:second;
     const int own_face=operand?b:a, other_face=operand?a:b;
-    const auto& surface=other.m_surfaces[other.m_faces[other_face].surface_index];
+    const int support=other.m_faces[other_face].surface_index;
+    const auto& surface=other.m_surfaces[support].nurbs();
     const double uv_tol=uv_tolerance(surface,tolerance);
     for (const auto& [edge_index,uses]:edge_uses(source,own_face)) {
         const auto& edge=source.m_edges[edge_index];
-        const auto& world=source.m_curves_3d[edge.curve_3d_index];
-        curve_surface_intersection::Result events;
-        if (!original_boundary_overlap(events,source,edge,world,surface,tolerance))
-            events=curve_surface_intersection::intersect(world,surface,tolerance);
+        const auto& world=source.m_curves_3d[edge.curve_3d_index].nurbs();
+        auto found=met.find({operand,edge_index,support});
+        if (found==met.end()) {
+            curve_surface_intersection::Result hits;
+            if (!original_boundary_overlap(hits,source,edge,world,surface,tolerance))
+                hits=curve_surface_intersection::intersect(world,surface,tolerance);
+            found=met.emplace(std::array<int,3>{operand,edge_index,support},std::move(hits)).first;
+        }
+        const curve_surface_intersection::Result& events=found->second;
         if (!events.complete) {
             observe_boundary_failure(source,surface,a,b,operand,edge_index,uses,tolerance,events.failure);
             throw std::runtime_error(events.failure);
         }
+        auto& along=result.overlapping_edges[operand];
+        if (!events.overlaps.empty() && !std::binary_search(along.begin(),along.end(),edge_index))
+            along.insert(std::upper_bound(along.begin(),along.end(),edge_index),edge_index);
         const auto append_point=[&](double t,const Point& uv,bool tangent) {
             if (!std::isfinite(t) || t<world.domain_start() || t>world.domain_end() ||
                 !std::isfinite(uv[0]) || !std::isfinite(uv[1]))
@@ -791,7 +821,8 @@ void boundary_pair(FaceResult& result,const BRep& first,const BRep& second,int a
             const int vertex=t==world.domain_start()?edge.start_vertex:
                 t==world.domain_end()?edge.end_vertex:-1;
             result.boundary_events.push_back({operand,edge_index,vertex,
-                {world.point_at(t),other_face,t,uv[0],uv[1],tangent},uses,{},true});
+                {world.point_at(t),other_face,t,uv[0],uv[1],tangent},uses,{},true,
+                state==brep_classify::State::Inside && !tangent});
         };
         for (const auto& hit:events.points)
             append_point(hit.t,{hit.u,hit.v,0},hit.tangent);
@@ -814,7 +845,7 @@ void boundary_pair(FaceResult& result,const BRep& first,const BRep& second,int a
                     if (use.pcurve<0 || use.pcurve>=static_cast<int>(source.m_curves_2d.size()))
                         throw InventoryError("Boundary overlap has no admitted source pcurve",
                             {FailureKind::InactiveBoundaryUse,operand,edge_index,use});
-                    auto own=source.m_curves_2d[use.pcurve];
+                    auto own=source.m_curves_2d[use.pcurve].nurbs();
                     if (!own.set_domain(world.domain_start(),world.domain_end()))
                         throw std::runtime_error("Boundary use cannot propose original normalized correspondence");
                     auto own_piece=exact_trim(own,cuts[i-1],cuts[i]);
@@ -822,8 +853,8 @@ void boundary_pair(FaceResult& result,const BRep& first,const BRep& second,int a
                     FaceCurve curve{a,b,exact_trim(world,cuts[i-1],cuts[i]),
                         operand?other_piece:own_piece,operand?own_piece:other_piece};
                     paired(curve,first,second,tolerance);
-                    curve.touching=touching_only(curve,first.m_surfaces[first.m_faces[a].surface_index],
-                                                 second.m_surfaces[second.m_faces[b].surface_index],tolerance);
+                    curve.touching=touching_only(curve,first.m_surfaces[first.m_faces[a].surface_index].nurbs(),
+                                                 second.m_surfaces[second.m_faces[b].surface_index].nurbs(),tolerance);
                     result.curves.push_back(std::move(curve));
                 }
             }
@@ -844,7 +875,7 @@ bool curve_excludes(const NurbsCurve& curve,const Point& point,double tolerance)
 
 const NurbsCurve& event_source(const BoundaryEvent& event,const BRep& a,const BRep& b) {
     const auto& owner=event.operand?b:a;
-    return owner.m_curves_3d[owner.m_edges[event.edge].curve_3d_index];
+    return owner.m_curves_3d[owner.m_edges[event.edge].curve_3d_index].nurbs();
 }
 
 bool exact_vertex(const Point& vertex,const surface_point_preimages::ProjectivePoint& witness) {
@@ -892,7 +923,7 @@ void degenerate_point_uses(FaceResult& result,const BRep& owner,int face,int ope
             };
             if (use.pcurve<0 || use.pcurve>=static_cast<int>(owner.m_curves_2d.size()))
                 unresolved();
-            const auto& pc=owner.m_curves_2d[use.pcurve];
+            const auto& pc=owner.m_curves_2d[use.pcurve].nurbs();
             if (!(tolerance*.25>0) || !std::isfinite(tolerance*.25))
                 unresolved();
             const bool same=exact_vertex(vertex,contact.exact_witness);
@@ -905,7 +936,7 @@ void degenerate_point_uses(FaceResult& result,const BRep& owner,int face,int ope
                     unresolved();
             }
             if (curve_surface_intersection::same_parameter(constant,pc,
-                owner.m_surfaces[owner.m_faces[face].surface_index],tolerance*.25)
+                owner.m_surfaces[owner.m_faces[face].surface_index].nurbs(),tolerance*.25)
                 !=curve_surface_intersection::ParameterMatch::Matched)
                 unresolved();
             if (!same) {
@@ -938,7 +969,7 @@ void point_boundary_events(FaceResult& result,const BRep& a,const BRep& b,double
             bool found=false;
             for (const auto& [index,uses]:edge_uses(owner,face)) {
                 const auto& edge=owner.m_edges[index];
-                const auto& curve=owner.m_curves_3d[edge.curve_3d_index];
+                const auto& curve=owner.m_curves_3d[edge.curve_3d_index].nurbs();
                 if (!curve.is_clamped())
                     continue;
                 for (int end=0;end<2;++end)
@@ -962,7 +993,7 @@ void point_boundary_events(FaceResult& result,const BRep& a,const BRep& b,double
                 }
             }
             const auto state=brep_classify::face_uv(owner,face,own_uv,
-                uv_tolerance(owner.m_surfaces[owner.m_faces[face].surface_index],tolerance));
+                uv_tolerance(owner.m_surfaces[owner.m_faces[face].surface_index].nurbs(),tolerance));
             const bool uv_owned=std::any_of(result.uv_only_incidences.begin(),result.uv_only_incidences.end(),
                 [&](const UVOnlyIncidence& use) { return use.support_point==point_index && use.operand==side; });
             if (state==brep_classify::State::Boundary && !found && !uv_owned)
@@ -971,13 +1002,28 @@ void point_boundary_events(FaceResult& result,const BRep& a,const BRep& b,double
     }
 }
 
+// Events on one edge ask for the same pairs of curves: a pair is intersected once. A key names two curves by owner and index (0 and 1 the operands' edges, 2 the section curves), fixed while the nodes are built.
+struct MetCurves {
+    std::map<std::array<int,4>,curve_intersection::Result> found;
+    const curve_intersection::Result& operator()(const std::array<int,4>& key,const NurbsCurve& x,
+                                                 const NurbsCurve& y,double tolerance) {
+        auto at=found.find(key);
+        if (at==found.end())
+            at=found.emplace(key,curve_intersection::intersect(x,y,tolerance)).first;
+        return at->second;
+    }
+};
+
 bool boundary_equivalent(const BoundaryEvent& p,const BoundaryEvent& q,
-                         const BRep& a,const BRep& b,double tolerance) {
+                         const BRep& a,const BRep& b,double tolerance,MetCurves& met) {
     const auto& x=event_source(p,a,b);
     const auto& y=event_source(q,a,b);
     if (p.operand==q.operand && p.edge==q.edge)
         return interval_event(x,p.hit.t,q.hit.t,q.hit.point,tolerance);
-    const auto events=curve_intersection::intersect(x,y,tolerance);
+    // Every agreement below holds x at p within the tolerance of q: events apart ask no intersection.
+    if (x.point_at(p.hit.t).distance(q.hit.point)>2.0*tolerance)
+        return false;
+    const auto& events=met({p.operand,p.edge,q.operand,q.edge},x,y,tolerance);
     if (!events.complete)
         throw std::runtime_error(events.failure);
     for (const auto& hit:events.points)
@@ -1001,6 +1047,9 @@ void group_curves(FaceResult& result,double tolerance) {
         bool grouped=false;
         size_t representative=i;
         for (size_t previous:result.curve_representatives) {
+            // A curve strictly inside both of its faces shares its whole range with no other: that would put it on an edge.
+            if (result.curves[i].interior || result.curves[previous].interior)
+                continue;
             const auto& x=result.curves[i].world;
             const auto& y=result.curves[previous].world;
             const auto events=curve_intersection::intersect(x,y,tolerance);
@@ -1053,13 +1102,48 @@ void support_nodes(FaceResult& result,double tolerance) {
     }
 }
 
+// Every knot span of a curve proved farther than a radius from a point.
+bool curve_clear(const NurbsCurve& curve,const Point& point,double radius) {
+    const std::vector<double> spans=curve.get_span_vector();
+    const I allowed=I(radius)*I(radius);
+    for (size_t i=1;i<spans.size();++i) {
+        nurbs_interval::CurveBounds bounds;
+        if (!nurbs_interval::curve_bounds(curve,{spans[i-1],spans[i]},{point[0],point[1],point[2]},bounds))
+            return false;
+        I lower;
+        for (const I coordinate:bounds.point) {
+            const double nearest=coordinate.lo>0?coordinate.lo:coordinate.hi<0?-coordinate.hi:0;
+            lower=lower+I(nearest)*I(nearest);
+        }
+        if (!nurbs_interval::finite(lower) || !(lower.lo>allowed.hi))
+            return false;
+    }
+    return true;
+}
+
 void boundary_nodes(FaceResult& result,const BRep& a,const BRep& b,double tolerance) {
+    MetCurves met;
     for (size_t i=0;i<result.boundary_events.size();++i) {
         auto& point=result.boundary_events[i];
         const auto& source=event_source(point,a,b);
         for (size_t curve_index=0;curve_index<result.curves.size();++curve_index) {
             const auto& curve=result.curves[curve_index];
-            const auto events=curve_intersection::intersect(source,curve.world,tolerance);
+            // A hit of the edge on this curve near the event lies within the event's cap and the hit residual of the point: a curve clear of twice the tolerance owns nothing here.
+            if (curve_excludes(curve.world,point.hit.point,tolerance) || curve_clear(curve.world,point.hit.point,2.*tolerance))
+                continue;
+            // Where the edge crosses strictly inside the other face and the curve lies along no edge, the event is a point of the curve: its place there is an end of the curve or its projection, certified by the ball.
+            if (point.inside && curve.interior) {
+                double at=curve.world.domain_start();
+                if (!detail::owns_point(curve.world,at,point.hit.point,tolerance) &&
+                    !detail::owns_point(curve.world,at=curve.world.domain_end(),point.hit.point,tolerance))
+                    at=Closest::curve_point(curve.world,point.hit.point).first;
+                if (detail::owns_point(curve.world,at,point.hit.point,tolerance)) {
+                    point.owners.push_back({curve_index,point.hit.t,at});
+                    point.isolated=false;
+                    continue;
+                }
+            }
+            const auto& events=met({point.operand,point.edge,2,static_cast<int>(curve_index)},source,curve.world,tolerance);
             if (!events.complete)
                 throw std::runtime_error(events.failure);
             const auto own=[&](double a,double b) {
@@ -1079,16 +1163,24 @@ void boundary_nodes(FaceResult& result,const BRep& a,const BRep& b,double tolera
                 if (point.hit.t>=std::min(common.a0,common.a1) && point.hit.t<=std::max(common.a0,common.a1)) {
                     if (common.a0==common.a1)
                         throw std::runtime_error("Positive common range has a zero source raw interval");
-                    // Proposal only: the direct target singleton certificate is authoritative.
+                    // Proposal only: the direct target singleton certificate is authoritative. Two laws of one
+                    // geometry are not proportional, so a proposal off the point is replaced by its closest point.
                     const double fraction=(point.hit.t-common.a0)/(common.a1-common.a0);
-                    own(point.hit.t,std::lerp(common.b0,common.b1,fraction));
+                    const double proposal=std::lerp(common.b0,common.b1,fraction);
+                    own(point.hit.t,detail::owns_point(curve.world,proposal,point.hit.point,tolerance)?proposal:
+                        std::clamp(Closest::curve_point(curve.world,point.hit.point).first,
+                            std::min(common.b0,common.b1),std::max(common.b0,common.b1)));
                 }
         }
         size_t node=result.nodes.size();
         for (size_t n=0;n<result.nodes.size();++n) {
+            // An event joins a node only inside the quarter ball of its centre: no other node is asked.
+            if (!nurbs_interval::curve_within_ball(source,{point.hit.t,point.hit.t},
+                {result.nodes[n].point[0],result.nodes[n].point[1],result.nodes[n].point[2]},tolerance*.25))
+                continue;
             bool same=false;
             for (size_t j:result.nodes[n].boundary_events)
-                same=same || boundary_equivalent(point,result.boundary_events[j],a,b,tolerance);
+                same=same || boundary_equivalent(point,result.boundary_events[j],a,b,tolerance,met);
             for (size_t j:result.nodes[n].support_points) {
                 const auto& support=result.support_points[j];
                 const int own_face=point.operand?support.second_face:support.first_face;
@@ -1100,8 +1192,6 @@ void boundary_nodes(FaceResult& result,const BRep& a,const BRep& b,double tolera
                      (point.hit.t==source.domain_end() && projective_cv(source,source.cv_count()-1,support.event.exact_witness))))
                     same=true;
             }
-            same=same && nurbs_interval::curve_within_ball(source,{point.hit.t,point.hit.t},
-                {result.nodes[n].point[0],result.nodes[n].point[1],result.nodes[n].point[2]},tolerance*.25);
             if (same) {
                 node=n;
                 break;
@@ -1167,29 +1257,84 @@ void retain_unrepresented_uv_uses(FaceResult& result,const BRep& first,const BRe
                                 {FailureKind::InactiveBoundaryUse,event.operand,use.edge.index,identity});
                         node.unrepresented_uv_incidences.push_back(result.unrepresented_uv_incidences.size());
                         result.unrepresented_uv_incidences.push_back({event.operand,use.edge.index,event.vertex,
-                            node_index,identity,owner.m_curves_2d[use.pcurve].domain()});
+                            node_index,identity,owner.m_curves_2d[use.pcurve].nurbs().domain()});
                     }
             }
         }
     }
 }
 
+// The node each end of a section curve lies on: the one node whose centre the end is certified within tolerance of. Ends left over that meet another end of the same face pair share a joint.
+void curve_nodes(FaceResult& result,double tolerance) {
+    struct End {
+        FaceCurve* curve;
+        int end;
+        double t;
+        Point at;
+    };
+    std::vector<End> open;
+    for (auto& curve:result.curves)
+        for (int end=0;end<2;++end) {
+            const double t=end?curve.world.domain_end():curve.world.domain_start();
+            const Point at=curve.world.point_at(t);
+            int found=-1,count=0;
+            for (size_t n=0;n<result.nodes.size();++n)
+                if (at.distance(result.nodes[n].point)<=tolerance &&
+                    detail::owns_point(curve.world,t,result.nodes[n].point,tolerance)) {
+                    found=static_cast<int>(n);
+                    ++count;
+                }
+            if (count==1)
+                curve.nodes[end]=found;
+            else if (count==0)
+                open.push_back({&curve,end,t,at});
+        }
+    for (size_t i=0;i<open.size();++i) {
+        if (open[i].curve->nodes[open[i].end]>=0)
+            continue;
+        const int joint=static_cast<int>(result.nodes.size()+result.joints.size());
+        for (size_t j=i+1;j<open.size();++j)
+            if (open[j].curve->nodes[open[j].end]<0 && open[j].curve->first_face==open[i].curve->first_face &&
+                open[j].curve->second_face==open[i].curve->second_face && open[j].at.distance(open[i].at)<=tolerance &&
+                detail::owns_point(open[j].curve->world,open[j].t,open[i].at,tolerance))
+                open[j].curve->nodes[open[j].end]=open[i].curve->nodes[open[i].end]=joint;
+        if (open[i].curve->nodes[open[i].end]>=0)
+            result.joints.push_back(open[i].at);
+    }
+    // Two interior curves of one face pair can be one curve found twice only between the same two nodes, and then each passes the middle of the other: identity does not place such a pair.
+    for (size_t i=0;i<result.curves.size();++i)
+        for (size_t j=i+1;j<result.curves.size();++j) {
+            auto& x=result.curves[i];
+            auto& y=result.curves[j];
+            if (x.interior && y.interior && x.first_face==y.first_face && x.second_face==y.second_face &&
+                std::minmax(x.nodes[0],x.nodes[1])==std::minmax(y.nodes[0],y.nodes[1]) &&
+                !curve_clear(x.world,y.world.point_at(std::midpoint(y.world.domain_start(),y.world.domain_end())),4.*tolerance))
+                x.interior=y.interior=false;
+        }
+}
+
 void finalize_inventory(FaceResult& result,const BRep& a,const BRep& b,double tolerance) {
     point_boundary_events(result,a,b,tolerance);
-    group_curves(result,tolerance);
     support_nodes(result,tolerance);
     boundary_nodes(result,a,b,tolerance);
+    curve_nodes(result,tolerance);
+    group_curves(result,tolerance);
     retain_unrepresented_uv_uses(result,a,b);
 }
 
 } // namespace
 
 FaceResult interferences(const BRep& first,const BRep& second,double tolerance) {
+
+    if (!first.is_nurbs() || !second.is_nurbs())
+        return interferences(first.as_nurbs(), second.as_nurbs(), tolerance);
+
     check_input(first,tolerance);
     check_input(second,tolerance);
     FaceResult result;
     const auto af=active_faces(first),bf=active_faces(second);
     result.expected_pairs=af.size()*bf.size();
+    EdgeHits met;
     try {
         for (int face:af)
             validate_boundary_policy(first,face,0);
@@ -1197,8 +1342,8 @@ FaceResult interferences(const BRep& first,const BRep& second,double tolerance) 
             validate_boundary_policy(second,face,1);
         for (int a:af)
             for (int b:bf) {
-                const auto& sa=first.m_surfaces[first.m_faces[a].surface_index];
-                const auto& sb=second.m_surfaces[second.m_faces[b].surface_index];
+                const auto& sa=first.m_surfaces[first.m_faces[a].surface_index].nurbs();
+                const auto& sb=second.m_surfaces[second.m_faces[b].surface_index].nurbs();
                 result.coverage.push_back({a,b});
                 auto& receipt=result.coverage.back();
                 if (excluded(sa,sb,tolerance)) {
@@ -1240,8 +1385,8 @@ FaceResult interferences(const BRep& first,const BRep& second,double tolerance) 
                     // Original boundary incidences are materialized below from exact endpoint witnesses.
                     continue;
                 }
-                boundary_pair(result,first,second,a,b,0,tolerance);
-                boundary_pair(result,first,second,a,b,1,tolerance);
+                boundary_pair(result,first,second,a,b,0,tolerance,met);
+                boundary_pair(result,first,second,a,b,1,tolerance,met);
             }
         finalize_inventory(result,first,second,tolerance);
         result.boundary_ownership_complete=result.unrepresented_uv_incidences.empty();

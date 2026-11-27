@@ -3,6 +3,8 @@
 #include "intersection.h"
 #include "file_step.h"
 #include "curve_surface_intersection.h"
+#include "ssi_diagnostics.h"
+#include "nurbs_implicit.h"
 #include "closest.h"
 #include "nurbs_hermite.h"
 #include "nurbssurface.h"
@@ -1718,6 +1720,94 @@ MINI_TEST("Intersection", "Surface Surface Plane Torus") {
         MINI_CHECK(on_both(std::get<0>(t), distance_torus, distance_wall) < 1e-4);
         MINI_CHECK(lies_on_curve(std::get<0>(t), std::get<2>(t), wall) < 1e-4);
     }
+}
+
+MINI_TEST("Intersection", "Surface Plane Loop Seeded On The Torus Seam") {
+    // using laika_cpp::Intersection;
+    // using laika_cpp::Plane;
+    // using laika_cpp::Point;
+    // using laika_cpp::Primitives;
+    // using laika_cpp::Vector;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::NurbsCurve;
+
+    // A plane parallel to the axis cuts an oval about the outer equator, the tube seam: the trace starts on the seam and is cut there too.
+    NurbsSurface torus = Primitives::torus_surface(0.0, 0.0, 0.0, 0.87278740435838708, 0.32987454484682532);
+    Plane wall = Plane::from_point_normal(Point(0.0, 0.98669363572262236, 0.0), Vector(0.0, 1.0, 0.0));
+    std::vector<std::pair<NurbsCurve, NurbsCurve>> sections = Intersection::surface_plane_uv(torus, wall, 1e-8);
+
+    MINI_CHECK(sections.size() == 2);
+
+    for (const std::pair<NurbsCurve, NurbsCurve>& section : sections) {
+        for (int i = 0; i <= 64; ++i) {
+            const double t = section.first.domain_start() + (section.first.domain_end() - section.first.domain_start()) * i / 64.0;
+            const Point world = section.first.point_at(t);
+            const Point uv = section.second.point_at(t);
+            MINI_CHECK(uv[0] >= -1e-9 && uv[0] <= 4.0 + 1e-9 && uv[1] >= -1e-9 && uv[1] <= 4.0 + 1e-9);
+            MINI_CHECK(torus.point_at(uv[0], uv[1]).distance(world) < 1e-7);
+            MINI_CHECK(std::abs(world[1] - 0.98669363572262236) < 1e-7);
+        }
+    }
+}
+
+MINI_TEST("Intersection", "Surface Plane Pieces End On The Torus Seam") {
+    // using laika_cpp::Intersection;
+    // using laika_cpp::Plane;
+    // using laika_cpp::Point;
+    // using laika_cpp::Primitives;
+    // using laika_cpp::Vector;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::NurbsCurve;
+
+    // Tilted planes cross both seams: a piece cut on a seam ends on it, not a hair outside the domain.
+    NurbsSurface torus = Primitives::torus_surface(0.0, 0.0, 0.0, 0.87278740435838708, 0.32987454484682532);
+    int pieces = 0;
+
+    for (const Vector& normal : {Vector(0.31, 0.89, 0.33), Vector(-0.52, 0.27, 0.81), Vector(0.12, -0.35, 0.93)}) {
+        Plane cut = Plane::from_point_normal(Point(0.21, -0.08, 0.05), normal);
+
+        for (const std::pair<NurbsCurve, NurbsCurve>& section : Intersection::surface_plane_uv(torus, cut, 1e-8)) {
+            ++pieces;
+            for (double t : {section.second.domain_start(), section.second.domain_end()}) {
+                const Point uv = section.second.point_at(t);
+                MINI_CHECK(uv[0] >= 0.0 && uv[0] <= 4.0 && uv[1] >= 0.0 && uv[1] <= 4.0);
+                MINI_CHECK(torus.point_at(uv[0], uv[1]).distance(section.first.point_at(t)) < 1e-7);
+            }
+        }
+    }
+
+    MINI_CHECK(pieces > 6);
+}
+
+MINI_TEST("Intersection", "Surface Surface Torus Cone Crossing Both Seams") {
+    // using laika_cpp::BRep;
+    // using laika_cpp::Intersection;
+    // using laika_cpp::Vector;
+    // using laika_cpp::Xform;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::NurbsCurve;
+
+    // The marched section crosses the torus seams: each crossing is polished onto the curve, or the piece ending there can not be certified up to its own end.
+    BRep torus = BRep::create_torus(0.8 * 0.94543090290389953, 0.25 * 0.84966489756479857);
+    BRep cone = BRep::create_cone(0.6 * 1.316637886594981, 1.0689392365980894);
+    cone.transform(Xform::translation(0.33642515733372419, -0.15612716018222272, -0.23085594603326173)
+        * Xform::rotation(Vector(-0.1271026972681284, -0.51114680897444487, -0.38804439967498183), -2.2317521455697715));
+    int pieces = 0;
+
+    for (const NurbsSurface& a : nurbs(torus.m_surfaces))
+        for (const NurbsSurface& b : nurbs(cone.m_surfaces))
+            for (const std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>& section : Intersection::surface_surface(a, b, 1e-8, true)) {
+                ++pieces;
+                for (double t : {std::get<0>(section).domain_start(), std::get<0>(section).domain_end()}) {
+                    const Point world = std::get<0>(section).point_at(t);
+                    const Point ua = std::get<1>(section).point_at(t);
+                    const Point ub = std::get<2>(section).point_at(t);
+                    MINI_CHECK(a.point_at(ua[0], ua[1]).distance(world) < 1e-7);
+                    MINI_CHECK(b.point_at(ub[0], ub[1]).distance(world) < 1e-7);
+                }
+            }
+
+    MINI_CHECK(pieces > 4);
 }
 
 MINI_TEST("Intersection", "Surface Surface Cylinders") {
@@ -3709,7 +3799,7 @@ namespace laika_cpp {
 MINI_TEST("Intersection", "Original Collapsed Pole Endpoints Keep One Sided Meridian Chart") {
     const double tolerance = 1e-7;
     for (int variant = 0; variant < 3; ++variant) {
-        auto sphere = BRep::create_sphere(2).m_surfaces[0];
+        auto sphere = BRep::create_sphere(2).m_surfaces[0].nurbs();
         if (variant == 1) {
             MINI_CHECK(sphere.set_domain(0,32,35));
             MINI_CHECK(sphere.set_domain(1,-7,13));
@@ -3743,4 +3833,408 @@ MINI_TEST("Intersection", "Original Collapsed Pole Endpoints Keep One Sided Meri
         MINI_CHECK(sphere.jsondump() == before_s && plane.jsondump() == before_p);
     }
 }
+} // namespace laika_cpp
+
+namespace laika_cpp {
+MINI_TEST("Intersection", "Tilted Plane Through Sphere Keeps Small Pcurves") {
+    // using laika_cpp::BRep;
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Point;
+    const double tolerance = 1e-7;
+    const NurbsSurface sphere = BRep::create_sphere(2).m_surfaces[0].nurbs();
+    const NurbsSurface plane = bilinear(Point(-3, -3, -0.9), Point(-3, 3, 0.3), Point(3, -3, -0.2), Point(3, 3, 1.0));
+    const auto sections = Intersection::surface_surface(sphere, plane, tolerance);
+    MINI_CHECK(!sections.empty());
+    int control_points = 0;
+    for (const auto& [world, on_sphere, on_plane] : sections) {
+        control_points += on_sphere.cv_count();
+        MINI_CHECK(curve_surface_intersection::same_parameter(world, on_sphere, sphere, tolerance) ==
+                   curve_surface_intersection::ParameterMatch::Matched);
+        for (int i = 0; i <= 64; ++i) {
+            const double t = world.domain_start() + (world.domain_end() - world.domain_start()) * i / 64.0;
+            const Point uv = on_sphere.point_at(t);
+            MINI_CHECK(sphere.point_at(uv[0], uv[1]).distance(world.point_at(t)) <= tolerance);
+        }
+    }
+    MINI_CHECK(control_points <= 300);
+}
+
+MINI_TEST("Intersection", "Tilted Plane Through Torus Keeps Small Pcurves") {
+    // using laika_cpp::BRep;
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Point;
+    const double tolerance = 1e-7;
+    const NurbsSurface torus = BRep::create_torus(1.0, 0.3).m_surfaces[0].nurbs();
+    const NurbsSurface plane = bilinear(Point(-3, -3, -0.9), Point(-3, 3, 0.3), Point(3, -3, -0.2), Point(3, 3, 1.0));
+    const auto sections = Intersection::surface_surface(torus, plane, tolerance);
+    MINI_CHECK(!sections.empty());
+    int control_points = 0;
+    for (const auto& [world, on_torus, on_plane] : sections) {
+        control_points += on_torus.cv_count();
+        MINI_CHECK(curve_surface_intersection::same_parameter(world, on_torus, torus, tolerance) ==
+                   curve_surface_intersection::ParameterMatch::Matched);
+        MINI_CHECK(curve_surface_intersection::same_parameter(world, on_plane, plane, tolerance) ==
+                   curve_surface_intersection::ParameterMatch::Matched);
+        for (int i = 0; i <= 64; ++i) {
+            const double t = world.domain_start() + (world.domain_end() - world.domain_start()) * i / 64.0;
+            const Point uv = on_torus.point_at(t);
+            MINI_CHECK(torus.point_at(uv[0], uv[1]).distance(world.point_at(t)) <= tolerance);
+        }
+    }
+    MINI_CHECK(control_points <= 600);
+}
+
+MINI_TEST("Intersection", "Marched Section Keeps Small Curves") {
+    // using laika_cpp::BRep;
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Vector;
+    // using laika_cpp::Xform;
+    BRep torus = BRep::create_torus(0.8 * 0.94543090290389953, 0.25 * 0.84966489756479857);
+    BRep cone = BRep::create_cone(0.6 * 1.316637886594981, 1.0689392365980894);
+    cone.transform(Xform::translation(0.33642515733372419, -0.15612716018222272, -0.23085594603326173)
+        * Xform::rotation(Vector(-0.1271026972681284, -0.51114680897444487, -0.38804439967498183), -2.2317521455697715));
+    int control_points = 0;
+    for (const NurbsSurface& side : nurbs(cone.m_surfaces)) {
+        if (side.is_planar(nullptr, 1e-9))
+            continue;
+        // Three control points for each span of a quintic joined C2, where pieces that only meet take five.
+        for (const auto& [world, on_torus, on_cone] : Intersection::surface_surface(torus.m_surfaces[0].nurbs(), side, 1e-8, true)) {
+            control_points += world.cv_count();
+            for (const NurbsCurve* curve : {&world, &on_torus, &on_cone})
+                MINI_CHECK(curve->cv_count() <= 3 * static_cast<int>(curve->get_span_vector().size()));
+        }
+    }
+    MINI_CHECK(control_points > 0 && control_points <= 800);
+}
+} // namespace laika_cpp
+
+namespace laika_cpp {
+/// Whether every end of a section piece meets exactly one other end: the pieces chain into closed curves.
+static bool section_pieces_close(const std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>>& sections) {
+    for (const auto& section : sections)
+        for (const Point& end : {std::get<0>(section).point_at_start(), std::get<0>(section).point_at_end()}) {
+            int met = 0;
+            for (const auto& other : sections)
+                for (const Point& point : {std::get<0>(other).point_at_start(), std::get<0>(other).point_at_end()})
+                    met += end.distance(point) <= 1e-6;
+            if (met != 2)
+                return false;
+        }
+    return !sections.empty();
+}
+
+static double section_length(const std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>>& sections) {
+    double length = 0.0;
+    for (const auto& section : sections)
+        length += std::get<0>(section).length();
+    return length;
+}
+
+static bool section_pieces_match(const std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>>& sections,
+    const NurbsSurface& a, const NurbsSurface& b, double tolerance) {
+    for (const auto& [world, on_a, on_b] : sections)
+        if (curve_surface_intersection::same_parameter(world, on_a, a, tolerance) != curve_surface_intersection::ParameterMatch::Matched ||
+            curve_surface_intersection::same_parameter(world, on_b, b, tolerance) != curve_surface_intersection::ParameterMatch::Matched)
+            return false;
+    return true;
+}
+
+MINI_TEST("Intersection", "Loop Clear Of Every Edge Is Seeded In Two Parameters") {
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Primitives;
+    const double tolerance = 1e-7;
+    // A small sphere through the wall of a torus tube, and through one hump of a cubic surface no quadric is recognised in.
+    const NurbsSurface torus = Primitives::torus_surface(0, 0, 0, 2.0, 0.5);
+    const NurbsSurface sphere = Primitives::sphere_surface(2.45, 0.3, 0.17, 0.3);
+    const NurbsSurface wave = Primitives::wave_surface(10.0, 0.5);
+    const NurbsSurface ball = Primitives::sphere_surface(3.3, 4.1, 0.2, 0.4);
+    const std::array<std::tuple<const NurbsSurface*, const NurbsSurface*, double>, 4> pairs = {{
+        {&torus, &sphere, 1.878268962}, {&sphere, &torus, 1.878268962}, {&wave, &ball, 2.513224229}, {&ball, &wave, 2.513224229}}};
+    for (const auto& [a, b, length] : pairs) {
+        ssi_diagnostics::Statistics statistics;
+        ssi_diagnostics::Capture capture(statistics);
+        const auto sections = Intersection::surface_surface(*a, *b, tolerance, true);
+        // No cell of the search in four parameters was opened.
+        MINI_CHECK(statistics.cells == 0);
+        MINI_CHECK(section_pieces_close(sections));
+        MINI_CHECK(std::abs(section_length(sections) - length) <= 1e-6);
+        MINI_CHECK(section_pieces_match(sections, *a, *b, tolerance));
+    }
+}
+
+MINI_TEST("Intersection", "Loop Across A Seam Is Seeded In Two Parameters") {
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Primitives;
+    const double tolerance = 1e-7;
+    // The loop lies across the cylinder's seam, and across both seams of the torus: in parameters it is arcs that end on domain edges.
+    const NurbsSurface cylinder = Primitives::cylinder_surface(0, 0, 0, 1.0, 3.0);
+    const NurbsSurface sphere = Primitives::sphere_surface(1.05, 0.02, 1.4, 0.35);
+    const NurbsSurface torus = Primitives::torus_surface(0, 0, 0, 2.0, 0.5);
+    const NurbsSurface ball = Primitives::sphere_surface(2.5, 0.01, 0.02, 0.3);
+    const std::array<std::tuple<const NurbsSurface*, const NurbsSurface*, double>, 2> pairs = {{
+        {&cylinder, &sphere, 2.153938947}, {&torus, &ball, 1.874813543}}};
+    for (const auto& [a, b, length] : pairs) {
+        ssi_diagnostics::Statistics statistics;
+        ssi_diagnostics::Capture capture(statistics);
+        const auto sections = Intersection::surface_surface(*a, *b, tolerance, true);
+        MINI_CHECK(statistics.cells == 0);
+        MINI_CHECK(section_pieces_close(sections));
+        MINI_CHECK(std::abs(section_length(sections) - length) <= 1e-6);
+        MINI_CHECK(section_pieces_match(sections, *a, *b, tolerance));
+        bool on_seam = false;
+        for (const auto& [world, on_a, on_b] : sections)
+            for (const Point& uv : {on_a.point_at_start(), on_a.point_at_end()})
+                on_seam = on_seam || uv[0] == a->domain(0).first || uv[0] == a->domain(0).second;
+        MINI_CHECK(on_seam);
+    }
+}
+
+MINI_TEST("Intersection", "Drill Through A Wall Of Radius 2000 Is Seeded In Two Parameters") {
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Primitives;
+    // using laika_cpp::Vector;
+    // using laika_cpp::Xform;
+    const double tolerance = 1e-6;
+    // The loop is 16 across on a knot span 3000 long.
+    const NurbsSurface wall = Primitives::cylinder_surface(0, 0, -50.0, 2000.0, 100.0);
+    NurbsSurface drill = Primitives::cylinder_surface(0, 0, -40.0, 8.0, 80.0);
+    drill.transform(Xform::translation(2000.0, 3.0, 5.0) * Xform::rotation(Vector(0.1, 1, 0.05), 0.5 * Tolerance::PI + 0.2));
+    for (const bool wall_first : {true, false}) {
+        const NurbsSurface& a = wall_first ? wall : drill;
+        const NurbsSurface& b = wall_first ? drill : wall;
+        ssi_diagnostics::Statistics statistics;
+        ssi_diagnostics::Capture capture(statistics);
+        const auto sections = Intersection::surface_surface(a, b, tolerance, true);
+        MINI_CHECK(statistics.cells == 0);
+        MINI_CHECK(section_pieces_close(sections));
+        MINI_CHECK(std::abs(section_length(sections) - 50.7834526133) <= 1e-5);
+        MINI_CHECK(section_pieces_match(sections, a, b, tolerance));
+    }
+}
+
+MINI_TEST("Intersection", "Arcs Ending On Patch Edges Are Seeded In Two Parameters") {
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Primitives;
+    // using laika_cpp::Vector;
+    // using laika_cpp::Xform;
+    const double tolerance = 1e-7;
+    // Part of a cylinder against part of a sphere: the arcs end on edges of both.
+    NurbsSurface cylinder = Primitives::cylinder_surface(0, 0, 0, 1.0, 3.0);
+    cylinder.trim(0, {0.3, 1.7});
+    NurbsSurface sphere = Primitives::sphere_surface(0.9, 0.5, 1.4, 0.7);
+    sphere.trim(0, {0.2, 2.9});
+    sphere.trim(1, {0.3, 1.6});
+    // Part of a torus, which is not recognised, against a cone: the cone's rim is met by the curve and surface intersection.
+    NurbsSurface torus = Primitives::torus_surface(0, 0, 0, 1.2, 0.4);
+    torus.trim(0, {0.5, 2.5});
+    NurbsSurface cone = Primitives::cone_surface(0.2, 0.1, -1.0, 1.0, 2.0);
+    cone.transform(Xform::translation(1.0, 0.6, 0.1) * Xform::rotation(Vector(1, 0.3, 0.2), 1.0));
+    const std::array<std::tuple<const NurbsSurface*, const NurbsSurface*, size_t, double>, 2> pairs = {{
+        {&cylinder, &sphere, 2, 1.453322967}, {&torus, &cone, 4, 2.059416566}}};
+    for (const auto& [a, b, count, length] : pairs) {
+        ssi_diagnostics::Statistics statistics;
+        ssi_diagnostics::Capture capture(statistics);
+        const auto sections = Intersection::surface_surface(*a, *b, tolerance, true);
+        MINI_CHECK(statistics.cells == 0);
+        MINI_CHECK(sections.size() == count);
+        MINI_CHECK(std::abs(section_length(sections) - length) <= 1e-6);
+        MINI_CHECK(section_pieces_match(sections, *a, *b, tolerance));
+    }
+}
+
+MINI_TEST("Intersection", "Loop Beside A Pole Is Traced Once") {
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Primitives;
+    // using laika_cpp::Vector;
+    // using laika_cpp::Xform;
+    const double tolerance = 1e-7;
+    // The lower of the two loops passes 0.005 from the sphere's south pole: a seed left unconsumed there traced it a second time.
+    const NurbsSurface sphere = Primitives::sphere_surface(0, 0, 0, 1.0);
+    NurbsSurface cylinder = Primitives::cylinder_surface(0.45, 0, -2.0, 0.5, 4.0);
+    cylinder.transform(Xform::rotation(Vector(1, 0.3, 0), 0.4));
+    const auto sections = Intersection::surface_surface(sphere, cylinder, tolerance, true);
+    MINI_CHECK(sections.size() == 14);
+    MINI_CHECK(section_pieces_close(sections));
+    MINI_CHECK(std::abs(section_length(sections) - 6.968336676) <= 1e-6);
+    MINI_CHECK(section_pieces_match(sections, sphere, cylinder, tolerance));
+}
+
+MINI_TEST("Intersection", "Symmetric Drill Is Cut At Every Crease") {
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Primitives;
+    // using laika_cpp::Vector;
+    // using laika_cpp::Xform;
+    const double tolerance = 1e-7;
+    // Each of the two loops crosses four crease knots of the drill. A walk started on one of them left it uncut, in a piece of twice the control points.
+    const NurbsSurface wall = Primitives::cylinder_surface(0, 0, 0, 100.0, 425.0);
+    NurbsSurface drill = Primitives::cylinder_surface(0, 0, -150.0, 10.0, 300.0);
+    drill.transform(Xform::translation(0, 0, 212.5) * Xform::rotation(Vector(1, 0, 0), 0.5 * Tolerance::PI));
+    const auto sections = Intersection::surface_surface(wall, drill, tolerance, true);
+    MINI_CHECK(sections.size() == 8);
+    MINI_CHECK(section_pieces_close(sections));
+    MINI_CHECK(std::abs(section_length(sections) - 125.742603983) <= 1e-5);
+    for (const auto& [world, on_wall, on_drill] : sections) {
+        MINI_CHECK(on_drill.cv_count() <= 100);
+        const double first = on_drill.point_at_start()[0], last = on_drill.point_at_end()[0];
+        MINI_CHECK(std::abs(last - first) <= 1.0 + 1e-9);
+    }
+}
+
+MINI_TEST("Intersection", "Section Through A Pole Or An Apex Keeps The Four Parameter Search") {
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Primitives;
+    // using laika_cpp::Vector;
+    // using laika_cpp::Xform;
+    const double tolerance = 1e-7;
+    // At a pole or an apex the recognised surface's parameters end: the branch through it is not one the two-parameter seeds can start.
+    const NurbsSurface sphere = Primitives::sphere_surface(0, 0, 0, 1.0);
+    NurbsSurface through_pole = Primitives::cylinder_surface(0.4, 0, -3.0, 0.4, 4.0);
+    through_pole.transform(Xform::translation(0, 0, 1.0) * Xform::rotation(Vector(1, 0, 0), 0.3));
+    MINI_CHECK(through_pole.point_at(2.0, 0.75).distance(Point(0, 0, 1)) <= 1e-12);
+    const NurbsSurface cone = Primitives::cone_surface(0, 0, 0, 1.0, 2.0);
+    NurbsSurface through_apex = Primitives::cylinder_surface(0, 0, -2.0, 0.5, 4.0);
+    through_apex.transform(Xform::translation(0.5, 0, 2.0) * Xform::rotation(Vector(1, 0, 0), 0.5 * Tolerance::PI));
+    const std::array<std::pair<const NurbsSurface*, const NurbsSurface*>, 4> pairs = {{
+        {&sphere, &through_pole}, {&through_pole, &sphere}, {&cone, &through_apex}, {&through_apex, &cone}}};
+    for (const auto& [a, b] : pairs) {
+        ssi_diagnostics::Statistics statistics;
+        ssi_diagnostics::Capture capture(statistics);
+        try {
+            Intersection::surface_surface(*a, *b, tolerance, true);
+        } catch (const std::runtime_error&) {
+        }
+        MINI_CHECK(statistics.cells > 0);
+    }
+}
+
+MINI_TEST("Intersection", "Two Parameter Seeds Agree With The Search At A Finer Tolerance") {
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Primitives;
+    // At 1e-12 the cylinder is not confirmed as the form recognised in it to within what the corrector resolves, and the search in four parameters stands. At 1e-7 the seeds come from two. Both find the same two loops.
+    const NurbsSurface sphere = Primitives::sphere_surface(0.0, 0.0, 0.0, 2.0);
+    const NurbsSurface cylinder = Primitives::cylinder_surface(1.3, 0.0, -3.0, 0.3, 6.0);
+    for (const double tolerance : {1e-12, 1e-7}) {
+        ssi_diagnostics::Statistics statistics;
+        ssi_diagnostics::Capture capture(statistics);
+        const auto sections = Intersection::surface_surface(sphere, cylinder, tolerance);
+        MINI_CHECK(tolerance < 1e-9 || statistics.cells == 0);
+        MINI_CHECK(sections.size() == 4);
+        MINI_CHECK(std::abs(section_length(sections) - 4.427137845) <= 1e-6);
+    }
+}
+
+MINI_TEST("Intersection", "Touching Quadrics Keep The Four Parameter Search") {
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Primitives;
+    const double tolerance = 1e-7;
+    // Where the surfaces touch the polynomial and its slope vanish together and no cell is decided: at one point from outside and from inside, along the circle of a ball that fills the tube, where a loop touches the rim, and at the crossing of Viviani's curve.
+    const NurbsSurface cylinder = Primitives::cylinder_surface(0, 0, 0, 1.0, 3.0);
+    const NurbsSurface outside = Primitives::sphere_surface(1.5 * std::cos(0.4), 1.5 * std::sin(0.4), 1.3, 0.5);
+    const NurbsSurface inside = Primitives::sphere_surface(0.5 * std::cos(0.4), 0.5 * std::sin(0.4), 1.3, 0.5);
+    const NurbsSurface torus = Primitives::torus_surface(0, 0, 0, 2.0, 0.5);
+    const NurbsSurface filling = Primitives::sphere_surface(2.0 * std::cos(0.3), 2.0 * std::sin(0.3), 0, 0.5);
+    const NurbsSurface at_rim = Primitives::sphere_surface(1.2 * std::cos(0.7), 1.2 * std::sin(0.7), 3.0 - std::sqrt(0.6 * 0.6 - 0.04), 0.6);
+    const NurbsSurface unit = Primitives::sphere_surface(0, 0, 0, 1.0);
+    const NurbsSurface viviani = Primitives::cylinder_surface(0.5, 0, -2.0, 0.5, 4.0);
+    const std::array<std::pair<const NurbsSurface*, const NurbsSurface*>, 5> pairs = {{
+        {&cylinder, &outside}, {&cylinder, &inside}, {&torus, &filling}, {&cylinder, &at_rim}, {&unit, &viviani}}};
+    for (const auto& [a, b] : pairs) {
+        ssi_diagnostics::Statistics statistics;
+        ssi_diagnostics::Capture capture(statistics);
+        try {
+            Intersection::surface_surface(*a, *b, tolerance, true);
+        } catch (const std::runtime_error&) {
+        }
+        MINI_CHECK(statistics.cells > 0);
+    }
+}
+MINI_TEST("Intersection", "Part Of A Bernstein Polynomial Agrees With It") {
+    // using laika_cpp::nurbs_implicit::Bernstein;
+    // A polynomial of degree 3 by 2, its part over [0.3, 0.65] x [0.2, 0.4], and enclosures at points: each within the error it carries.
+    nurbs_implicit::Bernstein f(3, 2);
+    for (size_t k = 0; k < f.c.size(); ++k)
+        f.c[k] = std::sin(1.0 + 3.0 * k);
+    const auto at = [](const nurbs_implicit::Bernstein& g, double s, double t) {
+        long double sum = 0.0L;
+        for (int i = 0; i <= g.m; ++i)
+            for (int j = 0; j <= g.n; ++j)
+                sum += nurbs_implicit::binomial(g.m, i) * std::pow(1.0L - s, g.m - i) * std::pow(static_cast<long double>(s), i) *
+                    nurbs_implicit::binomial(g.n, j) * std::pow(1.0L - t, g.n - j) * std::pow(static_cast<long double>(t), j) * g.at(i, j);
+        return static_cast<double>(sum);
+    };
+    const nurbs_implicit::Bernstein g = nurbs_implicit::part(nurbs_implicit::part(f, 0, 0.3, 0.5), 1, 0.2, 0.25);
+    MINI_CHECK(g.m == 3 && g.n == 2 && g.error > 0.0 && g.error < 1e-13);
+    for (double s : {0.0, 0.25, 0.7, 1.0})
+        for (double t : {0.0, 0.4, 1.0}) {
+            MINI_CHECK(std::abs(at(g, s, t) - at(f, 0.3 + 0.35 * s, 0.2 + 0.2 * t)) <= g.error + 1e-15);
+            const nurbs_interval::Interval value = nurbs_implicit::value(g, nurbs_interval::Interval(s), nurbs_interval::Interval(t));
+            MINI_CHECK(value.lo <= at(g, s, t) && at(g, s, t) <= value.hi && value.hi - value.lo < 1e-13);
+        }
+    const nurbs_interval::Interval range = nurbs_implicit::value(f, nurbs_interval::Interval(0.3, 0.65), nurbs_interval::Interval(0.2, 0.4));
+    for (double s : {0.3, 0.5, 0.65})
+        for (double t : {0.2, 0.3, 0.4})
+            MINI_CHECK(range.lo <= at(f, s, t) && at(f, s, t) <= range.hi);
+}
+
+MINI_TEST("Intersection", "Walk Is Certified In Two Parameters") {
+    // using laika_cpp::Intersection;
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Primitives;
+    const double tolerance = 1e-7;
+    // A drill through a ball, and a ball on a cubic surface no quadric is recognised in: between march points the section is proved one arc on the ball's polynomial in the other surface's two parameters, the proof in four parameters kept for the few steps it does not decide.
+    const NurbsSurface sphere = Primitives::sphere_surface(0, 0, 0, 1.0);
+    const NurbsSurface cylinder = Primitives::cylinder_surface(0.3, 0.1, -2.0, 0.5, 4.0);
+    const NurbsSurface wave = Primitives::wave_surface(10.0, 0.5);
+    const NurbsSurface ball = Primitives::sphere_surface(3.3, 4.1, 0.2, 0.4);
+    const std::array<std::tuple<const NurbsSurface*, const NurbsSurface*, size_t, double>, 2> pairs = {{
+        {&sphere, &cylinder, 16, 6.533695429}, {&wave, &ball, 6, 2.513224229}}};
+    for (const auto& [a, b, count, length] : pairs) {
+        ssi_diagnostics::Statistics statistics;
+        ssi_diagnostics::Capture capture(statistics);
+        const auto sections = Intersection::surface_surface(*a, *b, tolerance, true);
+        MINI_CHECK(statistics.continuation_arcs > 0);
+        MINI_CHECK(statistics.coverage_checks * 4 <= statistics.continuation_arcs);
+        MINI_CHECK(sections.size() == count);
+        MINI_CHECK(section_pieces_close(sections));
+        MINI_CHECK(std::abs(section_length(sections) - length) <= 1e-6);
+        MINI_CHECK(section_pieces_match(sections, *a, *b, tolerance));
+    }
+}
+
+MINI_TEST("Intersection", "Curve Plane Root At A Span End Stays In The Domain") {
+    NurbsCurve line = NurbsCurve::create(false, 1, {{0, 0, -1}, {0, 0, 0}});
+    MINI_CHECK(line.set_domain(-1.5707963267948932, 1.7763568394002511e-16));
+    const std::vector<double> roots = Intersection::curve_plane(line, Plane::from_point_normal({0, 0, 0}, {0, 0, 1}));
+    MINI_CHECK(roots.size() == 1 && roots[0] == line.domain_end());
+}
+
+MINI_TEST("Intersection", "Sphere Patch Section Falls Back Where Its Exact Pullback Is Uncertified") {
+    NurbsSurface octant = Primitives::sphere_surface(0, 0, 0, 2);
+    MINI_CHECK(octant.trim(0, {0.0, 1.0}) && octant.trim(1, {1.0, 2.0}));
+    const NurbsSurface plane = bilinear(Point(-3, -3, 0.5), Point(-3, 3, 1.5), Point(3, -3, 1.0), Point(3, 3, 2.0));
+    for (bool swap : {false, true}) {
+        const auto sections = Intersection::surface_surface(swap ? plane : octant, swap ? octant : plane, 1e-7);
+        MINI_CHECK(sections.size() == 1);
+        for (const auto& section : sections)
+            for (int i = 0; i <= 16; ++i) {
+                const NurbsCurve& world = std::get<0>(section);
+                const Point p = world.point_at(std::lerp(world.domain_start(), world.domain_end(), i / 16.0));
+                MINI_CHECK(std::abs(p.distance(Point(0, 0, 0)) - 2) < 1e-6 && std::abs(p[2] - 1.25 - p[0] / 12 - p[1] / 6) < 1e-6);
+                MINI_CHECK(p[0] > -1e-6 && p[1] > -1e-6);
+            }
+    }
+}
+
 } // namespace laika_cpp

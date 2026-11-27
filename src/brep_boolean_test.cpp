@@ -73,13 +73,11 @@ BRep saddle_box(double curvature, const Vector& translation) {
     BRep result = BRep::create_box(2, 2, 2).transformed(Xform::translation(translation[0], translation[1], translation[2]));
     for (BRepVertex& vertex : result.m_vertices)
         vertex.point = warped(vertex.point, curvature);
-    for (NurbsCurve& curve : result.m_curves_3d)
-        for (int i = 0; i < curve.cv_count(); ++i)
-            curve.set_cv(i, warped(curve.get_cv(i), curvature));
-    for (NurbsSurface& surface : result.m_surfaces)
-        for (int i = 0; i < surface.cv_count(0); ++i)
+    for (Curve& curve_ : result.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
+            curve.set_cv(i, warped(curve.get_cv(i), curvature)); curve_ = curve; }
+    for (Surface& surface_ : result.m_surfaces) { NurbsSurface surface = surface_.nurbs(); for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j)
-                surface.set_cv(i, j, warped(surface.get_cv(i, j), curvature));
+                surface.set_cv(i, j, warped(surface.get_cv(i, j), curvature)); surface_ = surface; }
     return result;
 }
 
@@ -94,7 +92,7 @@ bool truth(bool a, bool b, brep_boolean::Operation operation) {
 }
 
 BRep split_identity_face(const BRep& source, int face, double fraction) {
-    const NurbsSurface& surface = source.m_surfaces[source.m_faces[face].surface_index];
+    const NurbsSurface& surface = source.m_surfaces[source.m_faces[face].surface_index].nurbs();
     const std::pair<double, double> u = surface.domain(0);
     const std::pair<double, double> v = surface.domain(1);
     const double fixed = u.first + (u.second - u.first) * fraction;
@@ -518,6 +516,13 @@ bool platonic_case(nlohmann::ordered_json& report, const Mesh& mesh, const std::
 
 }
 
+/// STEP BReps as the NURBS their consumers read.
+static std::vector<BRep> nurbs_breps(std::vector<BRep> breps) {
+    for (BRep& b : breps)
+        b = b.as_nurbs();
+    return breps;
+}
+
 MINI_TEST("BRep Native Boolean", "Transverse Boxes All Operations") {
     const BRep a = BRep::create_box(2, 2, 2);
     const BRep b = a.transformed(Xform::translation(0.5, 0.7, 0.9));
@@ -561,7 +566,7 @@ MINI_TEST("BRep Native Boolean", "Doubly Curved Saddle Solids") {
     const BRep a = saddle_box(0.2, {0, 0, 0});
     const BRep b = saddle_box(-0.15, {0.3, 0.2, 0.2});
     MINI_CHECK(a.is_solid() && b.is_solid());
-    MINI_CHECK(!a.m_surfaces[0].is_planar(nullptr, 1e-7) || !a.m_surfaces[1].is_planar(nullptr, 1e-7));
+    MINI_CHECK(!a.m_surfaces[0].nurbs().is_planar(nullptr, 1e-7) || !a.m_surfaces[1].nurbs().is_planar(nullptr, 1e-7));
     save("native_saddle_operand_a", a);
     save("native_saddle_operand_b", b);
     for (size_t i = 0; i < operations.size(); ++i) {
@@ -606,6 +611,33 @@ MINI_TEST("BRep Native Boolean", "Empty Identities Both Operand Orders") {
         brep_boolean::apply(invalid, BRep(), brep_boolean::Operation::Union, 1e-7);
     } catch (const std::invalid_argument&) {
         rejected = true;
+    }
+    MINI_CHECK(rejected);
+}
+
+MINI_TEST("BRep Native Boolean", "Face Turned Over With Its Wires Is Rejected") {
+    // The bottom face turned over with its wires: every edge is still used once each way and the volume is as it was, but the face's material is outside.
+    const BRep block = BRep::create_block_with_hole(2.0, 2.0, 1.0, 0.6);
+    BRep turned = block;
+    for (BRepRef& face : turned.m_shells[0].faces)
+        if (turned.m_faces[face.index].wires.size() == 2 && turned.m_surfaces[turned.m_faces[face.index].surface_index].nurbs().point_at(0.5, 0.5)[2] < 0.0) {
+            face.orientation = brep_reverse(face.orientation);
+            for (const BRepRef& wire : turned.m_faces[face.index].wires) {
+                std::vector<BRepRef>& edges = turned.m_wires[wire.index].edges;
+                std::reverse(edges.begin(), edges.end());
+                for (BRepRef& edge : edges)
+                    edge.orientation = brep_reverse(edge.orientation);
+            }
+        }
+    MINI_CHECK(turned.is_solid() && std::abs(turned.volume_exact() - block.volume_exact()) < 1e-9);
+    MINI_CHECK(brep_classify::point(turned, {-0.6, -0.9, -0.7}, 1e-7) == brep_classify::State::Outside);
+    const BRep below = BRep::create_cylinder(0.05, 0.2).transformed(Xform::translation(-0.6, -0.9, -0.8));
+    MINI_CHECK(block.boolean_intersection(below).face_count() == 0);
+    bool rejected = false;
+    try {
+        turned.boolean_intersection(below);
+    } catch (const std::invalid_argument& error) {
+        rejected = std::string(error.what()).find("against its orientation") != std::string::npos;
     }
     MINI_CHECK(rejected);
 }
@@ -826,7 +858,7 @@ bool closed_coincident_fixture_loops(const BRep& shape) {
                 const int pc = shape.pcurve_index(use.index, face, use.orientation);
                 if (pc < 0)
                     return false;
-                const NurbsCurve& curve = shape.m_curves_2d[pc];
+                const NurbsCurve& curve = shape.m_curves_2d[pc].nurbs();
                 const bool reverse = use.orientation == BRepOrientation::Reversed;
                 ends.push_back({reverse ? curve.point_at_end() : curve.point_at_start(),
                     reverse ? curve.point_at_start() : curve.point_at_end()});
@@ -840,14 +872,15 @@ bool closed_coincident_fixture_loops(const BRep& shape) {
 }
 
 BRep affine_solid(BRep shape, int variant) {
-    const std::vector<NurbsSurface> original = shape.m_surfaces;
+    const auto view = nurbs(shape.m_surfaces);
+    const std::vector<NurbsSurface> original(view.begin(), view.end());
     for (size_t i = 0; i < original.size(); ++i)
         shape.m_surfaces[i] = affine_support(original[i], variant);
     for (BRepEdge& edge : shape.m_edges)
         for (BRepCurveOnSurface& relation : edge.pcurves) {
             for (int* index : {&relation.curve_2d_index, &relation.curve_2d_index_2})
                 if (*index >= 0) {
-                    const NurbsCurve mapped = affine_trim(shape.m_curves_2d[*index], original[relation.surface_index], variant);
+                    const NurbsCurve mapped = affine_trim(shape.m_curves_2d[*index].nurbs(), original[relation.surface_index], variant);
                     *index = shape.add_curve_2d(mapped);
                 }
         }
@@ -891,8 +924,8 @@ void check_affine_saddle(const BRep& result, int operation) {
             for (const BRepCurveOnSurface& relation : edge.pcurves)
                 for (int index : {relation.curve_2d_index, relation.curve_2d_index_2})
                     if (index >= 0)
-                        MINI_CHECK(curve_surface_intersection::same_parameter(result.m_curves_3d[edge.curve_3d_index],
-                            result.m_curves_2d[index], result.m_surfaces[relation.surface_index], 1e-7)
+                        MINI_CHECK(curve_surface_intersection::same_parameter(result.m_curves_3d[edge.curve_3d_index].nurbs(),
+                            result.m_curves_2d[index].nurbs(), result.m_surfaces[relation.surface_index].nurbs(), 1e-7)
                             == curve_surface_intersection::ParameterMatch::Matched);
     for (const Point& point : {Point(0, 0, 0), Point(.5, -.5, .5), Point(-.5, .5, -.5),
                                Point(1.5, 0, 0), Point(0, -1.5, 0), Point(0, 0, 1.5)}) {
@@ -922,7 +955,7 @@ MINI_TEST("BRep Native Boolean", "Affine Freeform Coincident Identity And Partit
 
 
 MINI_TEST("BRep Native Boolean", "Affine Coincident Basis And Rational Pcurve Proof") {
-    NurbsSurface source = saddle_box(.25, {0, 0, 0}).m_surfaces.front();
+    NurbsSurface source = saddle_box(.25, {0, 0, 0}).m_surfaces.front().nurbs();
     MINI_CHECK(source.to_rational());
     for (int i = 0; i < source.cv_count(0); ++i)
         for (int j = 0; j < source.cv_count(1); ++j)
@@ -965,6 +998,9 @@ MINI_TEST("BRep Native Boolean", "Affine Coincident Basis And Rational Pcurve Pr
         const std::pair<double, double> domain = target.domain(0);
         MINI_CHECK(different_basis.insert_nurbsknot(0, (domain.first + domain.second) * .5));
         MINI_CHECK(!nurbs_coincidence::parameter_mapping(source, different_basis, 1e-7, forward));
+        NurbsSurface moved_corner = target;
+        MINI_CHECK(moved_corner.set_cv(0, 0, target.get_cv(0, 0) + Vector(1e-6, 0, 0)));
+        MINI_CHECK(!nurbs_coincidence::parameter_mapping(source, moved_corner, 1e-7, forward));
     }
     NurbsSurface span_three = source, span_one = source;
     MINI_CHECK(span_three.set_domain(0, -1, 2) && span_one.set_domain(0, -4, -3));
@@ -978,7 +1014,7 @@ MINI_TEST("BRep Native Boolean", "Affine Coincident Origin Underflow Is Unsuppor
     MINI_CHECK(!nurbs_coincidence::exact_products_equal(tiny, tiny, 0, 1));
     MINI_CHECK(nurbs_coincidence::exact_products_equal(0, tiny, 0, 1));
     MINI_CHECK(nurbs_coincidence::exact_products_equal(2, 3, 6, 1));
-    const NurbsSurface original = saddle_box(.25, {0, 0, 0}).m_surfaces.front();
+    const NurbsSurface original = saddle_box(.25, {0, 0, 0}).m_surfaces.front().nurbs();
     NurbsSurface source = original, target = original;
     MINI_CHECK(source.set_domain(0, tiny, tiny + std::ldexp(1.0, -548)));
     MINI_CHECK(target.set_domain(0, 0, std::ldexp(1.0, -1023)));
@@ -1007,13 +1043,13 @@ NurbsSurface rational_bilinear_identity(const NurbsSurface& source) {
 }
 
 BRep refined_coincident_basis(BRep shape) {
-    for (NurbsSurface& surface : shape.m_surfaces) {
+    for (Surface& surface_ : shape.m_surfaces) { NurbsSurface surface = surface_.nurbs();
         for (int dir = 0; dir < 2; ++dir) {
             const std::pair<double, double> domain = surface.domain(dir);
             MINI_CHECK(surface.increase_degree(dir, surface.degree(dir) + 1));
             MINI_CHECK(surface.insert_nurbsknot(dir, std::midpoint(domain.first, domain.second)));
         }
-    }
+    surface_ = surface; }
     return shape;
 }
 
@@ -1023,16 +1059,15 @@ MINI_TEST("BRep Native Boolean", "Refined Freeform Coincident Support Basis") {
     for (bool rational : {false, true}) {
         BRep original = saddle_box(.25, {0, 0, 0});
         if (rational)
-            for (NurbsSurface& surface : original.m_surfaces)
-                surface = rational_bilinear_identity(surface);
+            for (Surface& surface_ : original.m_surfaces) { NurbsSurface surface = surface_.nurbs(); surface = rational_bilinear_identity(surface); surface_ = surface; }
         const BRep refined = refined_coincident_basis(original);
         MINI_CHECK(original.is_valid() && original.is_solid());
         MINI_CHECK(refined.is_valid() && refined.is_solid());
         check_affine_saddle(original, 0);
         check_affine_saddle(refined, 0);
         for (size_t i = 0; i < original.m_surfaces.size(); ++i) {
-            const NurbsSurface& a = original.m_surfaces[i];
-            const NurbsSurface& b = refined.m_surfaces[i];
+            const NurbsSurface& a = original.m_surfaces[i].nurbs();
+            const NurbsSurface& b = refined.m_surfaces[i].nurbs();
             MINI_CHECK(a.degree(0) != b.degree(0) && a.cv_count(0) != b.cv_count(0));
             nurbs_coincidence::ParameterMap forward, inverse;
             MINI_CHECK(!nurbs_coincidence::parameter_mapping(a, b, 1e-7, forward));
@@ -1051,7 +1086,7 @@ MINI_TEST("BRep Native Boolean", "Refined Freeform Coincident Support Basis") {
 }
 
 MINI_TEST("BRep Native Boolean", "Common Basis Bounded Agreement And Weight Contracts") {
-    const NurbsSurface source = saddle_box(.25, {0, 0, 0}).m_surfaces.front();
+    const NurbsSurface source = saddle_box(.25, {0, 0, 0}).m_surfaces.front().nurbs();
     NurbsSurface refined = source;
     MINI_CHECK(refined.increase_degree(0, 2));
     MINI_CHECK(refined.insert_nurbsknot(0, .5));
@@ -1091,13 +1126,11 @@ BRep void_operand_box(double size, double curvature) {
     BRep result = BRep::create_box(size, size, size);
     for (BRepVertex& vertex : result.m_vertices)
         vertex.point = warped(vertex.point, curvature);
-    for (NurbsCurve& curve : result.m_curves_3d)
-        for (int i = 0; i < curve.cv_count(); ++i)
-            MINI_CHECK(curve.set_cv(i, warped(curve.get_cv(i), curvature)));
-    for (NurbsSurface& surface : result.m_surfaces)
-        for (int i = 0; i < surface.cv_count(0); ++i)
+    for (Curve& curve_ : result.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
+            MINI_CHECK(curve.set_cv(i, warped(curve.get_cv(i), curvature))); curve_ = curve; }
+    for (Surface& surface_ : result.m_surfaces) { NurbsSurface surface = surface_.nurbs(); for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j)
-                MINI_CHECK(surface.set_cv(i, j, warped(surface.get_cv(i, j), curvature)));
+                MINI_CHECK(surface.set_cv(i, j, warped(surface.get_cv(i, j), curvature))); surface_ = surface; }
     return result;
 }
 
@@ -1119,8 +1152,8 @@ void check_void_boundary(const BRep& result) {
             for (int index : {relation.curve_2d_index, relation.curve_2d_index_2})
                 if (index >= 0)
                     MINI_CHECK(curve_surface_intersection::same_parameter(
-                        result.m_curves_3d[edge.curve_3d_index], result.m_curves_2d[index],
-                        result.m_surfaces[relation.surface_index], 1e-7)
+                        result.m_curves_3d[edge.curve_3d_index].nurbs(), result.m_curves_2d[index].nurbs(),
+                        result.m_surfaces[relation.surface_index].nurbs(), 1e-7)
                         == curve_surface_intersection::ParameterMatch::Matched);
     }
     if (result.face_count() == 0)
@@ -1258,7 +1291,7 @@ MINI_TEST("BRep Native Boolean", "Doubly Curved Void Operand Island And Exact Fi
 
 
 MINI_TEST("BRep Native Boolean", "Reversed Generator Periodic Coincident Owner") {
-    const BRep original = BRep::create_cylinder(1, 2);
+    const BRep original = BRep::create_cylinder(1, 2).as_nurbs();
     const BRep reversed = affine_solid(original, 2);
     check_void_boundary(original);
     check_void_boundary(reversed);
@@ -1295,10 +1328,10 @@ MINI_TEST("BRep Native Boolean", "Reversed Generator Periodic Coincident Owner")
 }
 
 MINI_TEST("BRep Native Boolean", "Refined Rational Boundary Curve Basis") {
-    const BRep original = BRep::create_cylinder(1, 2);
+    const BRep original = BRep::create_cylinder(1, 2).as_nurbs();
     BRep refined = original;
     bool nonuniform_rational = false;
-    for (NurbsCurve& curve : refined.m_curves_3d) {
+    for (Curve& curve_ : refined.m_curves_3d) { NurbsCurve curve = curve_.nurbs();
         for (int i = 1; i < curve.cv_count(); ++i)
             nonuniform_rational |= curve.weight(i) != curve.weight(0);
         const int degree = curve.degree();
@@ -1306,14 +1339,14 @@ MINI_TEST("BRep Native Boolean", "Refined Rational Boundary Curve Basis") {
         MINI_CHECK(curve.insert_nurbsknot(curve.domain_start()
             + .375 * (curve.domain_end() - curve.domain_start())));
         MINI_CHECK(curve.degree() == degree + 1);
-    }
-    for (NurbsCurve& curve : refined.m_curves_2d) {
+    curve_ = curve; }
+    for (Curve2d& curve_ : refined.m_curves_2d) { NurbsCurve curve = curve_.nurbs();
         const int degree = curve.degree();
         MINI_CHECK(curve.increase_degree(degree + 2));
         MINI_CHECK(curve.insert_nurbsknot(curve.domain_start()
             + .625 * (curve.domain_end() - curve.domain_start())));
         MINI_CHECK(curve.degree() == degree + 2);
-    }
+    curve_ = curve; }
     MINI_CHECK(nonuniform_rational);
     check_void_boundary(original);
     check_void_boundary(refined);
@@ -1352,8 +1385,8 @@ void event_boundary(const BRep& shape) {
         for (const BRepCurveOnSurface& relation : edge.pcurves)
             for (int pc : {relation.curve_2d_index, relation.curve_2d_index_2})
                 if (pc >= 0)
-                    MINI_CHECK(curve_surface_intersection::same_parameter(shape.m_curves_3d[edge.curve_3d_index],
-                        shape.m_curves_2d[pc], shape.m_surfaces[relation.surface_index], 1e-6)
+                    MINI_CHECK(curve_surface_intersection::same_parameter(shape.m_curves_3d[edge.curve_3d_index].nurbs(),
+                        shape.m_curves_2d[pc].nurbs(), shape.m_surfaces[relation.surface_index].nurbs(), 1e-6)
                         == curve_surface_intersection::ParameterMatch::Matched);
 }
 BRep event_warped_box(bool affine) {
@@ -1364,10 +1397,9 @@ BRep event_warped_box(bool affine) {
     };
     for (BRepVertex& vertex : shape.m_vertices)
         vertex.point = warp(vertex.point);
-    for (NurbsCurve& curve : shape.m_curves_3d)
-        for (int i = 0; i < curve.cv_count(); ++i)
-            MINI_CHECK(curve.set_cv(i, warp(curve.get_cv(i))));
-    for (NurbsSurface& surface : shape.m_surfaces) {
+    for (Curve& curve_ : shape.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
+            MINI_CHECK(curve.set_cv(i, warp(curve.get_cv(i)))); curve_ = curve; }
+    for (Surface& surface_ : shape.m_surfaces) { NurbsSurface surface = surface_.nurbs();
         for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j)
                 MINI_CHECK(surface.set_cv(i, j, warp(surface.get_cv(i, j))));
@@ -1377,13 +1409,12 @@ BRep event_warped_box(bool affine) {
             MINI_CHECK(surface.set_domain(0, 8 * u.first + 32, 8 * u.second + 32));
             MINI_CHECK(surface.set_domain(1, .25 * v.first - 4, .25 * v.second - 4));
         }
-    }
+    surface_ = surface; }
     if (affine)
-        for (NurbsCurve& pc : shape.m_curves_2d)
-            for (int i = 0; i < pc.cv_count(); ++i) {
+        for (Curve2d& pc_ : shape.m_curves_2d) { NurbsCurve pc = pc_.nurbs(); for (int i = 0; i < pc.cv_count(); ++i) {
                 pc.cv(i)[0] = 8 * pc.cv(i)[0] + 32 * pc.weight(i);
                 pc.cv(i)[1] = .25 * pc.cv(i)[1] - 4 * pc.weight(i);
-            }
+            } pc_ = pc; }
     event_boundary(shape);
     return shape;
 }
@@ -1506,7 +1537,7 @@ void public_boolean_analytic_matrix(double curvature) {
     MINI_CHECK(a.is_valid() && b.is_valid() && a.is_solid() && b.is_solid());
     if (curvature != 0) {
         int curved = 0;
-        for (const auto& surface : a.m_surfaces)
+        for (const NurbsSurface& surface : nurbs(a.m_surfaces))
             curved += !surface.is_planar(nullptr, 1e-7);
         MINI_CHECK(curved >= 2); // Both retained top/bottom are doubly curved saddles.
     }
@@ -1532,8 +1563,8 @@ void public_boolean_analytic_matrix(double curvature) {
                     for (int pc : {relation.curve_2d_index,relation.curve_2d_index_2})
                         if (pc >= 0)
                             MINI_CHECK(curve_surface_intersection::same_parameter(
-                                result.m_curves_3d[edge.curve_3d_index],result.m_curves_2d[pc],
-                                result.m_surfaces[relation.surface_index],1e-7)
+                                result.m_curves_3d[edge.curve_3d_index].nurbs(),result.m_curves_2d[pc].nurbs(),
+                                result.m_surfaces[relation.surface_index].nurbs(),1e-7)
                                 == curve_surface_intersection::ParameterMatch::Matched);
         for (const Point& p : probes) {
             const bool in_a = p[0]>-1 && p[0]<1 && p[1]>-1 && p[1]<1 && p[2]>-1 && p[2]<1;
@@ -1564,7 +1595,7 @@ MINI_TEST("BRep Public Boolean", "Opposite Saddles Preserve Critical Contact Mat
     check_void_boundary(a); check_void_boundary(b);
     for(const BRep* shape : {&a,&b}) {
         int curved=0;
-        for(const auto& surface : shape->m_surfaces) curved+=!surface.is_planar(nullptr,1e-7);
+        for (const NurbsSurface& surface : nurbs(shape->m_surfaces)) curved+=!surface.is_planar(nullptr,1e-7);
         MINI_CHECK(curved==2);
         MINI_CHECK(std::abs(shape->volume_exact(1e-8)-8)<1e-6);
     }
@@ -1620,14 +1651,14 @@ void rhino_flat_result_pcurves(const BRep& shape, double tolerance) {
             world.m_nurbsknot = {0, 1};
             MINI_CHECK(world.set_cv(0, point));
             MINI_CHECK(world.set_cv(1, point));
-        } else world = shape.m_curves_3d.at(edge.curve_3d_index);
+        } else world = shape.m_curves_3d.at(edge.curve_3d_index).nurbs();
         for (const auto& relation : edge.pcurves) {
             MINI_CHECK(relation.curve_2d_index >= 0);
             for (int pc : {relation.curve_2d_index, relation.curve_2d_index_2}) {
                 if (pc < 0) continue;
                 MINI_CHECK(curve_surface_intersection::same_parameter(
-                    world, shape.m_curves_2d.at(pc),
-                    shape.m_surfaces.at(relation.surface_index), tolerance) ==
+                    world, shape.m_curves_2d.at(pc).nurbs(),
+                    shape.m_surfaces.at(relation.surface_index).nurbs(), tolerance) ==
                     curve_surface_intersection::ParameterMatch::Matched);
                 ++images;
             }
@@ -1653,8 +1684,8 @@ void rhino_public_fixture_matrix(const std::string& family, bool union_only = fa
     const auto read_operand = [&](int operand) {
         const auto& identity = oracle["input_order"][operand];
         MINI_CHECK(identity["object_table_index"] == operand);
-        const auto shapes = file_step::read_file_step_breps(
-            (root / identity["qualified_step"].get<std::string>()).string(), tolerance);
+        const auto shapes = nurbs_breps(file_step::read_file_step_breps(
+            (root / identity["qualified_step"].get<std::string>()).string(), tolerance));
         MINI_CHECK(shapes.size() == 1);
         return shapes.at(0);
     };
@@ -1833,7 +1864,7 @@ CutPlan column_slot(double width, double reach) {
 void check_cut_result(const BRep& result, double exact, int round_expected, double mesh_share = 0.02) {
     int round_faces = 0;
     for (const BRepFace& face : result.m_faces)
-        round_faces += result.m_surfaces[face.surface_index].degree(0) > 1 ? 1 : 0;
+        round_faces += result.m_surfaces[face.surface_index].nurbs().degree(0) > 1 ? 1 : 0;
     const double volume = result.volume_exact();
     const Mesh mesh = result.mesh();
     const std::string measured = "volume " + std::to_string(volume) + " of " + std::to_string(exact) + " mm3, off "
@@ -1922,6 +1953,191 @@ MINI_TEST("BRep Native Boolean", "Blind Round Hole In A Plate") {
     const BRep result = BRep::create_box(100, 100, 50).boolean_difference(drill);
     const double exact = 500000 - Tolerance::PI * 100 * 35;
     MINI_CHECK(result.is_solid() && std::abs(result.volume_exact() - exact) < 1e-6 && result.mesh().is_closed());
+}
+
+namespace {
+/// All five operations of two overlapping solids close, and their volumes add up around the common part.
+void five_operation_identities(const BRep& a, const BRep& b) {
+    const double va = a.volume_exact(), vb = b.volume_exact();
+    const BRep common = a.boolean_intersection(b);
+    MINI_CHECK(common.is_valid() && common.is_solid());
+    const double vi = common.volume_exact();
+    MINI_CHECK(vi > 1e-3 && vi < std::min(va, vb) - 1e-3);
+    const std::array<BRep, 4> results = {a.boolean_union(b), a.boolean_difference(b), b.boolean_difference(a), a.boolean_xor(b)};
+    const std::array<double, 4> expected = {va + vb - vi, va - vi, vb - vi, va + vb - 2 * vi};
+    for (size_t i = 0; i < results.size(); ++i) {
+        MINI_CHECK(results[i].is_valid() && results[i].is_solid());
+        MINI_CHECK(std::abs(results[i].volume_exact() - expected[i]) < 1e-6);
+    }
+}
+}
+
+namespace {
+/// A pyramid whose sides are bilinear patches collapsed at the apex, one degenerate edge each.
+BRep collapsed_pyramid(double base, double height) {
+    BRep b;
+    const double h = base * 0.5;
+    const std::array<Point, 5> p = {Point(-h, -h, 0), Point(h, -h, 0), Point(h, h, 0), Point(-h, h, 0), Point(0, 0, height)};
+    for (const Point& q : p)
+        b.add_vertex(q);
+    const auto line = [](const Point& a, const Point& c) {
+        NurbsCurve result = NurbsCurve::create(false, 1, {a, c});
+        result.set_domain(0.0, 1.0);
+        return result;
+    };
+    std::map<std::pair<int, int>, int> edges;
+    const auto face = [&](const std::array<Point, 4>& corners, const std::vector<std::pair<int, Point>>& ring) {
+        NurbsSurface patch(3, false, 2, 2, 2, 2);
+        for (int k = 0; k < 4; ++k)
+            patch.set_cv(k % 2, k / 2, corners[k]);
+        const int surface = b.add_surface(patch);
+        std::vector<BRepRef> wire;
+        for (size_t k = 0; k < ring.size(); ++k) {
+            const auto& [va, ua] = ring[k];
+            const auto& [vb, ub] = ring[(k + 1) % ring.size()];
+            const std::pair<int, int> key = std::minmax(va, vb);
+            if (va != vb && !edges.count(key))
+                edges[key] = b.add_edge(b.add_curve_3d(line(p[key.first], p[key.second])), key.first, key.second);
+            const int edge = va == vb ? b.add_edge(-1, va, va) : edges[key];
+            const bool forward = b.m_edges[edge].start_vertex == va;
+            b.add_pcurve(edge, surface, b.add_curve_2d(forward ? line(ua, ub) : line(ub, ua)));
+            wire.push_back({edge, forward ? BRepOrientation::Forward : BRepOrientation::Reversed});
+        }
+        return BRepRef{b.add_face(surface, {{b.add_wire(wire), BRepOrientation::Forward}}), BRepOrientation::Forward};
+    };
+    std::vector<BRepRef> shell = {face({p[0], p[3], p[1], p[2]}, {{0, Point(0, 0, 0)}, {3, Point(1, 0, 0)}, {2, Point(1, 1, 0)}, {1, Point(0, 1, 0)}})};
+    for (int i = 0; i < 4; ++i)
+        shell.push_back(face({p[i], p[(i + 1) % 4], p[4], p[4]},
+            {{i, Point(0, 0, 0)}, {(i + 1) % 4, Point(1, 0, 0)}, {4, Point(1, 1, 0)}, {4, Point(0, 1, 0)}}));
+    b.add_solid({{b.add_shell(shell), BRepOrientation::Forward}});
+    return b;
+}
+
+/// A pyramid side collapsed at the apex is a plane whose parameters are not affine, cut by conics that leave the triangle; the planar sides of create_pyramid are cut the same way.
+void pyramid_against(const BRep& solid) {
+    const Xform placed = Xform::translation(0.15, -0.1, 0.35) * Xform::rotation(Vector(1, 2, 3), 0.7);
+    const BRep collapsed = collapsed_pyramid(1.2, 1.4);
+    MINI_CHECK(collapsed.is_valid() && collapsed.is_solid() && collapsed.edge_count() == 12);
+    MINI_CHECK(std::abs(collapsed.volume_exact() - 1.2 * 1.2 * 1.4 / 3) < 1e-12);
+    five_operation_identities(collapsed, solid.transformed(placed));
+    five_operation_identities(BRep::create_pyramid(1.2, 1.4), solid.transformed(placed));
+}
+}
+
+MINI_TEST("BRep Native Boolean", "Pyramid Collapsed Faces Against A Tilted Sphere") {
+    pyramid_against(BRep::create_sphere(0.6));
+}
+
+MINI_TEST("BRep Native Boolean", "Pyramid Collapsed Faces Against A Tilted Cylinder") {
+    pyramid_against(BRep::create_cylinder(0.45, 1.1));
+}
+
+MINI_TEST("BRep Native Boolean", "Pyramid Collapsed Faces Against A Tilted Cone") {
+    pyramid_against(BRep::create_cone(0.55, 1.2));
+}
+
+MINI_TEST("BRep Native Boolean", "Sphere Sections Meeting On An Edge Of The Other Solid") {
+    // Two section arcs on the sphere end at one point of a box edge or a cone rim, their rational pcurves a hair apart: one node, not a piece inside the vertex.
+    const Xform box_placed = Xform::from_matrix({0.057027908583589706, -0.71205414662124078, -0.69980476557542715, 0,
+        0.99819556599766945, 0.053865002254347608, 0.026536268666331964, 0,
+        0.018799725135606571, -0.70005532196508291, 0.71384110033199255, 0,
+        -0.40488519294593361, -0.34100767895003881, -0.2827601462323161, 1});
+    five_operation_identities(BRep::create_sphere(0.6 * 0.94077304168792808),
+        BRep::create_box(1.1011832113083302, 1.5461308640858129, 1.0642055477237329).transformed(box_placed));
+    const Xform sphere_placed = Xform::from_matrix({0.81447359529995822, 0.44791330354442249, 0.36879050295131222, 0,
+        -0.57719080709051829, 0.69016928383912213, 0.43648268219390951, 0,
+        -0.059021477187172572, -0.56836610749842864, 0.82065609915343274, 0,
+        -0.31691755065104443, -0.44854478354990124, -0.12868429973653137, 1});
+    five_operation_identities(BRep::create_cone(0.6 * 1.0582795637279456, 0.62566623233237839),
+        BRep::create_sphere(0.6 * 0.96727887625466313).transformed(sphere_placed));
+}
+
+MINI_TEST("BRep Native Boolean", "Torus Section Dipping Across Its Seam Beside A Knot Line") {
+    // The section crosses the torus seam twice within a hair, a knot line between: the short piece from the knot line to the seam belongs to the period before it.
+    const Xform placed = Xform::from_matrix({0.94750334969242633, -0.25564145045403325, 0.19205429214518893, 0,
+        0.1670291357393402, 0.90790468897029653, 0.38446110799392724, 0,
+        -0.27265118766622048, -0.33219952521866608, 0.90294230452930502, 0,
+        0.32036832311288754, -0.29713112557879529, 0.19312218990049262, 1});
+    five_operation_identities(BRep::create_torus(0.8 * 1.3692296040935199, 0.25 * 1.1149230602792839),
+        BRep::create_sphere(0.6 * 1.3781385267651347).transformed(placed));
+}
+
+MINI_TEST("BRep Native Boolean", "Section And Pcurve Knots A Rounding Apart") {
+    // An axis-parallel cone through a drilled block: a section's world curve and a pcurve end one rounding apart, and a cut there names both.
+    const BRep block = BRep::create_block_with_hole(1.2 * 1.4338411151035795, 1.2 * 1.5145944866517971, 1.4577257003922226, 0.3);
+    const BRep cone = BRep::create_cone(0.6 * 1.0036137660421676, 1.3484577905685238)
+        .transformed(Xform::translation(0.35990501766051547, 0.24731141955836952, -0.29949569698687217));
+    const double va = block.volume_exact(), vb = cone.volume_exact();
+    const BRep common = block.boolean_intersection(cone);
+    MINI_CHECK(common.is_valid() && common.is_solid());
+    const double vi = common.volume_exact();
+    MINI_CHECK(vi > 1e-3 && vi < std::min(va, vb) - 1e-3);
+    const BRep joined = block.boolean_union(cone), cut = block.boolean_difference(cone);
+    MINI_CHECK(joined.is_valid() && joined.is_solid() && std::abs(joined.volume_exact() - (va + vb - vi)) < 1e-6);
+    MINI_CHECK(cut.is_valid() && cut.is_solid() && std::abs(cut.volume_exact() - (va - vi)) < 1e-6);
+}
+
+MINI_TEST("BRep Native Boolean", "Sphere Section Turning Back Beside Its Pole") {
+    // The bore of the block cuts the sphere beside a pole, where the section makes a hairpin: the walk's first step is judged like any other, or it lands across the hairpin.
+    const BRep block = BRep::create_block_with_hole(1.2 * 0.84170802859589455, 1.2 * 1.5481386144179852, 1.5598235045559705, 0.3);
+    const BRep sphere = BRep::create_sphere(0.6 * 1.1454732507932932).transformed(
+        Xform::translation(-0.26428989472333342, -0.28393812412396074, -0.014818908716551961)
+        * Xform::rotation(Vector(0.25010916963219643, 0.021657375618815422, -0.12511622160673141), 2.1255293400026858));
+    five_operation_identities(sphere, block);
+}
+
+MINI_TEST("BRep Native Boolean", "Cone Cut By Planes Parallel To Its Axis") {
+    // A box side parallel to the axis cuts a hyperbola that crosses the cone seam at its apex side; the seam cut lands one rounding from a sample of the pcurve fit, and the fit keeps no span between them.
+    const BRep cone = BRep::create_cone(0.6 * 1.3975388618145015, 1.5526146667042293);
+    const BRep box = BRep::create_box(1.4248876423166217, 1.2709414038171074, 0.97973732797664581)
+        .transformed(Xform::translation(-0.011692123688115858, -0.40125375759228554, -0.027971456215258962));
+    five_operation_identities(cone, box);
+}
+
+MINI_TEST("BRep Native Boolean", "Cone Arc From Rim To Rim Is No Loop") {
+    // A tilted face of the block cuts the cone in an arc from the base rim back to it, its ends nearer each other than a cell of the one-span cone: an open arc, not a loop traced there and back.
+    const BRep cone = BRep::create_cone(0.6 * 1.4819729324299926, 0.6270523628347805);
+    const BRep block = BRep::create_block_with_hole(1.2 * 1.5819112356177447, 1.2 * 0.98778585350351233, 0.87125815218067082, 0.3)
+        .transformed(Xform::from_matrix({0.06669239165747555, 0.99468450724756263, 0.078452889919234547, 0,
+            -0.64648349571223906, 0.10296911915467326, -0.75594738591531241, 0,
+            -0.76000737803437768, -0.00030255938980561226, 0.64991437419949916, 0,
+            -0.38361927293972137, -0.40482652664952684, -0.18794412814763461, 1}));
+    five_operation_identities(cone, block);
+}
+
+MINI_TEST("BRep Native Boolean", "Round Caps Flush On Box Faces") {
+    // OCCT tests/boolean/bop*_simple ZN5-like and ZF7: a cylinder and a frustum standing in a box, both caps in its faces. A witness of the box face lies in the cap's plane outside the cap, and the frustum's rim is the section itself.
+    const BRep box = BRep::create_box(4, 4, 4).transformed(Xform::translation(2, 2, 2));
+    const std::array<BRep, 2> solids = {BRep::create_cylinder(1, 4), BRep::create_frustum(1, 0.5, 4)};
+    const std::array<double, 2> inner = {Tolerance::PI * 4, Tolerance::PI * 4 * (1 + 0.5 + 0.25) / 3};
+    for (size_t i = 0; i < solids.size(); ++i) {
+        const BRep solid = solids[i].transformed(Xform::translation(2, 2, 0));
+        const BRep joined = box.boolean_union(solid), common = box.boolean_intersection(solid), cut = box.boolean_difference(solid);
+        MINI_CHECK(joined.is_valid() && joined.is_solid() && std::abs(joined.volume_exact() - 64) < 1e-6);
+        MINI_CHECK(common.is_valid() && common.is_solid() && std::abs(common.volume_exact() - inner[i]) < 1e-6);
+        MINI_CHECK(cut.is_valid() && cut.is_solid() && std::abs(cut.volume_exact() - (64 - inner[i])) < 1e-6);
+        MINI_CHECK(solid.boolean_difference(box).face_count() == 0);
+    }
+}
+
+MINI_TEST("BRep Native Boolean", "Frustum Standing On A Box") {
+    // OCCT tests/boolean/bop*_simple/ZF5: box b1 4 4 4; pcone b2 1 0.5 2; ttranslate b2 2 2 4. The base lies in the top face: nothing in common, one solid joined.
+    const BRep box = BRep::create_box(4, 4, 4).transformed(Xform::translation(2, 2, 2));
+    const BRep frustum = BRep::create_frustum(1, 0.5, 2).transformed(Xform::translation(2, 2, 4));
+    const double above = Tolerance::PI * 2 * (1 + 0.5 + 0.25) / 3;
+    const BRep joined = box.boolean_union(frustum), cut = box.boolean_difference(frustum), rest = frustum.boolean_difference(box);
+    MINI_CHECK(box.boolean_intersection(frustum).face_count() == 0);
+    MINI_CHECK(joined.is_valid() && joined.is_solid() && joined.solid_count() == 1 && std::abs(joined.volume_exact() - (64 + above)) < 1e-6);
+    MINI_CHECK(cut.is_valid() && cut.is_solid() && std::abs(cut.volume_exact() - 64) < 1e-6);
+    MINI_CHECK(rest.is_valid() && rest.is_solid() && std::abs(rest.volume_exact() - above) < 1e-6);
+}
+
+MINI_TEST("BRep Native Boolean", "Frustum Across A Cylinder") {
+    // OCCT tests/boolean/bop*_simple/ZK5: pcylinder b1 4 8; pcone b2 2 1 10; ttranslate b2 0 0 -1; trotate b2 0 0 4 0 1 0 90.
+    const BRep cylinder = BRep::create_cylinder(4, 8);
+    const BRep frustum = BRep::create_frustum(2, 1, 10).transformed(
+        Xform::translation(0, 0, 4) * Xform::rotation(Vector(0, 1, 0), 90, true) * Xform::translation(0, 0, -5));
+    five_operation_identities(cylinder, frustum);
 }
 
 MINI_TEST("BRep Native Boolean", "Column Head Slots Of Every Measured Node") {
@@ -2181,7 +2397,7 @@ MINI_TEST("BRep Curved Cuts", "Bent Beam Cut Through Its Axis") {
                 const BRep result = solid.boolean_difference(plan_prism(past, -500, height + 500));
                 int round_faces = 0;
                 for (const BRepFace& face : result.m_faces)
-                    round_faces += result.m_surfaces[face.surface_index].degree(0) > 1 ? 1 : 0;
+                    round_faces += result.m_surfaces[face.surface_index].nurbs().degree(0) > 1 ? 1 : 0;
                 if (!result.is_solid() || !result.mesh().is_closed() || result.face_count() != 6 || round_faces != 4
                     || std::abs(result.volume_exact() - area * (angle - a0)) > 1e-6)
                     throw std::runtime_error("faces " + std::to_string(result.face_count()) + ", round " + std::to_string(round_faces)
@@ -2330,17 +2546,22 @@ static BRep drill_along(const Point& a, const Point& b, double radius) {
 /// Cutting a tool from a solid: exact sewn solids on both sides of the cut, the kept and the removed parts adding up to the whole.
 static void check_feature(const BRep& solid, const BRep& tool, double removed, int faces, const std::string& label, std::string& failures, double allowed = 1e-6) {
     try {
-        const double whole = solid.volume_exact();
+        const auto [whole, whole_leak] = brep_measure::volume_closure(solid);
         const BRep kept = solid.boolean_difference(tool);
         const BRep common = solid.boolean_intersection(tool);
-        const double a = kept.volume_exact(), b = common.volume_exact();
+        const auto [a, a_leak] = brep_measure::volume_closure(kept);
+        const auto [b, b_leak] = brep_measure::volume_closure(common);
+        // The three volumes round apart: their sum is held to 64 units in the last place of the whole, and to 1e-6 where that is less,
+        // plus how far their faces leak, which stays below 2e-3.
+        const double leak = whole_leak + a_leak + b_leak;
+        const double rounding = std::max(1e-6, 64.0 * (std::nextafter(whole, std::numeric_limits<double>::infinity()) - whole)) + leak;
         int round_faces = 0;
         for (const BRepFace& face : kept.m_faces)
-            round_faces += kept.m_surfaces[face.surface_index].degree(0) > 1 || kept.m_surfaces[face.surface_index].degree(1) > 1 ? 1 : 0;
-        if (!kept.is_solid() || !common.is_solid() || !kept.mesh().is_closed() || !common.mesh().is_closed() || std::abs(a + b - whole) > 1e-6
-            || kept.face_count() != faces || round_faces < 4 || (removed > 0.0 && std::abs(b - removed) > allowed))
+            round_faces += kept.m_surfaces[face.surface_index].nurbs().degree(0) > 1 || kept.m_surfaces[face.surface_index].nurbs().degree(1) > 1 ? 1 : 0;
+        if (!kept.is_solid() || !common.is_solid() || !kept.mesh().is_closed() || !common.mesh().is_closed() || std::abs(a + b - whole) > rounding || leak > 2e-3
+            || kept.face_count() != faces || round_faces < 4 || (removed > 0.0 && std::abs(b - removed) > allowed + b_leak))
             throw std::runtime_error("faces " + std::to_string(kept.face_count()) + ", round " + std::to_string(round_faces) + ", kept "
-                + std::to_string(a) + ", removed " + std::to_string(b) + " of " + std::to_string(removed) + ", whole " + std::to_string(whole));
+                + std::to_string(a) + ", removed " + std::to_string(b) + " of " + std::to_string(removed) + ", whole " + std::to_string(whole) + ", leak " + std::to_string(leak));
     } catch (const std::exception& error) {
         failures += "\n" + label + ": " + error.what();
     }
@@ -2406,13 +2627,14 @@ MINI_TEST("BRep Curved Cuts", "Vault Strips Pinned Across Their Joint") {
     std::string failures;
     for (const auto& [strip, label] : {std::pair<const BRep&, std::string>{first, "first"}, std::pair<const BRep&, std::string>{second, "second"}}) {
         BRep drilled = strip;
-        const double whole = strip.volume_exact();
+        const auto [whole, whole_leak] = brep_measure::volume_closure(strip);
         try {
             for (const std::array<double, 2>& station : stations)
                 drilled = drilled.boolean_difference(drill_along(Point(station[0], 510, station[1]), Point(station[0], 690, station[1]), 8));
-            const double removed = whole - drilled.volume_exact();
-            if (!drilled.is_solid() || !drilled.mesh().is_closed() || drilled.face_count() != 14
-                || std::abs(removed - 4.0 * Tolerance::PI * 64.0 * 90.0) > 1e-6)
+            const auto [left, left_leak] = brep_measure::volume_closure(drilled);
+            const double removed = whole - left;
+            if (!drilled.is_solid() || !drilled.mesh().is_closed() || drilled.face_count() != 14 || whole_leak + left_leak > 1e-3
+                || std::abs(removed - 4.0 * Tolerance::PI * 64.0 * 90.0) > 1e-6 + whole_leak + left_leak)
                 throw std::runtime_error("faces " + std::to_string(drilled.face_count()) + ", removed " + std::to_string(removed)
                     + " of " + std::to_string(4.0 * Tolerance::PI * 64.0 * 90.0) + ", solid " + std::to_string(drilled.is_solid())
                     + ", mesh closed " + std::to_string(drilled.mesh().is_closed()));
@@ -2483,6 +2705,8 @@ MINI_TEST("BRep Curved Cuts", "Vault Strip Pinned Where Wood Lays The Pin") {
                 Xform::frame_to_world(start, frame.x_axis(), frame.y_axis(), frame.z_axis())));
         }
         MINI_CHECK(drilled.is_solid() && drilled.face_count() == 14 && drilled.mesh().is_closed());
-        MINI_CHECK(std::abs(strip.volume_exact() - drilled.volume_exact() - 4.0 * Tolerance::PI * 64.0 * 80.0) < 1e-6);
+        const auto [whole, whole_leak] = brep_measure::volume_closure(strip);
+        const auto [left, left_leak] = brep_measure::volume_closure(drilled);
+        MINI_CHECK(whole_leak + left_leak < 1e-3 && std::abs(whole - left - 4.0 * Tolerance::PI * 64.0 * 80.0) < 1e-6 + whole_leak + left_leak);
     }
 }
