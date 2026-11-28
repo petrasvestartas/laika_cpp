@@ -9,7 +9,7 @@ namespace laika_cpp::intersection_analytic {
 namespace {
 
 using P2 = std::array<double, 2>;
-constexpr double two_pi = 2.0 * M_PI;
+constexpr double two_pi = Tolerance::TWO_PI;
 constexpr double angular = 1e-12;
 constexpr double infinity = std::numeric_limits<double>::infinity();
 const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
@@ -135,7 +135,7 @@ std::pair<double, double> parameters(const Surface& surface, const xyz& p) {
     const double x = d.dot(xyz(surface.x())), y = d.dot(xyz(surface.y())), h = d.dot(xyz(surface.z())), rho = std::hypot(x, y);
     const double c = std::cos(surface.minor()), s = std::sin(surface.minor()), u = rho > 0 ? turn(std::atan2(y, x)) : 0.0;
     const bool far = std::abs((-rho - surface.radius()) * c - h * s) < std::abs((rho - surface.radius()) * c - h * s);
-    return {Curve::wrapped(far ? u + M_PI : u, surface.domain(0).first, two_pi), ((far ? -rho : rho) - surface.radius()) * s + h * c};
+    return {Curve::wrapped(far ? u + Tolerance::PI : u, surface.domain(0).first, two_pi), ((far ? -rho : rho) - surface.radius()) * s + h * c};
 }
 
 // The points of a surface without an angle of their own: the poles of a sphere, the apex of a cone.
@@ -320,7 +320,7 @@ Jet taylor(const Curve& curve, double t, size_t n) {
         p[0] += xyz(curve.origin());
     } else {
         for (size_t k = 0; k < n; f /= ++k)
-            p[k] = (x * (curve.radius() * std::cos(t + 0.5 * M_PI * k)) + y * ((curve.kind() == Curve::Kind::Circle ? curve.radius() : curve.minor()) * std::sin(t + 0.5 * M_PI * k))) * f;
+            p[k] = (x * (curve.radius() * std::cos(t + Tolerance::HALF_PI * k)) + y * ((curve.kind() == Curve::Kind::Circle ? curve.radius() : curve.minor()) * std::sin(t + Tolerance::HALF_PI * k))) * f;
         p[0] += xyz(curve.origin());
     }
     return p;
@@ -712,7 +712,7 @@ Pencil tubes(const Form& torus, const Form& plane) {
             },
             [=](double u, int branch) {
                 const std::array<double, 3> k = terms(u);
-                const double half = std::acos(std::clamp(-k[2] / std::hypot(k[0], k[1]), -1.0, 1.0)), v = std::atan2(k[1], k[0]) + (branch ? branch * half : half < 0.5 * M_PI ? 0.0 : M_PI);
+                const double half = std::acos(std::clamp(-k[2] / std::hypot(k[0], k[1]), -1.0, 1.0)), v = std::atan2(k[1], k[0]) + (branch ? branch * half : half < Tolerance::HALF_PI ? 0.0 : Tolerance::PI);
                 return torus.frame.o + (torus.frame.x * std::cos(u) + torus.frame.y * std::sin(u)) * (torus.radius + torus.minor * std::cos(v)) + torus.frame.z * (torus.minor * std::sin(v));
             }};
 }
@@ -1252,7 +1252,7 @@ struct Builder {
                 if (std::abs(cosine) < 1.0)
                     cuts.insert(cuts.end(), {std::acos(cosine), two_pi - std::acos(cosine)});
             }
-            if ((loop(0.0) - loop(M_PI)).length() <= tol && (loop(0.5 * M_PI) - loop(1.5 * M_PI)).length() <= tol) {
+            if ((loop(0.0) - loop(Tolerance::PI)).length() <= tol && (loop(Tolerance::HALF_PI) - loop(1.5 * Tolerance::PI)).length() <= tol) {
                 if (inside(loop(0.0)))
                     point(loop(0.0), true);
             } else {
@@ -1636,7 +1636,7 @@ Result curve_surface(const Curve& given, const Surface& on, double tolerance) {
         if (reach <= tolerance)
             inside = std::abs(gamma) <= tolerance;
         else if (std::abs(std::abs(gamma) - reach) <= tolerance)
-            found.push_back({turn(gamma < 0 ? phase : phase + M_PI), true});
+            found.push_back({turn(gamma < 0 ? phase : phase + Tolerance::PI), true});
         else if (std::abs(gamma) < reach)
             found.insert(found.end(), {{turn(phase - std::acos(-gamma / reach)), false}, {turn(phase + std::acos(-gamma / reach)), false}});
     } else if (!line && quadric_kind) {
@@ -1650,7 +1650,7 @@ Result curve_surface(const Curve& given, const Surface& on, double tolerance) {
             found.push_back({turn(2 * std::atan(w)), false});
         turns.push_back(infinity);
         for (double w : turns) {
-            const double t = std::isfinite(w) ? turn(2 * std::atan(w)) : M_PI;
+            const double t = std::isfinite(w) ? turn(2 * std::atan(w)) : Tolerance::PI;
             if (std::abs(distance(t)) <= tolerance && std::none_of(found.begin(), found.end(), [&](const auto& f) { return (curve.point(f.first) - curve.point(t)).length() <= tolerance; }))
                 found.push_back({t, true});
         }
