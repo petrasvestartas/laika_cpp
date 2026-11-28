@@ -320,7 +320,7 @@ Jet taylor(const Curve& curve, double t, size_t n) {
         p[0] += xyz(curve.origin());
     } else {
         for (size_t k = 0; k < n; f /= ++k)
-            p[k] = (x * (curve.radius() * std::cos(t + Tolerance::HALF_PI * k)) + y * ((curve.kind() == Curve::Kind::Circle ? curve.radius() : curve.minor()) * std::sin(t + Tolerance::HALF_PI * k))) * f;
+            p[k] = (x * (curve.radius() * std::cos(t + 0.5 * Tolerance::PI * k)) + y * ((curve.kind() == Curve::Kind::Circle ? curve.radius() : curve.minor()) * std::sin(t + 0.5 * Tolerance::PI * k))) * f;
         p[0] += xyz(curve.origin());
     }
     return p;
@@ -712,7 +712,7 @@ Pencil tubes(const Form& torus, const Form& plane) {
             },
             [=](double u, int branch) {
                 const std::array<double, 3> k = terms(u);
-                const double half = std::acos(std::clamp(-k[2] / std::hypot(k[0], k[1]), -1.0, 1.0)), v = std::atan2(k[1], k[0]) + (branch ? branch * half : half < Tolerance::HALF_PI ? 0.0 : Tolerance::PI);
+                const double half = std::acos(std::clamp(-k[2] / std::hypot(k[0], k[1]), -1.0, 1.0)), v = std::atan2(k[1], k[0]) + (branch ? branch * half : half < 0.5 * Tolerance::PI ? 0.0 : Tolerance::PI);
                 return torus.frame.o + (torus.frame.x * std::cos(u) + torus.frame.y * std::sin(u)) * (torus.radius + torus.minor * std::cos(v)) + torus.frame.z * (torus.minor * std::sin(v));
             }};
 }
@@ -1252,7 +1252,7 @@ struct Builder {
                 if (std::abs(cosine) < 1.0)
                     cuts.insert(cuts.end(), {std::acos(cosine), two_pi - std::acos(cosine)});
             }
-            if ((loop(0.0) - loop(Tolerance::PI)).length() <= tol && (loop(Tolerance::HALF_PI) - loop(1.5 * Tolerance::PI)).length() <= tol) {
+            if ((loop(0.0) - loop(Tolerance::PI)).length() <= tol && (loop(0.5 * Tolerance::PI) - loop(1.5 * Tolerance::PI)).length() <= tol) {
                 if (inside(loop(0.0)))
                     point(loop(0.0), true);
             } else {
