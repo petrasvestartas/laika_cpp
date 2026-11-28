@@ -87,7 +87,9 @@ elseif(CCACHE_PROGRAM AND NOT MSVC)
 endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set(LAIKA_COMPILE_OPTIONS -Wall -Wextra -Wpedantic)
+    # -ffp-contract=off: no fused multiply-add, so ARM64 (where Clang fuses by default) gets the same
+    # bits as x86-64, MSVC and the Rust and Python ports. The booleans and intersections branch on them.
+    set(LAIKA_COMPILE_OPTIONS -Wall -Wextra -Wpedantic -ffp-contract=off)
     # -march=native bakes the BUILD machine's instruction set into the objects. That is fine on one
     # developer machine and unsafe anywhere the artefacts can move: CI caches laika_cpp/build/,
     # and GitHub's ubuntu-22.04 fleet is a mix of CPU models, so objects compiled where AVX-512
