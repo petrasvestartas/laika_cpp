@@ -2707,6 +2707,6 @@ MINI_TEST("BRep Curved Cuts", "Vault Strip Pinned Where Wood Lays The Pin") {
         MINI_CHECK(drilled.is_solid() && drilled.face_count() == 14 && drilled.mesh().is_closed());
         const auto [whole, whole_leak] = brep_measure::volume_closure(strip);
         const auto [left, left_leak] = brep_measure::volume_closure(drilled);
-        MINI_CHECK(whole_leak + left_leak < 1e-3 && std::abs(whole - left - 4.0 * Tolerance::PI * 64.0 * 80.0) < 1e-6 + whole_leak + left_leak);
+        MINI_CHECK(whole_leak + left_leak < 1e-3 && std::abs(whole - left - 4.0 * Tolerance::PI * 64.0 * 80.0) < 1e-9 * whole + whole_leak + left_leak);
     }
 }

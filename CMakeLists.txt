@@ -87,7 +87,9 @@ elseif(CCACHE_PROGRAM AND NOT MSVC)
 endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set(LAIKA_COMPILE_OPTIONS -Wall -Wextra -Wpedantic)
+    # No fused multiply-add: ARM64 Clang contracts a*b+c by default, which rounds differently from
+    # x86 and broke boolean, tessellation and intersection tests on macOS-ARM64 only.
+    set(LAIKA_COMPILE_OPTIONS -Wall -Wextra -Wpedantic -ffp-contract=off)
     # -march=native bakes the BUILD machine's instruction set into the objects. That is fine on one
     # developer machine and unsafe anywhere the artefacts can move: CI caches laika_cpp/build/,
     # and GitHub's ubuntu-22.04 fleet is a mix of CPU models, so objects compiled where AVX-512
