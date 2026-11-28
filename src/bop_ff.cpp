@@ -196,7 +196,7 @@ double implicit_gap(const nurbs_implicit::Implicit& f, const xyz& p) {
     case 1: return std::abs(z);
     case 2: return std::abs(d.length() - f.radius);
     case 3: return std::abs(rho - f.radius);
-    case 4: return d.length() * std::abs(std::sin(std::min(std::atan2(rho, std::abs(z)) - f.radius, M_PI / 2)));
+    case 4: return d.length() * std::abs(std::sin(std::min(std::atan2(rho, std::abs(z)) - f.radius, Tolerance::HALF_PI)));
     default: return std::abs(std::hypot(rho - f.radius, z) - f.minor);
     }
 }
