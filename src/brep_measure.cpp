@@ -458,7 +458,11 @@ std::vector<double> boundary_parameters(const NurbsCurve& curve, const std::arra
             for (int k = 0; k < 16; ++k) {
                 const double a = spans[i - 1] + (spans[i] - spans[i - 1]) * k / 16, b = k == 15 ? spans[i] : spans[i - 1] + (spans[i] - spans[i - 1]) * (k + 1) / 16;
                 const Point pa = curve.point_at(a), pb = curve.point_at(b);
-                for (int d = 0; d < 2; ++d)
+                const Point before = curve.point_at(spans[i - 1] + (spans[i] - spans[i - 1]) * (k - 1) / 16);
+                for (int d = 0; d < 2; ++d) {
+                    // A sample right on a knot line the curve crosses there is the crossing: the strict bounds below miss it on both sides.
+                    if (k > 0 && (before[d] - pa[d]) * (pb[d] - pa[d]) < 0.0 && std::binary_search(surface_knots[d].begin(), surface_knots[d].end(), pa[d]))
+                        parameters.push_back(a);
                     for (auto knot_at = std::upper_bound(surface_knots[d].begin(), surface_knots[d].end(), std::min(pa[d], pb[d]));
                          knot_at != surface_knots[d].end() && *knot_at < std::max(pa[d], pb[d]); ++knot_at) {
                         const double knot = *knot_at;
@@ -467,6 +471,7 @@ std::vector<double> boundary_parameters(const NurbsCurve& curve, const std::arra
                             ((curve.point_at(middle)[d] - knot) * (pa[d] - knot) > 0.0 ? lo : hi) = middle;
                         parameters.push_back(hi);
                     }
+                }
             }
         std::sort(parameters.begin(), parameters.end());
         parameters.erase(std::unique(parameters.begin(), parameters.end()), parameters.end());
