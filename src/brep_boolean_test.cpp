@@ -2708,7 +2708,7 @@ MINI_TEST("BRep Curved Cuts", "Vault Strip Pinned Where Wood Lays The Pin") {
         const auto [whole, whole_leak] = brep_measure::volume_closure(strip);
         const auto [left, left_leak] = brep_measure::volume_closure(drilled);
         const double removed = whole - left, pins = 4.0 * Tolerance::PI * 64.0 * 80.0;
-        if (whole_leak + left_leak >= 1e-3 || std::abs(removed - pins) >= 1e-9 * whole + whole_leak + left_leak)
+        if (whole_leak + left_leak >= 1e-3 || std::abs(removed - pins) >= 1e-6 + whole_leak + left_leak)
             throw std::runtime_error("removed " + std::to_string(removed) + " of " + std::to_string(pins) + ", leak "
                 + std::to_string(whole_leak) + " + " + std::to_string(left_leak) + ", whole " + std::to_string(whole));
     }
