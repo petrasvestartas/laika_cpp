@@ -124,7 +124,7 @@ MINI_TEST("Bop FF", "Cylinder Cylinder Equal Radius 5 Degrees") {
     MINI_CHECK(!r.same_domain && r.curves.size() >= 3);
     MINI_CHECK(worst_fit(a, fa, b, fb, r) <= 1.0);
     MINI_CHECK(nearest_on_curves(r, Point(1, 0, 0)) < 1e-6 && nearest_on_curves(r, Point(-1, 0, 0)) < 1e-6);
-    MINI_CHECK(nearest_on_curves(r, Point(0, 1, std::tan(2.5 * M_PI / 180))) < 1e-6);
+    MINI_CHECK(nearest_on_curves(r, Point(0, 1, std::tan(2.5 * Tolerance::PI / 180))) < 1e-6);
 }
 
 MINI_TEST("Bop FF", "Sphere Sphere Touching") {
@@ -231,7 +231,7 @@ MINI_TEST("Bop FF", "Corpus Constant Input Sphere Plane") {
     const BRep b = BRep::create_sphere(6).transformed(Xform::translation(36, 30, 4));
     const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 0.0);
     MINI_CHECK(!r.same_domain && !r.curves.empty() && r.points.empty());
-    MINI_CHECK(worst_fit(a, 0, b, 0, r) <= 1.0 && std::abs(length(r) - 2 * M_PI * std::sqrt(20.0)) < 1e-4);
+    MINI_CHECK(worst_fit(a, 0, b, 0, r) <= 1.0 && std::abs(length(r) - 2 * Tolerance::PI * std::sqrt(20.0)) < 1e-4);
 }
 
 MINI_TEST("Bop FF", "Cylinder Plane Tangent") {
