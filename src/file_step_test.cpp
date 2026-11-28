@@ -389,7 +389,7 @@ namespace laika_cpp {
 
         const std::vector<BRep> breps = nurbs_breps(file_step::read_file_step_breps(step_path.string()));
 
-        MINI_CHECK(breps.size() == 3);
+        MINI_CHECK(breps.size() == 4);
 
         size_t total_faces = 0;
         size_t total_edges = 0;

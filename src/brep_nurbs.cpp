@@ -345,6 +345,31 @@ BRep BRep::as_nurbs(bool unit_lengths) const {
     for (Curve2d& c : b.m_curves_2d)
         if (c.kind() != Curve::Kind::Nurbs)
             c = Curve2d(c.nurbs());
+    // Curves no edge uses any more (replaced by their unshared copies) dropped: one 3D curve per edge, one pcurve per use.
+    std::vector<int> map_3d(b.m_curves_3d.size(), -1), map_2d(b.m_curves_2d.size(), -1);
+    std::vector<Curve> curves_3d;
+    std::vector<Curve2d> curves_2d;
+    for (BRepEdge& e : b.m_edges) {
+        if (e.curve_3d_index >= 0) {
+            if (map_3d[e.curve_3d_index] < 0) {
+                map_3d[e.curve_3d_index] = static_cast<int>(curves_3d.size());
+                curves_3d.push_back(b.m_curves_3d[e.curve_3d_index]);
+            }
+            e.curve_3d_index = map_3d[e.curve_3d_index];
+        }
+        for (BRepCurveOnSurface& use : e.pcurves)
+            for (int* index : {&use.curve_2d_index, &use.curve_2d_index_2}) {
+                if (*index < 0)
+                    continue;
+                if (map_2d[*index] < 0) {
+                    map_2d[*index] = static_cast<int>(curves_2d.size());
+                    curves_2d.push_back(b.m_curves_2d[*index]);
+                }
+                *index = map_2d[*index];
+            }
+    }
+    b.m_curves_3d = std::move(curves_3d);
+    b.m_curves_2d = std::move(curves_2d);
     return b;
 }
 
