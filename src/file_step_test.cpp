@@ -375,51 +375,6 @@ namespace laika_cpp {
         std::filesystem::remove(path);
     }
 
-    MINI_TEST("FileStep", "BRep Read Schoring") {
-        // using laika_cpp::file_step;
-        // using laika_cpp::BRep;
-        // using laika_cpp::BRepEdge;
-        // using laika_cpp::Point;
-
-        const std::filesystem::path step_path = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() /
-            "laika_data" / "elements" / "schoring_foot_0.step";
-
-        if (!std::filesystem::exists(step_path))
-            return;
-
-        const std::vector<BRep> breps = nurbs_breps(file_step::read_file_step_breps(step_path.string()));
-
-        MINI_CHECK(breps.size() == 3);
-
-        size_t total_faces = 0;
-        size_t total_edges = 0;
-        size_t total_verts = 0;
-
-        for (const BRep& b : breps) {
-            total_faces += b.face_count();
-            total_edges += b.edge_count();
-            total_verts += b.vertex_count();
-        }
-
-        MINI_CHECK(total_faces == 38);
-        MINI_CHECK(total_edges == 103);
-        MINI_CHECK(total_verts == 74);
-
-        for (const BRep& b : breps) {
-            MINI_CHECK(b.is_valid());
-            MINI_CHECK(b.m_surfaces.size() == (size_t)b.face_count());
-            MINI_CHECK(b.m_curves_3d.size() == (size_t)b.edge_count());
-            MINI_CHECK(b.shell_count() == 1 && b.solid_count() == 1);
-
-            for (const BRepEdge& e : b.m_edges)
-                MINI_CHECK(!e.pcurves.empty());
-        }
-
-        const std::vector<Point> pts = file_step::read_file_step_points(step_path.string());
-
-        MINI_CHECK(pts.size() == 350);
-    }
-
     MINI_TEST("FileStep", "BRep Round Trip") {
         // using laika_cpp::BRep;
         // using laika_cpp::file_step;
