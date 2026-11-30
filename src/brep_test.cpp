@@ -2286,6 +2286,28 @@ namespace laika_cpp {
         MINI_CHECK(std::abs(brep.volume_exact() - 500.0) < 1e-3);
     }
 
+    MINI_TEST("BRep", "From Polylines Small Faces Far From The Origin Are Planes") {
+        // A tilted 2 x 0.1 x 0.05 box 140 m out, as boolean slivers lie on a model in millimetres: its patch corners are rounded at
+        // the size of their coordinates, and every face must still be a plane with its own frame.
+        const Point o(18623.4, 137363.7, 11097.2);
+        const Vector u = Vector(1, 2, 3).normalized();
+        const Vector v = u.cross(Vector(0, 0, 1)).normalized();
+        const Vector w = u.cross(v);
+        std::vector<Point> c;
+        for (const std::array<double, 3>& k : std::vector<std::array<double, 3>>{
+                 {0, 0, 0}, {2, 0, 0}, {2, 0.1, 0}, {0, 0.1, 0}, {0, 0, 0.05}, {2, 0, 0.05}, {2, 0.1, 0.05}, {0, 0.1, 0.05}})
+            c.push_back(o + u * k[0] + v * k[1] + w * k[2]);
+        std::vector<Polyline> faces;
+        for (const std::array<int, 4>& f : std::vector<std::array<int, 4>>{
+                 {0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}})
+            faces.emplace_back(std::vector<Point>{c[f[0]], c[f[1]], c[f[2]], c[f[3]], c[f[0]]});
+        const BRep brep = BRep::from_polylines(faces);
+        MINI_CHECK(brep.is_solid());
+        for (const BRepFace& face : brep.m_faces)
+            MINI_CHECK(brep.m_surfaces[face.surface_index].kind() == Surface::Kind::Plane);
+        MINI_CHECK(std::abs(std::abs(brep.volume_exact()) - 0.01) < 1e-6);
+    }
+
     MINI_TEST("BRep", "Edge Ranges") {
         // Every edge of a box on a line three times as long, every pcurve likewise: the box is the middle third of each.
         const BRep box = BRep::create_box(2, 2, 2);
