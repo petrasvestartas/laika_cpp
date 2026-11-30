@@ -2,7 +2,6 @@
 #include "brep_check.h"
 #include "mini_test.h"
 #include "xform.h"
-#include <numbers>
 
 using namespace laika_cpp;
 using namespace laika_cpp::mini_test;
@@ -135,7 +134,7 @@ MINI_TEST("BRep Check", "Wire Open UV") {
         if (&e != &b.m_edges[s] && !e.degenerated)
             for (BRepCurveOnSurface& use : e.pcurves)
                 if (use.surface_index == side) {
-                    use.curve_2d_index = b.add_curve_2d(b.m_curves_2d[use.curve_2d_index].shifted(2.0 * std::numbers::pi, 0.0));
+                    use.curve_2d_index = b.add_curve_2d(b.m_curves_2d[use.curve_2d_index].shifted(2.0 * Tolerance::PI, 0.0));
                     const brep_check::Report report = brep_check::check(b);
                     MINI_CHECK(report.has(Status::WireOpenUV) && !report.has(Status::EdgeOffPCurve));
                     MINI_CHECK(report.summary().find("only modulo a period") != std::string::npos);

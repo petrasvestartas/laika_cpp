@@ -4,7 +4,6 @@
 #include "xform.h"
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 using namespace laika_cpp;
 using namespace laika_cpp::mini_test;
@@ -38,7 +37,7 @@ MINI_TEST("BRep BOP", "Cylinder Through Box") {
     const BRep result = bop::apply(box, drill, bop::Operation::Difference);
     MINI_CHECK(result.is_solid());
     MINI_CHECK(result.face_count() == 7);
-    MINI_CHECK(std::abs(result.volume_exact() - (8 - 2 * std::numbers::pi * 0.25)) < 1e-7);
+    MINI_CHECK(std::abs(result.volume_exact() - (8 - 2 * Tolerance::PI * 0.25)) < 1e-7);
 }
 
 MINI_TEST("BRep BOP", "Same Domain Faces") {
@@ -132,7 +131,7 @@ MINI_TEST("BRep BOP", "Analytic Result") {
         analytic = analytic && c.kind() != Curve::Kind::Nurbs;
     MINI_CHECK(analytic && sum.is_valid() && sum.as_nurbs().is_solid());
     MINI_CHECK(sum.face_count() == 10 && sum.edge_count() == 18 && sum.vertex_count() == 12);
-    MINI_CHECK(std::abs(sum.volume_exact() - (8 + 0.5 * std::numbers::pi)) < 1e-9);
+    MINI_CHECK(std::abs(sum.volume_exact() - (8 + 0.5 * Tolerance::PI)) < 1e-9);
 }
 
 MINI_TEST("BRep BOP", "Cylinder Without Seam") {
@@ -251,7 +250,7 @@ MINI_TEST("BRep BOP", "Section Ending Along A Seam") {
 
 MINI_TEST("BRep BOP", "Section Starting In A Crease") {
     // Two quarter cylinders tangent to one plane along their first rulings, the edge of one drawn 1e-5 askew in that plane, as a loose file carries a fillet: the edges cross 1.2e-5 from where the rulings do and the section starts. PutStickPavesOnCurve gives that end the vertex.
-    const double half = 0.5 * std::numbers::pi;
+    const double half = 0.5 * Tolerance::PI;
     const auto quarter = [&](double slack) {
         BRep a;
         const int surface = a.add_surface(Surface::cylinder(Point(0, 0, 0), Vector(0, 1, 0), Vector(1, 0, 0), 1.0, {0, half, -2, 3}));

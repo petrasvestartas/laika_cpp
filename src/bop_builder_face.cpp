@@ -1,7 +1,6 @@
 #include "bop_builder_face.h"
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 #include <tuple>
 
 namespace laika_cpp::bop {
@@ -128,13 +127,13 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             for (size_t k = 0; k < n; ++k) {
                 if (!alive[k] || (used[k] && k != s) || uses[k].start != uses[cur].end || distance(k) > nearest + near + uses[k].gap + uses[cur].gap)
                     continue;
-                double angle = std::fmod(in[cur] + std::numbers::pi - out[k], 2.0 * std::numbers::pi);
+                double angle = std::fmod(in[cur] + Tolerance::PI - out[k], 2.0 * Tolerance::PI);
                 if (angle < 0.0)
-                    angle += 2.0 * std::numbers::pi;
+                    angle += 2.0 * Tolerance::PI;
                 if (angle < 1e-12)
-                    angle = 2.0 * std::numbers::pi;
+                    angle = 2.0 * Tolerance::PI;
                 if (static_cast<int>(k) == twin[cur])
-                    angle = 3.0 * std::numbers::pi;
+                    angle = 3.0 * Tolerance::PI;
                 if (angle < best_angle) {
                     best_angle = angle;
                     best = static_cast<int>(k);

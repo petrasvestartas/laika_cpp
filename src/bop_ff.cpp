@@ -9,7 +9,6 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <numbers>
 
 namespace laika_cpp::bop_ff {
 namespace {
@@ -839,7 +838,7 @@ void perform_planes(const Side& a, const Plane3& pa, const Side& b, const Plane3
                 line(P3(ub[0] + pmin * db[0], ub[1] + pmin * db[1], 0), P3(ub[0] + pmax * db[0], ub[1] + pmax * db[1], 0), b.analytic),
                 std::max(tol_f1, tol_f2), false};
     // Its tangential tolerance (IntTools_Tools::ComputeIntRange): how far along the faces the section may lie where the planes meet at a shallow angle.
-    const double angle = std::atan2(cross.length(), std::abs(cosine)), dt = angle > 0.5 * std::numbers::pi - 1e-12 ? tol_f2 : tol_f1 / std::tan(angle) + tol_f2 / std::sin(angle);
+    const double angle = std::atan2(cross.length(), std::abs(cosine)), dt = angle > 0.5 * Tolerance::PI - 1e-12 ? tol_f2 : tol_f1 / std::tan(angle) + tol_f2 / std::sin(angle);
     curve.tolerance = std::max(curve.tolerance, std::hypot(dt, tol_f1));
     result.curves.push_back(std::move(curve));
     result.certified = true;

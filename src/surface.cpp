@@ -2,13 +2,12 @@
 #include "nurbs_implicit.h"
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 namespace laika_cpp {
 
 namespace {
 
-const double TWO_PI = 2.0 * std::numbers::pi;
+const double TWO_PI = 2.0 * Tolerance::PI;
 const char* const NAMES[] = {"nurbs", "plane", "cylinder", "cone", "sphere", "torus", "revolution", "extrusion"};
 
 Vector unit(const Vector& v) {
@@ -110,7 +109,7 @@ Surface Surface::recognized(const NurbsSurface& nurbs, double tolerance) {
                 return Surface(nurbs);
             std::pair<double, double> uv = s.closest_parameters(p);
             // At a pole or apex the angle is the neighbour's.
-            const bool pole = (f.kind == 2 && std::abs(std::abs(uv.second) - 0.5 * std::numbers::pi) < 1e-9) || (f.kind == 4 && (p - point).magnitude() <= tolerance);
+            const bool pole = (f.kind == 2 && std::abs(std::abs(uv.second) - 0.5 * Tolerance::PI) < 1e-9) || (f.kind == 4 && (p - point).magnitude() <= tolerance);
             const int near = j > 0 && known[j - 1] ? j - 1 : j;
             if (known[near])
                 uv = s.adjusted(pole ? row[near].first : uv.first, uv.second, {row[near].first, row[near].first, row[near].second, row[near].second});
@@ -140,7 +139,7 @@ bool Surface::is_valid() const {
         return m_profile->is_valid();
     switch (m_kind) {
     case Kind::Plane: return true;
-    case Kind::Cone: return m_radius >= 0.0 && std::abs(m_minor) < 0.5 * std::numbers::pi;
+    case Kind::Cone: return m_radius >= 0.0 && std::abs(m_minor) < 0.5 * Tolerance::PI;
     case Kind::Torus: return m_radius > 0.0 && m_minor > 0.0;
     default: return m_radius > 0.0;
     }
