@@ -217,7 +217,9 @@ double brep_diagonal(const BRep& b) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Factory helpers
 // ═══════════════════════════════════════════════════════════════════════════
-/// The plane of a rectangular bilinear patch, in lengths from its first corner along its sides; the patch itself when it is no rectangle
+/// The plane of a rectangular bilinear patch, in lengths from its first corner along its sides; the patch itself when it is no rectangle.
+/// The corners are rounded at the size of their coordinates: a small patch far from the origin is a rectangle within that rounding,
+/// not within its own size, and a patch refused here keeps no plane frame for the pcurves of its edges
 Surface plane_of(const NurbsSurface& patch) {
 
     if (patch.order(0) != 2 || patch.order(1) != 2 || patch.cv_count(0) != 2 || patch.cv_count(1) != 2)
@@ -226,9 +228,12 @@ Surface plane_of(const NurbsSurface& patch) {
     const Point o = patch.get_cv(0, 0);
     const Vector x = patch.get_cv(1, 0) - o;
     const Vector y = patch.get_cv(0, 1) - o;
+    const double rounding = 16.0 * std::numeric_limits<double>::epsilon()
+        * (std::max({std::abs(o[0]), std::abs(o[1]), std::abs(o[2])}) + x.magnitude() + y.magnitude());
 
-    if (!(x.magnitude() > 0.0) || !(y.magnitude() > 0.0) || std::abs(x.dot(y)) > 1e-12 * x.magnitude() * y.magnitude() ||
-        patch.get_cv(1, 1).distance(o + x + y) > 1e-12 * (x.magnitude() + y.magnitude()))
+    if (!(x.magnitude() > 0.0) || !(y.magnitude() > 0.0)
+        || std::abs(x.dot(y)) > 1e-12 * x.magnitude() * y.magnitude() + rounding * (x.magnitude() + y.magnitude())
+        || patch.get_cv(1, 1).distance(o + x + y) > 1e-12 * (x.magnitude() + y.magnitude()) + rounding)
         return patch;
 
     return Surface::plane(o, x.cross(y), x, {0.0, x.magnitude(), 0.0, y.magnitude()});
