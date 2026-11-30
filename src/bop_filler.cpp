@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
-#include <numbers>
 #include <numeric>
 #include <tuple>
 
@@ -42,7 +41,7 @@ NurbsSurface patch(const Surface& form, const Region& region) {
             if (period > 0.0 && b - a >= period)
                 a = region.lo[d], b = a + period;
             if (form.kind() == Surface::Kind::Sphere && d == 1)
-                a = std::max(a, -0.5 * std::numbers::pi), b = std::min(b, 0.5 * std::numbers::pi);
+                a = std::max(a, -0.5 * Tolerance::PI), b = std::min(b, 0.5 * Tolerance::PI);
             cut.set_domain(d, a, b);
         }
         return cut.nurbs();

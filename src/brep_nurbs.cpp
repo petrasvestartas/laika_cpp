@@ -3,7 +3,6 @@
 #include <array>
 #include <cmath>
 #include <functional>
-#include <numbers>
 
 namespace laika_cpp {
 
@@ -13,7 +12,7 @@ using Uv = std::array<double, 2>;
 
 /// Knots of the NURBS of an arc or segment from a0 to a1, as Curve::arc cuts it.
 std::vector<double> span_knots(double a0, double a1, bool angular) {
-    const int spans = angular ? std::max(1, static_cast<int>(std::ceil((a1 - a0) / (std::numbers::pi / 2) - 1e-9))) : 1;
+    const int spans = angular ? std::max(1, static_cast<int>(std::ceil((a1 - a0) / (Tolerance::PI / 2) - 1e-9))) : 1;
     std::vector<double> knots;
     for (int k = 0; k <= spans; ++k)
         knots.push_back(k == spans ? a1 : a0 + (a1 - a0) * k / spans);
@@ -282,7 +281,7 @@ BRep BRep::as_nurbs(bool unit_lengths) const {
     BRep b = unshared();
     const BRep source = b;
     // Consumers of NURBS were written on a quarter turn as one unit of the parameter, as the STEP reader's windows and the old primitives had it. A length runs from 0 to 1 as on the old primitives, which the old tessellation needs; without unit_lengths it keeps its own parameter, as the STEP reader had it and the boolean core needs.
-    const double quarter = std::numbers::pi / 2;
+    const double quarter = Tolerance::PI / 2;
     const auto stretch = [&](const Surface& s, int d) {
         const bool angular = s.period(d) > 0.0 || (d == 1 && s.kind() == Surface::Kind::Sphere);
         return angular ? 1.0 / quarter : unit_lengths ? 1.0 / (s.domain(d).second - s.domain(d).first) : 1.0;

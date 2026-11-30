@@ -1,13 +1,12 @@
 #include "curve.h"
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 namespace laika_cpp {
 
 namespace {
 
-const double TWO_PI = 2.0 * std::numbers::pi;
+const double TWO_PI = 2.0 * Tolerance::PI;
 const char* const NAMES[] = {"nurbs", "line", "circle", "ellipse", "parabola", "hyperbola"};
 
 Vector unit(const Vector& v) {
@@ -152,7 +151,7 @@ Curve Curve::recognized(const NurbsCurve& nurbs, double tolerance) {
     if (!(level / (mid - half) > 0.0) || !(level / (mid + half) > 0.0))
         return Curve(nurbs);
     const double major = std::sqrt(level / (mid - half)) * size, minor = std::sqrt(level / (mid + half)) * size;
-    const double turn = 0.5 * std::atan2(B, A - C) + std::numbers::pi / 2;
+    const double turn = 0.5 * std::atan2(B, A - C) + Tolerance::PI / 2;
     const Point center = mean + e1 * (cx * size) + e2 * (cy * size);
     const bool round = major - minor <= slack;
     const Vector x = round ? unit(p[0] - center) : e1 * std::cos(turn) + e2 * std::sin(turn);
@@ -327,7 +326,7 @@ void Curve::reverse() {
 }
 
 void Curve::arc(double a0, double a1, std::vector<std::array<double, 3>>& controls, std::vector<double>& knots) {
-    const int spans = std::max(1, static_cast<int>(std::ceil((a1 - a0) / (std::numbers::pi / 2) - 1e-9)));
+    const int spans = std::max(1, static_cast<int>(std::ceil((a1 - a0) / (Tolerance::PI / 2) - 1e-9)));
     const double step = (a1 - a0) / spans, weight = std::cos(0.5 * step);
     controls.clear();
     knots.clear();
@@ -343,14 +342,14 @@ void Curve::arc(double a0, double a1, std::vector<std::array<double, 3>>& contro
 }
 
 double Curve::rational(double angle, double a0, double a1) {
-    const int spans = std::max(1, static_cast<int>(std::ceil((a1 - a0) / (std::numbers::pi / 2) - 1e-9)));
+    const int spans = std::max(1, static_cast<int>(std::ceil((a1 - a0) / (Tolerance::PI / 2) - 1e-9)));
     const double step = (a1 - a0) / spans;
     const int k = std::clamp(static_cast<int>(std::floor((angle - a0) / step)), 0, spans - 1);
     return a0 + step * (k + 0.5 * (1.0 + std::tan(0.5 * (angle - a0 - (k + 0.5) * step)) / std::tan(0.25 * step)));
 }
 
 double Curve::angle(double parameter, double a0, double a1) {
-    const int spans = std::max(1, static_cast<int>(std::ceil((a1 - a0) / (std::numbers::pi / 2) - 1e-9)));
+    const int spans = std::max(1, static_cast<int>(std::ceil((a1 - a0) / (Tolerance::PI / 2) - 1e-9)));
     const double step = (a1 - a0) / spans;
     const int k = std::clamp(static_cast<int>(std::floor((parameter - a0) / step)), 0, spans - 1);
     return a0 + (k + 0.5) * step + 2.0 * std::atan((2.0 * (parameter - a0 - k * step) / step - 1.0) * std::tan(0.25 * step));

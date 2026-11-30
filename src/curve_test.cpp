@@ -3,7 +3,6 @@
 #include "primitives.h"
 #include <array>
 #include <cmath>
-#include <numbers>
 
 using namespace laika_cpp::mini_test;
 
@@ -11,7 +10,7 @@ namespace laika_cpp {
 
 namespace {
 
-const double PI = std::numbers::pi;
+const double PI = Tolerance::PI;
 const Point O(3.0, -2.0, 5.0);
 const Vector X(2.0, -1.0, 0.0), Y(1.0, 2.0, 2.0);
 

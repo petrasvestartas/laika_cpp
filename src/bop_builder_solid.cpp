@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
-#include <numbers>
 #include <numeric>
 #include <tuple>
 
@@ -41,7 +40,7 @@ double winding(const Mesh& mesh, const Point& p) {
             const double denominator = lx * ly * lz + x.dot(y) * lz + y.dot(z) * lx + z.dot(x) * ly;
             sum += 2.0 * std::atan2(numerator, denominator);
         }
-    return sum / (4.0 * std::numbers::pi);
+    return sum / (4.0 * Tolerance::PI);
 }
 
 void build_solids(BRep& result, const std::vector<BRepRef>& faces) {

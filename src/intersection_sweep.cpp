@@ -4,7 +4,6 @@
 #include <cmath>
 #include <functional>
 #include <limits>
-#include <numbers>
 
 namespace laika_cpp::intersection_sweep {
 namespace {
@@ -14,7 +13,7 @@ using intersection_analytic::Section;
 using Kind = Curve::Kind;
 using P2 = std::array<double, 2>;
 using Poly = std::vector<double>;
-constexpr double two_pi = 2.0 * std::numbers::pi;
+constexpr double two_pi = 2.0 * Tolerance::PI;
 constexpr double angular = 1e-12;
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
@@ -148,7 +147,7 @@ Result2d analytic(const Curve2d& a, const Curve2d& b, double tol) {
         return r;
     const bool round = b.period() > 0;
     std::vector<std::pair<double, bool>> found;
-    for (double chart : {0.0, std::numbers::pi}) {
+    for (double chart : {0.0, Tolerance::PI}) {
         if (chart > 0 && !round)
             break;
         const double flip = chart > 0 ? -1.0 : 1.0;

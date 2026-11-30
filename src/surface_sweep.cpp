@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <numbers>
 
 namespace laika_cpp {
 
@@ -96,7 +95,7 @@ std::pair<double, double> Surface::sweep_parameters(const Point& point) const {
     if (!turned)
         return {t, (d - q).dot(m_z)};
     const bool axial = !(rho > 0.0) || !(std::hypot(q.dot(m_x), q.dot(m_y)) > 0.0);
-    return {axial ? m_domain[0] : Curve::wrapped(std::atan2(d.dot(m_y), d.dot(m_x)) - std::atan2(q.dot(m_y), q.dot(m_x)), m_domain[0], 2.0 * std::numbers::pi), t};
+    return {axial ? m_domain[0] : Curve::wrapped(std::atan2(d.dot(m_y), d.dot(m_x)) - std::atan2(q.dot(m_y), q.dot(m_x)), m_domain[0], 2.0 * Tolerance::PI), t};
 }
 
 int Surface::sweep_coincident(const Surface& other, double tolerance) const {
