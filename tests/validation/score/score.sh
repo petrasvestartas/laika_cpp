@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# score.sh <session_cpp build dir> <out dir> [key|subset|full] [old|bop] [--jobs 2] [--timeout s] [--prev <run dir>] [--pics n]
+# score.sh <laika_cpp build dir> <out dir> [key|subset|full] [old|bop] [--jobs 2] [--timeout s] [--prev <run dir>] [--pics n]
 # Tiers: key (key.tsv, about 30 booleans, 20 s each) per edit, subset (subset.tsv, 150, 60 s each) per change, full (all
 # 2705, 180 s each) at milestones. Links score_drv against the build, runs the real booleans (one process each, per-boolean timeout, results appended
-# as they finish so a partial or resumed run is usable) and judges them against OCCT. Data: $SCORE_DATA (cases.tsv,
+# as they finish so a partial or resumed run is usable) and judges them against OCCT. $SCORE_PY: a python with OCP. Data: $SCORE_DATA (cases.tsv,
 # ref.tsv, occt_operands.tsv; made by prep.py and occt_ref.py when missing; smlib_ref.tsv, the second oracle, by
 # smlib_ref.py). --prev prints the change against that run; --pics n also draws the first n changed cases (pics.py).
 # Geometry (key and subset): OCCT's result shapes are stored once in $SCORE_DATA/geo (occt_ref.py geo), each of our
@@ -10,9 +10,8 @@
 # <out dir>/geo.tsv; the summary's "equal" needs them, "equal by counts" is the number as it was.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-S=/tmp/claude-0/-home-user-wood-research/8b288b7c-72c4-56e2-9565-a39939e050f9/scratchpad
-PY=/tmp/claude-0/-home-user/8b288b7c-72c4-56e2-9565-a39939e050f9/scratchpad/ocp/venv/bin/python
-D=${SCORE_DATA:-$S/score}
+D=${SCORE_DATA:?set SCORE_DATA to the data dir (cases.tsv, ref.tsv, geo/; see ../README.md)}
+PY=${SCORE_PY:?set SCORE_PY to a python with OCP (see ../README.md)}
 [ $# -ge 2 ] || { sed -n 2p "$0"; exit 2; }
 BUILD=$1; OUT=$2; shift 2
 MODE=subset; ENTRY=old; JOBS=2; LIMIT=; PREV=; PICS=

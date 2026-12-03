@@ -28,7 +28,7 @@ with open(tsv) as f:
         rows[r["case"]] = r
 os.makedirs(out, exist_ok=True)
 for case in sys.argv[4:]:
-    path = os.path.join(repo, "results", "meshes", "session_cpp", case + ".step")
+    path = os.path.join(repo, "results", "meshes", "laika_cpp", case + ".step")
     rd = STEPControl_Reader()
     if rd.ReadFile(path) != IFSelect_RetDone:
         print("cannot read", path)

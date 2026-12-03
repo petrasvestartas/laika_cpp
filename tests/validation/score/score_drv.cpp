@@ -44,10 +44,10 @@
 #include "bop.h"
 #endif
 #ifndef SCORE_OP
-#define SCORE_OP session_cpp::brep_boolean::Operation
+#define SCORE_OP laika_cpp::brep_boolean::Operation
 #endif
 
-using namespace session_cpp;
+using namespace laika_cpp;
 
 static double since(std::chrono::steady_clock::time_point t0) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();

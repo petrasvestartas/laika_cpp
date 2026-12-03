@@ -10,9 +10,8 @@ import html, json, os, re, resource, shutil, subprocess, sys
 run = sys.argv[1]
 opt = dict(zip(sys.argv[2::2], sys.argv[3::2]))
 HERE = os.path.dirname(os.path.abspath(__file__))
-S = '/tmp/claude-0/-home-user-wood-research/8b288b7c-72c4-56e2-9565-a39939e050f9/scratchpad'
-PY = '/tmp/claude-0/-home-user/8b288b7c-72c4-56e2-9565-a39939e050f9/scratchpad/ocp/venv/bin/python'
-D = os.environ.get('SCORE_DATA', S + '/score')
+PY = os.environ['SCORE_PY']
+D = os.environ['SCORE_DATA']
 OPS = ['intersection', 'union', 'a-b', 'b-a', 'xor']
 EMPTY = {'pos': [], 'idx': [], 'edges': [], 'verts': [], 'counts': [0, 0, 0]}
 pics = opt.get('--out', run + '/pics')
@@ -21,7 +20,7 @@ os.makedirs(work, exist_ok=True)
 for f in ('page.html', 'shoot.cjs'):
     shutil.copy(os.path.join(HERE, f), work)
 if not os.path.exists(work + '/node_modules'):
-    os.symlink(S + '/shots/node_modules', work + '/node_modules')
+    os.symlink(os.environ['SCORE_NODE_MODULES'], work + '/node_modules')
 DRV = pics + '/drv'
 if not os.path.exists(DRV):
     build, entry = open(run + '/run.info').read().split()[:2]

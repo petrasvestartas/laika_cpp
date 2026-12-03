@@ -48,7 +48,7 @@ async function run(name, title){
   }
   for (let row=0; row<2; row++){
     const set = row ? occt : ours, other = row ? ours : occt;
-    const rl = document.createElement('div'); rl.className='row'; rl.style.top=(top+row*ch+ch/2-30)+'px'; rl.textContent = row ? 'OCCT' : 'session_cpp'; labels.appendChild(rl);
+    const rl = document.createElement('div'); rl.className='row'; rl.style.top=(top+row*ch+ch/2-30)+'px'; rl.textContent = row ? 'OCCT' : 'laika_cpp'; labels.appendChild(rl);
     for (let col=0; col<cols; col++){
       const x = left + col*cw, y = top + row*ch;
       r.setViewport(x, H-y-ch, cw, ch); r.setScissor(x, H-y-ch, cw, ch);

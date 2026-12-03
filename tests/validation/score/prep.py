@@ -1,4 +1,6 @@
-# prep.py <data dir>: the scoreboard's fixed inputs, written once into <data dir>:
+# prep.py <data dir>: the scoreboard's fixed inputs, written once into <data dir>, from $SCORE_BENCH (the STEP corpus,
+# brep_boolean_bench), $SCORE_STEPFIX (operands.tsv), $SCORE_CX and $SCORE_CX_OCCT (the timber and chair cases and their
+# OCCT results; $SCORE_CX_ROOT replaces a literal $S in their specs):
 #   cases.tsv  suite case family tol specA specB occtA occtB   (1850/5 corpus + 785/5 timber + 70/5 chair cases)
 #   ref.tsv    suite case op status faces edges vertices valid volume meshvol meshacc   (OCCT results)
 # OCCT results come from occt_ref_full*.tsv (occt_ref.py ref shards: adaptive volumes, current units) where it has them, else
@@ -9,11 +11,8 @@
 # driver does not mesh every shell to find the largest.
 import glob, os, re, sys
 D = sys.argv[1]
-S = '/tmp/claude-0/-home-user-wood-research/8b288b7c-72c4-56e2-9565-a39939e050f9/scratchpad'
-BENCH = '/home/user/session_data/brep_boolean_bench'
-CX = '/tmp/claude-0/-home-user/8b288b7c-72c4-56e2-9565-a39939e050f9/scratchpad/stepfix/cx/run/cases.tsv'
-STEPFIX = S + '/stepfix/operands.tsv'
-CX_OCCT = '/home/user/wood_research/docs/validation/complex_bench/raw/raw_occt.txt'
+BENCH, STEPFIX, CX, CX_OCCT = (os.environ[k] for k in ('SCORE_BENCH', 'SCORE_STEPFIX', 'SCORE_CX', 'SCORE_CX_OCCT'))
+S = os.environ.get('SCORE_CX_ROOT', '')
 FAMILY = {'nist_edm': 'NIST', 'occt_data': 'OCCT data', 'occt_booltest': 'OCCT data', 'hf_brepground': 'BRepGround',
           'hf_zero_to_cad': 'Zero-To-CAD', 'mcneel_rebuilt': 'McNeel', 'hf_brepmfr': 'BRepMFR', 'github_misc': 'github',
           'forum': 'forum', 'pair': 'pair', 'elem': 'timber element', 'joint': 'timber joint', 'chair': 'chair', 'twisted': 'chair'}

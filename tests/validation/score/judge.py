@@ -27,9 +27,8 @@
 import os, re, sys, json, collections
 run = sys.argv[1]
 opt = dict(zip(sys.argv[2::2], sys.argv[3::2]))
-S = '/tmp/claude-0/-home-user-wood-research/8b288b7c-72c4-56e2-9565-a39939e050f9/scratchpad'
-D = opt.get('--data', S + '/score')
-STEPFIX = S + '/stepfix/operands.tsv'
+D = opt.get('--data') or os.environ['SCORE_DATA']
+STEPFIX = os.environ.get('SCORE_STEPFIX', D + '/../stepfix/operands.tsv')
 CATS = ['equal', 'volume-only', 'different', 'fail']
 
 

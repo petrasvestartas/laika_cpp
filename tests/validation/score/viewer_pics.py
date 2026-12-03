@@ -9,9 +9,8 @@ import json, math, os, re, subprocess, sys
 run = sys.argv[1]
 opt = dict(zip(sys.argv[2::2], sys.argv[3::2]))
 HERE = os.path.dirname(os.path.abspath(__file__))
-S = '/tmp/claude-0/-home-user-wood-research/8b288b7c-72c4-56e2-9565-a39939e050f9/scratchpad'
-DIST = os.environ.get('VIEWER_DIST', S + '/viewer/dist')
-PB = os.environ.get('PANEL_PB', S + '/viewer/target_native/release/panel_pb')
+DIST = os.environ['VIEWER_DIST']
+PB = os.environ['PANEL_PB']
 out = opt.get('--out', run + '/viewer_pics')
 three = out + '/threejs'
 scene = out + '/scene'
@@ -81,7 +80,7 @@ def build(n, title):
     text(title, [-0.9 * rad, 0, 1.45 * rad], 0.13)
     for row, (set_, other) in enumerate(((ours, occt), (occt, ours))):
         oz = -row * ch
-        text('OCCT' if row else 'session_cpp', [-1.9 * rad, 0, oz], 0.14)
+        text('OCCT' if row else 'laika_cpp', [-1.9 * rad, 0, oz], 0.14)
         for col in range(cols):
             o = (col * cw, oz)
             s = set_[col + 1] if col else set_[0]
@@ -113,7 +112,7 @@ def build(n, title):
     return cols
 
 
-D = os.environ.get('SCORE_DATA', S + '/score')
+D = os.environ['SCORE_DATA']
 family = {(w[0], w[1]): w[2] for w in (l.split('\t') for l in open(D + '/cases.tsv') if not l.startswith('#'))}
 jobs = []
 for w, n in zip(todo, names):
