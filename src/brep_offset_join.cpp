@@ -361,7 +361,7 @@ NurbsSurface approximate(const Field& field, double tolerance) {
                     for (int b = 0; b <= 4; ++b) {
                         const double x = (i + a / 4.0) / (nu - 1);
                         const double y = (j + b / 4.0) / (nv - 1);
-                        if (field(x, y).distance(result.point_at(x, y)) <= tolerance * 0.0625)
+                        if (field(x, y).distance(Point(result.point(x, y))) <= tolerance * 0.0625)
                             continue;
                         require(a % 4 != 0 || b % 4 != 0, "BRep offset join interpolation exceeds tolerance at a grid node");
                         refine_u = refine_u || a % 4 != 0;

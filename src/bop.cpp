@@ -141,16 +141,30 @@ struct Builder {
                 for (size_t k = noted; k < report.log.size(); ++k)
                     report.log[k] += std::string(" (face ") + "AB"[f.operand] + std::to_string(f.local) + ")";
             }
+            const size_t made = pieces.size();
             for (auto& loops : faces) {
                 Piece piece;
                 piece.face = static_cast<int>(id);
                 piece.loops = std::move(loops);
+                // The edges that tell a piece from another (BOPTools_Set): not the degenerated ones, which each face has of its own.
                 for (const auto& loop : piece.loops)
                     for (int k : loop)
-                        piece.images.push_back(list[k].image);
+                        if (const PaveBlock& block = ds.blocks[list[k].image]; block.edge < 0 || !ds.edges[block.edge].degenerated)
+                            piece.images.push_back(list[k].image);
                 std::sort(piece.images.begin(), piece.images.end());
                 piece.images.erase(std::unique(piece.images.begin(), piece.images.end()), piece.images.end());
                 pieces.push_back(std::move(piece));
+            }
+            // An In or Sc edge that cuts nothing off, a slit, is an edge of the piece it lies in all the same (PerformInternalShapes): it tells the piece from another.
+            for (size_t i = boundary; i < list.size(); i += 2) {
+                const auto holds = [&](const Piece& piece) { return std::binary_search(piece.images.begin(), piece.images.end(), list[i].image); };
+                if (std::any_of(pieces.begin() + made, pieces.end(), holds))
+                    continue;
+                for (size_t k = made; k < pieces.size(); ++k)
+                    if (region_of(pieces[k]).state(list[i].pcurve.at(0.5)) == 1) {
+                        pieces[k].images.insert(std::upper_bound(pieces[k].images.begin(), pieces[k].images.end(), list[i].image), list[i].image);
+                        break;
+                    }
             }
         }
     }
@@ -192,9 +206,8 @@ struct Builder {
         return l;
     }
 
-    bool sample(Piece& piece) {
-        if (piece.has_point)
-            return true;
+    /// A piece as a region of its face's parameters
+    Region region_of(const Piece& piece) const {
         const Face& f = ds.faces[piece.face];
         Region region;
         region.eps = f.region.eps;
@@ -208,9 +221,15 @@ struct Builder {
             }
             region.add_loop(std::move(l.polygons[k]), l.winds[k]);
         }
-        if (!region.interior(piece.uv))
+        return region;
+    }
+
+    bool sample(Piece& piece) {
+        if (piece.has_point)
+            return true;
+        if (!region_of(piece).interior(piece.uv))
             return false;
-        piece.point = ds.surface_of(f).point_at(piece.uv[0], piece.uv[1]);
+        piece.point = ds.surface_of(ds.faces[piece.face]).point_at(piece.uv[0], piece.uv[1]);
         piece.has_point = true;
         return true;
     }
@@ -365,6 +384,7 @@ struct Builder {
         for (const auto& [unused, group] : groups) {
             const int other = 1 - ds.faces[pieces[group[0]].face].operand;
             int state = 2, first = -1, in = 0, out = 0;
+            bool on = false;
             for (int k : group) {
                 in += votes[k][0];
                 out += votes[k][1];
@@ -382,8 +402,19 @@ struct Builder {
                     break;
                 try {
                     const double tolerance = std::max(ds.faces[piece.face].tolerance, 1e-7) + ds.fuzzy;
-                    const brep_classify::State s = brep_classify::point(*solids[other], piece.point, tolerance);
-                    state = s == brep_classify::State::Inside ? 1 : s == brep_classify::State::Outside ? -1 : 2;
+                    // A point on the other operand tells nothing: a piece that touches it where it was sampled, as a ball does a face, is asked at other places.
+                    std::vector<Point> points{piece.point};
+                    for (size_t k = 0; k < points.size() && state == 2; ++k) {
+                        const brep_classify::State s = brep_classify::point(*solids[other], points[k], tolerance);
+                        state = s == brep_classify::State::Inside ? 1 : s == brep_classify::State::Outside ? -1 : 2;
+                        on = on || s == brep_classify::State::Boundary;
+                        if (k > 0 || state != 2)
+                            continue;
+                        const Region region = region_of(piece);
+                        for (const auto& [u, v] : {std::pair{0.37, 0.63}, std::pair{0.63, 0.31}, std::pair{0.23, 0.77}})
+                            if (const Point q(region.lo[0] + u * (region.hi[0] - region.lo[0]), region.lo[1] + v * (region.hi[1] - region.lo[1]), 0); region.state(q) == 1)
+                                points.push_back(ds.surface_of(ds.faces[piece.face]).point_at(q[0], q[1]));
+                    }
                 } catch (const std::exception& error) {
                     report.log.push_back(std::string("classify: ") + error.what());
                 }
@@ -392,8 +423,10 @@ struct Builder {
                 try {
                     if (!meshes[other])
                         meshes[other] = std::make_unique<Mesh>(ds.brep(other).mesh());
-                    state = std::abs(winding(*meshes[other], pieces[first].point)) > 0.5 ? 1 : -1;
-                    report.log.push_back("classified by winding number");
+                    const double turns = std::abs(winding(*meshes[other], pieces[first].point));
+                    state = turns > 0.5 ? 1 : -1;
+                    // A point on the other operand, to the classifier or at half a turn of its mesh, is a guess.
+                    report.log.push_back(on || std::abs(turns - 0.5) < 0.25 ? "classification undecided: a piece lies on the other operand where it was sampled" : "classified by winding number");
                 } catch (const std::exception& error) {
                     report.log.push_back(std::string("winding number: ") + error.what());
                 }
@@ -667,8 +700,8 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
         out.failure = "result is not a closed solid";
     }
     for (const std::string& line : out.log)
-        if (out.failure.empty() && line.rfind("classification conflict", 0) == 0)
-            out.failure = "pieces of one block are inside and outside the other operand";
+        if (out.failure.empty() && line.rfind("classification", 0) == 0)
+            out.failure = line.rfind("classification conflict", 0) == 0 ? "pieces of one block are inside and outside the other operand" : "a piece could not be told inside from outside the other operand";
     if (out.failure.empty())
         out.failure = invalid(ds, result);
     // Where the analytic operands do not give a solid, their NURBS may: the result is then NURBS.

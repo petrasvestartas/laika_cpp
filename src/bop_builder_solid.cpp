@@ -89,6 +89,10 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
                 normal *= -1.0;
             const double sense = orientation == BRepOrientation::Reversed ? -1.0 : 1.0;
             Vector inward = normal.cross(axis * sense);
+            // GetApproxNormalToFaceOnEdge: the face is looked at a small way in from the edge, where faces tangent along it have parted.
+            const Point on = s.point_at(uv[0], uv[1]), in = s.closest_point(on + inward * (1e-3 * c.at(0.0).distance(p)));
+            if (in.distance(on) > 0.0)
+                inward = Vector(in[0] - on[0], in[1] - on[1], in[2] - on[2]);
             if (i == 0)
                 reference = inward;
             around.push_back({std::atan2(reference.cross(inward).dot(axis), reference.dot(inward)), static_cast<int>(i)});
@@ -126,9 +130,10 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
         boxes.push_back(box);
     }
     const auto size = [](const Box& b) { return (b.hi[0] - b.lo[0]) * (b.hi[1] - b.lo[1]) * (b.hi[2] - b.lo[2]); };
+    // A cavity may touch the shell around it: its box reaches as far, to rounding.
     const auto inside = [](const Box& in, const Box& out) {
         for (int d = 0; d < 3; ++d)
-            if (in.lo[d] < out.lo[d] || in.hi[d] > out.hi[d])
+            if (in.lo[d] < out.lo[d] - 1e-7 || in.hi[d] > out.hi[d] + 1e-7)
                 return false;
         return true;
     };
@@ -150,16 +155,21 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
         for (size_t i = 0; i < list[h].size() && samples.size() < 4 && closed[h]; ++i) {
             Point uv;
             const Region region = face_region(result, list[h][i].index, 1e-7);
+            const Surface& s = result.m_surfaces[result.m_faces[list[h][i].index].surface_index];
             if (region.interior(uv))
-                samples.push_back(result.m_surfaces[result.m_faces[list[h][i].index].surface_index].point_at(uv[0], uv[1]));
+                samples.push_back(s.point_at(uv[0], uv[1]));
+            // A shell of few faces is asked at more places: the first may be where it touches the shell around it.
+            for (const auto& [u, v] : {std::pair{0.37, 0.63}, std::pair{0.63, 0.31}, std::pair{0.23, 0.77}})
+                if (const Point q(region.lo[0] + u * (region.hi[0] - region.lo[0]), region.lo[1] + v * (region.hi[1] - region.lo[1]), 0); samples.size() < 4 && list[h].size() < 4 && region.state(q) == 1)
+                    samples.push_back(s.point_at(q[0], q[1]));
         }
         for (size_t o = 0; o < list.size() && !samples.empty(); ++o) {
-            if (o == h || !closed[o] || !inside(boxes[h], boxes[o]) || size(boxes[o]) <= size(boxes[h]) || (around[h] >= 0 && size(boxes[o]) >= size(boxes[around[h]])))
+            if (o == h || !closed[o] || around[o] == static_cast<int>(h) || !inside(boxes[h], boxes[o]) || size(boxes[o]) < (1.0 - 1e-9) * size(boxes[h]) || (around[h] >= 0 && size(boxes[o]) >= size(boxes[around[h]])))
                 continue;
             // The point classifier reads NURBS.
             const BRep part = subset(result, list[o]).as_nurbs();
             brep_classify::State state = brep_classify::State::Unknown;
-            for (size_t i = 0; i < samples.size() && state == brep_classify::State::Unknown; ++i)
+            for (size_t i = 0; i < samples.size() && state != brep_classify::State::Inside && state != brep_classify::State::Outside; ++i)
                 try {
                     state = brep_classify::point(part, samples[i], 1e-7);
                 } catch (const std::exception&) {
@@ -176,8 +186,15 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
     std::vector<std::vector<BRepRef>> outer;
     std::vector<std::vector<int>> inner;
     std::vector<int> slot(list.size(), -1);
+    // A shell an even number of shells deep is a solid's own: a solid may lie in the cavity of another.
+    const auto deep = [&](int k) {
+        int depth = 0;
+        for (; around[k] >= 0 && depth < static_cast<int>(around.size()); k = around[k])
+            ++depth;
+        return depth;
+    };
     for (size_t k = 0; k < list.size(); ++k)
-        if (around[k] < 0 || around[around[k]] >= 0) {
+        if (deep(static_cast<int>(k)) % 2 == 0) {
             slot[k] = static_cast<int>(outer.size());
             outer.push_back(list[k]);
             inner.push_back({});

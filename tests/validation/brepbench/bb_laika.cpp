@@ -57,7 +57,7 @@ static Xform z_to(V3 d) {
     d = unit(d);
     if (d.z > 1.0 - 1e-15) return Xform::identity();
     if (d.z < -1.0 + 1e-15) return Xform::rotation_x(PI);
-    return Xform::rotation(Vector(-d.y, d.x, 0.0), std::acos(d.z));
+    return Xform::rotation(Vector(-d.y, d.x, 0.0), std::atan2(std::hypot(d.x, d.y), d.z)); // not acos: a direction a millionth off z
 }
 
 static BRep moved(BRep b, const Xform& x) {
@@ -302,7 +302,7 @@ static void cases_tangent() {
     CASES["tangent/grazing-cylinders"] = [] { return I(cyl(5, {-15, 0, 0}, {30, 0, 0}), cyl(5, {0, -15, 9.99}, {0, 30, 0})); };
     CASES["tangent/hairline-slot"] = [] { return D(box(0, 0, 0, 10, 10, 10), box(5, -1, 5, 5.000001, 11, 11)); };
     CASES["tangent/half-balls-overlapping"] = [] {
-        return U(I(ball(5, {0, 0, 0}), box(-6, -6, 0, 6, 6, 6)), I(ball(5, {0, 0, 0}), box(0, -6, -6, 6, 6, 6)));
+        return U(I(ball(5, {0, 0, 0}), box(-6, -6, 0, 6, 6, 6)), I(ball(5, {0, 0, 0}, {1, 0, 0}), box(0, -6, -6, 6, 6, 6))); // poles as the case puts them
     };
     CASES["tangent/half-tori-overlapping"] = [] {
         return U(I(torus(10, 3), box(-14, -14, 0, 14, 14, 4)), I(torus(10, 3), box(0, -14, -4, 14, 14, 4)));

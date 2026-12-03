@@ -136,6 +136,7 @@ struct Section {
     std::shared_ptr<const Curve> world, pcurve_a, pcurve_b; // as bop_ff returned them
     double tolerance = 0.0;
     std::vector<Pave> paves;
+    double reduced = 0.0; // its tolerance without the tangential one the filler works with: what its edges keep (CorrectToleranceOfSE)
 };
 
 /// BOPDS_DS over two operands: shapes with their own growing tolerance, paves, pave blocks, common blocks, face info, section curves and the interference log

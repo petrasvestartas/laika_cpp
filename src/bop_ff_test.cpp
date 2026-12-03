@@ -253,7 +253,7 @@ MINI_TEST("Bop FF", "Planes At A Shallow Angle") {
     const BRep b = a.transformed(Xform::rotation_x(1e-3));
     const bop_ff::Result r = bop_ff::intersect(a, face_near(a, Point(0, 0, 1)), b, face_near(b, Point(0, 0, 1)), 0.0);
     MINI_CHECK(!r.same_domain && r.curves.size() == 1);
-    MINI_CHECK(std::abs(r.curves[0].tolerance - 3e-4) < 1e-6);
+    MINI_CHECK(std::abs(r.curves[0].tangential - 3e-4) < 1e-6 && r.curves[0].tolerance < 1e-6);
 }
 
 MINI_TEST("Bop FF", "Saddle Against A Plane") {

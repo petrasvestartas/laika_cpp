@@ -6,9 +6,9 @@ leaving `src/` alone. Run them one at a time, at `--jobs 2`.
 | | what | baseline (2026-12-03, main 3f7159d) |
 |---|---|---|
 | `score/` | `bop::apply` on real STEP parts, each result compared with OCCT's | key 28 / 28 / 29 of 30, subset 134 / 131 / 138 of 145 |
-| `brepbench/` | [brep-bench](https://github.com/bmander/brep-bench): solids graded against closed-form volume and area | 114 pass of 221 built (581 cases) |
+| `brepbench/` | [brep-bench](https://github.com/bmander/brep-bench): solids graded against closed-form volume and area | 146 pass of 221 built (581 cases) |
 
-Both equal session_cpp 07827941 row for row, but for one brep-bench case (below).
+The scoreboard equals session_cpp 07827941 row for row; brep-bench stood at 114 pass, 6 wrong (25 as-is) there and on main 3f7159d.
 
 ## Data
 
@@ -69,7 +69,7 @@ The three numbers, of the booleans where OCCT gives a valid result and our opera
 bash brepbench/run.sh <build dir> <brep-bench clone> <board.json> <out dir>
 ```
 
-About 12 min. `build.sh` links `bb_laika.cpp`, the runner holding every case (`bb_laika CASE OUT.stl [OUT.step]`,
+About 4 min. `build.sh` links `bb_laika.cpp`, the runner holding every case (`bb_laika CASE OUT.stl [OUT.step]`,
 `--list`); `setup_harness.py` adds the kernel to a copy of the clone (the clone is read, never run from or written);
 the copy's `harness/run.py` runs all 581 cases twice and `report.py` writes `results.md` and `results.tsv` here, with
 OCCT's and SMLib's outcomes from the board. The harness measures the STEP file the runner writes and grades it
@@ -86,21 +86,19 @@ refused; **as-is** (`BB_AS_IS=1`, the first runner's behaviour) writes it as the
 
 | cases | n | laika_cpp pass / refused / wrong / timeout | as-is | OCCT pass | SMLib pass |
 |---|---|---|---|---|---|
-| the first runner's (primitives, booleans) | 111 | 81 / 24 / 6 / 0 | 83 / 3 / 25 / 0 | 105 | 50 |
-| built now | 221 | 114 / 99 / 6 / 2 | 116 / 78 / 25 / 2 | 180 | 50 |
-| all | 581 | 114 / 459 / 6 / 2 | 116 / 438 / 25 / 2 | 432 | 85 |
+| the first runner's (primitives, booleans) | 111 | 111 / 0 / 0 / 0 | 111 / 0 / 0 / 0 | 105 | 50 |
+| built now | 221 | 146 / 75 / 0 / 0 | 146 / 75 / 0 / 0 | 180 | 50 |
+| all | 581 | 146 / 435 / 0 / 0 | 146 / 435 / 0 / 0 | 432 | 85 |
 
-session_cpp gave 83 / 3 / 24 and 1 crashed on the 111: `singular/napkin-ring-poles-on-its-rims` crashed there and
-is wrong here (refused by the rule). The rule turns 19 wrong answers into refusals and costs two passes
-(`boolean/nested-shells`, `tangent/cube-turned-a-hair`: right volume and area, a failed check).
+No result is wrong and bop flags none, so the two gradings agree. On main 3f7159d the 111 stood at 81 / 24 / 6 / 0
+(83 / 3 / 25 / 0 as-is): tangent contact, sections through a pole or an apex and shallow crossings, since fixed in
+`src/bop_filler.cpp`, `bop_ff.cpp`, `bop.cpp` and `bop_builder_solid.cpp` (minitests `BRep BOP`); `offset/box-grown` and
+`offset/tetrahedron-grown` ran over 60 s in `brep_offset_join.cpp` and take 25 s and 11 s.
 
-Added to the first runner's 111: offset 43 (5 pass, 2 timeout, 36 declined by the kernel), shell 43 (7 pass, 36
+Added to the first runner's 111: offset 43 (7 pass, 36 declined by the kernel), shell 43 (7 pass, 36
 declined), thicken 11 (8 pass, 3 declined), NURBS faces 6 (6 pass: four blocks under a Bézier or B-spline patch,
 two saddle drums), quadrics by scaling a primitive 5 (5 pass), one chamfer and one draft built from cones (2 pass).
-Wrong with the rule: `boolean/steinmetz-union`, `singular/balls-meeting-through-a-pole`,
-`tangent/cylinder-inscribed-through-a-cube`, `tangent/midsphere-common`,
-`tangent/small-cylinder-slid-a-fiftieth-common`, `tangent/torus-through-a-square-slab`. Timeout:
-`offset/box-grown`, `offset/tetrahedron-grown`. `results.md` lists every built case with the kernel's reason.
+`results.md` lists every built case with the kernel's reason.
 
 How the runner builds what the kernel has no constructor for:
 

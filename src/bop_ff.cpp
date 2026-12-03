@@ -839,7 +839,7 @@ void perform_planes(const Side& a, const Plane3& pa, const Side& b, const Plane3
                 std::max(tol_f1, tol_f2), false};
     // Its tangential tolerance (IntTools_Tools::ComputeIntRange): how far along the faces the section may lie where the planes meet at a shallow angle.
     const double angle = std::atan2(cross.length(), std::abs(cosine)), dt = angle > 0.5 * Tolerance::PI - 1e-12 ? tol_f2 : tol_f1 / std::tan(angle) + tol_f2 / std::sin(angle);
-    curve.tolerance = std::max(curve.tolerance, std::hypot(dt, tol_f1));
+    curve.tangential = std::hypot(dt, tol_f1);
     result.curves.push_back(std::move(curve));
     result.certified = true;
 }
@@ -1367,8 +1367,17 @@ bool closed_form(const Context& c, Result& result) {
             std::sort(cuts[i].begin(), cuts[i].end());
         }
         const auto at_start = [&](double t) { return (origin && std::abs(std::remainder(t - start, s.curve.period())) <= 1e-12) || (swept && (t == first || t == last)) || std::find(kept[i].begin(), kept[i].end(), t) != kept[i].end(); };
-        // Any other closed section cut elsewhere runs on through its own origin.
-        if (cuts[i].size() > 2 && s.curve.period() > 0 && s.curve.is_closed()) {
+        // Any other closed section cut elsewhere runs on through its own origin, unless that is a pole or an apex, where its pcurve ends.
+        const auto singular = [&](const P3& p) {
+            for (const Surface& f : form) {
+                const std::pair<double, double> uv = f.closest_parameters(p);
+                const std::vector<Vector> d = f.evaluate(uv.first, uv.second, 1);
+                if (std::min(d[1].magnitude(), d[2].magnitude()) <= 1e-9 * std::max(d[1].magnitude(), d[2].magnitude()))
+                    return true;
+            }
+            return false;
+        };
+        if (cuts[i].size() > 2 && s.curve.period() > 0 && s.curve.is_closed() && !singular(s.curve.point_at(first))) {
             cuts[i].erase(cuts[i].begin());
             cuts[i].back() = cuts[i].front() + s.curve.period();
         }
