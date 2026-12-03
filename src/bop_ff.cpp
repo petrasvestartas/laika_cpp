@@ -564,9 +564,18 @@ double segment_gap(const xyz& p, const xyz& a, const xyz& b) {
 
 bool on_lines(const Context& c, const std::vector<std::vector<Node>>& lines, const xyz& p, double reach = infinity) {
     for (const std::vector<Node>& line : lines)
-        for (size_t i = 1; i < line.size(); ++i)
-            if (segment_gap(p, line[i - 1].p, line[i].p) <= 0.05 * std::min((line[i].p - line[i - 1].p).length(), reach) + 2 * c.tol)
+        for (size_t i = 1; i < line.size(); ++i) {
+            const xyz a = line[i - 1].p, ab = line[i].p - a;
+            const double length = ab.length(), gap = segment_gap(p, a, line[i].p), near = 0.05 * std::min(length, reach) + 2 * c.tol;
+            if (gap <= near)
                 return true;
+            // A bent step's chord is off the line by more than that: the parabola through the line's own point between the two nodes instead.
+            if (gap <= 0.25 * length) {
+                const double f = std::clamp((p - a).dot(ab) / (length * length), 0.0, 1.0);
+                if ((a + ab * f + (midpoint(c, line[i - 1], line[i]).p - a - ab * 0.5) * (4 * f * (1 - f)) - p).length() <= near)
+                    return true;
+            }
+        }
     return false;
 }
 
@@ -583,8 +592,20 @@ std::vector<std::pair<Node, double>> seeds(const Context& c) {
     for (int s = 0; s < 2; ++s) {
         const Side& side = s ? c.b : c.a;
         Grid& g = grids[s];
-        for (int d = 0; d < 2; ++d)
+        std::array<double, 2> size{};
+        for (int d = 0; d < 2; ++d) {
             g.n[d] = std::clamp(2 * side.surface.span_count(d) + 4, 6, 16);
+            X at{0.5 * (side.box[0] + side.box[1]), 0.5 * (side.box[2] + side.box[3]), 0, 0};
+            for (int i = 0; i <= 8; ++i) {
+                const xyz before = side.surface.point(at[0], at[1]);
+                at[d] = line(side, d, i, 8);
+                size[d] += i ? (side.surface.point(at[0], at[1]) - before).length() / g.n[d] : 0.0;
+            }
+        }
+        // A strip's cells are kept no longer than four times their width: two thin faces cross in a piece shorter than a long cell, and no start from its middle reaches it.
+        for (int d = 0; d < 2; ++d)
+            if (size[d] > 4 * size[1 - d] && size[1 - d] > 0)
+                g.n[d] = std::min(64, static_cast<int>(std::ceil(g.n[d] * size[d] / (4 * size[1 - d]))));
         for (int i = 0; i < g.n[0]; ++i)
             for (int j = 0; j < g.n[1]; ++j) {
                 const double u0 = line(side, 0, i, g.n[0]), u1 = line(side, 0, i + 1, g.n[0]);

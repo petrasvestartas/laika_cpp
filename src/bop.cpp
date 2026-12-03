@@ -376,6 +376,7 @@ struct Builder {
         const std::vector<std::array<int, 2>> votes = edge_states(operands);
         std::array<std::unique_ptr<brep_classify::Solid>, 2> solids;
         std::array<std::unique_ptr<Mesh>, 2> meshes;
+        std::array<bool, 2> meshed{};
         // The point classifier reads NURBS.
         std::array<BRep, 2> plain;
         for (int o = 0; o < 2; ++o)
@@ -426,15 +427,20 @@ struct Builder {
             }
             if (state == 2 && first >= 0) {
                 try {
-                    if (!meshes[other])
+                    if (!meshed[other]) {
+                        meshed[other] = true;
                         meshes[other] = std::make_unique<Mesh>(ds.brep(other).mesh());
+                    }
+                } catch (const std::exception& error) {
+                    report.log.push_back(std::string("winding number: ") + error.what());
+                }
+                if (meshes[other]) {
                     const double turns = std::abs(winding(*meshes[other], pieces[first].point));
                     state = turns > 0.5 ? 1 : -1;
                     // A point on the other operand, to the classifier or at half a turn of its mesh, is a guess.
                     report.log.push_back(on || std::abs(turns - 0.5) < 0.25 ? "classification undecided: a piece lies on the other operand where it was sampled" : "classified by winding number");
-                } catch (const std::exception& error) {
-                    report.log.push_back(std::string("winding number: ") + error.what());
-                }
+                } else
+                    report.log.push_back("classification undecided: the other operand has no mesh to count turns in");
             }
             if (state == 2)
                 report.log.push_back("piece without an interior point");

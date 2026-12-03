@@ -1263,16 +1263,30 @@ struct Filler {
         const auto [t0, t1] = w.domain();
         const bool closed = w.point_at(t0).distance(w.point_at(t1)) <= c.tolerance;
         std::vector<int> candidates;
+        std::array<std::vector<int>, 2> both;
         for (int f : {ia, ib}) {
-            std::vector<int> more = face_vertices(ds.faces[f]);
-            candidates.insert(candidates.end(), more.begin(), more.end());
+            std::vector<int>& more = both[f == ib];
+            more = face_vertices(ds.faces[f]);
             for (int b : face_blocks(ds.faces[f]))
-                candidates.insert(candidates.end(), {ds.real(ds.blocks[b].first.vertex), ds.real(ds.blocks[b].last.vertex)});
+                more.insert(more.end(), {ds.real(ds.blocks[b].first.vertex), ds.real(ds.blocks[b].last.vertex)});
+            std::sort(more.begin(), more.end());
+            candidates.insert(candidates.end(), more.begin(), more.end());
         }
         std::sort(candidates.begin(), candidates.end());
         candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
         Box box = curve_box(w.nurbs(), c.tolerance);
+        // What the vertices put on the curve held before (PutPaveOnCurve's saved tolerances), and those that found a pave of another vertex within the curve's tolerance of where they lie.
+        std::map<int, double> before;
+        std::vector<std::pair<int, int>> twins;
+        const auto put = [&](int v, double d) {
+            before.emplace(ds.real(v), tol(v));
+            grow(v, d);
+        };
+        const int sources = ds.vertex_offset[1] + ds.brep(1).vertex_count();
         for (int v : candidates) {
+            // PutPavesOnCurve: a vertex of the operands that only one of the faces holds is no pave of their section.
+            if (v < sources && !(std::binary_search(both[0].begin(), both[0].end(), v) && std::binary_search(both[1].begin(), both[1].end(), v)))
+                continue;
             Box ball;
             ball.add(at(v), std::max(tol(v), ds.vertices[ds.real(v)].reach) + ds.fuzzy);
             if (!ball.overlaps(box))
@@ -1281,7 +1295,14 @@ struct Filler {
             const double d = w.point_at(t).distance(at(v));
             if (d > std::max(tol(v), ds.vertices[ds.real(v)].reach) + c.tolerance + ds.fuzzy)
                 continue;
-            grow(v, d);
+            const double step = c.tolerance / std::max(w.evaluate(t, 1)[1].magnitude(), 1e-300);
+            const auto taken = std::find_if(c.paves.begin(), c.paves.end(), [&](const Pave& p) { return std::abs(p.t - t) <= step; });
+            if (taken != c.paves.end()) {
+                before.emplace(ds.real(v), tol(v));
+                twins.push_back({ds.real(taken->vertex), v});
+                continue;
+            }
+            put(v, d);
             // A vertex over the bound of a closed curve is the pave of both its ends.
             if (closed && at(v).distance(w.point_at(t0)) <= tol(v) + c.tolerance)
                 c.paves.insert(c.paves.end(), {{v, t0}, {v, t1}});
@@ -1329,7 +1350,7 @@ struct Filler {
                         free = free && ds.real(p.vertex) != v;
                 if (!free)
                     continue;
-                grow(v, d);
+                put(v, d);
                 c.paves.push_back({v, t});
                 break;
             }
@@ -1343,7 +1364,7 @@ struct Filler {
                 leaves = leaves || at(v).distance(w.point_at(t0 + k * (t1 - t0))) > held;
             if (closed || !leaves || std::max(d0, d1) > held)
                 continue;
-            grow(v, std::max(d0, d1));
+            put(v, std::max(d0, d1));
             c.paves.insert(c.paves.end(), {{v, t0}, {v, t1}});
             break;
         }
@@ -1397,6 +1418,7 @@ struct Filler {
         c.paves = paves;
         const int curve = static_cast<int>(ds.curves.size());
         ds.curves.push_back(c);
+        std::vector<std::pair<int, int>> fused;
         for (size_t i = 0; i + 1 < paves.size(); ++i) {
             PaveBlock block{-1, curve, {ds.real(paves[i].vertex), paves[i].t}, {ds.real(paves[i + 1].vertex), paves[i + 1].t}};
             const Point mid = w.point_at(0.5 * (block.first.t + block.last.t));
@@ -1452,6 +1474,12 @@ struct Filler {
                 // BOPTools_AlgoTools::MakeEdge: the vertices of a new edge cover its tolerance.
                 grow(block.first.vertex, c.tolerance);
                 grow(block.last.vertex, c.tolerance);
+                for (int v : {block.first.vertex, block.last.vertex}) {
+                    for (const auto& [kept, twin] : twins)
+                        if (kept == v)
+                            fused.push_back({kept, twin});
+                    before.erase(v);
+                }
             }
             // An existing edge that runs off the section keeps its own curve: its pcurve is its projection, as BuildPCurveForEdgeOnFace makes it.
             const PaveBlock& kept = ds.blocks[existing];
@@ -1463,6 +1491,12 @@ struct Filler {
                     ds.pcurves[{existing, f}] = !same ? owned(project(ds.block_curve(kept), kept.first.t, kept.last.t, ds.surface_of(ds.faces[f]))) : along ? p : p.reversed();
                 }
         }
+        // MakeBlocks: a vertex no new edge of the section ends at goes back to the tolerance it had, and one beside a pave is that pave's vertex only where an edge ends.
+        for (const auto& [v, held] : before)
+            if (ds.vertices[v].sd < 0)
+                ds.vertices[v].tolerance = held;
+        for (const auto& [kept, twin] : fused)
+            ds.merge({kept, twin});
     }
 
     /// ForceInterfEE as PostTreatFF runs it on the section edges: a section piece and a block of one of its faces between the same two vertices that run alike in the middle are one edge when they lie within their tolerances and twice the larger vertex tolerance; the block stands for the piece and takes the distance as its tolerance

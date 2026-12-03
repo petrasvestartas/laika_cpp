@@ -477,16 +477,34 @@ struct Checker {
             sound[s] = free == 0 && twisted == 0 && std::all_of(uses.begin(), uses.end(), [](int n) { return n % 2 == 0; });
         }
         for (int i = 0; i < (int)b.m_solids.size(); ++i) {
-            double volume = 0.0;
+            double volume = 0.0, margin = 0.0;
             bool known = true;
             for (const BRepRef& shell : b.m_solids[i].shells) {
                 known = known && sound[shell.index];
                 for (const BRepRef& face : b.m_shells[shell.index].faces) {
                     known = known && !std::isnan(integral[face.index]);
                     volume += (brep_compose(shell.orientation, face.orientation) == BRepOrientation::Reversed ? -1.0 : 1.0) * integral[face.index];
+                    double loose = tol(b.m_faces[face.index].tolerance), extent = 0.0;
+                    std::array<double, 3> lo = {1e300, 1e300, 1e300}, hi = {-1e300, -1e300, -1e300};
+                    for (const BRepRef& wire : b.m_faces[face.index].wires)
+                        for (const BRepRef& edge : b.wire_edges(wire)) {
+                            const BRepEdge& e = b.m_edges[edge.index];
+                            loose = std::max(loose, tol(e.tolerance));
+                            for (int v : {e.start_vertex, e.end_vertex}) {
+                                loose = std::max(loose, tol(b.m_vertices[v].tolerance));
+                                for (int a = 0; a < 3; ++a) {
+                                    lo[a] = std::min(lo[a], b.m_vertices[v].point[a]);
+                                    hi[a] = std::max(hi[a], b.m_vertices[v].point[a]);
+                                }
+                            }
+                        }
+                    for (int a = 0; a < 3; ++a)
+                        extent += hi[a] > lo[a] ? (hi[a] - lo[a]) * (hi[a] - lo[a]) : 0.0;
+                    margin += loose * extent;
                 }
             }
-            if (known && volume < 0.0)
+            // A solid thinner than its tolerances has no inside to turn out: each face may lie as far off as its loosest bound, over no more than the square of its extent.
+            if (known && volume < -margin)
                 add(Status::SolidInsideOut, Entity::Solid, i, volume, "solid " + std::to_string(i) + " encloses a negative volume " + num(volume));
         }
     }

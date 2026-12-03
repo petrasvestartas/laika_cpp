@@ -193,6 +193,15 @@ MINI_TEST("BRep Check", "Solid Inside Out") {
     MINI_CHECK(report.has(Status::SolidInsideOut) && report.issues.size() == 1 && b.is_solid());
 }
 
+MINI_TEST("BRep Check", "Sliver Thinner Than Its Tolerance Is Not Inside Out") {
+    // a plate 1e-8 thick turned inside out encloses -1e-8, less than its faces may be off by at 1e-7 each: no sign to its volume; ten thousand times thicker it has one
+    for (double thick : {1e-8, 1e-4}) {
+        BRep b = BRep::create_box(1, 1, thick);
+        b.m_solids[0].shells[0].orientation = brep_reverse(b.m_solids[0].shells[0].orientation);
+        MINI_CHECK(brep_check::check(b).has(Status::SolidInsideOut) == (thick > 1e-6));
+    }
+}
+
 MINI_TEST("BRep Check", "Degenerated Without PCurve") {
     BRep b = BRep::create_sphere(1);
     b.m_edges[degenerated(b)].pcurves.clear();

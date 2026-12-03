@@ -369,6 +369,18 @@ MINI_TEST("BRep BOP", "Edge Crossing A Face At A Millionth") {
         MINI_CHECK(v.tolerance < 1e-6 && (std::abs(v.point[1]) < 1e-7 || std::abs(v.point[1] + 5) < 1e-7) && std::abs(v.point[2]) < 6e-6);
 }
 
+MINI_TEST("BRep BOP", "Plate On A Box A Tenth Of A Microradian Off") {
+    // The plate's bottom meets the box's top in a line whose tangential tolerance is wider than the box: the plate's corners, vertices of one of the two faces, are no paves of it (PutPavesOnCurve), a vertex beside a pave takes none (PutPaveOnCurve), and what no new edge ends at goes back to its tolerance (MakeBlocks).
+    const BRep box = moved(BRep::create_box(2, 2, 2), 0, 0, -1);
+    const BRep plate = moved(BRep::create_box(6, 6, 1), 0, 0, 0.5).transformed(Xform::rotation_y(1e-7));
+    bop::Report report;
+    const BRep both = bop::apply(box, plate, bop::Operation::Union, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty());
+    MINI_CHECK(std::abs(both.volume_exact() - 44.0) < 1e-5);
+    for (const BRepVertex& v : both.m_vertices)
+        MINI_CHECK(v.tolerance < 1e-5);
+}
+
 MINI_TEST("BRep BOP", "Solid In The Cavity Of A Solid") {
     // Two hollow balls, one in the cavity of the other: four shells nested, the second and the fourth cavities of the first and the third.
     const BRep ball = BRep::create_sphere(1);

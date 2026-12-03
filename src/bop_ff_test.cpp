@@ -296,3 +296,15 @@ MINI_TEST("Bop FF", "Helicoid Against A Plane Through Its Axis") {
     const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 0.0);
     MINI_CHECK(r.curves.size() == 1 && std::abs(length(r) - 1.8) < 0.01 && nearest_on_curves(r, corner(4.5, 0)) < 1e-3);
 }
+
+MINI_TEST("Bop FF", "Thin Half Rings Crossing At Their Ends") {
+    // The outer quarter of a thin tube around two half rings, one turned 5 degrees about the diameter both end on: they cross in two pieces 0.1 long beside its ends. On the small ring each piece, bent a quarter turn in four steps, was walked again from every seed off its chords; on the large one a seed cell is ten times longer than a piece and no start reached it.
+    for (double radius : {2.7, 20.0}) {
+        const double over = 0.4 / radius;
+        const BRep a = patch(Surface::torus(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), radius, 0.0625, {-over, Tolerance::PI + over, 0.0, 0.5 * Tolerance::PI}).nurbs());
+        const BRep b = patch(Surface::torus(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), radius, 0.0625, {Tolerance::PI - over, 2 * Tolerance::PI + over, 0.0, 0.5 * Tolerance::PI}).nurbs()).transformed(Xform::rotation_x(5, true));
+        const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 0.0);
+        MINI_CHECK(!r.same_domain && r.curves.size() == 2 && worst_fit(a, 0, b, 0, r) <= 1.0);
+        MINI_CHECK(nearest_on_curves(r, Point(radius + 0.0625, 0, 0)) < 1e-6 && nearest_on_curves(r, Point(-radius - 0.0625, 0, 0)) < 1e-6);
+    }
+}
