@@ -108,3 +108,7 @@ How the runner builds what the kernel has no constructor for:
 - a block under a NURBS patch with BRep's low-level builders (`under_patch`: the patch as the top face, four walls,
   a floor), for non-rational patches that are graphs over a rectangle;
 - no choice of join: `offset` and `hollow` are called the same for a case's rounded and sharp variants.
+
+Pictures (`VIEWER_DIST`, `PANEL_PB`, `NODE_PATH` with Playwright): `python3 brepbench/bb_shots.py <build dir> <clone> brepbench/results.tsv
+<out dir> [--occt $SCORE_PY] [--only case,...]` builds `bb_shots.cpp` (a hooked `bb_laika.cpp`) and writes per case inputs | result,
+OCCT's below, with `index.md` and `contact_sheet.png`: the wrong and timed-out cases worst first, or the `--only` cases in that order.
