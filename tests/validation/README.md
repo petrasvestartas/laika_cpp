@@ -47,7 +47,10 @@ the same out dir resumes), `geo.py` compares each result's geometry with OCCT's 
 summary and writes `judged.tsv`; `--prev` lists what changed against an earlier run. `pick_key.py` and
 `pick_subset.py` chose the tiers once; `occt_ref.py` and `smlib_ref.py` made the references.
 
-The three numbers, of the booleans where OCCT gives a valid result and our operands match OCCT's (30 of 30, 145 of 150):
+The three numbers, of the booleans where OCCT gives a valid result and our operands match OCCT's (30 of 30, 143 of 150).
+The rest is listed *apart*; so is every boolean of a case whose OCCT union is empty or whose OCCT volumes break
+∪ = ∩ + (A−B) + (B−A), |A| = ∩ + (A−B), |B| = ∩ + (B−A), ∪ = |A| + |B| − ∩ or xor = (A−B) + (B−A) by over 1e-4
+relative (|A|, |B| OCCT's operand volumes), counted per identity in the summary:
 
 - **equal by counts**: valid, the same face, edge and vertex counts as OCCT, volume within 1e-6 relative (or the
   operands' own difference from OCCT's). Short of that: *volume-only* (volume agrees, counts or validity do not),
@@ -59,7 +62,7 @@ The three numbers, of the booleans where OCCT gives a valid result and our opera
 | tier | equal by counts | equal by geometry | draws correctly | not equal |
 |---|---|---|---|---|
 | key | 28 / 30 | 28 / 30 | 29 / 30 | volume-only 2 |
-| subset | 134 / 145 | 131 / 145 | 138 / 145 | volume-only 9, different 1, fail 1 |
+| subset | 134 / 143 | 131 / 143 | 138 / 143 | volume-only 8, different 1 |
 
 `score/baseline/` holds the summaries and `judged.tsv` of these two runs; the not-equal rows are the work list.
 

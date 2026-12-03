@@ -7,8 +7,10 @@
 # Counted only where OCCT succeeds with a valid shape and our operands match OCCT's (stepfix/operands.tsv when it
 # exists, otherwise operand volumes measured here); the rest is listed apart. Where stepfix finds OCCT's GProp the
 # outlier on an operand, a volume within the accuracy of OCCT's mesh volume of the result counts as within the bound.
-# A case whose OCCT union is empty or breaks union = ∩ + A−B + B−A by over 1e-4 (unless GProp is the outlier there) is
-# listed apart with OCCT failures.
+# A case whose OCCT union is empty or whose OCCT volumes break ∪ = ∩ + A−B + B−A, |A| = ∩ + A−B, |B| = ∩ + B−A,
+# ∪ = |A| + |B| − ∩ or xor = A−B + B−A by over 1e-4 relative (|A|, |B|: stepfix's OCCT volume where it has one, else
+# occt_operands.tsv; unless GProp is the outlier there) is listed apart, all its booleans, with OCCT failures; the summary
+# counts them by identity.
 # Failure classes are the messages with numbers and names stripped; results that are not equal are ranked by what is
 # wrong (validity, closedness, volume, counts) and, for bop, the first note of its report.
 # Second oracle, when <data>/smlib_ref.tsv exists (smlib_ref.py): SMLib's result on the operands OCCT built. It counts
@@ -60,18 +62,27 @@ occt_op = {}
 for w in tsv(D + '/occt_operands.tsv'):
     occt_op[(w[0], w[1], w[2])] = (num(w[3]), num(w[5]) if w[5] != 'nan' else 0.0)
     band[(w[0], w[1])] += occt_op[(w[0], w[1], w[2])][1]
-stepfix, outlier = collections.defaultdict(list), set()
+stepfix, outlier, occt_vol = collections.defaultdict(list), set(), {}
 for w in tsv(STEPFIX):
     if w[0] != 'bench':
         key = ('cx' if w[0] == 'timber' else w[0], w[1])
         stepfix[key].append((w[7] == 'yes', w[8]))
+        if re.search(r' volume \S+$', w[5]):
+            occt_vol[key + (w[2],)] = num(w[5].split()[-1])
         if 'GProp is the outlier' in w[8]:
             outlier.add(key)
-occt_bad = set()
+IDENTITIES = {'U = I + (A-B) + (B-A)': ('union', ('intersection', 'a-b', 'b-a'), ()), '|A| = I + (A-B)': ('A', ('intersection', 'a-b'), ()),
+              '|B| = I + (B-A)': ('B', ('intersection', 'b-a'), ()), 'U = |A| + |B| - I': ('union', ('A', 'B'), ('intersection',)),
+              'X = (A-B) + (B-A)': ('xor', ('a-b', 'b-a'), ())}
+occt_bad = {}
 for key in {k[:2] for k in ref}:
-    v = {op: num(ref[key + (op,)][5]) for op in ('intersection', 'union', 'a-b', 'b-a') if ref.get(key + (op,), ['x'])[0] == 'ok'}
-    if 'union' in v and (v['union'] == 0 or (key not in outlier and len(v) == 4 and abs(v['union'] - v['intersection'] - v['a-b'] - v['b-a']) > 1e-4 * abs(v['union']))):
-        occt_bad.add(key)
+    v = {op: num(ref[key + (op,)][5]) for op in ('intersection', 'union', 'a-b', 'b-a', 'xor') if ref.get(key + (op,), ['x'])[0] == 'ok'}
+    v.update({side: occt_vol.get(key + (side,), occt_op[key + (side,)][0]) for side in 'AB' if key + (side,) in occt_op})
+    broken = ['U empty'] if v.get('union') == 0 else [] if key in outlier else [
+        name for name, (t, plus, minus) in IDENTITIES.items() if all(x in v for x in (t,) + plus + minus)
+        and not abs(v[t] - sum(v[x] for x in plus) + sum(v[x] for x in minus)) <= 1e-4 * abs(v[t])]
+    if broken:
+        occt_bad[key] = broken
 
 
 occt_closure = {w[0]: num(w[1]) for w in tsv(D + '/occt_closure.tsv') if num(w[1]) == num(w[1])}
@@ -249,6 +260,9 @@ else:
     print('equal %d / %d (%.1f %%)%s, volume-only %d, different %d, fail %d' % (t['equal'], n, 100.0 * t['equal'] / max(n, 1), wide_text, t['volume-only'], t['different'], t['fail']))
 for w, label in (('operands', 'apart, operands differ from OCCT'), ('occt', 'apart, OCCT fails, invalid or inconsistent')):
     print('  %s: %d (%s)' % (label, sum(tally[w].values()), ', '.join('%s %d' % (c, tally[w][c]) for c in CATS)))
+by_identity = collections.Counter(b for k in now for b in occt_bad.get(k[:2], []))
+if by_identity:
+    print('    OCCT inconsistent, booleans by identity broken: ' + ', '.join('%s %d' % x for x in by_identity.most_common()))
 unmeasured = sum(1 for v in now.values() if v[3] == 'unmeasured')
 if unmeasured:
     print('  operands unmeasured (counted): %d booleans' % unmeasured)

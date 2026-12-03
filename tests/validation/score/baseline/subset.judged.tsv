@@ -17,7 +17,7 @@ corpus	hf_brepground__00042148_fillet_11#cyl	union	BRepGround	equal	N		stepfix: 
 corpus	hf_brepground__00042148_fillet_11#rot5z	a-b	BRepGround	equal	N		stepfix: equal	results do not add up	-	equal	1
 corpus	hf_brepground__00071814_fillet_15#cyl	b-a	BRepGround	equal	N		stepfix: equal	SMLib's operand A differs	-	equal	1
 corpus	hf_brepground__00071814_fillet_15#cyl	union	BRepGround	equal	N		stepfix: equal	SMLib's operand A differs	-	equal	1
-corpus	hf_brepground__00071814_fillet_15#rot30x	a-b	BRepGround	volume-only	N	counts differ, noted: check: valid	stepfix: equal	SMLib's operand A differs	-	vertices, faces	0
+corpus	hf_brepground__00071814_fillet_15#rot30x	a-b	BRepGround	volume-only	occt	counts differ, noted: check: valid	stepfix: equal	SMLib's operand A differs	-	vertices, faces	0
 corpus	hf_brepground__00071814_fillet_15#sph	a-b	BRepGround	equal	N		stepfix: equal	SMLib's operand A differs	-	equal	0
 corpus	hf_brepground__00071814_fillet_15#sph	intersection	BRepGround	equal	N		stepfix: equal	SMLib's operand A differs	-	equal	1
 corpus	hf_brepground__00170968_fillet_10#sph	xor	BRepGround	equal	N		stepfix: equal	results do not add up	-	equal	1
@@ -62,7 +62,7 @@ corpus	mcneel_rebuilt__mesh_blob_80#box	union	McNeel	equal	N		stepfix: equal	agr
 corpus	mcneel_rebuilt__mesh_blob_80#sph	b-a	McNeel	equal	N		stepfix: equal	agrees in volume	volume-only	equal	1
 corpus	mcneel_rebuilt__threaded_rod_cutter#box	intersection	McNeel	equal	N		stepfix: equal	SMLib's operand A differs	-	equal	1
 corpus	mcneel_rebuilt__threaded_rod_cutter#cyl	union	McNeel	equal	N		stepfix: equal	SMLib's operand A differs	-	equal	1
-corpus	mcneel_rebuilt__threaded_rod_cutter#rot5z	union	McNeel	fail	N	bop: result is not a closed solid	stepfix: equal	SMLib's operand A differs	-	not measured	-
+corpus	mcneel_rebuilt__threaded_rod_cutter#rot5z	union	McNeel	fail	occt	bop: result is not a closed solid	stepfix: equal	SMLib's operand A differs	-	not measured	-
 corpus	mcneel_rebuilt__threaded_rod_cutter#sph	a-b	McNeel	equal	N		stepfix: equal	SMLib's operand A differs	-	equal	1
 corpus	mcneel_rebuilt__threaded_rod_cutter#sph	intersection	McNeel	equal	N		stepfix: equal	SMLib's operand A differs	-	equal	1
 corpus	nist_edm__KnurledKnob10#sph	b-a	NIST	equal	N		stepfix: equal	agrees in volume	volume-only	equal	1
