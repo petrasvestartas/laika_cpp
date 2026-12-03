@@ -269,6 +269,19 @@ MINI_TEST("RemeshNurbsSurfaceGrid", "Flat Quad") {
     MINI_CHECK(mesh.number_of_faces() == 2);
 }
 
+MINI_TEST("RemeshNurbsSurfaceGrid", "Flat Many Spans") {
+    // A fitted surface of many spans is meshed by its shape, not by its knots.
+    std::vector<Point> points;
+    for (int i = 0; i < 40; ++i)
+        for (int j = 0; j < 40; ++j)
+            points.push_back(Point(i, j, 0));
+    const NurbsSurface surface = NurbsSurface::create(false, false, 3, 3, 40, 40, points);
+    const Mesh mesh = RemeshNurbsSurfaceGrid::from_u_v(surface, 0, 0);
+
+    MINI_CHECK(mesh.is_valid());
+    MINI_CHECK(mesh.number_of_vertices() == 49);
+}
+
 MINI_TEST("RemeshNurbsSurfaceGrid", "Flat Triangle") {
     // using laika_cpp::RemeshNurbsSurfaceGrid;
     // using laika_cpp::NurbsSurface;

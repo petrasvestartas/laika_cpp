@@ -786,7 +786,7 @@ double lifted_distance(const NurbsSurface& surface, const NurbsCurve& curve, con
 
     const Point uv = curve.point_at(t);
 
-    return surface.point_at(uv[0], uv[1]).distance(point);
+    return Point(surface.point(uv[0], uv[1])).distance(point);
 }
 
 /// Parameter and distance of the lifted pcurve closest to `point` within [left, right] by 64 golden-section steps
@@ -1458,7 +1458,7 @@ void lift_canonical(
 
         // past the second point the search runs on from the last one: near a seam the closest point at the far end of the
         // pcurve is as close as the right one at this end
-        if (srf.point_at(q[0], q[1]).distance(p) > tolerance) {
+        if (Point(srf.point(q[0], q[1])).distance(p) > tolerance) {
             const bool onward = lifted.size() >= 2 && !(closed && lifted.size() == 2);
             const bool rising = onward && lifted.back() > lifted[lifted.size() - 2];
             t = boundary_parameter(srf, crv, p, onward && rising ? lifted.back() : ends.first, onward && !rising ? lifted.back() : ends.second);

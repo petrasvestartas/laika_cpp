@@ -103,6 +103,24 @@ MINI_TEST("BRep BOP", "Band Without Seam") {
     MINI_CHECK(uses[2].pcurve.shift[0] == 0.0 && uses[2].pcurve.at(1.0).distance(Point(5, 0.5, 0)) < 1e-12);
 }
 
+MINI_TEST("BRep BOP", "Face Over Two Turns") {
+    // A face that runs twice around its surface, as a thread flank does: a cut given in the first turn belongs to the turn of the vertices it ends on.
+    const auto line = [](double u0, double v0, double u1, double v1) { return bop::owned(NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)})); };
+    bop::Region region;
+    region.period = {4.0, 0.0};
+    region.whole = true;
+    region.add_loop({Point(0, 0, 0), Point(1, 0, 0), Point(6, 0, 0), Point(8, 0, 0), Point(8, 1, 0), Point(6, 1, 0), Point(1, 1, 0), Point(0, 1, 0)});
+    std::vector<bop::EdgeUse> uses{{0, 0, 1, line(0, 0, 1, 0), false, false, 0.0}, {1, 1, 2, line(1, 0, 6, 0), false, false, 0.0}, {2, 2, 3, line(6, 0, 8, 0), false, false, 0.0},
+        {3, 3, 4, line(8, 0, 8, 1), false, false, 0.0}, {4, 4, 5, line(8, 1, 6, 1), false, false, 0.0}, {5, 5, 6, line(6, 1, 1, 1), false, false, 0.0},
+        {6, 6, 7, line(1, 1, 0, 1), false, false, 0.0}, {7, 7, 0, line(0, 1, 0, 0), false, false, 0.0},
+        {8, 1, 6, line(1, 0, 1, 1), false, true, 0.0}, {8, 6, 1, line(1, 1, 1, 0), true, true, 0.0},
+        {9, 2, 5, line(2, 0, 2, 1), false, true, 0.0}, {9, 5, 2, line(2, 1, 2, 0), true, true, 0.0}};
+    std::vector<std::string> log;
+    const auto faces = bop::build_faces(uses, region, log);
+    MINI_CHECK(log.empty() && faces.size() == 3);
+    MINI_CHECK(uses[8].pcurve.shift[0] == 0.0 && uses[10].pcurve.shift[0] == 4.0 && uses[11].pcurve.shift[0] == 4.0);
+}
+
 MINI_TEST("BRep BOP", "Shared Curves") {
     // A split edge is its operand's curve with a range, and a result with ranges is an operand like any other.
     const BRep a = BRep::create_box(2, 2, 2), b = moved(BRep::create_box(2, 2, 2), 1, 1, 1);

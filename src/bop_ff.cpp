@@ -426,7 +426,7 @@ int touched(const Context& c, const X& x, const X& y) {
 
 enum class Stop { Stuck, Closed, Exit };
 
-Node midpoint(const Context& c, const Node& a, const Node& b);
+Node midpoint(const Context& c, const Node& a, const Node& b, bool* on = nullptr);
 
 // IntWalk_PWalking: march from nodes.back() along dir until a box bound, back to loop's start, or no step converges.
 Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop, int& exit, xyz& last) {
@@ -845,13 +845,15 @@ void perform_planes(const Side& a, const Plane3& pa, const Side& b, const Plane3
 }
 
 // The node halfway between two nodes of a line, corrected onto both surfaces.
-Node midpoint(const Context& c, const Node& a, const Node& b) {
+Node midpoint(const Context& c, const Node& a, const Node& b, bool* on) {
     X x;
     for (int k = 0; k < 4; ++k)
         x[k] = 0.5 * (a.x[k] + b.x[k]);
     const xyz chord = b.p - a.p;
     double gap = 0.0;
-    correct(c, x, {-1, 0.0, a.p, unit(chord), 0.5 * chord.length()}, gap);
+    const bool found = correct(c, x, {-1, 0.0, a.p, unit(chord), 0.5 * chord.length()}, gap);
+    if (on)
+        *on = found;
     return {x, point(c, x)};
 }
 
@@ -897,8 +899,11 @@ bool line_curve(const Context& c, const std::vector<Node>& nodes, Curve& out) {
             const double m = 0.5 * (t[i - 1] + t[i]);
             const P3 p = c3d.point_at(m), ua = on_a.point_at(m), ub = on_b.point_at(m);
             const double apart = std::max(half_gap(c, kept[i - 1].x), half_gap(c, kept[i].x));
+            // Between two points of a step the section may leave a face's box: a midpoint the surfaces do not meet at is no point of it.
+            bool on = false;
             if (kept.size() + more.size() < 8000 && std::max(p.distance(c.a.at(ua)), p.distance(c.b.at(ub))) > target + apart)
-                more.push_back(midpoint(c, kept[i - 1], kept[i]));
+                if (const Node mid = midpoint(c, kept[i - 1], kept[i], &on); on)
+                    more.push_back(mid);
             more.push_back(kept[i]);
         }
         if (more.size() == kept.size())

@@ -64,6 +64,32 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             if (region.period[d] > 0.0)
                 use.pcurve.shift[d] -= std::floor((mid[d] - region.lo[d] + region.eps) / region.period[d]) * region.period[d];
     }
+    // A face that runs on past a period holds a place of its surface once in every turn: an internal use lies in the turn of the uses it ends on, the one it was given in where they are met there.
+    std::vector<bool> placed(n);
+    for (size_t i = 0; i < n; ++i)
+        placed[i] = !uses[i].internal;
+    for (bool moved = true; moved;) {
+        moved = false;
+        for (int far = 0; far < 2 && !moved; ++far)
+            for (size_t i = 0; i < n; ++i)
+                for (size_t k = 0; k < n && !placed[i]; ++k)
+                    for (int ends = 0; ends < 4 && placed[k] && !placed[i]; ++ends) {
+                        if ((ends & 1 ? uses[i].end : uses[i].start) != (ends & 2 ? uses[k].end : uses[k].start))
+                            continue;
+                        const Point own = uses[i].pcurve.at(ends & 1 ? 1.0 : 0.0), other = uses[k].pcurve.at(ends & 2 ? 1.0 : 0.0);
+                        std::array<double, 2> turn{0.0, 0.0};
+                        for (int d = 0; d < 2; ++d)
+                            if (region.period[d] > 0.0 && region.hi[d] - region.lo[d] > region.period[d] + region.eps)
+                                turn[d] = std::round((other[d] - own[d]) / region.period[d]) * region.period[d];
+                        if ((turn[0] != 0.0 || turn[1] != 0.0) != (far == 1))
+                            continue;
+                        if (std::hypot(other[0] - own[0] - turn[0], other[1] - own[1] - turn[1]) > 1e-3 * std::hypot(region.hi[0] - region.lo[0], region.hi[1] - region.lo[1]) + 10.0 * region.eps + uses[i].gap + uses[k].gap)
+                            continue;
+                        uses[i].pcurve.shift[0] += turn[0];
+                        uses[i].pcurve.shift[1] += turn[1];
+                        placed[i] = moved = true;
+                    }
+    }
     std::vector<Point> p0(n), p1(n);
     std::vector<double> out(n), in(n);
     std::vector<int> twin(n, -1);

@@ -318,7 +318,8 @@ struct Builder {
         }
         // A piece that leaves a shared edge almost along the other operand's face there is told by the edges it leaves steeply, where it has any; shallow edges that disagree tell nothing.
         std::vector<std::array<int, 2>> votes(pieces.size(), {0, 0}), faint = votes;
-        for (const auto& [unused, sides] : around)
+        bool lone = false;
+        for (const auto& [image, sides] : around)
             for (const Side& p : sides) {
                 if (pieces[p.piece].twin >= 0)
                     continue;
@@ -327,12 +328,16 @@ struct Builder {
                     if (ds.faces[pieces[q.piece].face].operand != ds.faces[pieces[p.piece].face].operand && (!nearest || p.inward.dot(q.inward) > p.inward.dot(nearest->inward)))
                         nearest = &q;
                 const double height = nearest ? p.inward.dot(nearest->outward) : 0.0;
+                lone = lone || (!nearest && ds.blocks[image].edge < 0);
                 if (std::abs(height) > 1e-3)
                     ++(std::abs(height) > 0.1 ? votes : faint)[p.piece][height < 0.0 ? 0 : 1];
             }
         for (size_t k = 0; k < votes.size(); ++k)
             if (votes[k][0] + votes[k][1] == 0 && (faint[k][0] == 0 || faint[k][1] == 0))
                 votes[k] = faint[k];
+        // A section bounds pieces of both operands: where one of them was not split along it, its pieces lie on both sides.
+        if (lone)
+            report.log.push_back("classification undecided: a section splits the faces of one operand only");
         return votes;
     }
 
