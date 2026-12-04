@@ -11,7 +11,7 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 | unit suite, from the repo root | all but `FileObj::Read Bunny`, which needs `laika_data` |
 | score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly |
 | score subset (143 judged) | 134 / 131 / 138 |
-| brep-bench, 581 cases | 208 pass / 373 refused / 0 wrong / 0 timeout |
+| brep-bench, 581 cases | 301 pass / 280 refused / 0 wrong (last run, after chamfer, draft and fillet; not rerun after the merge with the boolean step) |
 | 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 69 equal / 31 volume-only / 59 different / 41 fail, 0 timeouts |
 
 The full tier has not been rerun since these fixes. Real parts run about 3 times slower than OCCT (median).
@@ -43,13 +43,22 @@ The 41 failures:
 - OCCT's reference is wrong (Monte Carlo): main_block, sample_round#rot30x, threaded_rod_cutter#rot5z,
   chamfer_12#rot5z, elem16_self. The judge skips identities for main_block.
 - No unit test of their own: `coincident_part`, the IsCoincident stretch rule and pave rule of `tolerant_ef`.
-- Constructors (`brep_sweep`: face, extrude, revolve, loft, skin, along, slide, turn) exist. Missing: chamfer (40
-  cases), draft (14), fillet (43), screw sweep, helix and spline paths, extrude or revolve up to a face, moving
-  faces (52); about 60 are `BRep::offset` / `BRep::hollow` declines. `turn` often fails in the union of its pieces.
+- Constructors exist: `brep_sweep` (face, extrude, revolve, loft, skin, along, slide, turn), `brep_chamfer`,
+  `brep_draft` (planes and cylinders), `brep_fillet` / `brep_blend` (rolling ball, constant or running radius, tangent
+  chains, ball corners between planes), `brep_tweak` (faces replaced or moved, topology kept). The last three commits
+  (1eea483, 0907d11, b609aa0) were cut off by a usage limit and are not reviewed: run the suite and the bench first.
+  Missing: screw sweep, helix and spline paths, extrude or revolve up to a face, most `edit/*` cases; about 60 are
+  `BRep::offset` / `BRep::hollow` declines. `turn` often fails in the union of its pieces.
 - `brep_check` reports thin curved solids as SolidInsideOut (a half disc revolved 140 degrees far from the axis);
   `brep_make::checked` and `brep_sew::solid` measure exactly before believing it. The fix belongs in `brep_check`.
 - Later: healing at read as one step, the native interface without NURBS conversion (speed), history, removal of
   the old `brep_boolean` pipeline, proto, the Python and Rust ports.
+
+## Unfinished work
+
+Branch `claude/brep-bench-wip` holds the next boolean step, cut off by a usage limit and not verified: edits to
+`src/brep_check.{h,cpp}` and `src/file_step.cpp` (STEP edge tolerances as OCCT measures them, toward stock and
+linkrods). Review, finish and gate it before taking it.
 
 ## Method
 
