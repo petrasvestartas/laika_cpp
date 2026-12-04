@@ -12,7 +12,7 @@
 namespace laika_cpp::brep_sweep {
 namespace {
 
-constexpr double PI = 3.14159265358979323846;
+constexpr double HALF_TURN = 3.14159265358979323846;
 
 void require(bool ok, const std::string& why) {
     if (!ok)
@@ -152,10 +152,10 @@ BRep slide(const BRep& solid, const Vector& direction, double tolerance) {
 }
 
 BRep turn(const BRep& solid, const Point& origin, const Vector& axis, double angle, double tolerance) {
-    require(axis.magnitude() > 0.0 && std::abs(angle) > 1e-12 && std::abs(angle) <= 2.0 * PI + 1e-12, "A turn needs an axis and an angle of at most a whole turn");
+    require(axis.magnitude() > 0.0 && std::abs(angle) > 1e-12 && std::abs(angle) <= 2.0 * HALF_TURN + 1e-12, "A turn needs an axis and an angle of at most a whole turn");
     const Vector w = axis.normalized() * (angle < 0.0 ? -1.0 : 1.0);
     // At most half a turn at a time: each span starts in what the one before it swept.
-    const int spans = int(std::ceil(std::abs(angle) / PI - 1e-9));
+    const int spans = int(std::ceil(std::abs(angle) / HALF_TURN - 1e-9));
     const double step = std::abs(angle) / spans;
     return through(
         solid, [&](const Point& p) { return w.cross(p - origin); },
