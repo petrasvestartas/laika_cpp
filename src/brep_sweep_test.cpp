@@ -157,3 +157,75 @@ MINI_TEST("BRep Sweep", "Revolve") {
     MINI_CHECK(throws([] { brep_sweep::revolve(brep_sweep::face(xz({{-1, 0}, {3, 0}, {3, 4}})), O, Z); }));
     MINI_CHECK(throws([] { brep_sweep::revolve(brep_sweep::face({circle_xy(5, 0, 1)}), O, Z); }));
 }
+
+MINI_TEST("BRep Sweep", "Loft") {
+    const auto square = [](double half, double z, double turn = 0.0) {
+        std::vector<Point> p;
+        for (int i = 0; i < 4; ++i)
+            p.push_back(Point(half * std::sqrt(2.0) * std::cos(turn + pi / 4 + i * pi / 2), half * std::sqrt(2.0) * std::sin(turn + pi / 4 + i * pi / 2), z));
+        return p;
+    };
+    // A frustum of a square pyramid, section to section and rail to rail: six planes either way.
+    const BRep frustum = brep_sweep::loft(brep_sweep::polygon(square(2, 0)), brep_sweep::polygon(square(1, 3)));
+    MINI_CHECK(measures(frustum, 28, 20 + 12 * std::sqrt(10.0)) && count(frustum, Surface::Kind::Plane) == 6);
+    std::vector<Curve> rails, twisted;
+    for (int i = 0; i < 4; ++i) {
+        rails.push_back(Curve::line(square(2, 0)[i], square(1, 3)[i]));
+        twisted.push_back(Curve::line(square(2, 0)[i], square(1, 3, pi / 4)[i]));
+    }
+    const BRep skinned = brep_sweep::skin(rails);
+    MINI_CHECK(measures(skinned, 28, 20 + 12 * std::sqrt(10.0)) && count(skinned, Surface::Kind::Plane) == 6);
+    // Rails that meet in an apex: a pyramid of four triangles on its base.
+    std::vector<Curve> ridges;
+    for (int i = 0; i < 4; ++i)
+        ridges.push_back(Curve::line(square(2, 0)[i], Point(0, 0, 3)));
+    const BRep pyramid = brep_sweep::skin(ridges);
+    MINI_CHECK(measures(pyramid, 16, 16 + 8 * std::sqrt(13.0)) && pyramid.face_count() == 5);
+    // The top turned an eighth: four ruled sides, and a middle section of area 5 + 2 sqrt(2) (Simpson's rule is exact for a ruled solid).
+    const BRep duct = brep_sweep::skin(twisted);
+    MINI_CHECK(brep_check::check(duct).valid() && count(duct, Surface::Kind::Nurbs) == 4 && std::abs(duct.volume_exact(1e-9) - (16 + 4 * (5 + 2 * std::sqrt(2.0)) + 4) / 2) < 1e-7);
+    // A cone as the loft of a circle to its apex: four fans with a pole each.
+    std::vector<Curve> arcs, apex;
+    for (int i = 0; i < 4; ++i) {
+        arcs.push_back(Curve::circle(Point(0, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), 3, i * pi / 2, (i + 1) * pi / 2));
+        apex.push_back(brep_sweep::point(Point(0, 0, 4)));
+    }
+    const BRep cone = brep_sweep::loft(arcs, apex);
+    MINI_CHECK(measures(cone, 12 * pi, 24 * pi) && cone.face_count() == 5);
+    // A square to a circle: a triangle from each side to the circle, a fan from each corner to a quarter of it.
+    std::vector<Curve> lower, upper;
+    for (int i = 0; i < 4; ++i) {
+        const double a = i * pi / 2;
+        const Point touch(15 * std::cos(a), 15 * std::sin(a), 30), next(15 * std::cos(a + pi / 2), 15 * std::sin(a + pi / 2), 30);
+        lower.push_back(Curve::line(square(20, 0, -pi / 2)[i], square(20, 0)[i]));
+        upper.push_back(brep_sweep::point(touch));
+        lower.push_back(brep_sweep::point(square(20, 0)[i]));
+        upper.push_back(brep_sweep::arc(touch, Point(15 * std::cos(a + pi / 4), 15 * std::sin(a + pi / 4), 30), next));
+    }
+    const BRep transition = brep_sweep::loft(lower, upper);
+    MINI_CHECK(brep_check::check(transition).valid() && transition.face_count() == 10 && std::abs(transition.volume_exact(1e-9) - (28000 + 2250 * pi)) < 1e-4);
+    MINI_CHECK(throws([&] { brep_sweep::loft(arcs, {apex[0]}); }));
+}
+
+MINI_TEST("BRep Sweep", "Along A Path") {
+    const std::vector<Curve> bar = brep_sweep::polygon({Point(0, -1, -1), Point(0, 1, -1), Point(0, 1, 1), Point(0, -1, 1)});
+    const Curve disc = Curve::circle(Point(0, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1), 1);
+    const Point a(0, 0, 0), b(10, 0, 0), c(10, 10, 0), d(0, 10, 0);
+    // One arc: a quarter of a torus.
+    const BRep quarter = brep_sweep::along(brep_sweep::face({disc}), {Curve::circle(Point(0, 5, 0), Vector(0, -1, 0), Vector(1, 0, 0), 5, 0, pi / 2)});
+    MINI_CHECK(measures(quarter, 2.5 * pi * pi, 5 * pi * pi + 2 * pi) && count(quarter, Surface::Kind::Torus) == 1);
+    // A run, a quarter bend and a run, tangent throughout: cylinder, torus, cylinder under one pair of caps.
+    const BRep bend = brep_sweep::along(brep_sweep::face({disc}), {Curve::line(a, b), Curve::circle(Point(10, 5, 0), Vector(0, -1, 0), Vector(1, 0, 0), 5, 0, pi / 2), Curve::line(Point(15, 5, 0), Point(15, 9, 0))});
+    const double length = 14 + 2.5 * pi;
+    MINI_CHECK(measures(bend, pi * length, 2 * pi * length + 2 * pi) && bend.face_count() == 5);
+    // A square bar and a round one mitered round a right corner, and a bar mitered round a square into a frame.
+    const BRep elbow = brep_sweep::along(brep_sweep::face(bar), {Curve::line(a, b), Curve::line(b, c)});
+    MINI_CHECK(measures(elbow, 80, 168) && elbow.face_count() == 10 && count(elbow, Surface::Kind::Plane) == 10);
+    const BRep pipe = brep_sweep::along(brep_sweep::face({disc}), {Curve::line(a, b), Curve::line(b, c), Curve::line(c, Point(10, 10, 10))});
+    MINI_CHECK(measures(pipe, 30 * pi, 62 * pi) && pipe.face_count() == 5);
+    const BRep frame = brep_sweep::along(brep_sweep::face(bar), {Curve::line(a, b), Curve::line(b, c), Curve::line(c, d), Curve::line(d, a)});
+    MINI_CHECK(measures(frame, 160, 320) && frame.face_count() == 16);
+    MINI_CHECK(throws([&] { brep_sweep::along(brep_sweep::face(bar), {Curve::line(a, b), Curve::line(b, a)}); }));
+    MINI_CHECK(throws([&] { brep_sweep::along(brep_sweep::face(bar), {Curve::line(a, b), Curve::line(c, d)}); }));
+}
+

@@ -983,6 +983,97 @@ static void cases_constructed() {
         return U(brep_sweep::extrude(outline, Vector(0, 0, 10)), cylz(10, 30, 0, 0, 30));
     };
 
+    // sweep of a section along a path, loft
+    const Vector X3(1, 0, 0), Y3(0, 1, 0);
+    auto round_section = [=](double r) { return brep_sweep::face({Curve::circle(Point(10, 0, 0), X3, Z3, r)}); };
+    auto bend = [=](double r, double angle) { return std::vector<Curve>{Curve::circle(O3, X3, Y3, r, 0, angle)}; };
+    auto xz_square = [](double cx, double side) {
+        double h = side / 2;
+        return xz_polygon({{cx - h, -h}, {cx + h, -h}, {cx + h, h}, {cx - h, h}});
+    };
+    CASES["sweep/circle-along-arc"] = [=] { return brep_sweep::along(round_section(2), bend(10, PI / 2)); };
+    CASES["sweep/circle-along-a-nearly-full-arc"] = [=] { return brep_sweep::along(round_section(2), bend(10, 35 * PI / 18)); };
+    CASES["sweep/square-along-a-nearly-full-arc"] = [=] { return brep_sweep::along(brep_sweep::face(xz_square(10, 2)), bend(10, 35 * PI / 18)); };
+    CASES["sweep/duct-elbow"] = [=] { return brep_sweep::along(brep_sweep::face(xz_square(30, 18), {xz_square(30, 14)}), bend(30, PI / 2)); };
+    auto polyline = [](const std::vector<Point>& p) {
+        std::vector<Curve> path;
+        for (size_t i = 0; i + 1 < p.size(); ++i) path.push_back(Curve::line(p[i], p[i + 1]));
+        return path;
+    };
+    CASES["sweep/mitered-elbow"] = [=] {
+        double t = 2 * PI / 3;
+        return brep_sweep::along(brep_sweep::face(brep_sweep::polygon({Point(0, -5, -5), Point(0, 5, -5), Point(0, 5, 5), Point(0, -5, 5)})),
+                                 polyline({O3, Point(40, 0, 0), Point(40 + 40 * std::cos(t), 40 * std::sin(t), 0)}));
+    };
+    CASES["sweep/mitered-picture-frame"] = [=] {
+        std::vector<Point> section;
+        for (auto sz : std::vector<std::array<double, 2>>{{0, 2}, {3, 2}, {3, 0}, {8, 0}, {8, 6}, {0, 6}}) section.push_back(Point(0, -20 - sz[0], sz[1]));
+        return brep_sweep::along(brep_sweep::face(brep_sweep::polygon(section)),
+                                 polyline({Point(0, -20, 0), Point(30, -20, 0), Point(30, 20, 0), Point(-30, 20, 0), Point(-30, -20, 0), Point(0, -20, 0)}));
+    };
+    CASES["sweep/mitered-pipe-on-cube-edges"] = [=] {
+        return brep_sweep::along(brep_sweep::face({Curve::circle(O3, Y3, Z3, 2)}), polyline({O3, Point(30, 0, 0), Point(30, 30, 0), Point(30, 30, 30)}));
+    };
+    CASES["sweep/hollow-reducer"] = [] {
+        auto frustum_y = [](double a, double b) {
+            auto square = [](double side, double y) {
+                double h = side / 2;
+                return brep_sweep::polygon({Point(-h, y, -h), Point(h, y, -h), Point(h, y, h), Point(-h, y, h)});
+            };
+            return brep_sweep::loft(square(a, 0), square(b, 40));
+        };
+        return D(frustum_y(24, 12), frustum_y(20, 8));
+    };
+    CASES["sweep/twisted-duct"] = [] {
+        return brep_sweep::loft(brep_sweep::polygon({Point(10, 0, -10), Point(-10, 0, -10), Point(-10, 0, 10), Point(10, 0, 10)}),
+                                brep_sweep::polygon({Point(0, 40, -12), Point(-12, 40, 0), Point(0, 40, 12), Point(12, 40, 0)}));
+    };
+    CASES["loft/square-to-octagon"] = [] {
+        const double sq[4][2] = {{20, -20}, {20, 20}, {-20, 20}, {-20, -20}};
+        const double oc[8][2] = {{6, -14}, {14, -6}, {14, 6}, {6, 14}, {-6, 14}, {-14, 6}, {-14, -6}, {-6, -14}};
+        auto low = [&](int k) { return Point(sq[(k + 4) % 4][0], sq[(k + 4) % 4][1], 0); };
+        auto high = [&](int k) { return Point(oc[(k + 8) % 8][0], oc[(k + 8) % 8][1], 30); };
+        std::vector<Curve> lower, upper;
+        for (int k = 0; k < 4; ++k) { // a side to the side parallel to it, a corner to the cut side facing it
+            lower.push_back(seg(low(k - 1), low(k))), upper.push_back(seg(high(2 * k - 1), high(2 * k)));
+            lower.push_back(brep_sweep::point(low(k))), upper.push_back(seg(high(2 * k), high(2 * k + 1)));
+        }
+        return brep_sweep::loft(lower, upper);
+    };
+    auto square_to_round = [](double k) {
+        const double h = 20 * k, r = 15 * k, top = 30 * k;
+        const double sq[4][2] = {{h, -h}, {h, h}, {-h, h}, {-h, -h}};
+        auto on = [&](double a) { return Point(r * std::cos(a), r * std::sin(a), top); };
+        std::vector<Curve> lower, upper;
+        for (int i = 0; i < 4; ++i) { // a side to the point of the circle over its middle, a corner to the quarter of the circle facing it
+            const double a = -PI / 2 + i * PI / 2;
+            const Point corner(sq[i][0], sq[i][1], 0), before(sq[(i + 3) % 4][0], sq[(i + 3) % 4][1], 0);
+            lower.push_back(seg(before, corner)), upper.push_back(brep_sweep::point(on(a)));
+            lower.push_back(brep_sweep::point(corner)), upper.push_back(brep_sweep::arc(on(a), on(a + PI / 4), on(a + PI / 2)));
+        }
+        return brep_sweep::loft(lower, upper);
+    };
+    CASES["loft/square-to-round"] = [=] { return square_to_round(1); };
+    CASES["loft/square-to-round-three-times-larger"] = [=] { return square_to_round(3); };
+    auto on_guides = [](const std::vector<std::array<double, 3>>& guide) { // the guide (p, q, z) and its mirror images in the planes x = 0 and y = 0
+        std::vector<Curve> rails;
+        for (auto s : std::vector<std::array<double, 2>>{{1, 1}, {-1, 1}, {-1, -1}, {1, -1}}) {
+            std::vector<Point> p;
+            for (const auto& g : guide) p.push_back(Point(s[0] * g[0], s[1] * g[1], g[2]));
+            rails.push_back(Curve(NurbsCurve::create(false, int(p.size()) - 1, p)));
+        }
+        return brep_sweep::skin(rails);
+    };
+    CASES["loft/slab-pinched-on-four-guides"] = [=] { return on_guides({{12, 3.2, 0}, {18, -2.8, 8}, {15, 0.2, 19}, {3, 12.2, 24}}); };
+    CASES["loft/square-spire-on-four-guides"] = [=] { return on_guides({{9, 9, 0}, {15, 15, 8}, {12, 12, 19}, {0, 0, 24}}); };
+    for (const char* c : {"sweep/helical-pipe", "sweep/helical-pipe-forty-turns", "sweep/helical-pipe-round-ends", "spline/pipe-on-planar-cubic", "spline/pipe-on-twisted-cubic",
+                          "spline/square-on-planar-cubic"})
+        REFUSE[c] = "brep_sweep::along runs along lines and arcs of circles only: no helix and no spline for a path";
+    REFUSE["sweep/round-cornered-pipe"] = "brep_sweep::along miters a corner of its path; it has no round joint";
+    REFUSE["sweep/narrowing-bend"] = "brep_sweep::along carries one section unchanged; it has no section that narrows round a bend";
+    for (const char* c : {"loft/twisted-tapering-square", "loft/twisted-thin-blade"})
+        REFUSE[c] = "brep_sweep::loft and skin rule straight between sections or rails; they take no spiral guide";
+
     CASES["parts/turned-shaft"] = [] {
         double h = 4 / std::sqrt(2.0);
         return turned({seg(xz(0, 0), xz(20, 0)), seg(xz(20, 0), xz(20, 60)), seg(xz(20, 60), xz(16, 60)), brep_sweep::arc(xz(16, 60), xz(16 - h, 64 - h), xz(12, 64)),

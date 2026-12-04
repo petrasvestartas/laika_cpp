@@ -1,5 +1,7 @@
 #include "brep_sweep.h"
 #include "brep_make.h"
+#include "brep_sew.h"
+#include "primitives.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -377,6 +379,171 @@ BRep face(const std::vector<Curve>& outline, const std::vector<std::vector<Curve
     b.add_shell({{b.add_face(si, wires), F}});
     brep_make::checked(b, "The face");
     return b;
+}
+
+namespace {
+
+bool is_point(const Curve& c, double tolerance) {
+    const auto [t0, t1] = c.domain();
+    return c.point_at(t0).distance(c.point_at(t1)) <= tolerance && c.point_at(t0).distance(c.point_at(0.5 * (t0 + t1))) <= tolerance;
+}
+
+/// The face ruled between two curves that run the same way, a planar face where the whole of it is flat.
+BRep ruled(const Curve& a, const Curve& b, double tolerance) {
+    const NurbsSurface s = Primitives::create_ruled(a.nurbs(), b.nurbs());
+    require(s.is_valid(), "Two curves of a loft take no ruled surface between them");
+    std::vector<Point> net;
+    for (int i = 0; i < s.cv_count(0); ++i)
+        for (int j = 0; j < s.cv_count(1); ++j)
+            net.push_back(s.get_cv(i, j));
+    Vector n(0, 0, 0);
+    for (const Point& p : net)
+        for (const Point& q : net)
+            if ((p - net[0]).cross(q - net[0]).magnitude() > n.magnitude())
+                n = (p - net[0]).cross(q - net[0]);
+    require(n.magnitude() > tolerance * tolerance, "Two curves of a loft lie on one line");
+    bool flat = !is_point(a, tolerance) && !a.is_closed() ? true : !is_point(b, tolerance) && !b.is_closed();
+    for (const Point& p : net)
+        flat = flat && std::abs((p - net[0]).dot(n.normalized())) < 1e-10;
+    if (!flat)
+        return brep_sew::face(s, tolerance);
+    std::array<NurbsCurve, 4> sides{s.iso_curve(0, s.domain(1).first), s.iso_curve(1, s.domain(0).second), s.iso_curve(0, s.domain(1).second), s.iso_curve(1, s.domain(0).first)};
+    sides[2].reverse();
+    sides[3].reverse();
+    std::vector<Curve> outline;
+    for (const NurbsCurve& side : sides)
+        if (!is_point(Curve(side), tolerance))
+            outline.push_back(Curve::recognized(side));
+    return face(outline, {}, tolerance);
+}
+
+/// The loops of a one-face planar sheet as curves, each running the way its loop does, the outer loop first.
+std::vector<std::vector<Curve>> rim(const BRep& sheet) {
+    require(sheet.face_count() == 1 && sheet.m_surfaces[sheet.m_faces[0].surface_index].kind() == Surface::Kind::Plane, "A mitered sweep takes a profile of one planar face");
+    std::vector<std::vector<Curve>> loops;
+    for (const BRepRef& w : sheet.m_faces[0].wires) {
+        loops.emplace_back();
+        for (const BRepRef& r : sheet.wire_edges(w)) {
+            NurbsCurve c = sheet.edge_curve(r.index).nurbs();
+            if (r.orientation == R)
+                c.reverse();
+            loops.back().push_back(Curve(c));
+        }
+    }
+    return loops;
+}
+
+Xform about(const Point& p, const Vector& axis, double angle) {
+    return Xform::translation(p[0], p[1], p[2]) * (Xform::rotation(axis, angle) * Xform::translation(-p[0], -p[1], -p[2]));
+}
+
+/// The projection along d onto the plane through p square to n.
+Xform onto(const Point& p, const Vector& n, const Vector& d) {
+    const double s = 1.0 / n.dot(d), k = (p - Point(0, 0, 0)).dot(n) * s;
+    return Xform::from_matrix({1 - d[0] * n[0] * s, -d[1] * n[0] * s, -d[2] * n[0] * s, 0, -d[0] * n[1] * s, 1 - d[1] * n[1] * s, -d[2] * n[1] * s, 0,
+                               -d[0] * n[2] * s, -d[1] * n[2] * s, 1 - d[2] * n[2] * s, 0, d[0] * k, d[1] * k, d[2] * k, 1});
+}
+
+}
+
+Curve point(const Point& p) {
+    return Curve(NurbsCurve::create(false, 1, {p, p}));
+}
+
+BRep loft(const std::vector<Curve>& lower, const std::vector<Curve>& upper, double tolerance) {
+    require(lower.size() == upper.size() && lower.size() >= 2, "A loft joins two sections of as many curves each");
+    std::vector<BRep> sheets;
+    for (size_t i = 0; i < lower.size(); ++i)
+        sheets.push_back(ruled(lower[i], upper[i], tolerance));
+    for (const std::vector<Curve>* section : {&lower, &upper}) {
+        std::vector<Curve> outline;
+        for (const Curve& c : *section)
+            if (!is_point(c, tolerance))
+                outline.push_back(c);
+        if (!outline.empty())
+            sheets.push_back(face(outline, {}, tolerance));
+    }
+    return brep_sew::solid(sheets, tolerance);
+}
+
+BRep skin(const std::vector<Curve>& rails, double tolerance) {
+    require(rails.size() >= 3, "A skin needs three rails or more");
+    std::vector<BRep> sheets;
+    std::array<std::vector<Point>, 2> ends;
+    for (size_t i = 0; i < rails.size(); ++i) {
+        sheets.push_back(ruled(rails[i], rails[(i + 1) % rails.size()], tolerance));
+        ends[0].push_back(rails[i].point_at(rails[i].domain().first));
+        ends[1].push_back(rails[i].point_at(rails[i].domain().second));
+    }
+    for (const std::vector<Point>& end : ends)
+        if (std::any_of(end.begin(), end.end(), [&](const Point& p) { return p.distance(end[0]) > tolerance; }))
+            sheets.push_back(face(polygon(end), {}, tolerance));
+    return brep_sew::solid(sheets, tolerance);
+}
+
+BRep along(const BRep& profile, const std::vector<Curve>& path, double tolerance) {
+    const int n = int(path.size()), nf = profile.face_count();
+    require(n > 0, "A sweep needs a path");
+    struct Span {
+        Point from, to;
+        Vector in, out;
+        Motion motion;
+    };
+    std::vector<Span> spans;
+    for (const Curve& c : path) {
+        const auto [t0, t1] = c.domain();
+        const bool line = c.kind() == Curve::Kind::Line;
+        require(line || c.kind() == Curve::Kind::Circle, "A sweep runs along lines and arcs of circles");
+        const auto tangent = [&](double t) { return line ? c.x() : c.z().cross(c.point_at(t) - c.origin()).normalized(); };
+        spans.push_back({c.point_at(t0), c.point_at(t1), tangent(t0), tangent(t1), line ? Motion{false, Point(0, 0, 0), c.x(), c.point_at(t0).distance(c.point_at(t1)), false}
+                                                                                         : Motion{true, c.origin(), c.z(), t1 - t0, std::abs(t1 - t0) >= 2.0 * PI - 1e-12}});
+    }
+    if (n == 1 && spans[0].motion.whole)
+        return sweep(profile, spans[0].motion, tolerance);
+    for (int k = 0; k + 1 < n; ++k)
+        require(spans[k].to.distance(spans[k + 1].from) <= tolerance, "The curves of a sweep's path join end to start");
+    const bool closed = spans[n - 1].to.distance(spans[0].from) <= tolerance;
+    const auto kink = [](const Vector& a, const Vector& b) { return a.cross(b).magnitude() > 1e-9 || a.dot(b) < 0.0; };
+
+    Xform place = Xform::identity();
+    std::vector<BRep> sheets;
+    for (int k = 0; k < n; ++k) {
+        const Span& span = spans[k];
+        const bool first = !closed && k == 0, last = !closed && k == n - 1;
+        const Vector before = first ? span.in : spans[(k + n - 1) % n].out, after = last ? span.out : spans[(k + 1) % n].in;
+        BRep section = profile;
+        section.transform(place);
+        if (!kink(before, span.in) && !kink(span.out, after)) {
+            const BRep solid = sweep(section, span.motion, tolerance);
+            std::vector<int> chosen;
+            for (int f = 0; f < solid.face_count(); ++f)
+                if (f >= 2 * nf || (f % 2 == 0 ? first : last))
+                    chosen.push_back(f);
+            sheets.push_back(brep_sew::faces(solid, chosen));
+        } else {
+            // A run between miters: each curve of the rim carried along the run onto the planes that halve the corners, and ruled between the two.
+            require(!span.motion.turn, "A sweep is mitered between straight runs only");
+            require(before.dot(span.in) > -1.0 + 1e-9 && span.out.dot(after) > -1.0 + 1e-9, "A sweep's path turns straight back on itself");
+            const std::array<Xform, 2> ends{onto(span.from, before + span.in, span.in), onto(span.to, span.out + after, span.in)};
+            std::array<std::vector<std::vector<Curve>>, 2> rings;
+            for (const std::vector<Curve>& loop : rim(section)) {
+                for (int e = 0; e < 2; ++e)
+                    rings[e].emplace_back();
+                for (const Curve& c : loop) {
+                    for (int e = 0; e < 2; ++e)
+                        rings[e].back().push_back(Curve::recognized(c.nurbs().transformed(ends[e])));
+                    sheets.push_back(ruled(rings[0].back().back(), rings[1].back().back(), tolerance));
+                }
+            }
+            for (int e = 0; e < 2; ++e)
+                if (e == 0 ? first : last)
+                    sheets.push_back(face(rings[e][0], {rings[e].begin() + 1, rings[e].end()}, tolerance));
+        }
+        place = span.motion.end() * place;
+        if (kink(span.out, after))
+            place = about(span.to, span.out.cross(after).normalized(), std::atan2(span.out.cross(after).magnitude(), span.out.dot(after))) * place;
+    }
+    return brep_sew::solid(sheets, tolerance);
 }
 
 BRep extrude(const BRep& profile, const Vector& direction, double tolerance) {

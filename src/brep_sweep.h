@@ -20,4 +20,16 @@ BRep extrude(const BRep& profile, const Vector& direction, double tolerance = 1e
 /// The solid a sheet passes through turned about an axis by an angle, a whole turn by default (BRepPrimAPI_MakeRevol): a plane, cylinder or cone from a line, a sphere or torus from a circle in a plane through the axis, a surface of revolution from any other curve; a vertex on the axis is a pole. Throws where the profile crosses the axis.
 BRep revolve(const BRep& profile, const Point& origin, const Vector& axis, double angle = 2.0 * 3.14159265358979323846, double tolerance = 1e-7);
 
+/// A point as a curve of no length: the corner of a section that a loft fans out from.
+Curve point(const Point& p);
+
+/// The solid between two planar sections of as many curves each, each curve joined to its partner by a ruled face (BRepOffsetAPI_ThruSections, ruled): a planar face where the two lie in one plane, a NURBS surface elsewhere. A curve given as a point makes a fan, with a pole where its partner is curved.
+BRep loft(const std::vector<Curve>& lower, const std::vector<Curve>& upper, double tolerance = 1e-7);
+
+/// The solid within a ring of rails that all run from one planar end to the other: a ruled face between each rail and the next, a polygon through the rails' ends at either end, none where they all meet in one point.
+BRep skin(const std::vector<Curve>& rails, double tolerance = 1e-7);
+
+/// The solid a sheet passes through carried along a path of lines and arcs of circles that begins where the sheet stands (BRepOffsetAPI_MakePipe): slid along a line, turned about an arc's axis, and turned at a corner of the path about the corner. Where two lines meet at a corner the runs are mitered on the plane that halves it, their sides ruled between the miters; an arc ends at no corner. A path that closes makes a ring. Throws where the path is of other curves or turns straight back.
+BRep along(const BRep& profile, const std::vector<Curve>& path, double tolerance = 1e-7);
+
 }
