@@ -12,6 +12,8 @@
 // own result; BB_AS_IS=1 writes such a result anyway, the first runner's grading). Other exceptions crash.
 #include "bop.h"
 #include "brep.h"
+#include "brep_chamfer.h"
+#include "brep_edge_frame.h"
 #include "brep_measure.h"
 #include "brep_sew.h"
 #include "brep_sweep.h"
@@ -658,12 +660,6 @@ static void cases_offset_shell_thicken() {
     CASES["offset/flat-elliptic-cylinder-grown"] = [=] { return grown(elliptic(10, 2), 1); };
     CASES["shell/oblate-spheroid-hollowed"] = [=] { return shelled(spheroid(), {}, 1); };
     CASES["shell/prolate-spheroid-hollowed"] = [] { return shelled(scaled(ball(1, {0, 0, 0}), 3, 3, 6), {}, 1); };
-    CASES["chamfer/hole-through-post-at-plate-edge"] = [] {
-        BRep s = D(U(box(-50, -50, 0, 50, 50, 20), cylz(15, 45, 0, 0, 40)), cylz(6, 45, 0, -1, 41));
-        s = D(s, frustum(8.5, 6, {45, 0, -1}, {0, 0, 2.5}));
-        return D(s, frustum(6, 8.5, {45, 0, 38.5}, {0, 0, 2.5}));
-    };
-    WORKAROUND["chamfer/hole-through-post-at-plate-edge"] = "no chamfer: each chamfer cut as the cone it lies on";
     CASES["draft/boss-on-plate"] = [] {
         return U(box(-20, -20, 0, 20, 20, 5), frustum(8, 8 - 12 * std::tan(4 * PI / 180), {0, 0, 5}, {0, 0, 12}));
     };
@@ -1176,6 +1172,161 @@ static void cases_constructed() {
         WORKAROUND[c] = "no extrude or revolve up to a face: the boss is run on into the body it lands on and united";
 }
 
+// ─────────────────────────────── chamfer ───────────────────────────────
+
+using brep_chamfer::Corner;
+static const Surface::Kind PLANE = Surface::Kind::Plane, CYLINDER = Surface::Kind::Cylinder, CONE = Surface::Kind::Cone, SPHERE = Surface::Kind::Sphere;
+
+static int edge_at(const BRep& b, V3 p) { return brep_edge_frame::edge_at(b, Point(p.x, p.y, p.z)); }
+
+// The face of an edge on a surface of a kind (and, for one of two spheres, about a centre).
+static int face_of(const BRep& b, int edge, Surface::Kind kind, const Point* centre = nullptr) {
+    for (const BRepRef& f : b.edge_faces(edge)) {
+        const Surface& s = b.m_surfaces[b.m_faces[f.index].surface_index];
+        if (s.kind() == kind && (!centre || s.origin().distance(*centre) < 1e-7)) return f.index;
+    }
+    throw std::runtime_error("the edge has no face of the kind asked for");
+}
+
+// The edge through p chamfered: `first` on its face of a kind, `second` on the other, or at that angle from the first.
+static BRep chamfered(const BRep& b, V3 p, Surface::Kind kind, double first, double second, bool angle = false, const Point* centre = nullptr) {
+    int e = edge_at(b, p);
+    return brep_chamfer::chamfer(b, {{e, first, angle ? second * PI / 180 : second, face_of(b, e, kind, centre), angle}});
+}
+
+static BRep chamfered_all(const BRep& b, double d, Corner corner) {
+    std::vector<brep_chamfer::Edge> edges;
+    for (int e = 0; e < b.edge_count(); ++e) edges.push_back({e, d, d});
+    return brep_chamfer::chamfer(b, edges, corner);
+}
+
+// The edges lying in the plane z = h, curved ones only where asked.
+static std::vector<int> edges_at_height(const BRep& b, double h, bool curved = false) {
+    std::vector<int> found;
+    for (int e = 0; e < b.edge_count(); ++e) {
+        if (b.m_edges[e].curve_3d_index < 0) continue;
+        Curve c = b.edge_curve(e);
+        auto [t0, t1] = c.domain();
+        bool on = true;
+        for (int k = 0; k <= 8; ++k) on = on && std::abs(c.point_at(t0 + (t1 - t0) * k / 8)[2] - h) < 1e-7;
+        if (on && !(curved && c.kind() == Curve::Kind::Line)) found.push_back(e);
+    }
+    return found;
+}
+
+static BRep chamfered_rim(const BRep& b, double h, double d, bool curved = false) {
+    std::vector<brep_chamfer::Edge> edges;
+    for (int e : edges_at_height(b, h, curved)) edges.push_back({e, d, d});
+    return brep_chamfer::chamfer(b, edges);
+}
+
+static BRep octahedron(double size) {
+    std::vector<BRep> sheets;
+    for (double sx : {1.0, -1.0})
+        for (double sy : {1.0, -1.0})
+            for (double sz : {1.0, -1.0})
+                sheets.push_back(brep_sweep::face(brep_sweep::polygon({Point(sx * size, 0, 0), Point(0, sy * size, 0), Point(0, 0, sz * size)})));
+    return brep_sew::solid(sheets);
+}
+
+static Curve bean() {
+    return Curve(NurbsCurve::create(true, 3, {Point(-10, -5, 0), Point(0, -7, 0), Point(10, -5, 0), Point(12, 4, 0), Point(4, 7, 0), Point(0, 3, 0), Point(-4, 7, 0), Point(-12, 4, 0)}));
+}
+
+static Curve ellipse_z(double a, double b, double z) { return Curve::ellipse(Point(0, 0, z), Vector(1, 0, 0), Vector(0, 1, 0), a, b); }
+
+static void cases_chamfer() {
+    auto seat = [] { return U(D(cylz(8, 0, 0, -6, 5), frustum(10, 0, {0, 0, 6}, {0, 0, -5})), ball(5, {0, 0, 0})); };
+    auto on_plate = [] { return U(cylz(8, 0, 0, -6, 0), ball(5, {0, 0, 0})); };
+    auto segment = [] { return D(ball(5, {0, 0, 0}), box(-6, -6, 3, 6, 6, 9)); };
+    auto bored = [] { return D(ball(5, {0, 0, 0}), cylz(2, 0, 0, -6, 6)); };
+    auto capped = [] { return U(frustum(2, 4, {0, 0, 0}, {0, 0, 3}), D(ball(5, {0, 0, 0}), box(-6, -6, -6, 6, 6, 3))); };
+    auto hemisphere = [] { return I(ball(5, {0, 0, 0}), box(-20, -20, 0, 20, 20, 20)); };
+    // The part of the ball of radius 5 inside the cone from the origin through its circle of radius r at height z.
+    auto sector = [](double r, double z) { return I(ball(5, {0, 0, 0}), frustum(8 * r / z, 0, {0, 0, 8}, {0, 0, -8})); };
+    for (auto [d, a] : {std::pair{1, 45}, {2, 30}, {3, 15}})
+        CASES["chamfer/ball-in-conical-seat-distance-" + std::to_string(d) + "-angle-" + std::to_string(a)] = [=] { return chamfered(seat(), {0, 4, 3}, CONE, d, a, true); };
+    for (auto [d, a] : {std::pair{1, 50}, {2, 40}, {2, 45}})
+        CASES["chamfer/ball-on-plate-rim-distance-" + std::to_string(d) + "-angle-" + std::to_string(a)] = [=] { return chamfered(on_plate(), {0, 5, 0}, PLANE, d, a, true); };
+    CASES["chamfer/ball-on-post-two-distances"] = [] { return chamfered(U(cylz(3, 0, 0, 0, 10), ball(5, {0, 0, 10})), {0, 3, 6}, CYLINDER, 2, 1); };
+    CASES["chamfer/ball-segment-rim-chamfered-to-its-center"] = [=] { return chamfered(segment(), {0, 4, 3}, PLANE, 4, 1); };
+    CASES["chamfer/ball-segment-rim-two-distances"] = [=] { return chamfered(segment(), {0, 4, 3}, PLANE, 2, 1); };
+    CASES["chamfer/block-ridge"] = [] {
+        BRep b = box(0, 0, 0, 10, 4, 6);
+        return brep_chamfer::chamfer(b, {{edge_at(b, {5, 0, 6}), 2, 2}, {edge_at(b, {5, 4, 6}), 2, 2}});
+    };
+    CASES["chamfer/bored-ball-rim-chamfered-through-its-bore"] = [=] { return chamfered(bored(), {0, 2, std::sqrt(21.0)}, CYLINDER, 2 * std::sqrt(21.0), 1); };
+    CASES["chamfer/bored-ball-rim-two-distances"] = [=] { return chamfered(bored(), {0, 2, std::sqrt(21.0)}, CYLINDER, 2, 1); };
+    CASES["chamfer/box-top-asymmetric"] = [] {
+        BRep b = box(0, 0, 0, 20, 10, 6);
+        std::vector<brep_chamfer::Edge> edges;
+        for (V3 p : {V3{10, 0, 6}, V3{10, 10, 6}, V3{0, 5, 6}, V3{20, 5, 6}}) {
+            int e = edge_at(b, p), top = -1;
+            for (const BRepRef& f : b.edge_faces(e))
+                if (std::abs(b.m_surfaces[b.m_faces[f.index].surface_index].z()[2]) > 0.5) top = f.index;
+            edges.push_back({e, 1, 2, top});
+        }
+        return brep_chamfer::chamfer(b, edges);
+    };
+    for (auto [d, a] : {std::pair{1, 45}, {1, 60}, {2, 45}})
+        CASES["chamfer/capped-frustum-rim-distance-" + std::to_string(d) + "-angle-" + std::to_string(a)] = [=] { return chamfered(capped(), {0, 4, 3}, CONE, d, a, true); };
+    CASES["chamfer/cube-all-edges"] = [] { return chamfered_all(box(0, 0, 0, 10, 10, 10), 2, Corner::Cut); };
+    CASES["chamfer/cube-all-edges-mitered"] = [] { return chamfered_all(box(0, 0, 0, 10, 10, 10), 2, Corner::Mitered); };
+    CASES["chamfer/cylinder-rim-to-point"] = [] { return chamfered(BRep::create_cylinder(5, 10), {0, 5, 10}, PLANE, 5, 5); };
+    CASES["chamfer/elliptic-cylinder-rim"] = [] { return chamfered_rim(brep_sweep::extrude(brep_sweep::face({ellipse_z(10, 6, 0)}), Vector(0, 0, 8)), 8, 2); };
+    CASES["chamfer/elliptic-hole-rim"] = [] {
+        return chamfered_rim(D(box(-15, -10, 0, 15, 10, 4), brep_sweep::extrude(brep_sweep::face({ellipse_z(6, 3, -1)}), Vector(0, 0, 6))), 4, 1, true);
+    };
+    CASES["chamfer/hemisphere-rim-chamfered-to-its-center"] = [=] { return chamfered(hemisphere(), {0, 5, 0}, PLANE, 5, 1); };
+    CASES["chamfer/hemisphere-rim-distance-1-angle-45"] = [=] { return chamfered(hemisphere(), {0, 5, 0}, PLANE, 1, 45, true); };
+    CASES["chamfer/hemisphere-rim-distance-2-angle-45"] = [=] { return chamfered(hemisphere(), {0, 5, 0}, PLANE, 2, 45, true); };
+    CASES["chamfer/hemisphere-rim-two-distances"] = [=] { return chamfered(hemisphere(), {0, 5, 0}, PLANE, 2, 1); };
+    CASES["chamfer/hole-through-post-at-plate-edge"] = [] {
+        BRep s = D(U(box(-50, -50, 0, 50, 50, 20), cylz(15, 45, 0, 0, 40)), cylz(6, 45, 0, -1, 41));
+        std::vector<brep_chamfer::Edge> rims;
+        for (int e = 0; e < s.edge_count(); ++e) {
+            if (s.m_edges[e].curve_3d_index < 0) continue;
+            Curve c = s.edge_curve(e);
+            if (c.kind() == Curve::Kind::Circle && std::abs(c.radius() - 6) < 1e-7 && c.origin().distance(Point(45, 0, c.origin()[2])) < 1e-7 && std::min(std::abs(c.origin()[2]), std::abs(c.origin()[2] - 40)) < 1e-7)
+                rims.push_back({e, 1.5, 1.5});
+        }
+        return brep_chamfer::chamfer(s, rims);
+    };
+    CASES["chamfer/l-block-inside-consumed"] = [] {
+        BRep b = brep_sweep::extrude(brep_sweep::face(xz_polygon({{0, 0}, {10, 0}, {10, 3}, {3, 3}, {3, 10}, {0, 10}})), Vector(0, 10, 0));
+        return brep_chamfer::chamfer(b, {{edge_at(b, {3, 5, 3}), 7, 7}});
+    };
+    CASES["chamfer/lens-rim-two-distances"] = [] {
+        Point upper(0, 0, -3);
+        return chamfered(I(ball(5, {0, 0, 3}), ball(5, {0, 0, -3})), {0, 4, 0}, SPHERE, 2, 1, false, &upper);
+    };
+    CASES["chamfer/narrow-sector-rim-distance-2-angle-45"] = [=] { return chamfered(sector(3, 4), {0, 3, 4}, CONE, 2, 45, true); };
+    CASES["chamfer/octahedron-all-edges"] = [] { return chamfered_all(octahedron(10), std::sqrt(6.0), Corner::Cut); };
+    CASES["chamfer/octahedron-all-edges-mitered"] = [] { return chamfered_all(octahedron(10), std::sqrt(6.0), Corner::Mitered); };
+    for (auto [d, a] : {std::pair{1, 45}, {2, 60}, {3, 30}})
+        CASES["chamfer/spherical-sector-rim-distance-" + std::to_string(d) + "-angle-" + std::to_string(a)] = [=] { return chamfered(sector(4, 3), {0, 4, 3}, CONE, d, a, true); };
+    CASES["chamfer/spherical-sector-rim-two-distances"] = [=] { return chamfered(sector(4, 3), {0, 4, 3}, CONE, 2, 1); };
+    CASES["chamfer/spline-boss-rim"] = [] { return chamfered_rim(brep_sweep::extrude(brep_sweep::face({bean()}), Vector(0, 0, 6)), 6, 1); };
+    CASES["chamfer/variable-distance-edge"] = [] {
+        BRep b = box(0, 0, 0, 10, 10, 10);
+        int e = edge_at(b, {10, 10, 5}), f = -1;
+        for (const BRepRef& r : b.edge_faces(e))
+            if (std::abs(b.m_surfaces[b.m_faces[r.index].surface_index].z()[0]) > 0.5) f = r.index;
+        bool up = b.edge_curve(e).tangent_at(b.edge_curve(e).domain().first)[2] > 0;
+        return brep_chamfer::chamfer(b, {{e, up ? 1.0 : 3.0, 2, f, false, up ? 3.0 : 1.0}});
+    };
+    CASES["chamfer/variable-distance-semicircular-rim"] = [] {
+        BRep b = I(moved(BRep::create_cylinder(5, 6), Xform::rotation_z(-PI / 2)), box(0, -6, -1, 6, 6, 7)); // the seam at -y, the rim one edge
+        int e = edge_at(b, {5 * std::cos(0.3), 5 * std::sin(0.3), 6});
+        Curve c = b.edge_curve(e);
+        bool from_minus_y = c.point_at(c.domain().first)[1] < 0;
+        double a = from_minus_y ? 1 : 2, z = from_minus_y ? 2 : 1;
+        return brep_chamfer::chamfer(b, {{e, a, a, -1, false, z, z}});
+    };
+    for (auto [d, a] : {std::pair{1, 45}, {2, 30}, {3, 20}})
+        CASES["chamfer/wide-sector-rim-distance-" + std::to_string(d) + "-angle-" + std::to_string(a)] = [=] { return chamfered(sector(60.0 / 13, 25.0 / 13), {0, 60.0 / 13, 25.0 / 13}, CONE, d, a, true); };
+}
+
 // Categories and cases this runner does not build, and why.
 static std::string refusal(const std::string& id) {
     auto r = REFUSE.find(id);
@@ -1185,7 +1336,6 @@ static std::string refusal(const std::string& id) {
         return "not built: brep_sweep::slide and turn sweep a solid along a line or about an axis where its faces meet the motion along planes; no screw, no spline path, no torus, no two motions at once";
     if (cat == "sweep") return "brep_sweep::along does not build this sweep";
     if (cat == "fillet") return "laika_cpp has no fillet (rolling-ball blend)";
-    if (cat == "chamfer") return "laika_cpp has no chamfer";
     if (cat == "draft") return "laika_cpp has no draft";
     if (cat == "loft") return "brep_sweep::loft and skin do not build this loft";
     if (cat == "edit") return "laika_cpp has no direct edit that moves a solid's faces";
@@ -1241,7 +1391,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc >= 2 && std::string(argv[1]) == "--list") {
-        cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed();
+        cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed(), cases_chamfer();
         for (auto& [k, v] : CASES) std::cout << k << "\tbuilt" << (WORKAROUND.count(k) ? "\tworkaround: " + WORKAROUND[k] : "") << "\n";
         for (auto& [k, v] : REFUSE) std::cout << k << "\trefused\t" << v << "\n";
         return 0;
@@ -1251,7 +1401,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::string id = argv[1], out_stl = argv[2], out_step = argc >= 4 ? argv[3] : "";
-    cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed();
+    cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed(), cases_chamfer();
     auto it = CASES.find(id);
     std::string why = it == CASES.end() ? refusal(id) : "";
     if (it == CASES.end() && why.empty()) {
