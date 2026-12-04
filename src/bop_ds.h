@@ -151,6 +151,7 @@ struct DS {
     std::vector<Section> curves;
     std::array<int, 2> vertex_offset{}, edge_offset{}, face_offset{};
     std::vector<std::array<int, 2>> same_domain_faces; // DS faces of FF pairs on one surface
+    std::vector<std::array<int, 3>> ef_vertices; // DS edge, DS face and the vertex made where the edge crosses the face (BOPDS_InterfEF::IndexNew)
     std::map<std::pair<int, int>, Span> pcurves; // (block, DS face) -> pcurve of an In or Sc block, along the block
     std::vector<std::string> log; // interferences that were found but not used, and refused geometry
 

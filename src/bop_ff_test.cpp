@@ -320,3 +320,18 @@ MINI_TEST("Bop FF", "Thin Half Rings Crossing At Their Ends") {
         MINI_CHECK(nearest_on_curves(r, Point(radius + 0.0625, 0, 0)) < 1e-6 && nearest_on_curves(r, Point(-radius - 0.0625, 0, 0)) < 1e-6);
     }
 }
+
+MINI_TEST("Bop FF", "Rippled Domes Start No Line") {
+    // IntPolyh_Intersection::AnalyzeIntersection: a shallow dome and itself rippled a thousandth in its net and turned 5 degrees about its axis cross along many lines, steeper than tangent; their triangles meet all over and nearly parallel, and no line is started. The dome moved four along x crosses itself at nine degrees in one line.
+    const auto dome = [](double ripple) {
+        std::vector<Point> points;
+        for (int i = 0; i < 9; ++i)
+            for (int j = 0; j < 9; ++j)
+                points.push_back(Point(i - 4, j - 4, -0.02 * ((i - 4) * (i - 4) + (j - 4) * (j - 4)) + ((i + j) % 2 ? ripple : -ripple)));
+        return NurbsSurface::create(false, false, 3, 3, 9, 9, points);
+    };
+    const BRep a = patch(dome(0.0)), b = patch(dome(1e-3)).transformed(Xform::rotation_z(5, true)), c = a.transformed(Xform::translation(4, 0, 0));
+    const bop_ff::Result along = bop_ff::intersect(a, 0, b, 0, 0.0), across = bop_ff::intersect(a, 0, c, 0, 0.0);
+    MINI_CHECK(!along.same_domain && along.curves.empty());
+    MINI_CHECK(!across.same_domain && across.curves.size() == 1 && nearest_on_curves(across, Point(2, 0, -0.08)) < 0.05);
+}

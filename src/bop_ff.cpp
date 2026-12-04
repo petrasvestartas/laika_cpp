@@ -990,6 +990,54 @@ bool overlap(const Context& c, const std::vector<std::pair<Node, double>>& found
     return false;
 }
 
+// IntPolyh_Intersection::AnalyzeIntersection: two freeform faces as triangles over a grid, a cell per knot span and degree, nine to twenty-four a side. Where more than 200 pairs of triangles meet and those within cos 0.996 of parallel are as many as one face has triangles, the surfaces run along each other and IntPatch starts no line.
+bool parallel(const Context& c) {
+    if (c.a.analytic || c.b.analytic)
+        return false;
+    struct Facet {
+        std::array<xyz, 3> p;
+        xyz normal, centre;
+        double reach;
+    };
+    std::array<std::vector<Facet>, 2> mesh;
+    for (int s = 0; s < 2; ++s) {
+        const Side& side = s ? c.b : c.a;
+        const int nu = std::clamp(side.surface.span_count(0) * side.surface.degree(0), 9, 24), nv = std::clamp(side.surface.span_count(1) * side.surface.degree(1), 9, 24);
+        std::vector<xyz> grid;
+        for (int i = 0; i <= nu; ++i)
+            for (int j = 0; j <= nv; ++j)
+                grid.push_back(side.surface.point(side.box[0] + i * (side.box[1] - side.box[0]) / nu, side.box[2] + j * (side.box[3] - side.box[2]) / nv));
+        for (int i = 0; i < nu; ++i)
+            for (int j = 0; j < nv; ++j)
+                for (int half = 0; half < 2; ++half) {
+                    const int k = i * (nv + 1) + j;
+                    const std::array<xyz, 3> p = {grid[k], grid[half ? k + nv + 2 : k + nv + 1], grid[half ? k + 1 : k + nv + 2]};
+                    const xyz centre = (p[0] + p[1] + p[2]) * (1.0 / 3.0);
+                    mesh[s].push_back({p, (p[1] - p[0]).cross(p[2] - p[0]), centre, std::max({(p[0] - centre).length(), (p[1] - centre).length(), (p[2] - centre).length()})});
+                }
+    }
+    const auto pierces = [](const xyz& p, const xyz& q, const Facet& t) {
+        const double a = t.normal.dot(p - t.p[0]), b = t.normal.dot(q - t.p[0]);
+        if (a * b > 0 || a == b)
+            return false;
+        const xyz x = p + (q - p) * (a / (a - b));
+        for (int i = 0; i < 3; ++i)
+            if ((t.p[(i + 1) % 3] - t.p[i]).cross(x - t.p[i]).dot(t.normal) < 0)
+                return false;
+        return true;
+    };
+    size_t couples = 0, alike = 0;
+    for (const Facet& s : mesh[0])
+        for (const Facet& t : mesh[1]) {
+            bool meet = false;
+            for (int i = 0; i < 3 && !meet && (s.centre - t.centre).length() <= s.reach + t.reach; ++i)
+                meet = pierces(s.p[i], s.p[(i + 1) % 3], t) || pierces(t.p[i], t.p[(i + 1) % 3], s);
+            couples += meet;
+            alike += meet && std::abs(s.normal.dot(t.normal)) > 0.996 * s.normal.length() * t.normal.length();
+        }
+    return couples > 200 && alike >= std::min(mesh[0].size(), mesh[1].size());
+}
+
 // IntPatch_PrmPrmIntersection: walk every seed not yet on a line, both ways, across seams of closed faces; seeds where the surfaces only touch are points.
 void march(const Context& c, const std::vector<std::pair<Node, double>>& found, Result& result) {
     std::vector<std::vector<Node>> lines;
@@ -1621,7 +1669,7 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
         bool rippled = false;
         if (overlap(c, found, rippled))
             result.same_domain = true;
-        else if (!rippled) {
+        else if (!rippled && !parallel(c)) {
             march(c, found, result);
             cut_crossings(result.curves);
             // A plane's sections IntPatch has in closed form: they are not walked.
