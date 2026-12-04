@@ -18,4 +18,7 @@ struct Report {
 /// BOPAlgo_BOP on two solids: interferences within the operands' own tolerances plus fuzzy, tolerances grown where the data needs it; a check that fails is recorded in the report, never a refusal
 BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy = 0.0, Report* report = nullptr);
 
+/// BOPTools_AlgoTools::CorrectWires: a vertex covers where the pcurves of two of its edges cross on a face, no farther off than 0.3 of the shorter edge
+void cover_crossings(BRep& brep);
+
 }

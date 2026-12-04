@@ -4,33 +4,45 @@ Goal: `bop::apply(a, b, bop::Operation, fuzzy, bop::Report*)` gives union, inter
 STEP parts and hard cases, as accurate and as fast as OCCT. OCCT and SMLib are oracles only, never linked. The code
 is a close translation of OCCT BOPAlgo / IntTools into our own types; such files are listed in `NOTICE-OCCT.md`.
 
-## State (f9d9c99, 2026-12-04)
+## State (2026-12-04, after 9aa4fea)
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 1842 / 1843 (`FileObj::Read Bunny` needs `laika_data`) |
+| unit suite, from the repo root | all but `FileObj::Read Bunny`, which needs `laika_data` |
 | score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly |
 | score subset (143 judged) | 134 / 131 / 138 |
 | brep-bench, 581 cases | 208 pass / 373 refused / 0 wrong / 0 timeout |
-| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 50 equal / 28 volume-only / 60 different / 62 fail, 0 timeouts; 41 set apart (OCCT breaks a volume identity) |
+| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 69 equal / 31 volume-only / 59 different / 41 fail, 0 timeouts |
 
 The full tier has not been rerun since these fixes. Real parts run about 3 times slower than OCCT (median).
 
 ## Open, by cause
 
-- main_block #box, #rot5z, #rot30x: PutEFPavesOnCurve is not translated (unused EF vertices of a face pair put on
-  the section; OCCT's vertices are 0.066 to 0.078 wide, ours 0.04 to 0.06). 74 odd edges.
-- fillet_17#rot5z, four operations: OCCT splits AE27/BE27 in 9 at the ends of the coincident stretch, ours in 4.
-- screw_driver1 #rot5z, #rot30x: 4 fewer edges. cylinder600bore#rot5z: extra faces, micro-curves.
-  dripmanifold#rot30x a-b: a vertex missing.
-- linkrods#rot5z: 33 odd edges, classification conflicts. fillet_11#rot30x b-a, xor: not analysed.
-- stock #rot30x, #rot5z: pleated faces from the STEP reader's pcurves.
-- amacchina000#rot5z xor: returns a valid solid of volume 471.57 that is probably wrong (two domes tangent all
-  over, the gap integrates to about 1300); a-b and b-a fail SolidInsideOut. It must be fixed or flagged.
-- OCCT's reference is wrong (Monte Carlo): sample_round#rot30x, threaded_rod_cutter#rot5z, chamfer_12#rot5z,
-  elem16_self.
-- No unit test of their own: `coincident_part`, `on_parts`, same domain with edge tolerances, `cover_crossings`,
-  the 2x vertex tolerance in `WireOpenUV`.
+The 41 failures:
+
+| case | rows | first difference |
+|---|---|---|
+| main_block #box, #rot30x, #rot5z | 8 | OCCT's reference is wrong by Monte Carlo. First DS difference for #box is EF: TreatNewVertices fuses 9 EF vertices into one of tolerance 1.23, ours keeps them apart |
+| stock #rot30x, #rot5z | 10 | the file's face 45 folds back 0.024 along its boundary; our reader reports pcurve deviation as edge tolerance (0.0248), OCCT keeps 9.7e-6 measured at 23 control points; a spurious EE vertex and three FF pairs without a block follow. Tolerance alone does not fix it |
+| linkrods#rot5z | 5 | reader gives BE99 tolerance 3.837e-5, OCCT 3.47e-5, so an EE vertex where OCCT has none; then FF AF34 x BF33 has 8 fragments against OCCT's 2 curves |
+| threaded_rod_cutter#rot5z, bottle_from_brep#rot5z | 10 | OCCT's reference fails or is inconsistent; not investigated |
+| 00290572_chamfer_12#rot5z | 3 | STEP vertex 3.05 from its edge curve; our VV ball 5.68 against OCCT's 4.37 swallows 11 more vertices |
+| joint34_rot | 3 | AE24/BE76 split 3 against 2, AF30 has an extra In block; cause not found |
+| 00042148_fillet_11#rot30x | 2 | SolidInsideOut on a sane input; cause not found |
+
+- The 59 "different" rows are not investigated; in 23 OCCT's reference fails or is inconsistent. The rest: 16P-03303,
+  sample_round, doorlatch, 00015160_chamfer_12#sph, fillet_10#rot30x, 00290572_chamfer_12#cyl, Pump_TopCover, elem
+  cases, cylinder600bore#rot5z, dripmanifold#rot30x.
+- OCCT steps known to differ and not translated: IntTools_EdgeEdge::ComputeLineLine (two straight edges are coincident
+  only when both ends of one lie on the other's line; two 0.16 boxes with tolerance 5e-4, one turned 1.5 degrees and
+  lifted 2e-4, fail all four operations with us); IntTools_Context::IsVertexOnLine limits in PutPaveOnCurve;
+  `make_in_blocks` wants the exact middle sample inside the face; `tolerant_ef` adds a pave where OCCT's MakeType
+  absorbs it; `ef_point` lacks CheckFacePaves.
+- amacchina000#rot5z equals OCCT now, but neither is exact: the two domes differ by up to 0.0212 and both kernels
+  call them the same face.
+- OCCT's reference is wrong (Monte Carlo): main_block, sample_round#rot30x, threaded_rod_cutter#rot5z,
+  chamfer_12#rot5z, elem16_self. The judge skips identities for main_block.
+- No unit test of their own: `coincident_part`, the IsCoincident stretch rule and pave rule of `tolerant_ef`.
 - Constructors (`brep_sweep`: face, extrude, revolve, loft, skin, along, slide, turn) exist. Missing: chamfer (40
   cases), draft (14), fillet (43), screw sweep, helix and spline paths, extrude or revolve up to a face, moving
   faces (52); about 60 are `BRep::offset` / `BRep::hollow` declines. `turn` often fails in the union of its pieces.

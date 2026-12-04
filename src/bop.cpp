@@ -629,11 +629,14 @@ void grow_tolerances(BRep& b) {
     }
 }
 
-/// BOPTools_AlgoTools::CorrectWires: a vertex covers where the pcurves of two of its edges cross on a face, no farther off than 0.3 of the shorter edge
+}
+
 void cover_crossings(BRep& b) {
     struct End {
         int vertex, edge;
         double length;
+        const Curve2d* curve;
+        std::vector<double> t;
         std::vector<Point> uv;
     };
     for (const BRepFace& f : b.m_faces) {
@@ -654,9 +657,11 @@ void cover_crossings(BRep& b) {
                     length += c.at(k / 8.0).distance(c.at((k + 1) / 8.0));
                 // Half of the pcurve from each end, sampled closer towards the vertex.
                 for (bool last : {false, true}) {
-                    ends.push_back({last ? e.end_vertex : e.start_vertex, use.index, length, {}});
-                    for (int k = 0; k <= 32; ++k)
-                        ends.back().uv.push_back(p.point_at(last ? t1 - (t1 - t0) * k * k / 2048.0 : t0 + (t1 - t0) * k * k / 2048.0));
+                    ends.push_back({last ? e.end_vertex : e.start_vertex, use.index, length, &p, {}, {}});
+                    for (int k = 0; k <= 32; ++k) {
+                        ends.back().t.push_back(last ? t1 - (t1 - t0) * k * k / 2048.0 : t0 + (t1 - t0) * k * k / 2048.0);
+                        ends.back().uv.push_back(p.point_at(ends.back().t.back()));
+                    }
                 }
             }
         const auto side = [](const Point& a, const Point& b, const Point& c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); };
@@ -670,15 +675,19 @@ void cover_crossings(BRep& b) {
                 for (size_t k = 1; k < x.uv.size(); ++k)
                     for (size_t l = 1; l < y.uv.size(); ++l) {
                         const double d1 = side(x.uv[k - 1], x.uv[k], y.uv[l - 1]), d2 = side(x.uv[k - 1], x.uv[k], y.uv[l]), d3 = side(y.uv[l - 1], y.uv[l], x.uv[k - 1]), d4 = side(y.uv[l - 1], y.uv[l], x.uv[k]);
-                        if (d1 * d2 >= 0.0 || d3 * d4 >= 0.0)
+                        // Chords cross where curves only run close: the curves are asked.
+                        Point at;
+                        if (d1 * d2 >= 0.0 || d3 * d4 >= 0.0 || !brep_check::crossing(*x.curve, x.t[k - 1], x.t[k], *y.curve, y.t[l - 1], y.t[l], at))
                             continue;
-                        const double r = d3 / (d3 - d4), d = s.point_at(x.uv[k - 1][0] + r * (x.uv[k][0] - x.uv[k - 1][0]), x.uv[k - 1][1] + r * (x.uv[k][1] - x.uv[k - 1][1])).distance(v.point);
+                        const double d = s.point_at(at[0], at[1]).distance(v.point);
                         if (d > v.tolerance && d < limit)
                             v.tolerance = 1.01 * d;
                     }
             }
     }
 }
+
+namespace {
 
 /// What makes a result untrustworthy although it closes: brep_check's statuses, an edge far looser than the operands allow (their vertices, and their edges as far as they run from their faces) among them
 std::string invalid(const DS& ds, const BRep& result) {

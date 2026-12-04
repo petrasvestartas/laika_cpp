@@ -301,6 +301,21 @@ double section(const Form& a, const Form& b, const xyz& p, const xyz& toward, in
     return sine;
 }
 
+// Where two surfaces touch at p, the directions their section leaves it by: those in which both, by their equations at unit gradient, curve alike.
+std::vector<xyz> branches(const Form& a, const Form& b, const xyz& p) {
+    const xyz ga = gradient(a, p), gb = gradient(b, p), n = unit(ga);
+    const xyz e1 = unit(n.cross(std::abs(n.x) < 0.9 ? xyz{1, 0, 0} : xyz{0, 1, 0})), e2 = n.cross(e1);
+    const double side = ga.dot(gb) < 0 ? -1.0 : 1.0;
+    const auto q = [&](const xyz& d) { return implicit(a, {p, d, xyz{0, 0, 0}}).c[2] / ga.length() - side * implicit(b, {p, d, xyz{0, 0, 0}}).c[2] / gb.length(); };
+    // q(x e1 + y e2) = A x x + B x y + C y y
+    const double A = q(e1), C = q(e2), B = q(e1 + e2) - A - C, root = std::sqrt(B * B - 4 * A * C);
+    std::vector<xyz> out;
+    for (double sign : {-1.0, 1.0})
+        if (root > 0)
+            out.push_back(unit(std::abs(A) > std::abs(C) ? e1 * ((-B + sign * root) / (2 * A)) + e2 : e1 + e2 * ((-B + sign * root) / (2 * C))));
+    return out;
+}
+
 // An exact curve about t, n coefficients.
 Jet taylor(const Curve& curve, double t, size_t n) {
     Jet p(n, xyz{0, 0, 0});
@@ -942,9 +957,17 @@ struct Builder {
             Node made;
             // At an end where the surfaces touch, or at an apex, the section has no normals to go by: its derivatives are
             // carried there from a point further in.
-            if ((jet(l, contact, made.jet) >= 0.03 && !apex(made.jet[0])) || (l > 0 && l < length))
+            const double sine = jet(l, contact, made.jet);
+            if ((sine >= 0.03 && !apex(made.jet[0])) || (l > 0 && l < length))
                 return made;
-            const xyz tangent = made.jet[1];
+            xyz tangent = made.jet[1];
+            // Normals that are one give no tangent: of the directions the section may leave a touch by, the one nearest the way to a point further in.
+            const xyz way = (at(key(l <= 0 ? 0.1 * length : 0.9 * length)) - made.jet[0]) * (l <= 0 ? 1.0 : -1.0);
+            double best = 0.0;
+            for (const xyz& d : sine < 1e-8 && !apex(made.jet[0]) ? branches(a, b, made.jet[0]) : std::vector<xyz>{})
+                for (double sign : {-1.0, 1.0})
+                    if (sign * d.dot(way) > best)
+                        best = sign * d.dot(way), tangent = d * sign;
             made.jet.assign(contact + 1, xyz{0, 0, 0});
             made.jet[0] = l <= 0 ? p0 : p1, made.jet[1] = tangent;
             for (double f = 1e-3; f < 0.2; f *= 2) {
