@@ -4,6 +4,7 @@
 #include <array>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace laika_cpp::brep_edge_frame {
 
@@ -34,6 +35,9 @@ int edge_at(const BRep& b, const Point& point, double tolerance = 1e-7);
 Spine spine(const BRep& b, int edge, int first = -1);
 
 Station station(const Spine& s, double t);
+
+/// The parameters of the surface's point closest to x: Surface::closest_parameters, stepped on across a seam of a closed surface where it stops at one.
+std::pair<double, double> foot(const Surface& s, const Point& x);
 
 /// The point of face i at straight distance d from the edge's point, in the plane square to the edge.
 Point reach(const Surface& s, const Station& st, int i, double d);

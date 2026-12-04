@@ -15,10 +15,12 @@
 #include "brep_chamfer.h"
 #include "brep_draft.h"
 #include "brep_edge_frame.h"
+#include "brep_fillet.h"
 #include "brep_measure.h"
 #include "brep_sew.h"
 #include "brep_sweep.h"
 #include "brep_thicken.h"
+#include "brep_tweak.h"
 #include "file_step.h"
 #include "nurbscurve.h"
 #include "nurbssurface.h"
@@ -1197,6 +1199,14 @@ static BRep chamfered_all(const BRep& b, double d, Corner corner) {
     return brep_chamfer::chamfer(b, edges, corner);
 }
 
+// Whether an edge only parts two faces of one plane (a boolean leaves such faces apart; the kernel has no step that joins them).
+static bool in_one_plane(const BRep& b, int e) {
+    std::vector<BRepRef> f = b.edge_faces(e);
+    if (f.size() != 2) return false;
+    const Surface &s = b.m_surfaces[b.m_faces[f[0].index].surface_index], &t = b.m_surfaces[b.m_faces[f[1].index].surface_index];
+    return s.kind() == PLANE && t.kind() == PLANE && s.z().cross(t.z()).magnitude() < 1e-9 && std::abs((t.origin() - s.origin()).dot(s.z())) < 1e-7;
+}
+
 // The edges lying in the plane z = h, curved ones only where asked.
 static std::vector<int> edges_at_height(const BRep& b, double h, bool curved = false) {
     std::vector<int> found;
@@ -1206,7 +1216,7 @@ static std::vector<int> edges_at_height(const BRep& b, double h, bool curved = f
         auto [t0, t1] = c.domain();
         bool on = true;
         for (int k = 0; k <= 8; ++k) on = on && std::abs(c.point_at(t0 + (t1 - t0) * k / 8)[2] - h) < 1e-7;
-        if (on && !(curved && c.kind() == Curve::Kind::Line)) found.push_back(e);
+        if (on && !(curved && c.kind() == Curve::Kind::Line) && !in_one_plane(b, e)) found.push_back(e);
     }
     return found;
 }
@@ -1425,9 +1435,320 @@ static void cases_draft() {
         BRep b = D(box(0, 0, 0, 40, 30, 15), pocket);
         return drafted(b, upright(b, [&](int f, const Surface&) { return within(b, f, 8, 8, 32, 22); }), 5, 5);
     };
+    CASES["parts/star-handle"] = [] {
+        // Four arms in the xz plane: a tip circle on each axis, a fillet circle on each diagonal, joined by the lines tangent to both that pass between them.
+        const double tip = 33.1, tip_r = 4, fillet = 15.9, fillet_r = 3;
+        auto polar = [](double r, double degrees) { return std::array<double, 2>{r * std::cos(degrees * PI / 180), r * std::sin(degrees * PI / 180)}; };
+        auto c1 = polar(tip, 0), c2 = polar(fillet, 45);
+        double dx = c1[0] - c2[0], dy = c1[1] - c2[1], d = std::hypot(dx, dy), along = (tip_r + fillet_r) / d, across = std::sqrt(1 - along * along);
+        std::array<double, 2> on_tip{}, on_fillet{};
+        for (double side : {1.0, -1.0}) {
+            double nx = dx / d * along - side * dy / d * across, ny = dy / d * along + side * dx / d * across;
+            std::array<double, 2> a{c1[0] - tip_r * nx, c1[1] - tip_r * ny}, b{c2[0] + fillet_r * nx, c2[1] + fillet_r * ny};
+            auto in_wedge = [](const std::array<double, 2>& p) { double t = std::atan2(p[1], p[0]) * 180 / PI; return t > 0 && t < 45; };
+            if (in_wedge(a) && in_wedge(b)) on_tip = a, on_fillet = b;
+        }
+        auto turned_by = [](std::array<double, 2> p, double degrees) {
+            double c = std::cos(degrees * PI / 180), s = std::sin(degrees * PI / 180);
+            return std::array<double, 2>{c * p[0] - s * p[1], s * p[0] + c * p[1]};
+        };
+        auto mirror = [](std::array<double, 2> p) { return std::array<double, 2>{p[0], -p[1]}; };
+        auto at = [](std::array<double, 2> p) { return xz(p[0], p[1]); };
+        std::vector<Curve> outline;
+        for (int arm = 0; arm < 4; ++arm) {
+            double a = 90 * arm;
+            auto tip_before = turned_by(mirror(on_tip), a), fillet_before = turned_by(mirror(on_fillet), a), tip_after = turned_by(on_tip, a), fillet_after = turned_by(on_fillet, a);
+            outline.push_back(seg(at(fillet_before), at(tip_before)));
+            outline.push_back(brep_sweep::arc(at(tip_before), at(polar(tip + tip_r, a)), at(tip_after)));
+            outline.push_back(seg(at(tip_after), at(fillet_after)));
+            outline.push_back(brep_sweep::arc(at(fillet_after), at(polar(fillet - fillet_r, a + 45)), at(turned_by(mirror(on_fillet), a + 90))));
+        }
+        BRep b = brep_sweep::extrude(brep_sweep::face(outline), Vector(0, 12, 0));
+        std::vector<int> sides;
+        for (int f = 0; f < b.face_count(); ++f) {
+            const Surface& s = b.m_surfaces[b.m_faces[f].surface_index];
+            if (!(s.kind() == PLANE && std::abs(std::abs(s.z()[1]) - 1) < 1e-9)) sides.push_back(f);
+        }
+        return brep_draft::draft(b, sides, Vector(0, 1, 0), Point(0, 0, 0), 2 * PI / 180);
+    };
     CASES["draft/t-block-sides-drafted-until-its-bar-and-stem-close"] = [] {
         BRep b = xy_prism({{0, 0}, {20, 0}, {20, 4}, {13, 4}, {13, 16}, {7, 16}, {7, 4}, {0, 4}}, 8);
         return drafted(b, upright(b), 0, 45);
+    };
+}
+
+// ─────────────────────────────── fillet ───────────────────────────────
+
+// The edges whose middle point passes a test.
+static std::vector<int> edges_where(const BRep& b, const std::function<bool(const Point&)>& test) {
+    std::vector<int> found;
+    for (int e = 0; e < b.edge_count(); ++e) {
+        if (b.m_edges[e].curve_3d_index < 0 || in_one_plane(b, e)) continue;
+        Curve c = b.edge_curve(e);
+        auto [t0, t1] = c.domain();
+        if (test(c.point_at(0.5 * (t0 + t1)))) found.push_back(e);
+    }
+    return found;
+}
+
+static BRep rounded(const BRep& b, const std::vector<int>& edges, double r) {
+    std::vector<brep_fillet::Edge> round;
+    for (int e : edges) round.push_back({e, r});
+    return brep_fillet::fillet(b, round);
+}
+
+static BRep rounded(const BRep& b, const std::vector<V3>& at, double r) {
+    std::vector<int> edges;
+    for (V3 p : at) edges.push_back(edge_at(b, p));
+    return rounded(b, edges, r);
+}
+
+static BRep rounded_all(const BRep& b, double r) {
+    std::vector<int> edges;
+    for (int e = 0; e < b.edge_count(); ++e) edges.push_back(e);
+    return rounded(b, edges, r);
+}
+
+// The circles of a radius, of those the ones `keep` holds for.
+static std::vector<int> circles(const BRep& b, double radius, const std::function<bool(const Curve&)>& keep = nullptr) {
+    std::vector<int> found;
+    for (int e = 0; e < b.edge_count(); ++e) {
+        if (b.m_edges[e].curve_3d_index < 0) continue;
+        Curve c = b.edge_curve(e);
+        if (c.kind() == Curve::Kind::Circle && std::abs(c.radius() - radius) < 1e-7 && (!keep || keep(c))) found.push_back(e);
+    }
+    return found;
+}
+
+// The edge through p rounded with a radius that runs from `low` where the coordinate `axis` is least to `high` where it is most.
+static BRep rounded_variably(const BRep& b, V3 p, int axis, double low, double high) {
+    int e = edge_at(b, p);
+    Curve c = b.edge_curve(e);
+    bool rising = c.point_at(c.domain().first)[axis] < c.point_at(c.domain().second)[axis];
+    return brep_fillet::fillet(b, {{e, rising ? low : high, rising ? high : low}});
+}
+
+// The upright straight edges standing over the points (x, y).
+static std::vector<int> uprights(const BRep& b, const std::vector<std::array<double, 2>>& over) {
+    std::vector<int> found;
+    for (int e = 0; e < b.edge_count(); ++e) {
+        if (b.m_edges[e].curve_3d_index < 0) continue;
+        Curve c = b.edge_curve(e);
+        Point a = c.point_at(c.domain().first), z = c.point_at(c.domain().second);
+        if (c.kind() != Curve::Kind::Line || std::hypot(a[0] - z[0], a[1] - z[1]) > 1e-7) continue;
+        for (const auto& p : over)
+            if (std::hypot(a[0] - p[0], a[1] - p[1]) < 1e-7) found.push_back(e);
+    }
+    return found;
+}
+
+// The arc about (cx, cy) in z = 0 from one angle to another, in degrees.
+static Curve arc_xy(double cx, double cy, double r, double from, double to) {
+    auto at = [&](double a) { return Point(cx + r * std::cos(a * PI / 180), cy + r * std::sin(a * PI / 180), 0); };
+    return brep_sweep::arc(at(from), at(0.5 * (from + to)), at(to));
+}
+
+static void cases_fillet() {
+    CASES["fillet/rounded-block-top-rim"] = [] {
+        BRep b = box(-10, -6, 0, 10, 6, 5);
+        b = rounded(b, uprights(b, {{-10, -6}, {10, -6}, {10, 6}, {-10, 6}}), 3);
+        return rounded(b, edges_at_height(b, 5), 1);
+    };
+    CASES["fillet/frame-rim-lobe-into-reverse-arc"] = [] {
+        auto line = [](double ax, double ay, double bx, double by) { return seg(Point(ax, ay, 0), Point(bx, by, 0)); };
+        BRep b = brep_sweep::extrude(brep_sweep::face({line(5, 0, 30, 0), arc_xy(30, -5, 5, 90, 0), arc_xy(45, -5, 10, 180, 360), line(55, -5, 55, 0), arc_xy(60, 0, 5, 180, 90), line(60, 5, 75, 5),
+                                                       arc_xy(75, 10, 5, -90, 0), line(80, 10, 80, 35), arc_xy(75, 35, 5, 0, 90), line(75, 40, 5, 40), arc_xy(5, 35, 5, 90, 180), line(0, 35, 0, 5), arc_xy(5, 5, 5, 180, 270)}),
+                                    Vector(0, 0, 10));
+        return rounded(b, edges_at_height(b, 10), 2);
+    };
+    CASES["fillet/lobed-plate-rims"] = [] {
+        const double pitch = 40, reach = 20 * std::sqrt(3.0) + 6 * std::sqrt(29.0), turn = 60;
+        const double half = std::atan2(reach * std::sin(PI / 6), reach * std::cos(PI / 6) - pitch) * 180 / PI;
+        std::vector<Curve> outline;
+        for (int k = 0; k < 6; ++k) {
+            double t = k * turn, h = (t + turn / 2) * PI / 180;
+            outline.push_back(arc_xy(pitch * std::cos(t * PI / 180), pitch * std::sin(t * PI / 180), 8, t - half, t + half));
+            outline.push_back(arc_xy(reach * std::cos(h), reach * std::sin(h), 30, t + half + 180, t + turn - half + 180)); // the hollow, clockwise
+        }
+        BRep b = brep_sweep::extrude(brep_sweep::face(outline), Vector(0, 0, 12));
+        std::vector<int> rims = edges_at_height(b, 12);
+        for (int e : edges_at_height(b, 0)) rims.push_back(e);
+        return rounded(b, rims, 1);
+    };
+    CASES["fillet/square-boss-root-mixed-corners"] = [] {
+        BRep b = U(box(0, 0, 0, 40, 30, 5), box(12, 7, 5, 28, 23, 15));
+        b = rounded(b, uprights(b, {{12, 7}, {28, 7}, {28, 23}, {12, 23}}), 3);
+        return rounded(b, edges_where(b, [](const Point& p) { return std::abs(p[2] - 5) < 1e-7 && p[0] > 12 - 1e-7 && p[0] < 28 + 1e-7 && p[1] > 7 - 1e-7 && p[1] < 23 + 1e-7; }), 2);
+    };
+    CASES["fillet/pocket-floor-round-as-tight-as-its-corners"] = [] {
+        BRep cutter = box(-25, -15, 6, 25, 15, 17);
+        cutter = rounded(cutter, uprights(cutter, {{-25, -15}, {25, -15}, {25, 15}, {-25, 15}}), 4);
+        BRep b = D(box(-40, -30, 0, 40, 30, 16), cutter);
+        return rounded(b, edges_at_height(b, 6), 4);
+    };
+    CASES["fillet/l-pocket-floor-round-as-tight-as-its-corners"] = [] {
+        BRep cutter = at(xy_prism({{-12, -12}, {12, -12}, {12, 0}, {0, 0}, {0, 12}, {-12, 12}}, 6), {0, 0, 3});
+        cutter = rounded(cutter, uprights(cutter, {{-12, -12}, {12, -12}, {12, 0}, {0, 12}, {-12, 12}}), 1);
+        cutter = rounded(cutter, uprights(cutter, {{0, 0}}), 3);
+        BRep b = D(box(-20, -20, 0, 20, 20, 8), cutter);
+        return rounded(b, edges_at_height(b, 3), 1);
+    };
+    CASES["fillet/l-block-end-mixed-corner"] = [] {
+        BRep b = U(box(0, 0, 0, 20, 10, 6), box(0, 0, 0, 6, 10, 20));
+        b = rounded(b, std::vector<V3>{{6, 5, 6}}, 2);
+        return rounded(b, edges_where(b, [](const Point& p) {
+            return std::abs(p[1]) < 1e-9 && ((std::abs(p[0] - 6) < 1e-9 && p[2] > 8 - 1e-9) || (std::abs(p[2] - 6) < 1e-9 && p[0] > 8 - 1e-9) ||
+                                             (std::abs((p[0] - 8) * (p[0] - 8) + (p[2] - 8) * (p[2] - 8) - 4) < 1e-6 && p[0] < 8 && p[2] < 8));
+        }), 2);
+    };
+    CASES["fillet/plate-rim-over-a-blended-lug"] = [] {
+        BRep b = box(-40, -25, 0, 40, 25, 13);
+        b = rounded(b, uprights(b, {{-40, -25}, {40, -25}, {40, 25}, {-40, 25}}), 10);
+        b = U(b, cylz(9, 0, 25, 0, 13));
+        b = rounded(b, uprights(b, {{-9, 25}, {9, 25}}), 8);
+        return rounded(b, edges_at_height(b, 0), 2);
+    };
+    CASES["fillet/vane-on-a-spherical-crown"] = [] {
+        const double sphere = 800, centre = 3 - std::sqrt(sphere * sphere - 100.0 * 100.0), peak = centre + sphere;
+        BRep disc = turned({seg(xz(0, 0), xz(100, 0)), seg(xz(100, 0), xz(100, 3)), brep_sweep::arc(xz(100, 3), xz(50, centre + std::sqrt(sphere * sphere - 2500.0)), xz(0, peak)), seg(xz(0, peak), xz(0, 0))});
+        BRep vane = brep_sweep::extrude(brep_sweep::face({seg(Point(22, -2, 1), Point(88, -2, 1)), brep_sweep::arc(Point(88, -2, 1), Point(90, 0, 1), Point(88, 2, 1)), seg(Point(88, 2, 1), Point(22, 2, 1)),
+                                                          brep_sweep::arc(Point(22, 2, 1), Point(20, 0, 1), Point(22, -2, 1))}),
+                                       Vector(0, 0, 30));
+        BRep b = U(disc, vane);
+        return rounded(b, edges_where(b, [=](const Point& p) {
+            double along = std::min(std::max(p[0], 22.0), 88.0);
+            return std::abs(p.distance(Point(0, 0, centre)) - sphere) < 1e-7 && std::abs(std::hypot(p[0] - along, p[1]) - 2) < 1e-7;
+        }), 2);
+    };
+    CASES["fillet/nurbs-cylinder-rim"] = [] {
+        BRep b = brep_sew::solid({brep_sew::face(rings({{5, 0, 1}, {5, 10, 1}}, {0, 1}, {2, 2}, 1)), brep_sweep::face({ring(5, 0)}), brep_sweep::face({ring(5, 10)})});
+        return rounded(b, edges_at_height(b, 10), 1);
+    };
+    CASES["fillet/bezier-dome-one-edge"] = [] {
+        BRep b = CASES.at("nurbs/bezier-dome")();
+        return rounded(b, edges_where(b, [](const Point& p) { return std::abs(p[1]) < 1e-9 && p[2] > 1; }), 1);
+    };
+    CASES["fillet/half-cylinder-every-edge-rounded"] = [] {
+        return rounded_all(I(moved(BRep::create_cylinder(5, 10), Xform::rotation_z(-PI / 2)), box(0, -6, -1, 6, 6, 11)), 1);
+    };
+    auto cube = [] { return box(0, 0, 0, 10, 10, 10); };
+    auto can = [] { return BRep::create_cylinder(5, 10); };
+    auto top_face = [](const BRep& b, int e) { return face_of(b, e, PLANE); };
+    CASES["fillet/ball-and-post"] = [] {
+        BRep b = U(ball(10, {0, 0, 0}), cylz(4, 0, 0, 0, 15));
+        return rounded(b, circles(b, 4, [](const Curve& c) { return c.origin()[2] < 15 - 1e-7; }), 2);
+    };
+    CASES["fillet/boss-s-curve"] = [] {
+        BRep b = U(box(-20, -20, 0, 20, 20, 4), cylz(5, 0, 0, 4, 8));
+        return rounded(b, circles(b, 5), 2);
+    };
+    CASES["fillet/box-all-edges"] = [=] { return rounded_all(cube(), 1); };
+    CASES["fillet/box-one-edge"] = [=] { return rounded(cube(), std::vector<V3>{{10, 10, 5}}, 2); };
+    CASES["fillet/conic-edge"] = [] {
+        BRep b = box(0, 0, 0, 20, 10, 10);
+        return brep_fillet::conic(b, edge_at(b, {20, 5, 10}), 3, 3, 0.5);
+    };
+    CASES["fillet/cylinder-rim-to-dome"] = [=] { return rounded(can(), std::vector<V3>{{0, 5, 10}}, 5); };
+    CASES["fillet/cylinder-rim"] = [=] { return rounded(can(), std::vector<V3>{{0, 5, 10}}, 1); };
+    CASES["fillet/elliptic-boss-root"] = [] {
+        BRep b = U(box(-20, -15, 0, 20, 15, 4), brep_sweep::extrude(brep_sweep::face({ellipse_z(10, 6, 1)}), Vector(0, 0, 9)));
+        return rounded(b, edges_at_height(b, 4, true), 2);
+    };
+    CASES["fillet/elliptic-cylinder-rim"] = [] {
+        BRep b = brep_sweep::extrude(brep_sweep::face({ellipse_z(10, 6, 0)}), Vector(0, 0, 8));
+        return rounded(b, edges_at_height(b, 8), 2);
+    };
+    CASES["fillet/elliptic-hole-rim"] = [] {
+        BRep b = D(box(-15, -10, 0, 15, 10, 4), brep_sweep::extrude(brep_sweep::face({ellipse_z(6, 3, -1)}), Vector(0, 0, 6)));
+        return rounded(b, edges_at_height(b, 4, true), 1);
+    };
+    CASES["fillet/elliptic-section-cylinder-rim"] = [=] {
+        BRep b = can();
+        int e = edge_at(b, {0, 5, 10});
+        return brep_fillet::conic(b, e, 1, 3, std::sqrt(2.0) - 1, top_face(b, e));
+    };
+    CASES["scale/micro-cylinder-rim-rounded-unequally"] = [=] {
+        BRep b = BRep::create_cylinder(0.05, 0.1);
+        int e = edge_at(b, {0, 0.05, 0.1});
+        return brep_fillet::conic(b, e, 0.01, 0.03, std::sqrt(2.0) - 1, top_face(b, e));
+    };
+    CASES["fillet/eye-across-a-bar"] = [] {
+        BRep b = U(box(-40, -8, -5, 40, 8, 5), cyl(14, {0, -8, 0}, {0, 16, 0}));
+        return rounded(b, edges_where(b, [](const Point& p) { return std::abs(p[1]) < 1e-7 && std::abs(std::abs(p[2]) - 5) < 1e-7 && std::abs(std::abs(p[0]) - std::sqrt(171.0)) < 1e-7; }), 3);
+    };
+    CASES["fillet/hole-waist"] = [] {
+        BRep b = D(box(-10, -10, 0, 10, 10, 2), cylz(3, 0, 0, -1, 3));
+        return rounded(b, circles(b, 3), 1);
+    };
+    CASES["fillet/knife-edge"] = [] { return rounded(xy_prism({{0, 0}, {10, 0}, {10, 10 * std::tan(5 * PI / 180)}}, 6), std::vector<V3>{{0, 0, 3}}, 0.1); };
+    CASES["fillet/l-block-inside-consumed"] = [] {
+        BRep b = brep_sweep::extrude(brep_sweep::face(xz_polygon({{0, 0}, {10, 0}, {10, 3}, {3, 3}, {3, 10}, {0, 10}})), Vector(0, 10, 0));
+        return rounded(b, std::vector<V3>{{3, 5, 3}}, 7);
+    };
+    CASES["fillet/nearly-flat-ridge"] = [] {
+        double peak = 5 + 4 * std::tan(0.5 * PI / 180);
+        return rounded(xy_prism({{0, 0}, {8, 0}, {8, 5}, {4, peak}, {0, 5}}, 6), std::vector<V3>{{4, peak, 3}}, 180);
+    };
+    CASES["fillet/notched-cube-inside-corner"] = [] {
+        return rounded(D(box(0, 0, 0, 20, 20, 20), box(10, 10, 10, 21, 21, 21)), std::vector<V3>{{15, 10, 10}, {10, 15, 10}, {10, 10, 15}}, 3);
+    };
+    CASES["fillet/octahedron-all-edges"] = [] { return rounded_all(octahedron(10), 2); };
+    CASES["fillet/parabolic-cylinder-rim"] = [=] {
+        BRep b = can();
+        return brep_fillet::conic(b, edge_at(b, {0, 5, 10}), 2, 2, 0.5);
+    };
+    CASES["fillet/plate-full-round"] = [] { return rounded_all(box(0, 0, 0, 40, 30, 6), 3); };
+    CASES["fillet/rectangular-pyramid-all-edges"] = [] {
+        const std::array<Point, 4> base{Point(10, -6, 0), Point(10, 6, 0), Point(-10, 6, 0), Point(-10, -6, 0)};
+        std::vector<BRep> sheets{brep_sweep::face(brep_sweep::polygon({base[0], base[1], base[2], base[3]}))};
+        for (int i = 0; i < 4; ++i) sheets.push_back(brep_sweep::face(brep_sweep::polygon({base[i], base[(i + 1) % 4], Point(0, 0, 12)})));
+        return rounded_all(brep_sew::solid(sheets), 1.5);
+    };
+    CASES["fillet/round-swallowing-a-tiny-face"] = [] {
+        const double flat = 0.0001;
+        return rounded(xy_prism({{0, 0}, {10, 0}, {10, 10 - flat}, {10 - flat, 10}, {0, 10}}, 5), std::vector<V3>{{10, 10 - flat, 2.5}, {10 - flat, 10, 2.5}}, 1);
+    };
+    CASES["fillet/slab-half-round"] = [] { return rounded(box(0, 0, 0, 10, 4, 6), std::vector<V3>{{5, 0, 6}, {5, 4, 6}}, 2); };
+    CASES["fillet/sliver-strip"] = [] { return rounded(box(0, 0, 0, 20, 10, 2), std::vector<V3>{{10, 10, 0}, {10, 10, 2}}, 0.9999); };
+    CASES["fillet/spline-boss-rim"] = [] {
+        BRep b = brep_sweep::extrude(brep_sweep::face({bean()}), Vector(0, 0, 6));
+        return rounded(b, edges_at_height(b, 6), 1);
+    };
+    CASES["fillet/tee-of-two-cylinders"] = [] {
+        BRep b = U(cyl(6, {-20, 0, 0}, {40, 0, 0}), cylz(3, 0, 0, 0, 15));
+        return rounded(b, edges_where(b, [](const Point& p) { return std::abs(p[0] * p[0] + p[1] * p[1] - 9) < 1e-6 && std::abs(p[1] * p[1] + p[2] * p[2] - 36) < 1e-6; }), 1);
+    };
+    CASES["fillet/variable-radius-concave-edge"] = [] {
+        BRep b = brep_sweep::extrude(brep_sweep::face(xz_polygon({{0, 0}, {20, 0}, {20, 4}, {6, 4}, {6, 12}, {0, 12}})), Vector(0, 10, 0));
+        return rounded_variably(b, {6, 5, 4}, 1, 1, 3);
+    };
+    CASES["fillet/variable-radius-edge"] = [=] { return rounded_variably(cube(), {10, 10, 5}, 2, 1, 2); };
+    CASES["fillet/variable-radius-obtuse-edge"] = [] {
+        std::vector<std::array<double, 2>> hexagon;
+        for (int k = 0; k < 6; ++k) hexagon.push_back({6 * std::cos(k * PI / 3), 6 * std::sin(k * PI / 3)});
+        return rounded_variably(xy_prism(hexagon, 10), {6, 0, 5}, 2, 1, 4);
+    };
+    CASES["fillet/variable-radius-semicircular-rim"] = [] {
+        BRep b = I(moved(BRep::create_cylinder(5, 6), Xform::rotation_z(-PI / 2)), box(0, -6, -1, 6, 6, 7)); // the seam at -y, the rim one edge
+        return rounded_variably(b, {5 * std::cos(0.3), 5 * std::sin(0.3), 6}, 1, 1, 2);
+    };
+    CASES["fillet/variable-radius-to-a-point"] = [=] { return rounded_variably(cube(), {10, 10, 5}, 2, 2, 0); };
+}
+
+// ─────────────────────────────── edit ───────────────────────────────
+
+static void cases_edit() {
+    CASES["edit/block-top-moved-up"] = [] {
+        BRep b = D(box(0, 0, 0, 40, 30, 10), cylz(5, 20, 15, -1, 11));
+        return brep_tweak::move(b, {{face_through(b, {5, 5, 10}), 6}});
+    };
+    CASES["edit/hole-widened"] = [] {
+        BRep b = D(box(0, 0, 0, 40, 30, 8), cylz(5, 20, 15, -1, 9));
+        return brep_tweak::move(b, {{face_through(b, {25, 15, 4}), -2}});
+    };
+    CASES["edit/l-block-riser-moved"] = [] {
+        BRep b = brep_sweep::extrude(brep_sweep::face(xz_polygon({{0, 0}, {40, 0}, {40, 10}, {15, 10}, {15, 30}, {0, 30}})), Vector(0, 20, 0));
+        return brep_tweak::move(b, {{face_through(b, {15, 10, 20}), 10}});
     };
 }
 
@@ -1439,9 +1760,8 @@ static std::string refusal(const std::string& id) {
     if (cat == "swept" || cat == "cnc")
         return "not built: brep_sweep::slide and turn sweep a solid along a line or about an axis where its faces meet the motion along planes; no screw, no spline path, no torus, no two motions at once";
     if (cat == "sweep") return "brep_sweep::along does not build this sweep";
-    if (cat == "fillet") return "laika_cpp has no fillet (rolling-ball blend)";
     if (cat == "loft") return "brep_sweep::loft and skin do not build this loft";
-    if (cat == "edit") return "laika_cpp has no direct edit that moves a solid's faces";
+    if (cat == "edit") return "brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)";
     if (cat == "fill") return "laika_cpp has no surface fill of a boundary";
     if (cat == "offset" || cat == "shell" || cat == "thicken")
         return "not written in this runner: its source needs a fillet or is not written";
@@ -1494,7 +1814,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc >= 2 && std::string(argv[1]) == "--list") {
-        cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed(), cases_chamfer(), cases_draft();
+        cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed(), cases_chamfer(), cases_draft(), cases_fillet(), cases_edit();
         for (auto& [k, v] : CASES) std::cout << k << "\tbuilt" << (WORKAROUND.count(k) ? "\tworkaround: " + WORKAROUND[k] : "") << "\n";
         for (auto& [k, v] : REFUSE) std::cout << k << "\trefused\t" << v << "\n";
         return 0;
@@ -1504,7 +1824,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::string id = argv[1], out_stl = argv[2], out_step = argc >= 4 ? argv[3] : "";
-    cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed(), cases_chamfer(), cases_draft();
+    cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed(), cases_chamfer(), cases_draft(), cases_fillet(), cases_edit();
     auto it = CASES.find(id);
     std::string why = it == CASES.end() ? refusal(id) : "";
     if (it == CASES.end() && why.empty()) {

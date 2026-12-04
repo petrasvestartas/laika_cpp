@@ -1,4 +1,5 @@
 #include "brep_edge_frame.h"
+#include <algorithm>
 #include <cmath>
 
 namespace laika_cpp::brep_edge_frame {
@@ -35,6 +36,35 @@ Spine spine(const BRep& b, int edge, int first) {
         s.use[i] = faces[i].orientation == BRepOrientation::Forward ? 1.0 : -1.0;
     }
     return s;
+}
+
+std::pair<double, double> foot(const Surface& s, const Point& x) {
+    auto [u, v] = s.closest_parameters(x);
+    const std::array<std::pair<double, double>, 2> domain{s.domain(0), s.domain(1)};
+    const double eps = 1e-9;
+    const std::array<bool, 2> seam{
+        std::min(u - domain[0].first, domain[0].second - u) < eps * (domain[0].second - domain[0].first) && s.point_at(domain[0].first, v).distance(s.point_at(domain[0].second, v)) < eps,
+        std::min(v - domain[1].first, domain[1].second - v) < eps * (domain[1].second - domain[1].first) && s.point_at(u, domain[1].first).distance(s.point_at(u, domain[1].second)) < eps};
+    if (!seam[0] && !seam[1])
+        return {u, v};
+    const auto wrapped = [&](double w, int i) {
+        const double span = domain[i].second - domain[i].first;
+        if (!seam[i])
+            return std::clamp(w, domain[i].first, domain[i].second);
+        return w < domain[i].first ? w + span : w > domain[i].second ? w - span : w;
+    };
+    for (int k = 0; k < 200; ++k) {
+        const std::vector<Vector> D = s.evaluate(u, v, 1);
+        const Vector r = x - Point(D[0][0], D[0][1], D[0][2]);
+        const double a = D[2].dot(D[2]), b = D[2].dot(D[1]), c = D[1].dot(D[1]), det = a * c - b * b;
+        if (det < 1e-300)
+            break;
+        const double du = (c * D[2].dot(r) - b * D[1].dot(r)) / det, dv = (a * D[1].dot(r) - b * D[2].dot(r)) / det;
+        u = wrapped(u + du, 0), v = wrapped(v + dv, 1);
+        if (std::abs(du) < 1e-15 * (domain[0].second - domain[0].first) && std::abs(dv) < 1e-15 * (domain[1].second - domain[1].first))
+            break;
+    }
+    return {u, v};
 }
 
 Station station(const Spine& s, double t) {
