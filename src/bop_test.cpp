@@ -1,5 +1,6 @@
 #include "bop.h"
 #include "bop_builder_face.h"
+#include "bop_ds.h"
 #include "mini_test.h"
 #include "xform.h"
 #include <algorithm>
@@ -119,6 +120,54 @@ MINI_TEST("BRep BOP", "Face Over Two Turns") {
     const auto faces = bop::build_faces(uses, region, log);
     MINI_CHECK(log.empty() && faces.size() == 3);
     MINI_CHECK(uses[8].pcurve.shift[0] == 0.0 && uses[10].pcurve.shift[0] == 4.0 && uses[11].pcurve.shift[0] == 4.0);
+}
+
+MINI_TEST("BRep BOP", "Cut Leaving A Vertex Along The Boundary") {
+    // A cut that leaves a boundary vertex back along the edge arriving there, as a section tangent to an edge does, turns into the face all the same: two faces, not one walked both ways along the cut.
+    const auto line = [](double u0, double v0, double u1, double v1) { return bop::owned(NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)})); };
+    const bop::Span cut = bop::owned(NurbsCurve::create(false, 2, {Point(2, 0, 0), Point(1, 0, 0), Point(1, 4, 0)}));
+    bop::Region region;
+    region.add_loop({Point(0, 0, 0), Point(4, 0, 0), Point(4, 4, 0), Point(0, 4, 0)});
+    std::vector<bop::EdgeUse> uses{{0, 0, 1, line(0, 0, 2, 0), false, false}, {1, 1, 2, line(2, 0, 4, 0), false, false}, {2, 2, 3, line(4, 0, 4, 4), false, false},
+        {3, 3, 4, line(4, 4, 1, 4), false, false}, {4, 4, 5, line(1, 4, 0, 4), false, false}, {5, 5, 0, line(0, 4, 0, 0), false, false},
+        {6, 1, 4, cut, false, true}, {6, 4, 1, cut.reversed(), true, true}};
+    std::vector<std::string> log;
+    const auto faces = bop::build_faces(uses, region, log);
+    MINI_CHECK(log.empty() && faces.size() == 2 && faces[0].size() == 1 && faces[1].size() == 1 && faces[0][0].size() + faces[1][0].size() == 8);
+}
+
+MINI_TEST("BRep BOP", "Cut Ending Within A Vertex Along The Slow Parameter") {
+    // On a long cone a length is a thousand times more of v than of u: a cut that ends 0.05 of v from its vertex, within that vertex's tolerance, ends there.
+    const auto line = [](double u0, double v0, double u1, double v1) { return bop::owned(NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)})); };
+    const std::array<double, 2> gap{1e-4, 0.1};
+    bop::Region region;
+    region.add_loop({Point(0, 0, 0), Point(1, 0, 0), Point(1, 1000, 0), Point(0, 1000, 0)});
+    std::vector<bop::EdgeUse> uses{{0, 0, 1, line(0, 0, 0.5, 0), false, false, gap}, {1, 1, 2, line(0.5, 0, 1, 0), false, false, gap}, {2, 2, 3, line(1, 0, 1, 1000), false, false, gap},
+        {3, 3, 4, line(1, 1000, 0.5, 1000), false, false, gap}, {4, 4, 5, line(0.5, 1000, 0, 1000), false, false, gap}, {5, 5, 0, line(0, 1000, 0, 0), false, false, gap},
+        {6, 1, 4, line(0.5, 0.05, 0.5, 999.95), false, true, gap}, {6, 4, 1, line(0.5, 999.95, 0.5, 0.05), true, true, gap}};
+    std::vector<std::string> log;
+    const auto faces = bop::build_faces(uses, region, log);
+    MINI_CHECK(log.empty() && faces.size() == 2);
+}
+
+MINI_TEST("BRep BOP", "Loose Edges Crossing At An Angle") {
+    // Edges 0.04 long and loose by 5e-4 that pass 2e-4 apart at 15 degrees stay within their tolerances of each other for 4e-3 to either side: a crossing with a vertex on both (PerformEE), not a common part.
+    BRep a = BRep::create_box(0.04, 0.04, 0.04), b = BRep::create_box(0.04, 0.04, 0.04);
+    b.transform(Xform::translation(0.006, 0.004, 2e-4) * Xform::rotation_z(15.0, true));
+    for (BRep* o : {&a, &b}) {
+        for (BRepVertex& v : o->m_vertices)
+            v.tolerance = 5e-4;
+        for (BRepEdge& e : o->m_edges)
+            e.tolerance = 5e-4;
+    }
+    const bop::DS ds = bop::fill(a, b, 0.0);
+    int crossings = 0;
+    for (const bop::Edge& e : ds.edges)
+        for (const bop::Edge& g : ds.edges)
+            for (size_t i = 1; i < e.blocks.size() && e.operand == 0 && g.operand == 1; ++i)
+                for (size_t j = 1; j < g.blocks.size(); ++j)
+                    crossings += ds.blocks[e.blocks[i]].first.vertex == ds.blocks[g.blocks[j]].first.vertex;
+    MINI_CHECK(crossings == 4);
 }
 
 MINI_TEST("BRep BOP", "Shared Curves") {

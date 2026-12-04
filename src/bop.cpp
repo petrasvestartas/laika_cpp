@@ -66,14 +66,15 @@ struct Builder {
     EdgeUse use_of(int b, bool backwards, Span pcurve, bool internal, const Face& f) const {
         const PaveBlock& block = ds.blocks[b];
         const int r = image(b);
-        // The tolerance of its vertices in uv: across the slower parameter of the surface a length is a longer way.
-        double slow = 1e300;
-        for (double end : {0.0, 1.0}) {
-            const Point uv = pcurve.at(end);
+        // The tolerance of its vertices in u and in v, where the surface runs fastest of its ends and the middle of the face: a pole stretches no parameter.
+        std::array<double, 2> gap{};
+        for (const Point& uv : {pcurve.at(0.0), pcurve.at(1.0), Point(0.5 * (f.region.lo[0] + f.region.hi[0]), 0.5 * (f.region.lo[1] + f.region.hi[1]), 0)}) {
             const std::vector<Vector> d = ds.surface_of(f).evaluate(uv[0], uv[1], 1);
-            slow = std::min(slow, std::max(std::min(d[1].magnitude(), d[2].magnitude()), 1e-2 * std::max(d[1].magnitude(), d[2].magnitude())));
+            for (int k = 0; k < 2; ++k)
+                gap[k] = std::max(gap[k], d[2 - k].magnitude());
         }
-        const double gap = 2.0 * std::max(ds.vertices[block.first.vertex].tolerance, ds.vertices[block.last.vertex].tolerance) / std::max(slow, 1e-300);
+        for (double& g : gap)
+            g = 2.0 * std::max(ds.vertices[block.first.vertex].tolerance, ds.vertices[block.last.vertex].tolerance) / std::max(g, 1e-300);
         return {r, backwards ? block.last.vertex : block.first.vertex, backwards ? block.first.vertex : block.last.vertex,
             std::move(pcurve), backwards == along(b, r), internal, gap};
     }
@@ -443,7 +444,7 @@ struct Builder {
                     report.log.push_back("classification undecided: the other operand has no mesh to count turns in");
             }
             if (state == 2)
-                report.log.push_back("piece without an interior point");
+                report.log.push_back("classification undecided: a piece without an interior point");
             if (in > 0 && out > 0)
                 report.log.push_back("classification conflict: a block of pieces is inside at " + std::to_string(in) + " shared edges and outside at " + std::to_string(out));
             else if (in + out > 0 && (in > 0) != (state == 1)) {
@@ -624,6 +625,57 @@ void grow_tolerances(BRep& b) {
     }
 }
 
+/// BOPTools_AlgoTools::CorrectWires: a vertex covers where the pcurves of two of its edges cross on a face, no farther off than 0.3 of the shorter edge
+void cover_crossings(BRep& b) {
+    struct End {
+        int vertex, edge;
+        double length;
+        std::vector<Point> uv;
+    };
+    for (const BRepFace& f : b.m_faces) {
+        const Surface& s = b.m_surfaces[f.surface_index];
+        std::vector<End> ends;
+        for (const BRepRef& wire : f.wires)
+            for (const BRepRef& use : b.m_wires[wire.index].edges) {
+                const BRepEdge& e = b.m_edges[use.index];
+                const auto pc = std::find_if(e.pcurves.begin(), e.pcurves.end(), [&](const BRepCurveOnSurface& c) { return c.surface_index == f.surface_index; });
+                if (e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex || pc == e.pcurves.end())
+                    continue;
+                const bool second = use.orientation == BRepOrientation::Reversed && pc->curve_2d_index_2 >= 0;
+                const auto [t0, t1] = b.pcurve_range(*pc, second);
+                const Curve2d& p = b.m_curves_2d[second ? pc->curve_2d_index_2 : pc->curve_2d_index];
+                const Span c = edge_span(b, use.index);
+                double length = 0.0;
+                for (int k = 0; k < 8; ++k)
+                    length += c.at(k / 8.0).distance(c.at((k + 1) / 8.0));
+                // Half of the pcurve from each end, sampled closer towards the vertex.
+                for (bool last : {false, true}) {
+                    ends.push_back({last ? e.end_vertex : e.start_vertex, use.index, length, {}});
+                    for (int k = 0; k <= 32; ++k)
+                        ends.back().uv.push_back(p.point_at(last ? t1 - (t1 - t0) * k * k / 2048.0 : t0 + (t1 - t0) * k * k / 2048.0));
+                }
+            }
+        const auto side = [](const Point& a, const Point& b, const Point& c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); };
+        for (size_t i = 0; i < ends.size(); ++i)
+            for (size_t j = i + 1; j < ends.size(); ++j) {
+                const End &x = ends[i], &y = ends[j];
+                if (x.vertex != y.vertex || x.edge == y.edge)
+                    continue;
+                BRepVertex& v = b.m_vertices[x.vertex];
+                const double limit = 0.3 * std::min(x.length, y.length);
+                for (size_t k = 1; k < x.uv.size(); ++k)
+                    for (size_t l = 1; l < y.uv.size(); ++l) {
+                        const double d1 = side(x.uv[k - 1], x.uv[k], y.uv[l - 1]), d2 = side(x.uv[k - 1], x.uv[k], y.uv[l]), d3 = side(y.uv[l - 1], y.uv[l], x.uv[k - 1]), d4 = side(y.uv[l - 1], y.uv[l], x.uv[k]);
+                        if (d1 * d2 >= 0.0 || d3 * d4 >= 0.0)
+                            continue;
+                        const double r = d3 / (d3 - d4), d = s.point_at(x.uv[k - 1][0] + r * (x.uv[k][0] - x.uv[k - 1][0]), x.uv[k - 1][1] + r * (x.uv[k][1] - x.uv[k - 1][1])).distance(v.point);
+                        if (d > v.tolerance && d < limit)
+                            v.tolerance = 1.01 * d;
+                    }
+            }
+    }
+}
+
 /// What makes a result untrustworthy although it closes: brep_check's statuses, an edge far looser than the operands allow (their vertices, and their edges as far as they run from their faces) among them
 std::string invalid(const DS& ds, const BRep& result) {
     brep_check::Options options;
@@ -696,6 +748,7 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
         out.log.push_back(std::string("joined edges: ") + error.what());
     }
     grow_tolerances(result);
+    cover_crossings(result);
     out.solid = closes(result);
     if (!out.solid && result.face_count() > 0) {
         std::map<int, int> uses;

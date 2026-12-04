@@ -466,16 +466,16 @@ struct Filler {
         const auto gap = [&](const Point& q) { return nearest(b, q).distance(q); };
         if (ca.point_at(ta).distance(cb.point_at(tb)) > tolerance)
             return;
-        // A hit inside a common part is no vertex: the edges stay together on both sides of it.
-        const double step = probe(ca, a, tolerance);
-        if (ta - step > a.t0 && ta + step < a.t1 && gap(ca.point_at(ta - step)) <= tolerance && gap(ca.point_at(ta + step)) <= tolerance)
-            return;
         // The common part of a crossing runs where the edges stay within the tolerance of each other: by their angle where it is steep, else measured, and the vertex is where they come nearest in it (IntTools_EdgeEdge::FindBestSolution), not where they were first found within the tolerance.
         Vector da = ca.tangent_at(ta), db = cb.tangent_at(tb);
         da.normalize_self();
         db.normalize_self();
         const double sine = da.cross(db).magnitude();
         double reach = std::min(tolerance / std::max(sine, 0.05), extent(ca, a));
+        // A hit inside a common part is no vertex: the edges stay together on both sides of it. Edges that cross at an angle are within a wide tolerance for longer than the probe: they are looked at past that reach.
+        const double step = std::max(probe(ca, a, tolerance), sine > 0.05 ? 1.5 * reach * (a.t1 - a.t0) / extent(ca, a) : 0.0);
+        if (ta - step > a.t0 && ta + step < a.t1 && gap(ca.point_at(ta - step)) <= tolerance && gap(ca.point_at(ta + step)) <= tolerance)
+            return;
         if (sine <= 0.05) {
             const std::array<double, 2> part = common_part(ca, a, ta, tolerance, gap);
             if (gap(ca.point_at(ta)) > 1e-2 * tolerance) {
@@ -1275,7 +1275,7 @@ struct Filler {
         std::sort(candidates.begin(), candidates.end());
         candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
         Box box = curve_box(w.nurbs(), c.tolerance);
-        // What the vertices put on the curve held before (PutPaveOnCurve's saved tolerances), and those that found a pave of another vertex within the curve's tolerance of where they lie.
+        // What the vertices put on the curve held before (PutPaveOnCurve's saved tolerances), and those that found a pave of another vertex within the curve's tolerance or their own of where they lie.
         std::map<int, double> before;
         std::vector<std::pair<int, int>> twins;
         const auto put = [&](int v, double d) {
@@ -1295,7 +1295,7 @@ struct Filler {
             const double d = w.point_at(t).distance(at(v));
             if (d > std::max(tol(v), ds.vertices[ds.real(v)].reach) + c.tolerance + ds.fuzzy)
                 continue;
-            const double step = c.tolerance / std::max(w.evaluate(t, 1)[1].magnitude(), 1e-300);
+            const double step = std::max(c.tolerance, tol(v)) / std::max(w.evaluate(t, 1)[1].magnitude(), 1e-300);
             const auto taken = std::find_if(c.paves.begin(), c.paves.end(), [&](const Pave& p) { return std::abs(p.t - t) <= step; });
             if (taken != c.paves.end()) {
                 before.emplace(ds.real(v), tol(v));

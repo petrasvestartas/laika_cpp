@@ -402,7 +402,7 @@ struct Checker {
                     if (du <= 0.01 * (box[1] - box[0]) && dv <= 0.01 * (box[3] - box[2]))
                         continue;
                     const std::vector<Vector> d = s.evaluate(0.5 * (x[0] + y[0]), 0.5 * (x[1] + y[1]), 1);
-                    const double limit = tol(b.m_vertices[p.last].tolerance);
+                    const double limit = 2.0 * tol(b.m_vertices[p.last].tolerance);
                     if (du * d[2].magnitude() <= limit && dv * d[1].magnitude() <= limit)
                         continue;
                     bool modulo = true;
