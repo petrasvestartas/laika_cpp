@@ -417,6 +417,8 @@ set(MINITEST_SOURCES
     src/brep_boolean_test.cpp
     src/bop_test.cpp
     src/brep_check_test.cpp
+    src/brep_sweep_test.cpp
+    src/brep_sew_test.cpp
     src/bop_ff_test.cpp
     src/nurbs_offset_test.cpp
     src/surface_section_test.cpp
