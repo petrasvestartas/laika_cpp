@@ -1,5 +1,6 @@
 #include "bop.h"
 #include "bop_builder_face.h"
+#include "bop_ds.h"
 #include "mini_test.h"
 #include "xform.h"
 #include <algorithm>
@@ -47,6 +48,24 @@ MINI_TEST("BRep BOP", "Same Domain Faces") {
     MINI_CHECK(std::abs(sum.volume_exact() - 12) < 1e-9);
     MINI_CHECK(std::abs(common.volume_exact() - 4) < 1e-9);
     MINI_CHECK(common.face_count() == 6);
+}
+
+MINI_TEST("BRep BOP", "Edge In A Loose Face") {
+    // ComputeToleranceOfCB: an edge lying in a face of the other solid carries that face's tolerance and its distance from it.
+    BRep a = BRep::create_box(2, 2, 2);
+    for (BRepVertex& v : a.m_vertices)
+        v.tolerance = 1e-5;
+    for (BRepEdge& e : a.m_edges)
+        e.tolerance = 1e-5;
+    for (BRepFace& f : a.m_faces)
+        f.tolerance = 1e-5;
+    const BRep b = moved(BRep::create_box(2, 2, 2), 2 + 4e-6, 0.5, 0.5);
+    bop::Report report;
+    const BRep result = bop::apply(a, b, bop::Operation::Union, 0.0, &report);
+    double widest = 0.0;
+    for (const BRepEdge& e : result.m_edges)
+        widest = std::max(widest, e.tolerance);
+    MINI_CHECK(report.solid && std::abs(widest - 1.4e-5) < 1e-7);
 }
 
 MINI_TEST("BRep BOP", "Loose Contact") {
@@ -101,6 +120,72 @@ MINI_TEST("BRep BOP", "Band Without Seam") {
     const auto faces = bop::build_faces(uses, region, log);
     MINI_CHECK(log.empty() && faces.size() == 2 && faces[0].size() == 2 && faces[1].size() == 2);
     MINI_CHECK(uses[2].pcurve.shift[0] == 0.0 && uses[2].pcurve.at(1.0).distance(Point(5, 0.5, 0)) < 1e-12);
+}
+
+MINI_TEST("BRep BOP", "Face Over Two Turns") {
+    // A face that runs twice around its surface, as a thread flank does: a cut given in the first turn belongs to the turn of the vertices it ends on.
+    const auto line = [](double u0, double v0, double u1, double v1) { return bop::owned(NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)})); };
+    bop::Region region;
+    region.period = {4.0, 0.0};
+    region.whole = true;
+    region.add_loop({Point(0, 0, 0), Point(1, 0, 0), Point(6, 0, 0), Point(8, 0, 0), Point(8, 1, 0), Point(6, 1, 0), Point(1, 1, 0), Point(0, 1, 0)});
+    std::vector<bop::EdgeUse> uses{{0, 0, 1, line(0, 0, 1, 0), false, false, 0.0}, {1, 1, 2, line(1, 0, 6, 0), false, false, 0.0}, {2, 2, 3, line(6, 0, 8, 0), false, false, 0.0},
+        {3, 3, 4, line(8, 0, 8, 1), false, false, 0.0}, {4, 4, 5, line(8, 1, 6, 1), false, false, 0.0}, {5, 5, 6, line(6, 1, 1, 1), false, false, 0.0},
+        {6, 6, 7, line(1, 1, 0, 1), false, false, 0.0}, {7, 7, 0, line(0, 1, 0, 0), false, false, 0.0},
+        {8, 1, 6, line(1, 0, 1, 1), false, true, 0.0}, {8, 6, 1, line(1, 1, 1, 0), true, true, 0.0},
+        {9, 2, 5, line(2, 0, 2, 1), false, true, 0.0}, {9, 5, 2, line(2, 1, 2, 0), true, true, 0.0}};
+    std::vector<std::string> log;
+    const auto faces = bop::build_faces(uses, region, log);
+    MINI_CHECK(log.empty() && faces.size() == 3);
+    MINI_CHECK(uses[8].pcurve.shift[0] == 0.0 && uses[10].pcurve.shift[0] == 4.0 && uses[11].pcurve.shift[0] == 4.0);
+}
+
+MINI_TEST("BRep BOP", "Cut Leaving A Vertex Along The Boundary") {
+    // A cut that leaves a boundary vertex back along the edge arriving there, as a section tangent to an edge does, turns into the face all the same: two faces, not one walked both ways along the cut.
+    const auto line = [](double u0, double v0, double u1, double v1) { return bop::owned(NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)})); };
+    const bop::Span cut = bop::owned(NurbsCurve::create(false, 2, {Point(2, 0, 0), Point(1, 0, 0), Point(1, 4, 0)}));
+    bop::Region region;
+    region.add_loop({Point(0, 0, 0), Point(4, 0, 0), Point(4, 4, 0), Point(0, 4, 0)});
+    std::vector<bop::EdgeUse> uses{{0, 0, 1, line(0, 0, 2, 0), false, false}, {1, 1, 2, line(2, 0, 4, 0), false, false}, {2, 2, 3, line(4, 0, 4, 4), false, false},
+        {3, 3, 4, line(4, 4, 1, 4), false, false}, {4, 4, 5, line(1, 4, 0, 4), false, false}, {5, 5, 0, line(0, 4, 0, 0), false, false},
+        {6, 1, 4, cut, false, true}, {6, 4, 1, cut.reversed(), true, true}};
+    std::vector<std::string> log;
+    const auto faces = bop::build_faces(uses, region, log);
+    MINI_CHECK(log.empty() && faces.size() == 2 && faces[0].size() == 1 && faces[1].size() == 1 && faces[0][0].size() + faces[1][0].size() == 8);
+}
+
+MINI_TEST("BRep BOP", "Cut Ending Within A Vertex Along The Slow Parameter") {
+    // On a long cone a length is a thousand times more of v than of u: a cut that ends 0.05 of v from its vertex, within that vertex's tolerance, ends there.
+    const auto line = [](double u0, double v0, double u1, double v1) { return bop::owned(NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)})); };
+    const std::array<double, 2> gap{1e-4, 0.1};
+    bop::Region region;
+    region.add_loop({Point(0, 0, 0), Point(1, 0, 0), Point(1, 1000, 0), Point(0, 1000, 0)});
+    std::vector<bop::EdgeUse> uses{{0, 0, 1, line(0, 0, 0.5, 0), false, false, gap}, {1, 1, 2, line(0.5, 0, 1, 0), false, false, gap}, {2, 2, 3, line(1, 0, 1, 1000), false, false, gap},
+        {3, 3, 4, line(1, 1000, 0.5, 1000), false, false, gap}, {4, 4, 5, line(0.5, 1000, 0, 1000), false, false, gap}, {5, 5, 0, line(0, 1000, 0, 0), false, false, gap},
+        {6, 1, 4, line(0.5, 0.05, 0.5, 999.95), false, true, gap}, {6, 4, 1, line(0.5, 999.95, 0.5, 0.05), true, true, gap}};
+    std::vector<std::string> log;
+    const auto faces = bop::build_faces(uses, region, log);
+    MINI_CHECK(log.empty() && faces.size() == 2);
+}
+
+MINI_TEST("BRep BOP", "Loose Edges Crossing At An Angle") {
+    // Edges 0.04 long and loose by 5e-4 that pass 2e-4 apart at 15 degrees stay within their tolerances of each other for 4e-3 to either side: a crossing with a vertex on both (PerformEE), not a common part.
+    BRep a = BRep::create_box(0.04, 0.04, 0.04), b = BRep::create_box(0.04, 0.04, 0.04);
+    b.transform(Xform::translation(0.006, 0.004, 2e-4) * Xform::rotation_z(15.0, true));
+    for (BRep* o : {&a, &b}) {
+        for (BRepVertex& v : o->m_vertices)
+            v.tolerance = 5e-4;
+        for (BRepEdge& e : o->m_edges)
+            e.tolerance = 5e-4;
+    }
+    const bop::DS ds = bop::fill(a, b, 0.0);
+    int crossings = 0;
+    for (const bop::Edge& e : ds.edges)
+        for (const bop::Edge& g : ds.edges)
+            for (size_t i = 1; i < e.blocks.size() && e.operand == 0 && g.operand == 1; ++i)
+                for (size_t j = 1; j < g.blocks.size(); ++j)
+                    crossings += ds.blocks[e.blocks[i]].first.vertex == ds.blocks[g.blocks[j]].first.vertex;
+    MINI_CHECK(crossings == 4);
 }
 
 MINI_TEST("BRep BOP", "Shared Curves") {
@@ -271,4 +356,250 @@ MINI_TEST("BRep BOP", "Section Starting In A Crease") {
     };
     const bop::DS ds = bop::fill(quarter(1e-5), quarter(0.0).transformed(Xform::rotation_x(30, true)), 0.0);
     MINI_CHECK(std::count_if(ds.blocks.begin(), ds.blocks.end(), [](const bop::PaveBlock& b) { return b.curve >= 0; }) == 1);
+}
+
+MINI_TEST("BRep BOP", "Edge Touching A Face") {
+    // Two equal cylinders crossed at right angles: the seam of one touches the other in a point, the other's seam crosses it twice 7 away. The touch is a vertex whose common part runs 1.4e-3 along the seam (IntTools_CommonPrt::Range1), not the seam's length: the two ellipses end in four vertices.
+    const BRep a = BRep::create_cylinder(5, 30).transformed(Xform::frame_to_world(Point(-15, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1), Vector(1, 0, 0)));
+    const BRep b = BRep::create_cylinder(5, 30).transformed(Xform::frame_to_world(Point(0, -15, 0), Vector(0, 0, 1), Vector(1, 0, 0), Vector(0, 1, 0)));
+    const bop::DS ds = bop::fill(a, b, 0.0);
+    for (const bop::Vertex& v : ds.vertices)
+        MINI_CHECK(v.reach < 2e-3 && v.tolerance < 1e-6);
+    bop::Report joined, shared;
+    const BRep sum = bop::apply(a, b, bop::Operation::Union, 0.0, &joined), common = bop::apply(a, b, bop::Operation::Intersection, 0.0, &shared);
+    MINI_CHECK(joined.solid && joined.failure.empty() && shared.solid && shared.failure.empty());
+    MINI_CHECK(std::abs(common.volume_exact() - 2000.0 / 3.0) < 1e-5);
+    MINI_CHECK(std::abs(sum.volume_exact() - (1500.0 * Tolerance::PI - 2000.0 / 3.0)) < 1e-5);
+}
+
+MINI_TEST("BRep BOP", "Section Through A Pole") {
+    // Two balls, each with a pole on the other: their circle arrives at the poles, and each degenerated edge is cut at the angles it arrives and leaves at (ProcessDE).
+    const BRep a = BRep::create_sphere(5), b = moved(BRep::create_sphere(5), 4.8, 0, 3.6);
+    const bop::DS ds = bop::fill(a, b, 0.0);
+    MINI_CHECK(std::count_if(ds.edges.begin(), ds.edges.end(), [](const bop::Edge& e) { return e.degenerated && e.blocks.size() == 3; }) == 2);
+    bop::Report report;
+    const BRep sum = bop::apply(a, b, bop::Operation::Union, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && report.log.empty());
+    MINI_CHECK(std::abs(sum.volume_exact() - Tolerance::PI * (1000.0 / 3.0 - 104.0 / 3.0)) < 1e-5);
+}
+
+MINI_TEST("BRep BOP", "Closed Section Through A Pole") {
+    // A ball bored along z, its poles on the rims of the bore: the lower rim crosses the ball's seam and passes its pole. It stays cut at the pole, where the angle of its pcurve jumps, and the analytic operands give the result.
+    const BRep ball = BRep::create_sphere(5).transformed(Xform::rotation_y(std::atan2(3.0, 4.0))), drill = moved(BRep::create_cylinder(3, 12), 0, 0, -6);
+    bop::Report report;
+    const BRep ring = bop::apply(ball, drill, bop::Operation::Difference, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && report.log.empty() && !ring.is_freeform());
+    MINI_CHECK(std::abs(ring.volume_exact() - 256.0 * Tolerance::PI / 3.0) < 1e-5);
+}
+
+MINI_TEST("BRep BOP", "Same Domain Faces With Poles") {
+    // The halves z >= 0 and x >= 0 of one ball: their round faces share a quarter of the sphere, bounded by the same edges but for the degenerated ones at the pole, which each face has of its own (BOPTools_Set leaves them out).
+    const BRep ball = BRep::create_sphere(5);
+    const BRep top = bop::apply(ball, moved(BRep::create_box(12, 12, 6), 0, 0, 3), bop::Operation::Intersection);
+    const BRep side = bop::apply(ball, moved(BRep::create_box(6, 12, 12), 3, 0, 0), bop::Operation::Intersection);
+    bop::Report report;
+    const BRep sum = bop::apply(top, side, bop::Operation::Union, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty());
+    MINI_CHECK(std::abs(sum.volume_exact() - 125.0 * Tolerance::PI) < 1e-5);
+}
+
+MINI_TEST("BRep BOP", "Circles Crossing At A Shallow Angle") {
+    // A small cylinder and itself slid a fiftieth of its radius: the rims cross at 0.02 rad and lie within the tolerance of each other for 1e-5 either side. The vertex is where they cross (IntTools_EdgeEdge::FindBestSolution), in the plane halfway.
+    const double r = 0.00075, h = 0.0015, d = 0.000015;
+    const BRep a = BRep::create_cylinder(r, h), b = moved(a, d, 0, 0);
+    const bop::DS ds = bop::fill(a, b, 0.0);
+    int crossings = 0;
+    for (const bop::Vertex& v : ds.vertices)
+        if (v.operand < 0 && v.sd < 0) {
+            MINI_CHECK(std::abs(v.point[0] - 0.5 * d) < 1e-9 && v.tolerance < 1e-6);
+            ++crossings;
+        }
+    MINI_CHECK(crossings == 4);
+    bop::Report report;
+    const BRep common = bop::apply(a, b, bop::Operation::Intersection, 0.0, &report);
+    const double lens = 2 * r * r * std::acos(d / (2 * r)) - 0.5 * d * std::sqrt(4 * r * r - d * d);
+    MINI_CHECK(report.solid && report.failure.empty());
+    MINI_CHECK(std::abs(common.volume_exact() - h * lens) < 1e-6 * h * lens);
+}
+
+MINI_TEST("BRep BOP", "Edge Crossing A Face At A Millionth") {
+    // A box cut by a plane a millionth of a radian off its top through the top's middle line: two top edges stay within the tolerance of the plane for 0.2 either side of where they pass through it. That common part stops short of their ends, so it is a vertex (IntTools_EdgeFace::MakeType), at the passage; the section of the two planes is found with its tangential tolerance 0.3 and keeps 1e-7 (CorrectToleranceOfSE).
+    const BRep box = moved(BRep::create_box(10, 10, 10), 0, 0, -5);
+    const BRep above = moved(BRep::create_box(40, 40, 40), 0, 0, 20).transformed(Xform::rotation_x(1e-6));
+    bop::Report report;
+    const BRep wedge = bop::apply(box, above, bop::Operation::Intersection, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty());
+    MINI_CHECK(wedge.face_count() == 5 && wedge.edge_count() == 9 && wedge.vertex_count() == 6);
+    for (const BRepEdge& e : wedge.m_edges)
+        MINI_CHECK(e.tolerance < 1e-6);
+    for (const BRepVertex& v : wedge.m_vertices)
+        MINI_CHECK(v.tolerance < 1e-6 && (std::abs(v.point[1]) < 1e-7 || std::abs(v.point[1] + 5) < 1e-7) && std::abs(v.point[2]) < 6e-6);
+}
+
+MINI_TEST("BRep BOP", "Plate On A Box A Tenth Of A Microradian Off") {
+    // The plate's bottom meets the box's top in a line whose tangential tolerance is wider than the box: the plate's corners, vertices of one of the two faces, are no paves of it (PutPavesOnCurve), a vertex beside a pave takes none (PutPaveOnCurve), and what no new edge ends at goes back to its tolerance (MakeBlocks).
+    const BRep box = moved(BRep::create_box(2, 2, 2), 0, 0, -1);
+    const BRep plate = moved(BRep::create_box(6, 6, 1), 0, 0, 0.5).transformed(Xform::rotation_y(1e-7));
+    bop::Report report;
+    const BRep both = bop::apply(box, plate, bop::Operation::Union, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty());
+    MINI_CHECK(std::abs(both.volume_exact() - 44.0) < 1e-5);
+    for (const BRepVertex& v : both.m_vertices)
+        MINI_CHECK(v.tolerance < 1e-5);
+}
+
+MINI_TEST("BRep BOP", "Solid In The Cavity Of A Solid") {
+    // Two hollow balls, one in the cavity of the other: four shells nested, the second and the fourth cavities of the first and the third.
+    const BRep ball = BRep::create_sphere(1);
+    const auto hollow = [&](double outer, double inner) { return bop::apply(ball.transformed(Xform::scale_xyz(outer, outer, outer)), ball.transformed(Xform::scale_xyz(inner, inner, inner)), bop::Operation::Difference); };
+    bop::Report report;
+    const BRep both = bop::apply(hollow(10, 8), hollow(6, 4), bop::Operation::Union, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty());
+    MINI_CHECK(both.m_solids.size() == 2 && both.m_solids[0].shells.size() == 2 && both.m_solids[1].shells.size() == 2);
+    MINI_CHECK(std::abs(both.volume_exact() - 4.0 / 3.0 * Tolerance::PI * (1000 - 512 + 216 - 64)) < 1e-4);
+}
+
+MINI_TEST("BRep BOP", "Piece Sampled Where It Touches") {
+    // A ball inscribed in a cube: the ball's face is sampled at (-5, 0, 0), where it touches a face of the cube, which tells nothing; it is asked at other places. The cavity touches the shell around it in six points and is still its cavity.
+    const BRep cube = BRep::create_box(10, 10, 10), ball = BRep::create_sphere(5);
+    bop::Report cut, joined;
+    const BRep rest = bop::apply(cube, ball, bop::Operation::Difference, 0.0, &cut);
+    MINI_CHECK(cut.solid && cut.failure.empty());
+    MINI_CHECK(rest.m_solids.size() == 1 && rest.m_solids[0].shells.size() == 2);
+    MINI_CHECK(std::abs(rest.volume_exact() - (1000 - 500.0 * Tolerance::PI / 3.0)) < 1e-5);
+    // The same point of a ball outside, on a face of the cube.
+    const BRep sum = bop::apply(cube, moved(ball, 10, 0, 0), bop::Operation::Union, 0.0, &joined);
+    MINI_CHECK(joined.solid && joined.failure.empty());
+    MINI_CHECK(std::abs(sum.volume_exact() - (1000 + 500.0 * Tolerance::PI / 3.0)) < 1e-5);
+}
+
+MINI_TEST("BRep BOP", "Solids Touching Along A Tangent Edge") {
+    // A cylinder less the ball of its radius: two solids that touch along the equator, where four faces leave the edge in two tangent pairs. The pairs are told apart a small way in from the edge (GetApproxNormalToFaceOnEdge).
+    const BRep rod = moved(BRep::create_cylinder(5, 20), 0, 0, -10), ball = BRep::create_sphere(5);
+    bop::Report report;
+    const BRep rest = bop::apply(rod, ball, bop::Operation::Difference, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty());
+    MINI_CHECK(rest.m_solids.size() == 2 && rest.m_shells.size() == 2 && rest.m_shells[0].faces.size() == 3 && rest.m_shells[1].faces.size() == 3);
+    MINI_CHECK(std::abs(rest.volume_exact() - Tolerance::PI * (500 - 500.0 / 3.0)) < 1e-5);
+}
+
+MINI_TEST("BRep BOP", "Section Crossing Itself Where The Surfaces Touch") {
+    // A ball inside the outer equator of a torus, touching it in one point: the section is a figure of eight through that point, walked as two lobes that leave it and come back. Each lobe has the touch vertex at both its ends (PutClosingPaveOnCurve) and is an edge.
+    const BRep ring = BRep::create_torus(4, 1), ball = moved(BRep::create_sphere(3), -2, 0, 0);
+    const bop::DS ds = bop::fill(ring, ball, 0.0);
+    MINI_CHECK(std::count_if(ds.blocks.begin(), ds.blocks.end(), [](const bop::PaveBlock& b) { return b.curve >= 0 && b.first.vertex == b.last.vertex; }) == 2);
+    bop::Report shared, joined;
+    const double common = bop::apply(ring, ball, bop::Operation::Intersection, 0.0, &shared).volume_exact(), sum = bop::apply(ring, ball, bop::Operation::Union, 0.0, &joined).volume_exact();
+    MINI_CHECK(shared.solid && shared.failure.empty() && joined.solid && joined.failure.empty());
+    MINI_CHECK(std::abs(common - 18.4521) < 1e-3);
+    MINI_CHECK(std::abs(common + sum - ring.volume_exact() - ball.volume_exact()) < 1e-5);
+}
+
+MINI_TEST("BRep BOP", "Rim Touching A Face") {
+    // Two equal cylinders, the axis of one a ruling of the other: each rim of the second touches the side of the first in a point, where the section of the two sides passes. The closed form leaves a touch alone and the numeric intersection does not see it: the nearest approach of the rim does (IntTools_EdgeFace). The contact is of fourth order, within the tolerance for 0.12 either way: the vertex is somewhere in that.
+    const BRep a = moved(BRep::create_cylinder(5, 10), 0, 0, -5), b = a.transformed(Xform::translation(5, 0, 0) * Xform::rotation_x(90, true));
+    const bop::DS ds = bop::fill(a, b, 0.0);
+    int touches = 0;
+    for (const bop::Vertex& v : ds.vertices)
+        touches += v.operand < 0 && v.sd < 0 && std::abs(v.point[0]) < 1e-6 && std::abs(std::abs(v.point[1]) - 5) < 1e-6 && std::abs(v.point[2]) < 0.12;
+    MINI_CHECK(touches == 2);
+    bop::Report shared, joined;
+    const double common = bop::apply(a, b, bop::Operation::Intersection, 0.0, &shared).volume_exact(), sum = bop::apply(a, b, bop::Operation::Union, 0.0, &joined).volume_exact();
+    MINI_CHECK(shared.solid && shared.failure.empty() && joined.solid && joined.failure.empty());
+    MINI_CHECK(std::abs(common - 290.3747) < 2e-3);
+    MINI_CHECK(std::abs(common + sum - 2 * a.volume_exact()) < 1e-4);
+}
+
+MINI_TEST("BRep BOP", "Two Lobes Walked As One") {
+    // A cylinder across a torus, its lowest ruling through the tube: at each end of that ruling the cylinder touches the outer equator and the section is a figure of eight, walked in one piece through the touch point. The vertex there holds both its ends and its middle.
+    const BRep ring = BRep::create_torus(4, 1), rod = moved(BRep::create_cylinder(5, 10), 0, 0, -5).transformed(Xform::translation(0, 0, 5) * Xform::rotation_x(90, true));
+    bop::Report report;
+    const BRep common = bop::apply(ring, rod, bop::Operation::Intersection, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && common.m_solids.size() == 2);
+    MINI_CHECK(std::abs(common.volume_exact() - 12.57372) < 1e-4);
+}
+
+MINI_TEST("BRep BOP", "Coincident Balls With Different Poles") {
+    // One ball twice, the poles of the second on the equator of the first: each seam lies half on the other's seam and half inside the other's face, a slit that cuts nothing off. The slit is an edge of the piece it lies in (PerformInternalShapes), so the two faces are bounded alike and are one.
+    const BRep a = BRep::create_sphere(5), b = a.transformed(Xform::rotation_y(90, true));
+    bop::Report shared, cut;
+    const BRep common = bop::apply(a, b, bop::Operation::Intersection, 0.0, &shared), rest = bop::apply(a, b, bop::Operation::Difference, 0.0, &cut);
+    MINI_CHECK(shared.solid && shared.failure.empty() && cut.failure.empty());
+    MINI_CHECK(std::abs(common.volume_exact() - 500.0 * Tolerance::PI / 3.0) < 1e-6 && rest.face_count() == 0);
+}
+
+MINI_TEST("BRep BOP", "Vertex Covering Where Its Pcurves Cross") {
+    // CorrectWires: a pcurve that leaves its vertex across its neighbour's meets it again two ninths along, and the vertex grows to hold that crossing. One that leaves along an ellipse inside the circle its neighbour runs on crosses nothing, though their chords do.
+    BRep b = BRep::from_polylines({Polyline(std::vector<Point>{Point(0, 0, 0), Point(4, 0, 0), Point(4, 4, 0), Point(0, 4, 0), Point(0, 0, 0)})});
+    const int v = b.m_edges[0].end_vertex;
+    BRepCurveOnSurface &first = b.m_edges[0].pcurves[0], &second = b.m_edges[1].pcurves[0];
+    const Surface& s = b.m_surfaces[first.surface_index];
+    const Curve2d p0 = b.m_curves_2d[first.curve_2d_index], p1 = b.m_curves_2d[second.curve_2d_index];
+    const Point at = p1.point_at(p1.domain().first), before = p0.point_at(p0.domain().first), after = p1.point_at(p1.domain().second);
+    const Vector back = before - at, on = after - at;
+    MINI_CHECK(b.m_edges[1].start_vertex == v && s.point_at(at[0], at[1]).distance(b.m_vertices[v].point) < 1e-12);
+    BRep crossed = b;
+    crossed.m_edges[1].pcurves[0].range = {0.0, 0.0};
+    crossed.m_edges[1].pcurves[0].curve_2d_index = crossed.add_curve_2d(Curve2d(NurbsCurve::create(false, 2, {at, at + back * 0.5 - on * 0.25, after})));
+    bop::cover_crossings(crossed);
+    const Point met = at + back * (2.0 / 9.0);
+    MINI_CHECK(std::abs(crossed.m_vertices[v].tolerance - 1.01 * s.point_at(met[0], met[1]).distance(b.m_vertices[v].point)) < 1e-9);
+    BRep beside = b;
+    const Vector x = back / back.magnitude(), y = on / on.magnitude();
+    const double r = 0.5 * back.magnitude();
+    const Point centre = at - x * r;
+    beside.m_edges[0].pcurves[0].range = beside.m_edges[1].pcurves[0].range = {0.0, 0.0};
+    beside.m_edges[0].pcurves[0].curve_2d_index = beside.add_curve_2d(Curve2d(Curve::circle(centre, x, y, r, -1.3, 0.0)));
+    beside.m_edges[1].pcurves[0].curve_2d_index = beside.add_curve_2d(Curve2d(Curve::ellipse(centre, x, y * -1.0, r, 0.999 * r, 0.0, 1.0)));
+    bop::cover_crossings(beside);
+    MINI_CHECK(beside.m_vertices[v].tolerance == b.m_vertices[v].tolerance);
+}
+
+MINI_TEST("BRep BOP", "Same Domain Faces Within Their Edges' Tolerances") {
+    // AreFacesSameDomain: faces between the same edges are one where a point of the first is on the second within the tolerances of the faces and of those edges. A cylinder and one five millionths wider with edges loose by a hundred thousandth.
+    const BRep a = BRep::create_cylinder(1, 2);
+    BRep b = BRep::create_cylinder(1 + 5e-6, 2);
+    for (BRepVertex& v : b.m_vertices)
+        v.tolerance = 1e-5;
+    for (BRepEdge& e : b.m_edges)
+        e.tolerance = 1e-5;
+    for (bop::Operation operation : {bop::Operation::Union, bop::Operation::Intersection}) {
+        bop::Report report;
+        const BRep result = bop::apply(a, b, operation, 0.0, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == 3);
+        MINI_CHECK(std::abs(result.volume_exact() - 2 * Tolerance::PI) < 1e-4);
+    }
+}
+
+MINI_TEST("BRep BOP", "Blocks Between The Same Vertices") {
+    // PerformEE, PerformEF: a loose cylinder against itself turned 5 degrees about an axis a ten thousandth off its own. Each rim is cut by the other's vertex in two; the blocks of two rims between the same vertices lie on each other and are common (IntTools_EdgeEdge::IsCoincident), and where one passes through the side of the other solid, a hundred thousandth off its rim, no vertex is made.
+    BRep a = BRep::create_cylinder(1, 2);
+    for (BRepVertex& v : a.m_vertices)
+        v.tolerance = 1e-5;
+    for (BRepEdge& e : a.m_edges)
+        e.tolerance = 1e-5;
+    const BRep b = a.transformed(Xform::translation(1e-4, 0, 0) * Xform::rotation_z(5, true) * Xform::translation(-1e-4, 0, 0));
+    const bop::DS ds = bop::fill(a, b, 0.0);
+    int common = 0;
+    for (const bop::PaveBlock& block : ds.blocks)
+        common += block.edge >= 0 && block.common >= 0 && !ds.brep(ds.edges[block.edge].operand).m_edges[ds.edges[block.edge].local].pcurves.empty() && ds.edges[block.edge].blocks.size() == 2;
+    MINI_CHECK(common == 8 && ds.ef_vertices.empty());
+    bop::Report report;
+    const BRep both = bop::apply(a, b, bop::Operation::Union, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && std::abs(both.volume_exact() - 2 * Tolerance::PI) < 1e-3);
+}
+
+MINI_TEST("BRep BOP", "Edge Lying On A Face Over A Part") {
+    // IntTools_EdgeFace: a freeform cylinder and itself lifted half its height and turned 30 degrees. The seam of each lies on the side of the other over half its length and leaves it at a rim: a vertex is made at the rims alone.
+    const BRep a = BRep::create_cylinder(1, 2).as_nurbs(false), b = a.transformed(Xform::translation(0, 0, 1) * Xform::rotation_z(30, true));
+    double lo = 1e300, hi = -1e300;
+    for (const BRepVertex& v : a.m_vertices)
+        lo = std::min(lo, v.point[2]), hi = std::max(hi, v.point[2]);
+    const bop::DS ds = bop::fill(a, b, 0.0);
+    for (const bop::Vertex& v : ds.vertices)
+        MINI_CHECK(v.operand >= 0 || v.sd >= 0 || std::abs(v.point[2] - hi) < 1e-6 || std::abs(v.point[2] - lo - 1) < 1e-6);
+    bop::Report joined, shared;
+    const BRep both = bop::apply(a, b, bop::Operation::Union, 0.0, &joined), part = bop::apply(a, b, bop::Operation::Intersection, 0.0, &shared);
+    MINI_CHECK(joined.solid && joined.failure.empty() && shared.solid && shared.failure.empty());
+    MINI_CHECK(std::abs(both.volume_exact() - 3 * Tolerance::PI) < 1e-5 && std::abs(part.volume_exact() - Tolerance::PI) < 1e-5);
 }

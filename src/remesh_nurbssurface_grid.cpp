@@ -2,6 +2,7 @@
 #include "mesh_parametric_metadata.h"
 #include "tolerance.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -27,23 +28,27 @@ double norm(const Vector& v) {
 
 /// Surface point at t along dir with the other parameter fixed.
 Point point_along(const NurbsSurface& s, int dir, double t, double fixed) {
-    return dir == 0 ? s.point_at(t, fixed) : s.point_at(fixed, t);
-}
-
-/// Surface normal at t along dir with the other parameter fixed.
-Vector normal_along(const NurbsSurface& s, int dir, double t, double fixed) {
-    return dir == 0 ? s.normal_at(t, fixed) : s.normal_at(fixed, t);
+    return Point(dir == 0 ? s.point(t, fixed) : s.point(fixed, t));
 }
 
 /// Sv x Su unnormalized, zero when the surface cannot be evaluated; normal_at would give a +Z sentinel at a pole.
 Vector raw_normal(const NurbsSurface& s, double u, double v) {
 
-    const std::vector<Vector> derivatives = s.evaluate(u, v, 1);
+    std::array<xyz, 6> jet;
 
-    if (derivatives.size() < 3)
+    if (!s.jet(u, v, 1, jet))
         return Vector(0.0, 0.0, 0.0);
 
-    return derivatives[2].cross(derivatives[1]);
+    return Vector(jet[2]).cross(Vector(jet[1]));
+}
+
+/// Surface normal at t along dir with the other parameter fixed, as normal_at gives it.
+Vector normal_along(const NurbsSurface& s, int dir, double t, double fixed) {
+
+    const Vector normal = dir == 0 ? raw_normal(s, t, fixed) : raw_normal(s, fixed, t);
+    const double length = normal.magnitude();
+
+    return length < 1e-14 ? Vector(0, 0, 1) : normal / length;
 }
 
 /// Diagonal of the control point bounding box.
@@ -159,6 +164,41 @@ std::vector<int> span_subs(
     }
 
     return subs;
+}
+
+/// Spans along dir joined across smooth knots while the normal turns by no more than max_angle_deg and the chord height stays within chord_tol: a fitted surface of many flat spans gets the grid of its shape, not of its knots.
+std::vector<double> joined_spans(
+    const NurbsSurface& s,
+    int dir,
+    const std::vector<double>& sp,
+    const std::vector<double>& osp,
+    double max_angle_deg,
+    double chord_tol
+) {
+
+    const int degree = s.degree(dir);
+    const std::vector<double>& knots = s.m_nurbsknot[dir];
+    std::vector<double> joined = {sp.front()};
+    double turn = 0.0;
+
+    for (size_t i = 0; i + 1 < sp.size(); ++i) {
+        const double angle = degree > 1 ? span_angle(s, dir, sp[i], sp[i + 1], osp) : 0.0;
+        const bool smooth = i > 0 && std::count(knots.begin(), knots.end(), sp[i]) < degree;
+
+        if (smooth && turn + angle <= max_angle_deg && span_deviation(s, dir, joined.back(), sp[i + 1], osp) <= chord_tol) {
+            turn += angle;
+            continue;
+        }
+
+        if (i > 0)
+            joined.push_back(sp[i]);
+
+        turn = angle;
+    }
+
+    joined.push_back(sp.back());
+
+    return joined;
 }
 
 /// Length of the iso-curve at fixed along dir as a polyline of n steps.
@@ -608,10 +648,12 @@ Mesh RemeshNurbsSurfaceGrid::from_u_v_q(
     double chord_factor
 ) {
 
-    const std::vector<double> usp = s.get_span_vector(0);
-    const std::vector<double> vsp = s.get_span_vector(1);
+    const std::vector<double> u_all = s.get_span_vector(0);
+    const std::vector<double> v_all = s.get_span_vector(1);
     const double bbox_diag = bbox_diagonal(s);
     const double chord_tol = bbox_diag * chord_factor;
+    const std::vector<double> usp = joined_spans(s, 0, u_all, v_all, max_angle_deg, chord_tol);
+    const std::vector<double> vsp = joined_spans(s, 1, v_all, u_all, max_angle_deg, chord_tol);
 
     std::vector<int> u_subs = span_subs(s, 0, usp, vsp, max_angle_deg, chord_tol);
     std::vector<int> v_subs = span_subs(s, 1, vsp, usp, max_angle_deg, chord_tol);

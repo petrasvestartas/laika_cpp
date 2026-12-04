@@ -1,6 +1,7 @@
 #include "file_step.h"
 #include "closest.h"
 #include "nurbs_coincidence.h"
+#include "curve_self_intersection.h"
 #include "curve_surface_intersection.h"
 #include "nurbs_hermite.h"
 #include <algorithm>
@@ -2652,6 +2653,50 @@ static NurbsCurve joined(const NurbsCurve& a, const NurbsCurve& b) {
     return c.is_valid() ? c : NurbsCurve();
 }
 
+/// A B-spline curve crossing itself on a plane, with the loop cut out and a segment across (ShapeFix_Wire::FixSelfIntersectingEdge, RemoveLoop): cut at the crossing's two parameters, each moved outwards by a tenth of the step BSplCLib::Resolution gives the crossing's distance from the nearer vertex.
+static bool remove_loop(NurbsCurve& c, const Proj& proj, const Point& vs, const Point& ve, double tol) {
+
+    if (c.is_rational() || c.cv_count() < 4)
+        return false;
+
+    const int p = c.degree();
+    double slope = 0.0;
+
+    for (int i = 1; i < c.cv_count(); i++) {
+        const Point a = c.get_cv(i - 1), b = c.get_cv(i);
+        slope = std::max(slope, (std::abs(b[0] - a[0]) + std::abs(b[1] - a[1]) + std::abs(b[2] - a[2])) / (c.m_nurbsknot[i + p - 1] - c.m_nurbsknot[i - 1]));
+    }
+
+    // The crossing farthest from the vertices first: Geom2dInt_GInter, which OCCT asks, leaves out one beside a vertex where the curve folds back onto its start.
+    double reach = tol, a = 0.0, b = 0.0;
+
+    for (const curve_intersection::Hit& hit : curve_self_intersection::intersect(exact_pcurve(proj, c), 1e-10).points) {
+        const Point x = c.point_at(hit.a);
+        const double d = std::min(x.distance(vs), x.distance(ve));
+
+        if (d > reach)
+            reach = d, a = std::min(hit.a, hit.b), b = std::max(hit.a, hit.b);
+    }
+
+    const double dt = 0.1 * std::min(1.0, 1.001 * reach) / (p * slope);
+    const double t1 = a - dt, t2 = b + dt;
+
+    if (!(a < b && t1 > c.domain_start() && t2 < c.domain_end()))
+        return false;
+
+    NurbsCurve first = c, last = c, bridge = NurbsCurve::create(false, 1, {c.point_at(t1), c.point_at(t2)});
+
+    if (!first.trim(c.domain_start(), t1) || !last.trim(t2, c.domain_end()) || !bridge.increase_degree(p) || !bridge.set_domain(t1, t2))
+        return false;
+
+    const NurbsCurve cut = joined(joined(first, bridge), last);
+
+    if (cut.is_valid())
+        c = cut;
+
+    return cut.is_valid();
+}
+
 /// Pcurve of a world curve on a surface in the world's own parameter, its ends at the preimages of first and last: rational linear pieces where the preimage keeps one coordinate (an iso line or circle, exact), else quintic Hermite pieces of the preimage and its jets; both split at the world's knots and at the surface knot lines crossed, the quintic ones halved until within tolerance / 64 of the preimage, or a quarter of the curve's distance from the surface where that is larger (ShapeFix_Edge::FixSameParameter: the tolerance carries the rest). Seeds are uv guesses at equal world parameter steps; error is the deviation from the world curve reached, its distance from the surface included. Invalid, without fitting, when that distance at the breaks already reaches budget.
 static NurbsCurve fit_pcurve(const NurbsCurve& world, const NurbsSurface& srf, const Preimage& pre, const std::vector<Point>& seeds,
                              const Point& first, const Point& last, double tol, double& error, double budget = INFINITY) {
@@ -2666,27 +2711,38 @@ static NurbsCurve fit_pcurve(const NurbsCurve& world, const NurbsSurface& srf, c
     };
     // The seeds swept by continuation (ShapeAnalysis_Surface::NextValueOfUV): each preimage from the previous one, unless it lands farther than the tolerance plus twice the previous gap and the seed's lands closer.
     std::vector<Point> track(2 * seeds.size() - 1);
-    double seen = 0.0;
+    std::vector<double> gaps(track.size());
+    const auto target = [&](size_t k) { return k == 0 ? first : k + 1 == track.size() ? last : world.point_at(a + (b - a) * k / (track.size() - 1)); };
 
     for (size_t k = 0; k < track.size(); k++) {
         const double t = a + (b - a) * k / (track.size() - 1);
-        const Point p = k == 0 ? first : k + 1 == track.size() ? last : world.point_at(t);
+        const Point p = target(k);
         const auto gap = [&](const Point& uv) { return Point(srf.point(uv[0], uv[1])).distance(p); };
         track[k] = k == 0 ? near(p, seeds, t) : pre(p, track[k - 1]);
-        double g = gap(track[k]);
+        gaps[k] = gap(track[k]);
 
-        if (k == 0 || g > tol + 2.0 * seen) {
+        if (k > 0 && gaps[k] > tol + 2.0 * gaps[k - 1]) {
             const Point other = near(p, seeds, t);
             const double h = gap(other);
 
-            if (k > 0 && h < g) {
+            if (h < gaps[k]) {
                 track[k] = other;
-                g = h;
+                gaps[k] = h;
             }
         }
-
-        seen = g;
     }
+
+    // Swept back the same way from the last seed: a preimage that stayed behind where the surface idles or folds under the curve is taken from the one after it.
+    for (size_t k = track.size(); k-- > 0;)
+        if (k + 1 == track.size() || gaps[k] > tol + 2.0 * gaps[k + 1]) {
+            const Point p = target(k), other = k + 1 == track.size() ? near(p, seeds, b) : pre(p, track[k + 1]);
+            const double h = Point(srf.point(other[0], other[1])).distance(p);
+
+            if (h < gaps[k]) {
+                track[k] = other;
+                gaps[k] = h;
+            }
+        }
 
     const auto value = [&](double t) { return near(t == a ? first : t == b ? last : world.point_at(t), track, t); };
     std::vector<double> breaks = world.get_span_vector();
@@ -4207,7 +4263,20 @@ public:
                 LoopEdge le;
                 le.edge_idx = get_edge(use.first);
                 le.reversed = use.second;
-                const NurbsCurve& world = brep.m_curves_3d[brep.m_edges[le.edge_idx].curve_3d_index].nurbs();
+                const BRepEdge& edge = brep.m_edges[le.edge_idx];
+
+                if (proj.kind == 1 && edge.pcurves.empty() && brep.m_curves_3d[edge.curve_3d_index].kind() == Curve::Kind::Nurbs) {
+                    NurbsCurve c = brep.m_curves_3d[edge.curve_3d_index].nurbs();
+                    bool cut = false;
+
+                    for (int k = 0; k < 30 && remove_loop(c, proj, brep.m_vertices[edge.start_vertex].point, brep.m_vertices[edge.end_vertex].point, tolerance); k++)
+                        cut = true;
+
+                    if (cut)
+                        brep.m_curves_3d[edge.curve_3d_index] = Curve(c);
+                }
+
+                const NurbsCurve& world = brep.m_curves_3d[edge.curve_3d_index].nurbs();
                 const std::optional<NurbsCurve> pc = source_pcurve(le.edge_idx, edge_geom_id(r, use.first), surface_ref, proj_srf, !le.reversed, uses[use.first] == 2, le.error);
 
                 if (pc) {

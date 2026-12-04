@@ -1,0 +1,200 @@
+corpus	hf_brepground__00015160_chamfer_12#rot30x	a-b	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00015160_chamfer_12#rot30x	b-a	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00015160_chamfer_12#rot30x	intersection	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00015160_chamfer_12#rot30x	union	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00015160_chamfer_12#rot30x	xor	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00015160_chamfer_12#sph	intersection	BRepGround	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00042148_fillet_11#rot30x	a-b	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00042148_fillet_11#rot30x	b-a	BRepGround	fail	N	bop: result fails the check: N issue: SolidInsideOut	stepfix: equal	-	-
+corpus	hf_brepground__00042148_fillet_11#rot30x	intersection	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00042148_fillet_11#rot30x	union	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00042148_fillet_11#rot30x	xor	BRepGround	fail	N	bop: result fails the check: N issue: SolidInsideOut	stepfix: equal	-	-
+corpus	hf_brepground__00089757_fillet_16#rot30x	a-b	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00089757_fillet_16#rot30x	b-a	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00089757_fillet_16#rot30x	intersection	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00089757_fillet_16#rot30x	union	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00089757_fillet_16#rot30x	xor	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00161395_chamfer_16#rot5z	a-b	BRepGround	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00161395_chamfer_16#rot5z	b-a	BRepGround	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00161395_chamfer_16#rot5z	intersection	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00161395_chamfer_16#rot5z	union	BRepGround	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00161395_chamfer_16#rot5z	xor	BRepGround	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00170968_fillet_10#rot30x	xor	BRepGround	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00171214_fillet_11#sph	a-b	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00171214_fillet_11#sph	union	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00171214_fillet_11#sph	xor	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00275424_fillet_17#rot30x	a-b	BRepGround	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00275424_fillet_17#rot30x	b-a	BRepGround	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00275424_fillet_17#rot30x	intersection	BRepGround	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00275424_fillet_17#rot30x	union	BRepGround	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00275424_fillet_17#rot30x	xor	BRepGround	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00275424_fillet_17#rot5z	a-b	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00275424_fillet_17#rot5z	b-a	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00275424_fillet_17#rot5z	intersection	BRepGround	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00275424_fillet_17#rot5z	union	BRepGround	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00275424_fillet_17#rot5z	xor	BRepGround	equal	N		stepfix: equal	-	-
+corpus	hf_brepground__00290572_chamfer_12#box	a-b	BRepGround	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00290572_chamfer_12#box	union	BRepGround	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00290572_chamfer_12#box	xor	BRepGround	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00290572_chamfer_12#cyl	a-b	BRepGround	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00290572_chamfer_12#cyl	union	BRepGround	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00290572_chamfer_12#cyl	xor	BRepGround	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepground__00290572_chamfer_12#rot5z	a-b	BRepGround	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	hf_brepground__00290572_chamfer_12#rot5z	intersection	BRepGround	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	hf_brepground__00290572_chamfer_12#rot5z	union	BRepGround	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	hf_brepmfr__16P-03303#box	a-b	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__16P-03303#box	b-a	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__16P-03303#box	intersection	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__16P-03303#box	union	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__16P-03303#box	xor	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__16P-03303#rot30x	a-b	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__16P-03303#rot30x	xor	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__sample_round#rot30x	a-b	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__sample_round#rot30x	b-a	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__sample_round#rot30x	intersection	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__sample_round#rot30x	union	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__sample_round_2#box	a-b	BRepMFR	equal	N		stepfix: equal	-	-
+corpus	hf_brepmfr__sample_round_2#box	b-a	BRepMFR	equal	N		stepfix: equal	-	-
+corpus	hf_brepmfr__sample_round_2#box	intersection	BRepMFR	equal	N		stepfix: equal	-	-
+corpus	hf_brepmfr__sample_round_2#box	union	BRepMFR	equal	N		stepfix: equal	-	-
+corpus	hf_brepmfr__sample_round_2#box	xor	BRepMFR	equal	N		stepfix: equal	-	-
+corpus	hf_brepmfr__zip_cylinder600bore000#rot5z	a-b	BRepMFR	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__zip_cylinder600bore000#rot5z	b-a	BRepMFR	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__zip_cylinder600bore000#rot5z	intersection	BRepMFR	equal	N		stepfix: equal	-	-
+corpus	hf_brepmfr__zip_cylinder600bore000#rot5z	union	BRepMFR	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__zip_cylinder600bore000#rot5z	xor	BRepMFR	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__zip_defaultamacchina000#rot5z	a-b	BRepMFR	equal	N		stepfix: equal	-	-
+corpus	hf_brepmfr__zip_defaultamacchina000#rot5z	b-a	BRepMFR	equal	N		stepfix: equal	-	-
+corpus	hf_brepmfr__zip_defaultamacchina000#rot5z	intersection	BRepMFR	equal	N		stepfix: equal	-	-
+corpus	hf_brepmfr__zip_defaultamacchina000#rot5z	union	BRepMFR	equal	N		stepfix: equal	-	-
+corpus	hf_brepmfr__zip_defaultamacchina000#rot5z	xor	BRepMFR	equal	N		stepfix: equal	-	-
+corpus	hf_brepmfr__zip_doorlatchvonduprin0001#rot5z	b-a	BRepMFR	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__zip_doorlatchvonduprin0001#rot5z	intersection	BRepMFR	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__zip_doorlatchvonduprin0001#rot5z	xor	BRepMFR	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__zip_doorlatchvonduprin0001#sph	union	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	SMLib's operand A differs	-
+corpus	hf_brepmfr__zip_doorlatchvonduprin0001#sph	xor	BRepMFR	different	N	volume differs, noted: check: valid	stepfix: equal	SMLib's operand A differs	-
+corpus	hf_brepmfr__zip_dripmanifold0#rot30x	a-b	BRepMFR	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__zip_dripmanifold0#rot30x	b-a	BRepMFR	equal	N		stepfix: equal	-	-
+corpus	hf_brepmfr__zip_dripmanifold0#rot30x	intersection	BRepMFR	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__zip_dripmanifold0#rot30x	union	BRepMFR	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__zip_dripmanifold0#rot30x	xor	BRepMFR	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	hf_brepmfr__zip_ea0000006997revit#rot30x	xor	BRepMFR	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	mcneel_rebuilt__mesh_blob_80#rot5z	a-b	McNeel	equal	N		stepfix: equal	-	-
+corpus	mcneel_rebuilt__mesh_blob_80#rot5z	b-a	McNeel	equal	N		stepfix: equal	-	-
+corpus	mcneel_rebuilt__mesh_blob_80#rot5z	intersection	McNeel	equal	N		stepfix: equal	-	-
+corpus	mcneel_rebuilt__mesh_blob_80#rot5z	union	McNeel	equal	N		stepfix: equal	-	-
+corpus	mcneel_rebuilt__mesh_blob_80#rot5z	xor	McNeel	equal	N		stepfix: equal	-	-
+corpus	mcneel_rebuilt__threaded_rod_cutter#rot5z	a-b	McNeel	fail	occt	bop: result is not a closed solid	stepfix: equal	SMLib's operand A differs	-
+corpus	mcneel_rebuilt__threaded_rod_cutter#rot5z	b-a	McNeel	fail	occt	bop: result is not a closed solid	stepfix: equal	SMLib's operand A differs	-
+corpus	mcneel_rebuilt__threaded_rod_cutter#rot5z	intersection	McNeel	fail	occt	bop: result is not a closed solid	stepfix: equal	SMLib's operand A differs	-
+corpus	mcneel_rebuilt__threaded_rod_cutter#rot5z	union	McNeel	fail	occt	bop: result is not a closed solid	stepfix: equal	SMLib's operand A differs	-
+corpus	mcneel_rebuilt__threaded_rod_cutter#rot5z	xor	McNeel	fail	occt	bop: result is not a closed solid	stepfix: equal	SMLib's operand A differs	-
+corpus	nist_edm__260012#box	a-b	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__260012#box	b-a	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__260012#box	intersection	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__260012#box	union	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__260012#box	xor	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__260012#rot30x	a-b	NIST	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__260012#rot30x	b-a	NIST	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__260012#rot30x	intersection	NIST	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__260012#rot30x	union	NIST	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__260012#rot30x	xor	NIST	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__KnurledKnob10#rot30x	a-b	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__KnurledKnob10#rot30x	b-a	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__KnurledKnob10#rot30x	intersection	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__KnurledKnob10#rot30x	union	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__KnurledKnob10#rot30x	xor	NIST	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__bellow#rot30x	a-b	NIST	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__bellow#rot30x	b-a	NIST	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__main_block#box	a-b	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__main_block#box	b-a	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__main_block#box	intersection	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__main_block#box	union	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__main_block#box	xor	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__main_block#rot30x	a-b	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__main_block#rot30x	intersection	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__main_block#rot5z	b-a	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__needle-nose-inch#rot5z	a-b	NIST	equal	N		stepfix: equal	SMLib's operand A differs	-
+corpus	nist_edm__needle-nose-inch#rot5z	b-a	NIST	equal	N		stepfix: equal	SMLib's operand A differs	-
+corpus	nist_edm__needle-nose-inch#rot5z	intersection	NIST	equal	N		stepfix: equal	SMLib's operand A differs	-
+corpus	nist_edm__needle-nose-inch#rot5z	xor	NIST	volume-only	N	counts differ, noted: check: valid	stepfix: equal	SMLib's operand A differs	-
+corpus	nist_edm__screw_driver1#rot30x	a-b	NIST	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__screw_driver1#rot30x	b-a	NIST	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__screw_driver1#rot30x	intersection	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__screw_driver1#rot30x	union	NIST	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__screw_driver1#rot5z	a-b	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__screw_driver1#rot5z	b-a	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__screw_driver1#rot5z	intersection	NIST	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__screw_driver1#rot5z	union	NIST	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	nist_edm__screw_driver1#rot5z	xor	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__stock#box	a-b	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__stock#box	b-a	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__stock#box	intersection	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__stock#box	union	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__stock#box	xor	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__stock#cyl	a-b	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__stock#cyl	union	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__stock#cyl	xor	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__stock#rot30x	a-b	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__stock#rot30x	b-a	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__stock#rot30x	intersection	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__stock#rot30x	union	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__stock#rot30x	xor	NIST	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__stock#rot5z	a-b	NIST	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__stock#rot5z	b-a	NIST	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__stock#rot5z	intersection	NIST	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__stock#rot5z	union	NIST	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__stock#rot5z	xor	NIST	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	nist_edm__stock#sph	a-b	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__stock#sph	union	NIST	equal	N		stepfix: equal	-	-
+corpus	nist_edm__stock#sph	xor	NIST	equal	N		stepfix: equal	-	-
+corpus	occt_data__Pump_Nut_from_brep#rot30x	a-b	OCCT data	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__Pump_Nut_from_brep#rot30x	b-a	OCCT data	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__Pump_Nut_from_brep#rot30x	intersection	OCCT data	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__Pump_Nut_from_brep#rot30x	union	OCCT data	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__Pump_Nut_from_brep#rot30x	xor	OCCT data	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__Pump_TopCover_from_brep#rot30x	a-b	OCCT data	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__Pump_TopCover_from_brep#rot30x	b-a	OCCT data	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__Pump_TopCover_from_brep#rot30x	intersection	OCCT data	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__Pump_TopCover_from_brep#rot30x	union	OCCT data	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__Pump_TopCover_from_brep#rot30x	xor	OCCT data	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#box	a-b	OCCT data	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#box	b-a	OCCT data	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#box	intersection	OCCT data	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#box	union	OCCT data	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#box	xor	OCCT data	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#rot30x	a-b	OCCT data	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#rot30x	b-a	OCCT data	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#rot30x	intersection	OCCT data	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#rot30x	union	OCCT data	different	occt	volume differs, noted: check: valid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#rot5z	a-b	OCCT data	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#rot5z	b-a	OCCT data	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#rot5z	intersection	OCCT data	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#rot5z	union	OCCT data	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	occt_data__bottle_from_brep#rot5z	xor	OCCT data	fail	occt	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	occt_data__linkrods#rot5z	a-b	OCCT data	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	occt_data__linkrods#rot5z	b-a	OCCT data	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	occt_data__linkrods#rot5z	intersection	OCCT data	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	occt_data__linkrods#rot5z	union	OCCT data	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+corpus	occt_data__linkrods#rot5z	xor	OCCT data	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+cx	elem00_box	union	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+cx	elem00_box	xor	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	-	-
+cx	elem00_cyl	a-b	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	SMLib's operand A differs	-
+cx	elem00_cyl	union	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	SMLib's operand A differs	-
+cx	elem00_cyl	xor	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	SMLib's operand A differs	-
+cx	elem00_self	b-a	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	SMLib's operand A differs	-
+cx	elem00_self	xor	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	SMLib's operand A differs	-
+cx	elem04_self	intersection	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	SMLib's operand A differs	-
+cx	elem16_self	a-b	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	disagrees	different
+cx	elem16_self	b-a	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	fails	-
+cx	elem16_self	intersection	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	disagrees	different
+cx	elem16_self	union	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	fails	-
+cx	elem16_self	xor	timber element	different	N	volume differs, noted: check: valid	stepfix: equal	fails	-
+cx	joint08	a-b	timber joint	equal	N		stepfix: equal	-	-
+cx	joint08	b-a	timber joint	equal	N		stepfix: equal	-	-
+cx	joint08	intersection	timber joint	equal	N		stepfix: equal	-	-
+cx	joint08	union	timber joint	equal	N		stepfix: equal	-	-
+cx	joint08	xor	timber joint	equal	N		stepfix: equal	-	-
+cx	joint34_rot	a-b	timber joint	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+cx	joint34_rot	union	timber joint	fail	N	bop: result is not a closed solid	stepfix: equal	-	-
+cx	joint34_rot	xor	timber joint	fail	N	bop: result is not a closed solid	stepfix: equal	-	-

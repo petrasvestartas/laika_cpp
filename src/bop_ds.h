@@ -136,6 +136,7 @@ struct Section {
     std::shared_ptr<const Curve> world, pcurve_a, pcurve_b; // as bop_ff returned them
     double tolerance = 0.0;
     std::vector<Pave> paves;
+    double reduced = 0.0; // its tolerance without the tangential one the filler works with: what its edges keep (CorrectToleranceOfSE)
 };
 
 /// BOPDS_DS over two operands: shapes with their own growing tolerance, paves, pave blocks, common blocks, face info, section curves and the interference log
@@ -150,6 +151,7 @@ struct DS {
     std::vector<Section> curves;
     std::array<int, 2> vertex_offset{}, edge_offset{}, face_offset{};
     std::vector<std::array<int, 2>> same_domain_faces; // DS faces of FF pairs on one surface
+    std::vector<std::array<int, 3>> ef_vertices; // DS edge, DS face and the vertex made where the edge crosses the face (BOPDS_InterfEF::IndexNew)
     std::map<std::pair<int, int>, Span> pcurves; // (block, DS face) -> pcurve of an In or Sc block, along the block
     std::vector<std::string> log; // interferences that were found but not used, and refused geometry
 

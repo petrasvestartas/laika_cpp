@@ -66,14 +66,15 @@ struct Builder {
     EdgeUse use_of(int b, bool backwards, Span pcurve, bool internal, const Face& f) const {
         const PaveBlock& block = ds.blocks[b];
         const int r = image(b);
-        // The tolerance of its vertices in uv: across the slower parameter of the surface a length is a longer way.
-        double slow = 1e300;
-        for (double end : {0.0, 1.0}) {
-            const Point uv = pcurve.at(end);
+        // The tolerance of its vertices in u and in v, where the surface runs fastest of its ends and the middle of the face: a pole stretches no parameter.
+        std::array<double, 2> gap{};
+        for (const Point& uv : {pcurve.at(0.0), pcurve.at(1.0), Point(0.5 * (f.region.lo[0] + f.region.hi[0]), 0.5 * (f.region.lo[1] + f.region.hi[1]), 0)}) {
             const std::vector<Vector> d = ds.surface_of(f).evaluate(uv[0], uv[1], 1);
-            slow = std::min(slow, std::max(std::min(d[1].magnitude(), d[2].magnitude()), 1e-2 * std::max(d[1].magnitude(), d[2].magnitude())));
+            for (int k = 0; k < 2; ++k)
+                gap[k] = std::max(gap[k], d[2 - k].magnitude());
         }
-        const double gap = 2.0 * std::max(ds.vertices[block.first.vertex].tolerance, ds.vertices[block.last.vertex].tolerance) / std::max(slow, 1e-300);
+        for (double& g : gap)
+            g = 2.0 * std::max(ds.vertices[block.first.vertex].tolerance, ds.vertices[block.last.vertex].tolerance) / std::max(g, 1e-300);
         return {r, backwards ? block.last.vertex : block.first.vertex, backwards ? block.first.vertex : block.last.vertex,
             std::move(pcurve), backwards == along(b, r), internal, gap};
     }
@@ -141,16 +142,30 @@ struct Builder {
                 for (size_t k = noted; k < report.log.size(); ++k)
                     report.log[k] += std::string(" (face ") + "AB"[f.operand] + std::to_string(f.local) + ")";
             }
+            const size_t made = pieces.size();
             for (auto& loops : faces) {
                 Piece piece;
                 piece.face = static_cast<int>(id);
                 piece.loops = std::move(loops);
+                // The edges that tell a piece from another (BOPTools_Set): not the degenerated ones, which each face has of its own.
                 for (const auto& loop : piece.loops)
                     for (int k : loop)
-                        piece.images.push_back(list[k].image);
+                        if (const PaveBlock& block = ds.blocks[list[k].image]; block.edge < 0 || !ds.edges[block.edge].degenerated)
+                            piece.images.push_back(list[k].image);
                 std::sort(piece.images.begin(), piece.images.end());
                 piece.images.erase(std::unique(piece.images.begin(), piece.images.end()), piece.images.end());
                 pieces.push_back(std::move(piece));
+            }
+            // An In or Sc edge that cuts nothing off, a slit, is an edge of the piece it lies in all the same (PerformInternalShapes): it tells the piece from another.
+            for (size_t i = boundary; i < list.size(); i += 2) {
+                const auto holds = [&](const Piece& piece) { return std::binary_search(piece.images.begin(), piece.images.end(), list[i].image); };
+                if (std::any_of(pieces.begin() + made, pieces.end(), holds))
+                    continue;
+                for (size_t k = made; k < pieces.size(); ++k)
+                    if (region_of(pieces[k]).state(list[i].pcurve.at(0.5)) == 1) {
+                        pieces[k].images.insert(std::upper_bound(pieces[k].images.begin(), pieces[k].images.end(), list[i].image), list[i].image);
+                        break;
+                    }
             }
         }
     }
@@ -192,9 +207,8 @@ struct Builder {
         return l;
     }
 
-    bool sample(Piece& piece) {
-        if (piece.has_point)
-            return true;
+    /// A piece as a region of its face's parameters
+    Region region_of(const Piece& piece) const {
         const Face& f = ds.faces[piece.face];
         Region region;
         region.eps = f.region.eps;
@@ -208,9 +222,15 @@ struct Builder {
             }
             region.add_loop(std::move(l.polygons[k]), l.winds[k]);
         }
-        if (!region.interior(piece.uv))
+        return region;
+    }
+
+    bool sample(Piece& piece) {
+        if (piece.has_point)
+            return true;
+        if (!region_of(piece).interior(piece.uv))
             return false;
-        piece.point = ds.surface_of(f).point_at(piece.uv[0], piece.uv[1]);
+        piece.point = ds.surface_of(ds.faces[piece.face]).point_at(piece.uv[0], piece.uv[1]);
         piece.has_point = true;
         return true;
     }
@@ -253,7 +273,11 @@ struct Builder {
                         if (!sample(a))
                             continue;
                         const auto [u, v] = sb.closest_parameters(a.point);
-                        if (sb.point_at(u, v).distance(a.point) > fa.tolerance + fb.tolerance + std::max(ds.fuzzy, 1e-7) || fb.region.state(Point(u, v, 0)) < 0)
+                        // The faces as far off their surfaces as their edges are (the edge tolerances AreFacesSameDomain adds).
+                        double held = 0.0;
+                        for (int image : a.images)
+                            held = std::max(held, ds.block_tolerance(ds.blocks[image]));
+                        if (sb.point_at(u, v).distance(a.point) > std::max(fa.tolerance, held) + std::max(fb.tolerance, held) + std::max(ds.fuzzy, 1e-7) || fb.region.state(Point(u, v, 0)) < 0)
                             continue;
                     }
                     a.twin = list[j];
@@ -299,7 +323,8 @@ struct Builder {
         }
         // A piece that leaves a shared edge almost along the other operand's face there is told by the edges it leaves steeply, where it has any; shallow edges that disagree tell nothing.
         std::vector<std::array<int, 2>> votes(pieces.size(), {0, 0}), faint = votes;
-        for (const auto& [unused, sides] : around)
+        bool lone = false;
+        for (const auto& [image, sides] : around)
             for (const Side& p : sides) {
                 if (pieces[p.piece].twin >= 0)
                     continue;
@@ -308,12 +333,16 @@ struct Builder {
                     if (ds.faces[pieces[q.piece].face].operand != ds.faces[pieces[p.piece].face].operand && (!nearest || p.inward.dot(q.inward) > p.inward.dot(nearest->inward)))
                         nearest = &q;
                 const double height = nearest ? p.inward.dot(nearest->outward) : 0.0;
+                lone = lone || (!nearest && ds.blocks[image].edge < 0);
                 if (std::abs(height) > 1e-3)
                     ++(std::abs(height) > 0.1 ? votes : faint)[p.piece][height < 0.0 ? 0 : 1];
             }
         for (size_t k = 0; k < votes.size(); ++k)
             if (votes[k][0] + votes[k][1] == 0 && (faint[k][0] == 0 || faint[k][1] == 0))
                 votes[k] = faint[k];
+        // A section bounds pieces of both operands: where one of them was not split along it, its pieces lie on both sides.
+        if (lone)
+            report.log.push_back("classification undecided: a section splits the faces of one operand only");
         return votes;
     }
 
@@ -352,6 +381,7 @@ struct Builder {
         const std::vector<std::array<int, 2>> votes = edge_states(operands);
         std::array<std::unique_ptr<brep_classify::Solid>, 2> solids;
         std::array<std::unique_ptr<Mesh>, 2> meshes;
+        std::array<bool, 2> meshed{};
         // The point classifier reads NURBS.
         std::array<BRep, 2> plain;
         for (int o = 0; o < 2; ++o)
@@ -365,6 +395,7 @@ struct Builder {
         for (const auto& [unused, group] : groups) {
             const int other = 1 - ds.faces[pieces[group[0]].face].operand;
             int state = 2, first = -1, in = 0, out = 0;
+            bool on = false;
             for (int k : group) {
                 in += votes[k][0];
                 out += votes[k][1];
@@ -382,24 +413,42 @@ struct Builder {
                     break;
                 try {
                     const double tolerance = std::max(ds.faces[piece.face].tolerance, 1e-7) + ds.fuzzy;
-                    const brep_classify::State s = brep_classify::point(*solids[other], piece.point, tolerance);
-                    state = s == brep_classify::State::Inside ? 1 : s == brep_classify::State::Outside ? -1 : 2;
+                    // A point on the other operand tells nothing: a piece that touches it where it was sampled, as a ball does a face, is asked at other places.
+                    std::vector<Point> points{piece.point};
+                    for (size_t k = 0; k < points.size() && state == 2; ++k) {
+                        const brep_classify::State s = brep_classify::point(*solids[other], points[k], tolerance);
+                        state = s == brep_classify::State::Inside ? 1 : s == brep_classify::State::Outside ? -1 : 2;
+                        on = on || s == brep_classify::State::Boundary;
+                        if (k > 0 || state != 2)
+                            continue;
+                        const Region region = region_of(piece);
+                        for (const auto& [u, v] : {std::pair{0.37, 0.63}, std::pair{0.63, 0.31}, std::pair{0.23, 0.77}})
+                            if (const Point q(region.lo[0] + u * (region.hi[0] - region.lo[0]), region.lo[1] + v * (region.hi[1] - region.lo[1]), 0); region.state(q) == 1)
+                                points.push_back(ds.surface_of(ds.faces[piece.face]).point_at(q[0], q[1]));
+                    }
                 } catch (const std::exception& error) {
                     report.log.push_back(std::string("classify: ") + error.what());
                 }
             }
             if (state == 2 && first >= 0) {
                 try {
-                    if (!meshes[other])
+                    if (!meshed[other]) {
+                        meshed[other] = true;
                         meshes[other] = std::make_unique<Mesh>(ds.brep(other).mesh());
-                    state = std::abs(winding(*meshes[other], pieces[first].point)) > 0.5 ? 1 : -1;
-                    report.log.push_back("classified by winding number");
+                    }
                 } catch (const std::exception& error) {
                     report.log.push_back(std::string("winding number: ") + error.what());
                 }
+                if (meshes[other]) {
+                    const double turns = std::abs(winding(*meshes[other], pieces[first].point));
+                    state = turns > 0.5 ? 1 : -1;
+                    // A point on the other operand, to the classifier or at half a turn of its mesh, is a guess.
+                    report.log.push_back(on || std::abs(turns - 0.5) < 0.25 ? "classification undecided: a piece lies on the other operand where it was sampled" : "classified by winding number");
+                } else
+                    report.log.push_back("classification undecided: the other operand has no mesh to count turns in");
             }
             if (state == 2)
-                report.log.push_back("piece without an interior point");
+                report.log.push_back("classification undecided: a piece without an interior point");
             if (in > 0 && out > 0)
                 report.log.push_back("classification conflict: a block of pieces is inside at " + std::to_string(in) + " shared edges and outside at " + std::to_string(out));
             else if (in + out > 0 && (in > 0) != (state == 1)) {
@@ -580,6 +629,66 @@ void grow_tolerances(BRep& b) {
     }
 }
 
+}
+
+void cover_crossings(BRep& b) {
+    struct End {
+        int vertex, edge;
+        double length;
+        const Curve2d* curve;
+        std::vector<double> t;
+        std::vector<Point> uv;
+    };
+    for (const BRepFace& f : b.m_faces) {
+        const Surface& s = b.m_surfaces[f.surface_index];
+        std::vector<End> ends;
+        for (const BRepRef& wire : f.wires)
+            for (const BRepRef& use : b.m_wires[wire.index].edges) {
+                const BRepEdge& e = b.m_edges[use.index];
+                const auto pc = std::find_if(e.pcurves.begin(), e.pcurves.end(), [&](const BRepCurveOnSurface& c) { return c.surface_index == f.surface_index; });
+                if (e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex || pc == e.pcurves.end())
+                    continue;
+                const bool second = use.orientation == BRepOrientation::Reversed && pc->curve_2d_index_2 >= 0;
+                const auto [t0, t1] = b.pcurve_range(*pc, second);
+                const Curve2d& p = b.m_curves_2d[second ? pc->curve_2d_index_2 : pc->curve_2d_index];
+                const Span c = edge_span(b, use.index);
+                double length = 0.0;
+                for (int k = 0; k < 8; ++k)
+                    length += c.at(k / 8.0).distance(c.at((k + 1) / 8.0));
+                // Half of the pcurve from each end, sampled closer towards the vertex.
+                for (bool last : {false, true}) {
+                    ends.push_back({last ? e.end_vertex : e.start_vertex, use.index, length, &p, {}, {}});
+                    for (int k = 0; k <= 32; ++k) {
+                        ends.back().t.push_back(last ? t1 - (t1 - t0) * k * k / 2048.0 : t0 + (t1 - t0) * k * k / 2048.0);
+                        ends.back().uv.push_back(p.point_at(ends.back().t.back()));
+                    }
+                }
+            }
+        const auto side = [](const Point& a, const Point& b, const Point& c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); };
+        for (size_t i = 0; i < ends.size(); ++i)
+            for (size_t j = i + 1; j < ends.size(); ++j) {
+                const End &x = ends[i], &y = ends[j];
+                if (x.vertex != y.vertex || x.edge == y.edge)
+                    continue;
+                BRepVertex& v = b.m_vertices[x.vertex];
+                const double limit = 0.3 * std::min(x.length, y.length);
+                for (size_t k = 1; k < x.uv.size(); ++k)
+                    for (size_t l = 1; l < y.uv.size(); ++l) {
+                        const double d1 = side(x.uv[k - 1], x.uv[k], y.uv[l - 1]), d2 = side(x.uv[k - 1], x.uv[k], y.uv[l]), d3 = side(y.uv[l - 1], y.uv[l], x.uv[k - 1]), d4 = side(y.uv[l - 1], y.uv[l], x.uv[k]);
+                        // Chords cross where curves only run close: the curves are asked.
+                        Point at;
+                        if (d1 * d2 >= 0.0 || d3 * d4 >= 0.0 || !brep_check::crossing(*x.curve, x.t[k - 1], x.t[k], *y.curve, y.t[l - 1], y.t[l], at))
+                            continue;
+                        const double d = s.point_at(at[0], at[1]).distance(v.point);
+                        if (d > v.tolerance && d < limit)
+                            v.tolerance = 1.01 * d;
+                    }
+            }
+    }
+}
+
+namespace {
+
 /// What makes a result untrustworthy although it closes: brep_check's statuses, an edge far looser than the operands allow (their vertices, and their edges as far as they run from their faces) among them
 std::string invalid(const DS& ds, const BRep& result) {
     brep_check::Options options;
@@ -652,6 +761,7 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
         out.log.push_back(std::string("joined edges: ") + error.what());
     }
     grow_tolerances(result);
+    cover_crossings(result);
     out.solid = closes(result);
     if (!out.solid && result.face_count() > 0) {
         std::map<int, int> uses;
@@ -667,8 +777,8 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
         out.failure = "result is not a closed solid";
     }
     for (const std::string& line : out.log)
-        if (out.failure.empty() && line.rfind("classification conflict", 0) == 0)
-            out.failure = "pieces of one block are inside and outside the other operand";
+        if (out.failure.empty() && line.rfind("classification", 0) == 0)
+            out.failure = line.rfind("classification conflict", 0) == 0 ? "pieces of one block are inside and outside the other operand" : "a piece could not be told inside from outside the other operand";
     if (out.failure.empty())
         out.failure = invalid(ds, result);
     // Where the analytic operands do not give a solid, their NURBS may: the result is then NURBS.

@@ -67,6 +67,9 @@ std::string name(Status status);
 /// BRepLib_ValidateEdge: the largest distance between an edge's 3D curve and its pcurves lifted onto their surfaces at the same parameter, sampled as check samples it; 0 for a degenerated edge
 double deviation(const BRep& brep, int edge, int samples = Options{}.samples);
 
+/// Whether two pcurve pieces cross, and where: their chords, sixteen each, and under two that cross sixteen again, eight times over; a crossing still where 256 such looks did not settle it. Curves that only run close have chords that cross
+bool crossing(const Curve2d& p, double p0, double p1, const Curve2d& q, double q0, double q1, Point& at);
+
 /// BRepCheck_Analyzer: every vertex, edge, wire, face, shell and solid measured natively on its Surface, Curve and Curve2d, without meshing
 Report check(const BRep& brep, const Options& options = {});
 

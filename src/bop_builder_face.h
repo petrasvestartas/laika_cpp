@@ -13,7 +13,7 @@ struct EdgeUse {
     Span pcurve; // along the traversal
     bool reversed = false; // traversal against the image's own direction
     bool internal = false; // In or Sc edge, offered once each way
-    double gap = 0.0; // how far in uv its ends may sit from its vertices: their tolerance
+    std::array<double, 2> gap{}; // how far in u and in v its ends may sit from their vertices: twice their tolerance (UTolerance2D, VTolerance2D)
 };
 
 /// BOPAlgo_BuilderFace with BOPAlgo_WireSplitter: the faces bounded by the uses, each a list of loops (outer first) of use indices.

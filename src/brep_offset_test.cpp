@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -360,6 +361,16 @@ MINI_TEST("BRepOffset", "Rounded Box Edge Tubes And Vertex Spheres") {
     MINI_CHECK(brep_classify::point(result, {1.19, 0, 0}, tolerance) == brep_classify::State::Inside);
     MINI_CHECK(brep_classify::point(result, {1.15, 1.15, 0}, tolerance) == brep_classify::State::Outside);
     save_offset("native_offset_rounded_box_result", result);
+}
+
+MINI_TEST("BRepOffset", "Rounded Box At The Default Tolerance") {
+    // The vertex patches are fitted on grids up to 129 by 129 and checked at 25 points a cell. A check evaluates the fit without validating the whole surface again: with that, one box took minutes.
+    const auto start = std::chrono::steady_clock::now();
+    const BRep result = BRep::create_box(10, 8, 6).offset(1);
+    MINI_CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < 60.0);
+    MINI_CHECK(result.is_solid() && result.face_count() == 42);
+    const double expected = 480 + 2 * 188 + 24 * Tolerance::PI + 4.0 * Tolerance::PI / 3.0;
+    MINI_CHECK(std::abs(brep_measure::volume(result, 1e-9) - expected) < 1e-6 * expected);
 }
 
 MINI_TEST("BRepOffset", "Closed Curved Sharp Edges On Cylinder") {

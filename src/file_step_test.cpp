@@ -7,6 +7,7 @@
 #include "brep_measure.h"
 #include "brep_acceptance.h"
 #include "brep_classify.h"
+#include "curve_self_intersection.h"
 #include "curve_surface_intersection.h"
 #include <algorithm>
 #include "tolerance.h"
@@ -1350,5 +1351,24 @@ MINI_TEST("FileStep", "Sphere Cap With Its Seam To The Pole Round Trips") {
     MINI_CHECK(read.size() == 1 && read[0].face_count() == 2 && read[0].is_valid() && read[0].is_solid());
     MINI_CHECK(read.size() == 1 && std::abs(read[0].volume_exact() - volume) < 1e-8);
     MINI_CHECK(read.size() == 1 && std::count_if(read[0].m_surfaces.begin(), read[0].m_surfaces.end(), [](const Surface& s) { return s.kind() == Surface::Kind::Sphere; }) == 1);
+}
+MINI_TEST("FileStep", "BRep Read Loop Of A Plane Edge Cut Out") {
+    // a cubic edge of a plane face that crosses itself at 0.5 -+ sqrt(21)/14, more than a unit from its vertices: ShapeFix_Wire::FixSelfIntersectingEdge cuts the loop out
+    // a tenth of BSplCLib::Resolution(1) = 1/27 beyond the two parameters and lays a segment across
+    const auto shapes = step_read_text(step_fixture("looped_edge.step"), "looped_edge.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].edge_count() == 2);
+    int cubics = 0;
+    for (const BRepEdge& e : shapes[0].m_edges) {
+        const Curve& c = shapes[0].m_curves_3d[e.curve_3d_index];
+        if (c.kind() != Curve::Kind::Nurbs || c.nurbs().degree() != 3)
+            continue;
+        cubics++;
+        const NurbsCurve& n = c.nurbs();
+        const double t1 = 0.5 - std::sqrt(21.0) / 14 - 0.1 / 27;
+        MINI_CHECK(n.cv_count() == 10 && curve_self_intersection::intersect(n, 1e-10).points.empty());
+        MINI_CHECK(std::abs(n.m_nurbsknot[3] - t1) < 1e-9 && std::abs(n.m_nurbsknot[6] - (1 - t1)) < 1e-9);
+        MINI_CHECK(n.point_at(0.5).distance(Point(2, 9 * t1 * (1 - t1), 0)) < 1e-9 && n.point_at(0.1).distance(Point(1.408, 0.81, 0)) < 1e-9);
+    }
+    MINI_CHECK(cubics == 1);
 }
 }

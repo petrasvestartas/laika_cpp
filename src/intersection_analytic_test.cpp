@@ -331,6 +331,28 @@ MINI_TEST("Intersection Analytic", "Cones Along Their Rulings") {
     MINI_CHECK(std::abs(r.curves[0].curve.domain().second - 10.886) < 1e-3 && std::abs(r.curves[1].curve.domain().second - 10.886) < 1e-3);
 }
 
+MINI_TEST("Intersection Analytic", "Cylinders Touching Where Branches Cross") {
+    // 00089757_fillet_16 against its copy turned 30 degrees, faces 8 and 15: cylinders of radius 1 and 3 on one side of a plane both touch, along generators that cross. Four sections end where they cross, and each leaves along a direction in which the two curve alike, 3 y y = w w in the lengths across the generators: the normals are one there and give no tangent.
+    const Surface a = Surface::cylinder(Point(14.5, -4, 0.58), Vector(0, 0, -1), Vector(0, -1, 0), 1.0, {0, 0.5 * pi, 0, 6});
+    const Surface b = Surface::cylinder(Point(16.5, -19.090508075688774, -8.5545241084474721), Vector(0, 0.86602540378443871, 0.5), Vector(-1, 0, 0), 3.0, {-0.5 * pi, 0, 0, 21});
+    const Point touch(13.5, -4, -8.5545241084474721 + 0.5 * (19.090508075688774 - 4) / 0.86602540378443871);
+    const Result r = surface_surface(a, b, 1e-7);
+    int ends = 0;
+    for (const Section& s : r.curves)
+        for (int end = 0; end < 2; ++end) {
+            const auto [t0, t1] = s.curve.domain();
+            if (s.curve.point_at(end ? t1 : t0).distance(touch) > 1e-9)
+                continue;
+            ++ends;
+            for (double step : {1e-5, 1e-4}) {
+                const Point p = s.curve.point_at(end ? t1 - step : t0 + step);
+                const double y = p[1] - touch[1], w = -0.5 * y + 0.86602540378443871 * (p[2] - touch[2]);
+                MINI_CHECK(std::abs(std::sqrt(3.0) * std::abs(y) - std::abs(w)) < 1e-3 * step);
+            }
+        }
+    MINI_CHECK(r.done && ends == 4);
+}
+
 MINI_TEST("Intersection Analytic", "Curve Torus Touching") {
     const Surface torus = surface(Kind::Torus, Point(0, 0, 0), Z, 3, 1);
     for (double turn : {0.0, 0.9, 2.2}) {

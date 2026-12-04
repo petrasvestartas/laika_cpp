@@ -426,7 +426,7 @@ int touched(const Context& c, const X& x, const X& y) {
 
 enum class Stop { Stuck, Closed, Exit };
 
-Node midpoint(const Context& c, const Node& a, const Node& b);
+Node midpoint(const Context& c, const Node& a, const Node& b, bool* on = nullptr);
 
 // IntWalk_PWalking: march from nodes.back() along dir until a box bound, back to loop's start, or no step converges.
 Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop, int& exit, xyz& last) {
@@ -564,9 +564,18 @@ double segment_gap(const xyz& p, const xyz& a, const xyz& b) {
 
 bool on_lines(const Context& c, const std::vector<std::vector<Node>>& lines, const xyz& p, double reach = infinity) {
     for (const std::vector<Node>& line : lines)
-        for (size_t i = 1; i < line.size(); ++i)
-            if (segment_gap(p, line[i - 1].p, line[i].p) <= 0.05 * std::min((line[i].p - line[i - 1].p).length(), reach) + 2 * c.tol)
+        for (size_t i = 1; i < line.size(); ++i) {
+            const xyz a = line[i - 1].p, ab = line[i].p - a;
+            const double length = ab.length(), gap = segment_gap(p, a, line[i].p), near = 0.05 * std::min(length, reach) + 2 * c.tol;
+            if (gap <= near)
                 return true;
+            // A bent step's chord is off the line by more than that: the parabola through the line's own point between the two nodes instead.
+            if (gap <= 0.25 * length) {
+                const double f = std::clamp((p - a).dot(ab) / (length * length), 0.0, 1.0);
+                if ((a + ab * f + (midpoint(c, line[i - 1], line[i]).p - a - ab * 0.5) * (4 * f * (1 - f)) - p).length() <= near)
+                    return true;
+            }
+        }
     return false;
 }
 
@@ -583,8 +592,20 @@ std::vector<std::pair<Node, double>> seeds(const Context& c) {
     for (int s = 0; s < 2; ++s) {
         const Side& side = s ? c.b : c.a;
         Grid& g = grids[s];
-        for (int d = 0; d < 2; ++d)
+        std::array<double, 2> size{};
+        for (int d = 0; d < 2; ++d) {
             g.n[d] = std::clamp(2 * side.surface.span_count(d) + 4, 6, 16);
+            X at{0.5 * (side.box[0] + side.box[1]), 0.5 * (side.box[2] + side.box[3]), 0, 0};
+            for (int i = 0; i <= 8; ++i) {
+                const xyz before = side.surface.point(at[0], at[1]);
+                at[d] = line(side, d, i, 8);
+                size[d] += i ? (side.surface.point(at[0], at[1]) - before).length() / g.n[d] : 0.0;
+            }
+        }
+        // A strip's cells are kept no longer than four times their width: two thin faces cross in a piece shorter than a long cell, and no start from its middle reaches it.
+        for (int d = 0; d < 2; ++d)
+            if (size[d] > 4 * size[1 - d] && size[1 - d] > 0)
+                g.n[d] = std::min(64, static_cast<int>(std::ceil(g.n[d] * size[d] / (4 * size[1 - d]))));
         for (int i = 0; i < g.n[0]; ++i)
             for (int j = 0; j < g.n[1]; ++j) {
                 const double u0 = line(side, 0, i, g.n[0]), u1 = line(side, 0, i + 1, g.n[0]);
@@ -839,19 +860,21 @@ void perform_planes(const Side& a, const Plane3& pa, const Side& b, const Plane3
                 std::max(tol_f1, tol_f2), false};
     // Its tangential tolerance (IntTools_Tools::ComputeIntRange): how far along the faces the section may lie where the planes meet at a shallow angle.
     const double angle = std::atan2(cross.length(), std::abs(cosine)), dt = angle > 0.5 * Tolerance::PI - 1e-12 ? tol_f2 : tol_f1 / std::tan(angle) + tol_f2 / std::sin(angle);
-    curve.tolerance = std::max(curve.tolerance, std::hypot(dt, tol_f1));
+    curve.tangential = std::hypot(dt, tol_f1);
     result.curves.push_back(std::move(curve));
     result.certified = true;
 }
 
 // The node halfway between two nodes of a line, corrected onto both surfaces.
-Node midpoint(const Context& c, const Node& a, const Node& b) {
+Node midpoint(const Context& c, const Node& a, const Node& b, bool* on) {
     X x;
     for (int k = 0; k < 4; ++k)
         x[k] = 0.5 * (a.x[k] + b.x[k]);
     const xyz chord = b.p - a.p;
     double gap = 0.0;
-    correct(c, x, {-1, 0.0, a.p, unit(chord), 0.5 * chord.length()}, gap);
+    const bool found = correct(c, x, {-1, 0.0, a.p, unit(chord), 0.5 * chord.length()}, gap);
+    if (on)
+        *on = found;
     return {x, point(c, x)};
 }
 
@@ -897,8 +920,11 @@ bool line_curve(const Context& c, const std::vector<Node>& nodes, Curve& out) {
             const double m = 0.5 * (t[i - 1] + t[i]);
             const P3 p = c3d.point_at(m), ua = on_a.point_at(m), ub = on_b.point_at(m);
             const double apart = std::max(half_gap(c, kept[i - 1].x), half_gap(c, kept[i].x));
+            // Between two points of a step the section may leave a face's box: a midpoint the surfaces do not meet at is no point of it.
+            bool on = false;
             if (kept.size() + more.size() < 8000 && std::max(p.distance(c.a.at(ua)), p.distance(c.b.at(ub))) > target + apart)
-                more.push_back(midpoint(c, kept[i - 1], kept[i]));
+                if (const Node mid = midpoint(c, kept[i - 1], kept[i], &on); on)
+                    more.push_back(mid);
             more.push_back(kept[i]);
         }
         if (more.size() == kept.size())
@@ -934,8 +960,11 @@ bool restriction(const Context& c, const std::vector<Node>& nodes) {
 }
 
 // Faces on one surface that share only a part of their boxes: a's samples over the box of the seeds lie on b, and the surfaces
-// curve alike there, so that the box is no band of a tangent curve or point.
-bool overlap(const Context& c, const std::vector<std::pair<Node, double>>& found) {
+// curve alike there, so that the box is no band of a tangent curve or point. Freeform surfaces that lie on each other past the
+// tolerance cross in ripples: where their normals are parallel to 0.999999999 at every seed (IntImp_ComputeTangence) and a's samples
+// over the box lie as near b as that angle keeps them, IntWalk_PWalking starts no line and they have no section (`rippled`).
+bool overlap(const Context& c, const std::vector<std::pair<Node, double>>& found, bool& rippled) {
+    rippled = false;
     if (found.size() < 3)
         return false;
     std::array<double, 4> box = {infinity, -infinity, infinity, -infinity};
@@ -952,7 +981,61 @@ bool overlap(const Context& c, const std::vector<std::pair<Node, double>>& found
         if (contact(c, found[i].first.x, k))
             strong = std::max({strong, std::abs(k.l1), std::abs(k.l2)});
     }
-    return std::min(along, across) > 1000 * c.tol && strong * (along * along + across * across) < 2 * c.tol && covered(c.a, box, c.b, c.tol) >= 9;
+    if (std::min(along, across) <= 1000 * c.tol)
+        return false;
+    if (strong * (along * along + across * across) < 2 * c.tol && covered(c.a, box, c.b, c.tol) >= 9)
+        return true;
+    rippled = !c.a.analytic && !c.b.analytic && std::all_of(found.begin(), found.end(), [](const auto& seed) { return seed.second < 4.5e-5; })
+        && covered(c.a, box, c.b, 4.5e-5 * std::hypot(along, across)) >= 9;
+    return false;
+}
+
+// IntPolyh_Intersection::AnalyzeIntersection: two freeform faces as triangles over a grid, a cell per knot span and degree, nine to twenty-four a side. Where more than 200 pairs of triangles meet and those within cos 0.996 of parallel are as many as one face has triangles, the surfaces run along each other and IntPatch starts no line.
+bool parallel(const Context& c) {
+    if (c.a.analytic || c.b.analytic)
+        return false;
+    struct Facet {
+        std::array<xyz, 3> p;
+        xyz normal, centre;
+        double reach;
+    };
+    std::array<std::vector<Facet>, 2> mesh;
+    for (int s = 0; s < 2; ++s) {
+        const Side& side = s ? c.b : c.a;
+        const int nu = std::clamp(side.surface.span_count(0) * side.surface.degree(0), 9, 24), nv = std::clamp(side.surface.span_count(1) * side.surface.degree(1), 9, 24);
+        std::vector<xyz> grid;
+        for (int i = 0; i <= nu; ++i)
+            for (int j = 0; j <= nv; ++j)
+                grid.push_back(side.surface.point(side.box[0] + i * (side.box[1] - side.box[0]) / nu, side.box[2] + j * (side.box[3] - side.box[2]) / nv));
+        for (int i = 0; i < nu; ++i)
+            for (int j = 0; j < nv; ++j)
+                for (int half = 0; half < 2; ++half) {
+                    const int k = i * (nv + 1) + j;
+                    const std::array<xyz, 3> p = {grid[k], grid[half ? k + nv + 2 : k + nv + 1], grid[half ? k + 1 : k + nv + 2]};
+                    const xyz centre = (p[0] + p[1] + p[2]) * (1.0 / 3.0);
+                    mesh[s].push_back({p, (p[1] - p[0]).cross(p[2] - p[0]), centre, std::max({(p[0] - centre).length(), (p[1] - centre).length(), (p[2] - centre).length()})});
+                }
+    }
+    const auto pierces = [](const xyz& p, const xyz& q, const Facet& t) {
+        const double a = t.normal.dot(p - t.p[0]), b = t.normal.dot(q - t.p[0]);
+        if (a * b > 0 || a == b)
+            return false;
+        const xyz x = p + (q - p) * (a / (a - b));
+        for (int i = 0; i < 3; ++i)
+            if ((t.p[(i + 1) % 3] - t.p[i]).cross(x - t.p[i]).dot(t.normal) < 0)
+                return false;
+        return true;
+    };
+    size_t couples = 0, alike = 0;
+    for (const Facet& s : mesh[0])
+        for (const Facet& t : mesh[1]) {
+            bool meet = false;
+            for (int i = 0; i < 3 && !meet && (s.centre - t.centre).length() <= s.reach + t.reach; ++i)
+                meet = pierces(s.p[i], s.p[(i + 1) % 3], t) || pierces(t.p[i], t.p[(i + 1) % 3], s);
+            couples += meet;
+            alike += meet && std::abs(s.normal.dot(t.normal)) > 0.996 * s.normal.length() * t.normal.length();
+        }
+    return couples > 200 && alike >= std::min(mesh[0].size(), mesh[1].size());
 }
 
 // IntPatch_PrmPrmIntersection: walk every seed not yet on a line, both ways, across seams of closed faces; seeds where the surfaces only touch are points.
@@ -1367,8 +1450,17 @@ bool closed_form(const Context& c, Result& result) {
             std::sort(cuts[i].begin(), cuts[i].end());
         }
         const auto at_start = [&](double t) { return (origin && std::abs(std::remainder(t - start, s.curve.period())) <= 1e-12) || (swept && (t == first || t == last)) || std::find(kept[i].begin(), kept[i].end(), t) != kept[i].end(); };
-        // Any other closed section cut elsewhere runs on through its own origin.
-        if (cuts[i].size() > 2 && s.curve.period() > 0 && s.curve.is_closed()) {
+        // Any other closed section cut elsewhere runs on through its own origin, unless that is a pole or an apex, where its pcurve ends.
+        const auto singular = [&](const P3& p) {
+            for (const Surface& f : form) {
+                const std::pair<double, double> uv = f.closest_parameters(p);
+                const std::vector<Vector> d = f.evaluate(uv.first, uv.second, 1);
+                if (std::min(d[1].magnitude(), d[2].magnitude()) <= 1e-9 * std::max(d[1].magnitude(), d[2].magnitude()))
+                    return true;
+            }
+            return false;
+        };
+        if (cuts[i].size() > 2 && s.curve.period() > 0 && s.curve.is_closed() && !singular(s.curve.point_at(first))) {
             cuts[i].erase(cuts[i].begin());
             cuts[i].back() = cuts[i].front() + s.curve.period();
         }
@@ -1574,9 +1666,10 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
         } catch (const std::exception&) {
         }
         result = {};
-        if (overlap(c, found))
+        bool rippled = false;
+        if (overlap(c, found, rippled))
             result.same_domain = true;
-        else {
+        else if (!rippled && !parallel(c)) {
             march(c, found, result);
             cut_crossings(result.curves);
             // A plane's sections IntPatch has in closed form: they are not walked.

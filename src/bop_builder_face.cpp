@@ -64,6 +64,41 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             if (region.period[d] > 0.0)
                 use.pcurve.shift[d] -= std::floor((mid[d] - region.lo[d] + region.eps) / region.period[d]) * region.period[d];
     }
+    // How far two ends at one vertex lie apart in uv beyond its tolerance in u and in v, whole periods aside where the surface may have turned.
+    const auto apart = [&](const Point& p, const Point& q, const std::array<double, 2>& a, const std::array<double, 2>* b = nullptr, bool turned = true) {
+        double d[2];
+        for (int k = 0; k < 2; ++k) {
+            d[k] = turned && region.period[k] > 0.0 ? std::remainder(p[k] - q[k], region.period[k]) : p[k] - q[k];
+            d[k] = std::max(std::abs(d[k]) - a[k] - (b ? (*b)[k] : 0.0), 0.0);
+        }
+        return std::hypot(d[0], d[1]);
+    };
+    // A face that runs on past a period holds a place of its surface once in every turn: an internal use lies in the turn of the uses it ends on, the one it was given in where they are met there.
+    std::vector<bool> placed(n);
+    for (size_t i = 0; i < n; ++i)
+        placed[i] = !uses[i].internal;
+    for (bool moved = true; moved;) {
+        moved = false;
+        for (int far = 0; far < 2 && !moved; ++far)
+            for (size_t i = 0; i < n; ++i)
+                for (size_t k = 0; k < n && !placed[i]; ++k)
+                    for (int ends = 0; ends < 4 && placed[k] && !placed[i]; ++ends) {
+                        if ((ends & 1 ? uses[i].end : uses[i].start) != (ends & 2 ? uses[k].end : uses[k].start))
+                            continue;
+                        const Point own = uses[i].pcurve.at(ends & 1 ? 1.0 : 0.0), other = uses[k].pcurve.at(ends & 2 ? 1.0 : 0.0);
+                        std::array<double, 2> turn{0.0, 0.0};
+                        for (int d = 0; d < 2; ++d)
+                            if (region.period[d] > 0.0 && region.hi[d] - region.lo[d] > region.period[d] + region.eps)
+                                turn[d] = std::round((other[d] - own[d]) / region.period[d]) * region.period[d];
+                        if ((turn[0] != 0.0 || turn[1] != 0.0) != (far == 1))
+                            continue;
+                        if (apart(other, Point(own[0] + turn[0], own[1] + turn[1], 0), uses[i].gap, &uses[k].gap, false) > 1e-3 * std::hypot(region.hi[0] - region.lo[0], region.hi[1] - region.lo[1]) + 10.0 * region.eps)
+                            continue;
+                        uses[i].pcurve.shift[0] += turn[0];
+                        uses[i].pcurve.shift[1] += turn[1];
+                        placed[i] = moved = true;
+                    }
+    }
     std::vector<Point> p0(n), p1(n);
     std::vector<double> out(n), in(n);
     std::vector<int> twin(n, -1);
@@ -79,18 +114,11 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
     const double diag = std::hypot(region.hi[0] - region.lo[0], region.hi[1] - region.lo[1]);
     const double near = 1e-6 * diag + 10.0 * region.eps, node = 1e-3 * diag + 10.0 * region.eps;
     std::vector<bool> alive(n, true);
-    // Ends of uses at one vertex and one place of the surface: the same uv up to whole periods.
-    const auto apart = [&](const Point& p, const Point& q) {
-        double d[2];
-        for (int k = 0; k < 2; ++k)
-            d[k] = region.period[k] > 0.0 ? std::remainder(p[k] - q[k], region.period[k]) : p[k] - q[k];
-        return std::hypot(d[0], d[1]);
-    };
     const auto degree = [&](int v, const Point& q) {
         int count = 0;
         for (size_t k = 0; k < n; ++k)
             if (alive[k])
-                count += (uses[k].start == v && apart(p0[k], q) <= node + uses[k].gap) + (uses[k].end == v && apart(p1[k], q) <= node + uses[k].gap);
+                count += (uses[k].start == v && apart(p0[k], q, uses[k].gap) <= node) + (uses[k].end == v && apart(p1[k], q, uses[k].gap) <= node);
         return count;
     };
     for (bool pruned = true; pruned;) {
@@ -101,6 +129,46 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
                 alive[i] = alive[twin[i]] = false;
                 pruned = true;
             }
+    }
+    // ClockWiseAngle: the turn from a use arriving to one leaving, least for the sharpest turn to the left.
+    const auto clockwise = [](double arriving, double leaving) {
+        double angle = std::fmod(arriving + Tolerance::PI - leaving, 2.0 * Tolerance::PI);
+        if (angle < 0.0)
+            angle += 2.0 * Tolerance::PI;
+        return angle < 1e-12 ? 2.0 * Tolerance::PI : angle;
+    };
+    // RefineAngles: at a vertex of two boundary uses an internal use leaves between them. One that leaves along the boundary is measured farther out, by its chord, and the only one there is put just inside.
+    for (size_t i = 0; i < n; ++i) {
+        if (!alive[i] || !uses[i].internal)
+            continue;
+        int arriving = -1, leaving = -1, bounds = 0, inner = 0;
+        for (size_t k = 0; k < n; ++k) {
+            if (!alive[k])
+                continue;
+            const bool leaves = uses[k].start == uses[i].start && apart(p0[k], p0[i], uses[k].gap) <= node, arrives = uses[k].end == uses[i].start && apart(p1[k], p0[i], uses[k].gap) <= node;
+            if (uses[k].internal)
+                inner += leaves;
+            else {
+                bounds += leaves + arrives;
+                leaving = leaves ? static_cast<int>(k) : leaving;
+                arriving = arrives ? static_cast<int>(k) : arriving;
+            }
+        }
+        if (bounds != 2 || arriving < 0 || leaving < 0)
+            continue;
+        const double sector = clockwise(in[arriving], out[leaving]);
+        if (clockwise(in[arriving], out[i]) < sector)
+            continue;
+        double angle = inner == 1 ? out[leaving] + 1e-12 : out[i];
+        for (double f : {0.3, 0.2, 0.1, 0.05, 1e-2, 1e-3}) {
+            const Point q = uses[i].pcurve.at(f);
+            const double chord = std::atan2(q[1] - p0[i][1], q[0] - p0[i][0]);
+            if (clockwise(in[arriving], chord) < sector)
+                angle = chord;
+        }
+        if (twin[i] >= 0 && angle != out[i])
+            in[twin[i]] = angle + Tolerance::PI;
+        out[i] = angle;
     }
     std::vector<bool> used(n, false);
     std::vector<std::vector<int>> loops;
@@ -116,22 +184,18 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             double onward = 1e300, nearest = 1e300;
             for (size_t k = 0; k < n; ++k)
                 if (alive[k] && (!used[k] || k == s) && uses[k].start == uses[cur].end && static_cast<int>(k) != twin[cur])
-                    onward = std::min(onward, p0[k].distance(p1[cur]));
-            const bool wrapped = onward > node + uses[cur].gap;
-            const auto distance = [&](size_t k) { return wrapped ? apart(p0[k], p1[cur]) : p0[k].distance(p1[cur]); };
+                    onward = std::min(onward, apart(p0[k], p1[cur], uses[cur].gap, nullptr, false));
+            const bool wrapped = onward > node;
+            const auto distance = [&](size_t k) { return apart(p0[k], p1[cur], uses[k].gap, &uses[cur].gap, wrapped); };
             for (size_t k = 0; k < n; ++k)
                 if (alive[k] && (!used[k] || k == s) && uses[k].start == uses[cur].end)
                     nearest = std::min(nearest, distance(k));
             int best = -1;
             double best_angle = 1e300;
             for (size_t k = 0; k < n; ++k) {
-                if (!alive[k] || (used[k] && k != s) || uses[k].start != uses[cur].end || distance(k) > nearest + near + uses[k].gap + uses[cur].gap)
+                if (!alive[k] || (used[k] && k != s) || uses[k].start != uses[cur].end || distance(k) > nearest + near)
                     continue;
-                double angle = std::fmod(in[cur] + Tolerance::PI - out[k], 2.0 * Tolerance::PI);
-                if (angle < 0.0)
-                    angle += 2.0 * Tolerance::PI;
-                if (angle < 1e-12)
-                    angle = 2.0 * Tolerance::PI;
+                double angle = clockwise(in[cur], out[k]);
                 if (static_cast<int>(k) == twin[cur])
                     angle = 3.0 * Tolerance::PI;
                 if (angle < best_angle) {

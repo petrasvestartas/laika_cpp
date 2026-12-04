@@ -247,13 +247,25 @@ MINI_TEST("Bop FF", "Cylinder Plane Tangent") {
     MINI_CHECK(fuzzy.curves.size() == 1 && worst_fit(cylinder, fc, lifted, 0, fuzzy) <= 1.0 && fuzzy.curves[0].tolerance >= 0.5e-6 && fuzzy.curves[0].tolerance < 5e-6);
 }
 
+MINI_TEST("Bop FF", "Freeform Patches Tangent All Over") {
+    // 00171214_fillet_17 against its copy turned 5 degrees, faces 4 and 4: a surface that ripples through its copy at a sine under 4.5e-5 has no section, as IntWalk_PWalking starts no line at a tangent point.
+    const BRep a = patch(bump());
+    std::vector<Point> points;
+    for (int i = 0; i < 5; ++i)
+        for (int j = 0; j < 5; ++j)
+            points.push_back(Point(i, j, 0.3 * std::sin(i + 0.7 * j) + ((i + j) % 2 ? 1e-5 : -1e-5)));
+    const BRep b = patch(NurbsSurface::create(false, false, 3, 3, 5, 5, points));
+    const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 0.0);
+    MINI_CHECK(!r.same_domain && r.curves.empty());
+}
+
 MINI_TEST("Bop FF", "Planes At A Shallow Angle") {
     // IntTools_Tools::ComputeIntRange: the section of two planes a thousandth of a radian apart may lie 3e-4 along them.
     const BRep a = BRep::create_box(2, 2, 2);
     const BRep b = a.transformed(Xform::rotation_x(1e-3));
     const bop_ff::Result r = bop_ff::intersect(a, face_near(a, Point(0, 0, 1)), b, face_near(b, Point(0, 0, 1)), 0.0);
     MINI_CHECK(!r.same_domain && r.curves.size() == 1);
-    MINI_CHECK(std::abs(r.curves[0].tolerance - 3e-4) < 1e-6);
+    MINI_CHECK(std::abs(r.curves[0].tangential - 3e-4) < 1e-6 && r.curves[0].tolerance < 1e-6);
 }
 
 MINI_TEST("Bop FF", "Saddle Against A Plane") {
@@ -295,4 +307,31 @@ MINI_TEST("Bop FF", "Helicoid Against A Plane Through Its Axis") {
     const BRep b = patch(NurbsSurface::create(false, false, 1, 1, 2, 2, {corner(3.5, -0.5), corner(3.5, 0.5), corner(6.5, -0.5), corner(6.5, 0.5)}));
     const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 0.0);
     MINI_CHECK(r.curves.size() == 1 && std::abs(length(r) - 1.8) < 0.01 && nearest_on_curves(r, corner(4.5, 0)) < 1e-3);
+}
+
+MINI_TEST("Bop FF", "Thin Half Rings Crossing At Their Ends") {
+    // The outer quarter of a thin tube around two half rings, one turned 5 degrees about the diameter both end on: they cross in two pieces 0.1 long beside its ends. On the small ring each piece, bent a quarter turn in four steps, was walked again from every seed off its chords; on the large one a seed cell is ten times longer than a piece and no start reached it.
+    for (double radius : {2.7, 20.0}) {
+        const double over = 0.4 / radius;
+        const BRep a = patch(Surface::torus(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), radius, 0.0625, {-over, Tolerance::PI + over, 0.0, 0.5 * Tolerance::PI}).nurbs());
+        const BRep b = patch(Surface::torus(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), radius, 0.0625, {Tolerance::PI - over, 2 * Tolerance::PI + over, 0.0, 0.5 * Tolerance::PI}).nurbs()).transformed(Xform::rotation_x(5, true));
+        const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 0.0);
+        MINI_CHECK(!r.same_domain && r.curves.size() == 2 && worst_fit(a, 0, b, 0, r) <= 1.0);
+        MINI_CHECK(nearest_on_curves(r, Point(radius + 0.0625, 0, 0)) < 1e-6 && nearest_on_curves(r, Point(-radius - 0.0625, 0, 0)) < 1e-6);
+    }
+}
+
+MINI_TEST("Bop FF", "Rippled Domes Start No Line") {
+    // IntPolyh_Intersection::AnalyzeIntersection: a shallow dome and itself rippled a thousandth in its net and turned 5 degrees about its axis cross along many lines, steeper than tangent; their triangles meet all over and nearly parallel, and no line is started. The dome moved four along x crosses itself at nine degrees in one line.
+    const auto dome = [](double ripple) {
+        std::vector<Point> points;
+        for (int i = 0; i < 9; ++i)
+            for (int j = 0; j < 9; ++j)
+                points.push_back(Point(i - 4, j - 4, -0.02 * ((i - 4) * (i - 4) + (j - 4) * (j - 4)) + ((i + j) % 2 ? ripple : -ripple)));
+        return NurbsSurface::create(false, false, 3, 3, 9, 9, points);
+    };
+    const BRep a = patch(dome(0.0)), b = patch(dome(1e-3)).transformed(Xform::rotation_z(5, true)), c = a.transformed(Xform::translation(4, 0, 0));
+    const bop_ff::Result along = bop_ff::intersect(a, 0, b, 0, 0.0), across = bop_ff::intersect(a, 0, c, 0, 0.0);
+    MINI_CHECK(!along.same_domain && along.curves.empty());
+    MINI_CHECK(!across.same_domain && across.curves.size() == 1 && nearest_on_curves(across, Point(2, 0, -0.08)) < 0.05);
 }

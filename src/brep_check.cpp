@@ -285,23 +285,15 @@ struct Checker {
         return total;
     }
 
-    // Whether the arcs of two pcurves under two crossing chords cross too, sampled sixteen times finer.
-    bool refined(const std::vector<Use>& uses, int i, int k, int j, int l) const {
-        const int m = 16;
-        auto arc = [&](const Use& u, int seg) {
-            std::vector<UV> out;
-            for (int q = 0; q <= m; ++q)
-                out.push_back(uv(u.curve, u.s0 + (u.s1 - u.s0) * (seg - 1 + (double)q / m) / o.samples));
-            return out;
-        };
-        const std::vector<UV> p = arc(uses[i], k), q = arc(uses[j], l);
-        for (int x = 1; x <= m; ++x)
-            for (int y = 1; y <= m; ++y) {
-                const double d1 = cross(p[x - 1], p[x], q[y - 1]), d2 = cross(p[x - 1], p[x], q[y]), d3 = cross(q[y - 1], q[y], p[x - 1]), d4 = cross(q[y - 1], q[y], p[x]);
-                if (d1 * d2 <= 0.0 && d3 * d4 <= 0.0 && d1 != d2 && d3 != d4)
-                    return true;
-            }
-        return false;
+    // Whether the arcs of two pcurves under two crossing chords cross too, and where.
+    bool refined(const std::vector<Use>& uses, int i, int k, int j, int l, UV& at) const {
+        const Use &u = uses[i], &w = uses[j];
+        const double du = (u.s1 - u.s0) / o.samples, dw = (w.s1 - w.s0) / o.samples;
+        Point found;
+        if (!crossing(b.m_curves_2d[u.curve], u.s0 + du * (k - 1), u.s0 + du * k, b.m_curves_2d[w.curve], w.s0 + dw * (l - 1), w.s0 + dw * l, found))
+            return false;
+        at = {found[0], found[1]};
+        return true;
     }
 
     // Pcurves of a face crossing in uv away from the tolerance of their vertices and edges, doubled for the chords (BRepCheck_Wire::SelfIntersect).
@@ -332,17 +324,22 @@ struct Checker {
                 if ((d1 > 0 && d2 > 0) || (d1 < 0 && d2 < 0) || (d3 > 0 && d4 > 0) || (d3 < 0 && d4 < 0) || d3 == d4 || d1 == d2)
                     continue;
                 const double r = d3 / (d3 - d4);
-                const UV p = {s.a[0] + r * (s.b[0] - s.a[0]), s.a[1] + r * (s.b[1] - s.a[1])};
-                auto end = [&](const Segment& g) {
-                    const int last = (int)uses[g.use].uv.size() - 1;
-                    return (g.k == 1 && std::hypot(p[0] - g.a[0], p[1] - g.a[1]) < eps) || (g.k == last && std::hypot(p[0] - g.b[0], p[1] - g.b[1]) < eps);
-                };
+                UV p = {s.a[0] + r * (s.b[0] - s.a[0]), s.a[1] + r * (s.b[1] - s.a[1])};
                 const Use &a = uses[s.use], &c = uses[t.use];
-                const Point x = surface.point_at(p[0], p[1]);
-                bool inside = false;
-                for (int v : {a.first, a.last, c.first, c.last})
-                    inside = inside || x.distance(b.m_vertices[v].point, 0.0) <= 2.0 * tol(std::max({b.m_vertices[v].tolerance, b.m_edges[a.edge].tolerance, b.m_edges[c.edge].tolerance}));
-                if (inside || end(s) || end(t) || !refined(uses, s.use, s.k, t.use, t.k))
+                // Where the chords cross, and then where the curves do, is held by a vertex or is an end of a pcurve.
+                auto held = [&]() {
+                    for (const Segment* g : {&s, &t}) {
+                        const int last = (int)uses[g->use].uv.size() - 1;
+                        if ((g->k == 1 && std::hypot(p[0] - g->a[0], p[1] - g->a[1]) < eps) || (g->k == last && std::hypot(p[0] - g->b[0], p[1] - g->b[1]) < eps))
+                            return true;
+                    }
+                    const Point x = surface.point_at(p[0], p[1]);
+                    for (int v : {a.first, a.last, c.first, c.last})
+                        if (x.distance(b.m_vertices[v].point, 0.0) <= 2.0 * tol(std::max({b.m_vertices[v].tolerance, b.m_edges[a.edge].tolerance, b.m_edges[c.edge].tolerance})))
+                            return true;
+                    return false;
+                };
+                if (held() || !refined(uses, s.use, s.k, t.use, t.k, p) || held())
                     continue;
                 const Status status = s.use == t.use ? Status::PCurveSelfIntersect : a.wire == c.wire ? Status::LoopSelfIntersect : Status::LoopsIntersect;
                 if (!found.insert(status).second)
@@ -402,7 +399,7 @@ struct Checker {
                     if (du <= 0.01 * (box[1] - box[0]) && dv <= 0.01 * (box[3] - box[2]))
                         continue;
                     const std::vector<Vector> d = s.evaluate(0.5 * (x[0] + y[0]), 0.5 * (x[1] + y[1]), 1);
-                    const double limit = tol(b.m_vertices[p.last].tolerance);
+                    const double limit = 2.0 * tol(b.m_vertices[p.last].tolerance);
                     if (du * d[2].magnitude() <= limit && dv * d[1].magnitude() <= limit)
                         continue;
                     bool modulo = true;
@@ -477,16 +474,34 @@ struct Checker {
             sound[s] = free == 0 && twisted == 0 && std::all_of(uses.begin(), uses.end(), [](int n) { return n % 2 == 0; });
         }
         for (int i = 0; i < (int)b.m_solids.size(); ++i) {
-            double volume = 0.0;
+            double volume = 0.0, margin = 0.0;
             bool known = true;
             for (const BRepRef& shell : b.m_solids[i].shells) {
                 known = known && sound[shell.index];
                 for (const BRepRef& face : b.m_shells[shell.index].faces) {
                     known = known && !std::isnan(integral[face.index]);
                     volume += (brep_compose(shell.orientation, face.orientation) == BRepOrientation::Reversed ? -1.0 : 1.0) * integral[face.index];
+                    double loose = tol(b.m_faces[face.index].tolerance), extent = 0.0;
+                    std::array<double, 3> lo = {1e300, 1e300, 1e300}, hi = {-1e300, -1e300, -1e300};
+                    for (const BRepRef& wire : b.m_faces[face.index].wires)
+                        for (const BRepRef& edge : b.wire_edges(wire)) {
+                            const BRepEdge& e = b.m_edges[edge.index];
+                            loose = std::max(loose, tol(e.tolerance));
+                            for (int v : {e.start_vertex, e.end_vertex}) {
+                                loose = std::max(loose, tol(b.m_vertices[v].tolerance));
+                                for (int a = 0; a < 3; ++a) {
+                                    lo[a] = std::min(lo[a], b.m_vertices[v].point[a]);
+                                    hi[a] = std::max(hi[a], b.m_vertices[v].point[a]);
+                                }
+                            }
+                        }
+                    for (int a = 0; a < 3; ++a)
+                        extent += hi[a] > lo[a] ? (hi[a] - lo[a]) * (hi[a] - lo[a]) : 0.0;
+                    margin += loose * extent;
                 }
             }
-            if (known && volume < 0.0)
+            // A solid thinner than its tolerances has no inside to turn out: each face may lie as far off as its loosest bound, over no more than the square of its extent.
+            if (known && volume < -margin)
                 add(Status::SolidInsideOut, Entity::Solid, i, volume, "solid " + std::to_string(i) + " encloses a negative volume " + num(volume));
         }
     }
@@ -532,6 +547,36 @@ std::string name(Status status) {
     static const char* names[] = {"BadReference", "VertexOffEdge", "EdgeOffPCurve", "SameParameter", "BadRange", "PCurveSelfIntersect", "LoopSelfIntersect", "LoopsIntersect", "WireOpen", "WireOpenUV",
         "LoopOrientation", "SeamBoundary", "ToleranceOutOfProportion", "EdgeUses", "ShellOpen", "ShellNotOrientable", "SolidInsideOut", "DegeneratedWithoutPCurve", "EdgeWithoutPCurve"};
     return names[(int)status];
+}
+
+namespace {
+
+bool crosses(const Curve2d& p, double p0, double p1, const Curve2d& q, double q0, double q1, Point& at, int depth, int& budget) {
+    const int m = 16;
+    std::array<UV, m + 1> a, c;
+    for (int k = 0; k <= m; ++k) {
+        const Point x = p.point_at(p0 + (p1 - p0) * k / m), y = q.point_at(q0 + (q1 - q0) * k / m);
+        a[k] = {x[0], x[1]};
+        c[k] = {y[0], y[1]};
+    }
+    for (int x = 1; x <= m; ++x)
+        for (int y = 1; y <= m; ++y) {
+            const double d1 = cross(a[x - 1], a[x], c[y - 1]), d2 = cross(a[x - 1], a[x], c[y]), d3 = cross(c[y - 1], c[y], a[x - 1]), d4 = cross(c[y - 1], c[y], a[x]);
+            if (d1 * d2 > 0.0 || d3 * d4 > 0.0 || d1 == d2 || d3 == d4)
+                continue;
+            const double r = d3 / (d3 - d4);
+            at = Point(a[x - 1][0] + r * (a[x][0] - a[x - 1][0]), a[x - 1][1] + r * (a[x][1] - a[x - 1][1]), 0.0);
+            if (depth == 0 || --budget < 0 || crosses(p, p0 + (p1 - p0) * (x - 1) / m, p0 + (p1 - p0) * x / m, q, q0 + (q1 - q0) * (y - 1) / m, q0 + (q1 - q0) * y / m, at, depth - 1, budget))
+                return true;
+        }
+    return false;
+}
+
+}
+
+bool crossing(const Curve2d& p, double p0, double p1, const Curve2d& q, double q0, double q1, Point& at) {
+    int budget = 256;
+    return crosses(p, p0, p1, q, q0, q1, at, 7, budget);
 }
 
 double deviation(const BRep& b, int edge, int samples) {
