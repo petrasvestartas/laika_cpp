@@ -55,8 +55,14 @@ void append(BRep& b, const BRep& from, const std::vector<int>* chosen = nullptr)
 
 BRep face(const NurbsSurface& surface, double tolerance) {
     require(surface.is_valid(), "A face needs a valid surface");
-    const auto [u0, u1] = surface.domain(0);
-    const auto [v0, v1] = surface.domain(1);
+    return face(surface, surface.domain(0), surface.domain(1), tolerance);
+}
+
+BRep face(const NurbsSurface& surface, std::pair<double, double> us, std::pair<double, double> vs, double tolerance) {
+    require(surface.is_valid(), "A face needs a valid surface");
+    const auto [u0, u1] = us;
+    const auto [v0, v1] = vs;
+    require(u0 < u1 && v0 < v1 && u0 >= surface.domain(0).first && u1 <= surface.domain(0).second && v0 >= surface.domain(1).first && v1 <= surface.domain(1).second, "The part of the surface a face takes lies in its domain");
     const std::array<Point, 4> uv{Point(u0, v0, 0), Point(u1, v0, 0), Point(u1, v1, 0), Point(u0, v1, 0)};
     const std::array<double, 4> fixed{v0, u1, v1, u0};
     // The sides in order round the surface, the third and fourth run against their curves.
@@ -68,6 +74,7 @@ BRep face(const NurbsSurface& surface, double tolerance) {
     };
     for (int i = 0; i < 4; ++i) {
         side[i] = surface.iso_curve(i % 2, fixed[i]);
+        side[i].trim(i % 2 ? v0 : u0, i % 2 ? v1 : u1);
         point[i] = true;
         for (int k = 1; k <= 8; ++k)
             point[i] = point[i] && at(i, k / 8.0).distance(at(i, 0.0)) <= tolerance;

@@ -61,6 +61,16 @@ MINI_TEST("BRep Sew", "Faces On NURBS Surfaces") {
     // A torus: closed both ways, two seams and one vertex.
     const BRep ring = brep_sew::solid({brep_sew::face(Primitives::torus_surface(0, 0, 0, 5, 2))});
     MINI_CHECK(measures(ring, 40 * pi * pi, 40 * pi * pi) && ring.edge_count() == 2 && ring.vertex_count() == 1);
+    // Half of the patch z = x * x over 0 <= x <= 2, 0 <= y <= 3, moved straight down: its four walls are planes.
+    NurbsSurface patch = NurbsSurface::create(false, false, 2, 1, 3, 2, {Point(0, 0, 0), Point(0, 3, 0), Point(1, 0, 0), Point(1, 3, 0), Point(2, 0, 4), Point(2, 3, 4)});
+    patch.set_domain(0, 0, 1), patch.set_domain(1, 0, 1);
+    const BRep slab = brep_sweep::extrude(brep_sew::face(patch, {0.5, 1}, {0, 1}), Vector(0, 0, -10));
+    const double length = std::sqrt(17.0) + std::asinh(4.0) / 4 - std::sqrt(5.0) / 2 - std::asinh(2.0) / 4;
+    int planes = 0;
+    for (const BRepFace& f : slab.m_faces)
+        planes += slab.m_surfaces[f.surface_index].kind() == Surface::Kind::Plane;
+    MINI_CHECK(measures(slab, 30, 6 * length + 80) && planes == 4);
+    MINI_CHECK(throws([&] { brep_sew::face(patch, {0.5, 2}, {0, 1}); }));
 }
 
 MINI_TEST("BRep Sew", "Faces Of A Solid") {

@@ -71,6 +71,16 @@ Swept swept(const Curve& c, const Motion& m, double tolerance) {
         }
         if (circle && c.z().cross(m.axis).magnitude() < 1e-12)
             return along(Surface::cylinder(c.origin(), m.axis, c.x(), c.radius()), 0, c);
+        // A curve in a plane the direction lies in sweeps that plane: every control point of its NURBS lies in it.
+        Vector n(0, 0, 0);
+        for (int i = 1; i <= 8 && n.magnitude() < 1e-9; ++i)
+            n = (c.point_at(t0 + (t1 - t0) * i / 8) - c.point_at(t0)).cross(m.axis);
+        bool flat = n.magnitude() >= 1e-9;
+        const NurbsCurve& net = c.nurbs();
+        for (int i = 0; i < net.cv_count() && flat; ++i)
+            flat = std::abs((net.get_cv(i) - c.point_at(t0)).dot(n.normalized())) < 1e-10;
+        if (flat)
+            return {Surface::plane(c.point_at(t0), n.normalized(), m.axis), true};
         return {Surface::extrusion(c, m.axis, 0.0, m.amount), false, t0, 1.0, t0};
     }
     // The curve in one half plane through the axis, x pointing into it: there a line or a circle turns into an analytic surface.

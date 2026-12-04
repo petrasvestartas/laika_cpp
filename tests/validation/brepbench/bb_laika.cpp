@@ -13,6 +13,8 @@
 #include "bop.h"
 #include "brep.h"
 #include "brep_measure.h"
+#include "brep_sew.h"
+#include "brep_sweep.h"
 #include "brep_thicken.h"
 #include "file_step.h"
 #include "nurbscurve.h"
@@ -148,18 +150,6 @@ static std::map<std::string, std::string> WORKAROUND; // case -> what the kernel
 static std::map<std::string, std::string> REFUSE;     // case -> why the kernel cannot build it
 
 static void cases_boolean() {
-    CASES["boolean/boss-on-a-lobe-of-the-same-radius"] = [] {
-        // No extrude of a curved outline: the outline is the polygon through the lobe and blend centres, less the four
-        // blend disks, with the two lobe disks, each taken as a prism (the polygon) or a cylinder.
-        double a = 30.0 - 2.0 * std::sqrt(39.0);
-        BRep plate = prism({{30, 0}, {a, 10}, {a, 4}, {-a, 4}, {-a, 10}, {-30, 0}, {-a, -10}, {-a, -4}, {a, -4}, {a, -10}}, 0, 10);
-        for (double sx : {-1.0, 1.0})
-            for (double sy : {-1.0, 1.0}) plate = D(plate, cylz(6, sx * a, sy * 10, -1, 11));
-        plate = U(plate, cylz(10, -30, 0, 0, 10));
-        plate = U(plate, cylz(10, 30, 0, 0, 10));
-        return U(plate, cylz(10, 30, 0, 0, 30));
-    };
-    WORKAROUND["boolean/boss-on-a-lobe-of-the-same-radius"] = "no extrude of a curved outline";
     CASES["boolean/box-minus-through-cylinder"] = [] { return D(box(0, 0, 0, 10, 10, 10), cylz(3, 5, 5, -1, 11)); };
     CASES["boolean/boxes-common"] = [] { return I(box(0, 0, 0, 10, 10, 10), box(5, 5, 0, 15, 15, 10)); };
     CASES["boolean/boxes-cut"] = [] { return D(box(0, 0, 0, 10, 10, 10), box(5, 5, 0, 15, 15, 10)); };
@@ -266,18 +256,10 @@ static void cases_primitives() {
     CASES["primitives/cone-frustum"] = [] { return BRep::create_frustum(5, 2, 6); };
     CASES["primitives/cylinder"] = [] { return BRep::create_cylinder(5, 10); };
     CASES["primitives/extruded-l"] = [] { return prism({{0, 0}, {20, 0}, {20, 5}, {5, 5}, {5, 15}, {0, 15}}, 0, 8); };
-    CASES["primitives/revolved-washer"] = [] { return D(cylz(10, 0, 0, 0, 4), cylz(6, 0, 0, -1, 5)); };
-    WORKAROUND["primitives/revolved-washer"] = "no revolve";
-    CASES["primitives/revolved-sector"] = [] {
-        return I(D(cylz(10, 0, 0, 0, 4), cylz(6, 0, 0, -1, 5)), box(0, 0, -1, 11, 11, 5));
-    };
-    WORKAROUND["primitives/revolved-sector"] = "no revolve";
     CASES["primitives/sphere"] = [] { return BRep::create_sphere(5); };
     CASES["primitives/torus"] = [] { return BRep::create_torus(10, 2); };
     CASES["geometry/horn-torus"] = [] { return BRep::create_torus(5, 5); };
     CASES["geometry/torus-nearly-horn"] = [] { return BRep::create_torus(5, 4.99); };
-    REFUSE["geometry/spindle-torus"] = "create_torus makes the self-crossing spindle surface, not the solid within 5 of the circle; no revolve";
-    REFUSE["geometry/lemon"] = "no revolve, and create_torus gives the whole spindle surface, not its inner part";
 }
 
 static void cases_tangent() {
@@ -353,8 +335,6 @@ static void cases_tangent() {
     CASES["scale/viviani-cut-a-thousand-times-larger"] = [viv] { return viv(1000, bop::Operation::Difference); };
     CASES["scale/viviani-union-a-thousand-times-larger"] = [viv] { return viv(1000, bop::Operation::Union); };
     CASES["tangent/wedge-a-millionth-steep"] = [] { return I(box(-5, -5, -10, 5, 5, 0), halfspace({0, 0, 0}, {0, -1e-6, 1}, 40)); };
-    for (const char* c : {"tangent/ball-in-a-paraboloid-cup", "tangent/paraboloid-tip-a-ten-thousandth-high", "tangent/paraboloid-tip-on-face"})
-        REFUSE[c] = "laika_cpp has no paraboloid primitive and no revolve of a curve";
 }
 
 static void cases_scale_singular_parts() {
@@ -398,7 +378,6 @@ static void cases_scale_singular_parts() {
     };
     CASES["singular/sectors-sharing-an-apex"] = [sectors] { return sectors(1); };
     CASES["singular/sectors-sharing-an-apex-ten-times-larger"] = [sectors] { return sectors(10); };
-    REFUSE["singular/saddle-drum-cut-level-through-its-saddle"] = "not written: needs a face on a given B-spline surface, which only BRep's low-level builders could make";
 
     CASES["parts/flange"] = [] {
         BRep s = U(cylz(32, 0, 0, 0, 6), cylz(15, 0, 0, 6, 16));
@@ -418,16 +397,6 @@ static void cases_scale_singular_parts() {
         }
         return s;
     };
-    CASES["parts/v-belt-pulley"] = [] {
-        BRep s = U(cylz(12, 0, 0, -14, 14), cylz(28, 0, 0, -9, 9));
-        s = D(s, cylz(6, 0, 0, -14, 14));
-        // the revolved triangle, as the ring rho <= 28.5, |z| <= 6 less the two cones its flanks lie on
-        // (no revolve; past rho = 28 the cutter differs from the triangle, but not inside the pulley)
-        BRep flanks = U(frustum(22, 22 + 7.0 * 6 / 5, {0, 0, 0}, {0, 0, 6}), frustum(22, 22 + 7.0 * 6 / 5, {0, 0, 0}, {0, 0, -6}));
-        BRep groove = D(cylz(28.5, 0, 0, -6, 6), flanks);
-        return D(s, groove);
-    };
-    WORKAROUND["parts/v-belt-pulley"] = "no revolve";
     CASES["feature/hole-through-the-upper-arm"] = [] {
         // the C outline in the xz plane, extruded along +y: a prism over (x, z) turned so that its z runs along y
         BRep c = prism({{0, 0}, {40, 0}, {40, 6}, {6, 6}, {6, 24}, {40, 24}, {40, 30}, {0, 30}}, -10, 10);
@@ -795,9 +764,269 @@ static void cases_nurbs() {
     };
     CASES["geometry/saddle-drum"] = saddle_drum;
     CASES["geometry/saddle-drum-bored"] = [=] { return D(saddle_drum(), cylz(3, 0, 0, -1, 30)); };
-    for (const char* c : {"nurbs/cuspidal-patch-sliced-through-its-cusp", "nurbs/folded-patch-notched-at-its-rim",
-                          "nurbs/patch-over-a-near-layer-pierced", "nurbs/pinched-patch-sliced-beside-its-pinch"})
-        REFUSE[c] = "not written in this runner: the block under part of a patch that is not a graph over a rectangle (curved walls)";
+}
+
+// ─────────────────────────────── extrude, revolve, sew ───────────────────────────────
+
+static const Point O3(0, 0, 0);
+static const Vector Z3(0, 0, 1);
+static Point xz(double x, double z) { return Point(x, 0, z); }
+static Curve seg(const Point& a, const Point& b) { return Curve::line(a, b); }
+static Curve ring(double r, double z, Vector x = Vector(1, 0, 0)) { return Curve::circle(Point(0, 0, z), x, Z3.cross(x), r); }
+
+static std::vector<Curve> xz_polygon(const std::vector<std::array<double, 2>>& pts) {
+    std::vector<Point> q;
+    for (const auto& p : pts) q.push_back(xz(p[0], p[1]));
+    return brep_sweep::polygon(q);
+}
+
+// A section of the xz plane turned about the z axis.
+static BRep turned(const std::vector<Curve>& section, double angle = 2 * PI) {
+    return brep_sweep::revolve(brep_sweep::face(section), O3, Z3, angle);
+}
+
+// The solid paraboloid x² + y² = 4·focal·z up to z = top.
+static BRep paraboloid(double focal, double top) {
+    double rim = std::sqrt(4 * focal * top);
+    return turned({Curve::parabola(O3, Z3, Vector(1, 0, 0), focal, 0, rim), seg(xz(rim, top), xz(0, top)), seg(xz(0, top), O3)});
+}
+
+static Curve bspline(const std::vector<Point>& p, const std::vector<double>& w, const std::vector<double>& knots, const std::vector<int>& mults, int degree) {
+    return Curve(NurbsCurve::create_from_parameters(p, w, knots, mults, degree));
+}
+
+// The rational quadratic surface of circles about the z axis, one row each of {radius, z, weight}, row j begun start[j] eighths of a turn round.
+static NurbsSurface rings(const std::vector<std::array<double, 3>>& rows, const std::vector<double>& knots, const std::vector<int>& mults, int degree,
+                          const std::vector<int>& start = {}) {
+    const double h = std::sqrt(0.5);
+    const double c[8][2] = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
+    std::vector<std::vector<Point>> p(rows.size());
+    std::vector<std::vector<double>> w(rows.size());
+    for (size_t j = 0; j < rows.size(); ++j)
+        for (int i = 0; i < 9; ++i) {
+            int k = (i + (start.empty() ? 0 : start[j])) % 8;
+            p[j].push_back(Point(rows[j][0] * c[k][0], rows[j][0] * c[k][1], rows[j][1]));
+            w[j].push_back((i % 2 ? h : 1.0) * rows[j][2]);
+        }
+    return NurbsSurface::create_from_parameters(p, w, {0, 0.25, 0.5, 0.75, 1}, knots, {3, 2, 2, 2, 3}, mults, 2, degree);
+}
+
+static NurbsSurface nurbs_ball(double r) {
+    const double h = std::sqrt(0.5);
+    return rings({{0, -r, 1}, {r, -r, h}, {r, 0, 1}, {r, r, h}, {0, r, 1}}, {0, 0.5, 1}, {3, 2, 3}, 2);
+}
+
+// The Bézier patch over the grid xs × ys at the heights z(i, j).
+template <class Z>
+static NurbsSurface bezier_patch(const std::vector<double>& xs, const std::vector<double>& ys, Z z) {
+    std::vector<Point> p;
+    for (size_t i = 0; i < xs.size(); ++i)
+        for (size_t j = 0; j < ys.size(); ++j) p.push_back(Point(xs[i], ys[j], z(int(i), int(j))));
+    return NurbsSurface::create(false, false, int(xs.size()) - 1, int(ys.size()) - 1, int(xs.size()), int(ys.size()), p);
+}
+
+// The solid under a face down to the floor z = 0: the face moved straight down past the floor and cut off there.
+static BRep column(const BRep& top, double depth, double reach) {
+    return I(brep_sweep::extrude(top, Vector(0, 0, -depth)), box(-reach, -reach, 0, reach, reach, depth));
+}
+
+static void cases_constructed() {
+    const std::vector<std::array<double, 2>> washer{{6, 0}, {10, 0}, {10, 4}, {6, 4}};
+    CASES["primitives/revolved-washer"] = [=] { return turned(xz_polygon(washer)); };
+    CASES["primitives/revolved-sector"] = [=] { return turned(xz_polygon(washer), PI / 2); };
+    CASES["geometry/lemon"] = [] { return turned({brep_sweep::arc(xz(0, -4), xz(2, 0), xz(0, 4)), seg(xz(0, 4), xz(0, -4))}); };
+    CASES["geometry/spindle-torus"] = [] { return turned({brep_sweep::arc(xz(0, -4), xz(8, 0), xz(0, 4)), seg(xz(0, 4), xz(0, -4))}); };
+    CASES["geometry/paraboloid"] = [] { return paraboloid(2, 8); };
+    CASES["geometry/hyperboloid"] = [] {
+        double t = std::asinh(1.0), r = 4 * std::sqrt(2.0);
+        return turned({Curve::hyperbola(O3, Vector(1, 0, 0), Z3, 4, 6, -t, t), seg(xz(r, 6), xz(0, 6)), seg(xz(0, 6), xz(0, -6)), seg(xz(0, -6), xz(r, -6))});
+    };
+    CASES["geometry/hyperboloid-of-two-sheets"] = [] {
+        double r = 4 * std::sqrt(3.0);
+        return turned({Curve::hyperbola(O3, Z3, Vector(1, 0, 0), 3, 4, 0, std::acosh(2.0)), seg(xz(r, 6), xz(0, 6)), seg(xz(0, 6), xz(0, 3))});
+    };
+    CASES["geometry/hyperboloid-ruled"] = [] {
+        return brep_sew::solid({brep_sew::face(rings({{5, -5, 1}, {5, 5, 1}}, {0, 1}, {2, 2}, 1, {0, 2})), brep_sweep::face({ring(5, -5)}),
+                                brep_sweep::face({ring(5, 5, Vector(0, 1, 0))})});
+    };
+    CASES["geometry/nurbs-cone"] = [] {
+        return brep_sew::solid({brep_sew::face(rings({{5, 0, 1}, {0, 10, 1}}, {0, 1}, {2, 2}, 1)), brep_sweep::face({ring(5, 0)})});
+    };
+    CASES["geometry/nurbs-sphere"] = [] { return brep_sew::solid({brep_sew::face(nurbs_ball(5))}); };
+    CASES["nurbs/lens-of-two-nurbs-balls"] = [] {
+        BRep ball = brep_sew::solid({brep_sew::face(nurbs_ball(5))});
+        return I(at(ball, {-3, 0, 0}), at(ball, {3, 0, 0}));
+    };
+    CASES["geometry/periodic-bspline-prism"] = [] {
+        return brep_sweep::extrude(brep_sweep::face({Curve(NurbsCurve::create(true, 2, {Point(10, 10, 0), Point(-10, 10, 0), Point(-10, -10, 0), Point(10, -10, 0)}))}),
+                                   Vector(0, 0, 10));
+    };
+    CASES["geometry/periodic-bspline-ring"] = [] { return turned({Curve(NurbsCurve::create(true, 2, {xz(13, 3), xz(7, 3), xz(7, -3), xz(13, -3)}))}); };
+    CASES["spline/peanut-prism"] = [] {
+        std::vector<Point> p;
+        for (auto c : std::vector<std::array<double, 2>>{{14, 0}, {12, 8}, {4, 6}, {0, -21.0 / 8}, {-4, 6}, {-12, 8}, {-14, 0}, {-12, -8}, {-4, -6}, {0, 21.0 / 8}, {4, -6}, {12, -8}})
+            p.push_back(Point(c[0], c[1], 0));
+        return brep_sweep::extrude(brep_sweep::face({Curve(NurbsCurve::create(true, 3, p))}), Vector(0, 0, 10));
+    };
+    CASES["spline/rational-cap"] = [] {
+        double s3 = std::sqrt(3.0);
+        return turned({seg(xz(0, -5), xz(5 * s3, -5)), bspline({xz(5 * s3, -5), xz(10 * s3, 10), xz(0, 10)}, {1, 0.5, 1}, {0, 1}, {3, 3}, 2), seg(xz(0, 10), xz(0, -5))});
+    };
+    CASES["spline/rational-spheroid"] = [] {
+        double h = std::sqrt(0.5);
+        return turned({bspline({xz(0, -10), xz(6, -10), xz(6, 0), xz(6, 10), xz(0, 10)}, {1, h, 1, h, 1}, {0, 0.5, 1}, {3, 2, 3}, 2), seg(xz(0, 10), xz(0, -10))});
+    };
+    CASES["spline/revolved-cubic-dome"] = [] {
+        return turned({seg(O3, xz(9, 0)), bspline({xz(9, 0), xz(12, 4), xz(9, 10), xz(0, 10)}, {1, 1, 1, 1}, {0, 1}, {4, 4}, 3), seg(xz(0, 10), O3)});
+    };
+    CASES["geometry/high-degree-bezier-dome"] = [] {
+        std::vector<double> grid;
+        for (int i = 0; i < 16; ++i) grid.push_back(20.0 * i / 15);
+        return column(brep_sew::face(bezier_patch(grid, grid, [](int i, int j) { return 4.0 + (3 * i + 5 * j) % 7; })), 40, 21);
+    };
+    auto vault = [] {
+        std::vector<std::vector<Point>> p{{Point(-12, -12, 10), Point(12, -12, 10)}, {Point(-12, 0, 26), Point(12, 0, 26)}, {Point(-12, 12, 10), Point(12, 12, 10)}};
+        std::vector<std::vector<double>> w{{1, 1}, {0.6, 0.6}, {1, 1}};
+        return column(brep_sew::face(NurbsSurface::create_from_parameters(p, w, {0, 1}, {0, 1}, {2, 2}, {3, 3}, 1, 2)), 100, 13);
+    };
+    CASES["nurbs/groin-vault"] = [=] {
+        BRep first = vault();
+        return I(first, moved(first, Xform::rotation_z(PI / 2)));
+    };
+    CASES["nurbs/vault-tangent-plane"] = [=] { return D(vault(), box(-24, -24, 16, 24, 24, 40)); };
+    CASES["nurbs/flat-bspline-slabs-united"] = [] {
+        // a box whose face at z = 4 is a flat Bézier patch, its five other faces planar polygons, sewn
+        auto slab = [](std::array<double, 3> lo, std::array<double, 3> hi, const std::vector<double>& xs, const std::vector<double>& ys) {
+            std::vector<BRep> sheets{brep_sew::face(bezier_patch(xs, ys, [](int, int) { return 4.0; }))};
+            auto corner = [&](int i, int j, int k) { return Point(i ? hi[0] : lo[0], j ? hi[1] : lo[1], k ? hi[2] : lo[2]); };
+            for (int i : {0, 1}) sheets.push_back(brep_sweep::face(brep_sweep::polygon({corner(i, 0, 0), corner(i, 1, 0), corner(i, 1, 1), corner(i, 0, 1)})));
+            for (int j : {0, 1}) sheets.push_back(brep_sweep::face(brep_sweep::polygon({corner(0, j, 0), corner(1, j, 0), corner(1, j, 1), corner(0, j, 1)})));
+            for (int k : {0, 1})
+                if ((k ? hi[2] : lo[2]) != 4) sheets.push_back(brep_sweep::face(brep_sweep::polygon({corner(0, 0, k), corner(1, 0, k), corner(1, 1, k), corner(0, 1, k)})));
+            return brep_sew::solid(sheets);
+        };
+        return U(slab({0, 0, 0}, {10, 10, 4}, {0, 2, 7, 10}, {0, 4, 5, 10}), slab({5, 3, 4}, {15, 13, 7}, {5, 12, 15}, {3, 4, 13}));
+    };
+    CASES["nurbs/drum-in-a-nurbs-sleeve"] = [] {
+        // the sleeve: its bore a rational B-spline face begun at (0, 5), its outside a cylinder's side, its ends flat annuli
+        BRep outer = cylz(7, 0, 0, 2, 8);
+        std::vector<int> side;
+        for (int f = 0; f < outer.face_count(); ++f)
+            if (outer.m_surfaces[outer.m_faces[f].surface_index].kind() == Surface::Kind::Cylinder) side.push_back(f);
+        std::vector<BRep> sheets{brep_sew::face(rings({{5, 2, 1}, {5, 8, 1}}, {0, 1}, {2, 2}, 1, {2, 2})), brep_sew::faces(outer, side)};
+        for (double z : {2.0, 8.0}) sheets.push_back(brep_sweep::face({ring(7, z)}, {{ring(5, z, Vector(0, 1, 0))}}));
+        return U(cylz(5, 0, 0, 0, 10), brep_sew::solid(sheets));
+    };
+
+    // the block under the part us × vs of the Bézier patch on a net of control points: the patch whole, the face trimmed
+    // (cut_down: the patch itself cut down to that part first, which each of these cases allows)
+    auto under = [](const std::vector<std::vector<Point>>& poles, std::pair<double, double> us, std::pair<double, double> vs, bool cut_down = false) {
+        std::vector<Point> flat;
+        for (const auto& row : poles) flat.insert(flat.end(), row.begin(), row.end());
+        NurbsSurface patch = NurbsSurface::create(false, false, int(poles.size()) - 1, int(poles[0].size()) - 1, int(poles.size()), int(poles[0].size()), flat);
+        patch.set_domain(0, 0, 1), patch.set_domain(1, 0, 1);
+        if (cut_down) patch.trim(0, us), patch.trim(1, vs);
+        return column(brep_sew::face(patch, us, vs), 10, 10);
+    };
+    // a box standing on the plane through p square to n, on the side n points to, 10 deep and 10 wide along `along` and across it
+    auto beyond = [](V3 p, V3 n, V3 along) {
+        n = unit(n), along = unit(along);
+        Vector a(along.x, along.y, along.z), z(n.x, n.y, n.z), c = z.cross(a);
+        Point o(p.x, p.y, p.z);
+        return brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon({o - a * 5 - c * 5, o + a * 5 - c * 5, o + a * 5 + c * 5, o - a * 5 + c * 5})), z * 10);
+    };
+    auto strip = [](const std::vector<double>& xs, const std::vector<double>& zs) {
+        std::vector<std::vector<Point>> poles;
+        for (size_t i = 0; i < xs.size(); ++i) poles.push_back({Point(xs[i], 0, zs[i]), Point(xs[i], 1, zs[i] + 0.1)});
+        return poles;
+    };
+    CASES["nurbs/cuspidal-patch-sliced-through-its-cusp"] = [=] {
+        return D(under(strip({1, -1.0 / 3, -1.0 / 3, 1}, {-0.5, 1.5, -0.5, 1.5}), {11.0 / 20, 1}, {0, 1}), beyond({0.5, 0.5, 0.55}, {0, -1.1, 1}, {1, 0, 0}));
+    };
+    CASES["nurbs/folded-patch-notched-at-its-rim"] = [=] {
+        // cut down: the whole patch covers this face twice, and the bench's reader, which follows a STEP's edges on their surface
+        // without its pcurves, takes them on the other layer and finds the face to bound nothing (the BRep itself passes brep_check)
+        return D(under(strip({1, 0, -1.0 / 3, 0, 1}, {0.8, 0.2, 0.8, 0.2, 0.8}), {13.0 / 20, 1}, {0, 1}, true), box(1.0 / 20, -1, -1, 0.5, 0.5, 3));
+    };
+    CASES["nurbs/patch-over-a-near-layer-pierced"] = [=] {
+        return D(under(strip({1, 0, -1.0 / 3, 0, 1}, {0.799, 401.0 / 2000, 0.8, 399.0 / 2000, 0.801}), {13.0 / 20, 1}, {0, 1}), box(0.4, 0.3, -1, 0.7, 0.6, 3));
+    };
+    CASES["nurbs/pinched-patch-sliced-beside-its-pinch"] = [=] {
+        const double xs[4] = {-1, 1, -1, 1}, ss[4] = {-1, -1.0 / 3, 1.0 / 3, 1};
+        std::vector<std::vector<Point>> poles(4);
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) poles[i].push_back(Point(xs[i], xs[j], 0.5 + ss[i] * ss[j]));
+        return D(under(poles, {11.0 / 20, 1}, {11.0 / 20, 1}), beyond({0.5, 0.5 + 13.0 / 250, 0}, {-1, 1, 0.1}, {1, 1, 0}));
+    };
+    CASES["singular/saddle-drum-cut-level-through-its-saddle"] = [] {
+        NurbsSurface saddle = NurbsSurface::create(false, false, 1, 1, 2, 2, {Point(-10, -10, 22.5), Point(-10, 10, -2.5), Point(10, -10, -2.5), Point(10, 10, 22.5)});
+        BRep drum = I(brep_sweep::extrude(brep_sew::face(saddle), Vector(0, 0, -40)), cylz(8, 0, 0, 0, 30));
+        return D(drum, halfspace({0, 0, 10}, {0, 0, 1}, 60));
+    };
+    CASES["thicken/parabolic-trough"] = [] {
+        BRep sheet = brep_sew::face(NurbsSurface::create(false, false, 2, 1, 3, 2, {Point(-4, 0, 2), Point(-4, 10, 2), Point(0, 0, -2), Point(0, 10, -2), Point(4, 0, 2), Point(4, 10, 2)}));
+        return attempt("brep_thicken::face", sheet, [&] { return brep_thicken::face(sheet, 1); });
+    };
+    CASES["offset/nurbs-ball-grown"] = [] { return grown(brep_sew::solid({brep_sew::face(nurbs_ball(5))}), 2); };
+
+    CASES["boolean/boss-on-a-lobe-of-the-same-radius"] = [] {
+        // the dog-bone outline: two lobes of radius 10 about (±30, 0), a waist 8 wide, four blends of radius 6
+        double bx = 30 - std::sqrt(16.0 * 16 - 10 * 10), k = 10.0 / 16, tx = 30 + k * (bx - 30), ty = k * 10;
+        auto p = [](double x, double y) { return Point(x, y, 0); };
+        auto blend = [&](double sx, double sy, bool out) { // about (sx·bx, sy·10), between the waist and the lobe
+            Point w = p(sx * bx, sy * 4), l = p(sx * tx, sy * ty), c = p(sx * bx, sy * 10);
+            Vector m = ((w - c) + (l - c)).normalized() * 6;
+            return out ? brep_sweep::arc(w, c + m, l) : brep_sweep::arc(l, c + m, w);
+        };
+        BRep outline = brep_sweep::face({seg(p(-bx, -4), p(bx, -4)), blend(1, -1, true), brep_sweep::arc(p(tx, -ty), p(40, 0), p(tx, ty)), blend(1, 1, false),
+                                         seg(p(bx, 4), p(-bx, 4)), blend(-1, 1, true), brep_sweep::arc(p(-tx, ty), p(-40, 0), p(-tx, -ty)), blend(-1, -1, false)});
+        return U(brep_sweep::extrude(outline, Vector(0, 0, 10)), cylz(10, 30, 0, 0, 30));
+    };
+
+    CASES["parts/turned-shaft"] = [] {
+        double h = 4 / std::sqrt(2.0);
+        return turned({seg(xz(0, 0), xz(20, 0)), seg(xz(20, 0), xz(20, 60)), seg(xz(20, 60), xz(16, 60)), brep_sweep::arc(xz(16, 60), xz(16 - h, 64 - h), xz(12, 64)),
+                       seg(xz(12, 64), xz(12, 160)), seg(xz(12, 160), xz(0, 160)), seg(xz(0, 160), xz(0, 0))});
+    };
+    CASES["parts/shelf-bracket"] = [] {
+        double h = 8 / std::sqrt(2.0);
+        auto p = [](double x, double z) { return Point(x, -5, z); };
+        return brep_sweep::extrude(brep_sweep::face({seg(p(0, 0), p(20, 0)), seg(p(20, 0), p(20, 92)), brep_sweep::arc(p(20, 92), p(28 - h, 92 + h), p(28, 100)),
+                                                     seg(p(28, 100), p(100, 100)), seg(p(100, 100), p(100, 120)), seg(p(100, 120), p(0, 120)), seg(p(0, 120), p(0, 0))}),
+                                   Vector(0, 10, 0));
+    };
+    CASES["parts/v-belt-pulley"] = [] {
+        BRep body = turned(xz_polygon({{6, -14}, {12, -14}, {12, -9}, {28, -9}, {28, 9}, {12, 9}, {12, 14}, {6, 14}}));
+        return D(body, turned(xz_polygon({{22, 0}, {29, -5}, {29, 5}})));
+    };
+    CASES["tangent/ball-in-a-paraboloid-cup"] = [] { return U(paraboloid(2.5, 5), ball(5, {0, 0, 5})); };
+    CASES["tangent/paraboloid-tip-a-ten-thousandth-high"] = [] { return I(paraboloid(2, 8), halfspace({0, 0, 1e-4}, {0, 0, -1}, 40)); };
+    CASES["tangent/paraboloid-tip-on-face"] = [] { return U(box(-10, -10, 0, 10, 10, 10), paraboloid(2, 12.5)); };
+    CASES["boolean/elbow-tighter-than-its-tube"] = [] {
+        // the disk about (0, 0, 18) in the plane x = 0, cut at the axis of the turn, turned a quarter about +y
+        double h = std::sqrt(20.0 * 20 - 18 * 18);
+        BRep disk = brep_sweep::face({brep_sweep::arc(Point(0, h, 0), Point(0, 0, 38), Point(0, -h, 0)), seg(Point(0, -h, 0), Point(0, h, 0))});
+        BRep turn = brep_sweep::revolve(disk, O3, Vector(0, 1, 0), PI / 2);
+        return U(U(turn, cyl(20, {-40, 0, 18}, {40, 0, 0})), cyl(20, {18, 0, -40}, {0, 0, 40}));
+    };
+
+    // extrude and revolve up to a face: the kernel has no such feature; the boss is run on into the body it lands on and united
+    CASES["feature/pad-down-to-cylinder"] = [] {
+        BRep pad = brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon({Point(-3, -3, 15), Point(3, -3, 15), Point(3, 3, 15), Point(-3, 3, 15)})), Vector(0, 0, -15));
+        return U(cyl(10, {-20, 0, 0}, {40, 0, 0}), pad);
+    };
+    CASES["feature/post-up-to-dome"] = [] {
+        BRep shell = D(I(ball(20, {0, 0, 0}), box(-21, -21, 0, 21, 21, 21)), ball(18, {0, 0, 0}));
+        BRep dome = U(cylz(20, 0, 0, -2, 0), shell);
+        return U(dome, brep_sweep::extrude(brep_sweep::face({ring(3, 0)}), Vector(0, 0, 19)));
+    };
+    CASES["feature/rib-revolved-to-a-stop"] = [] {
+        BRep stop = moved(turned(xz_polygon({{0, 0}, {25, 0}, {25, 10}, {0, 10}}), PI / 12), Xform::rotation_z(2 * PI / 3));
+        BRep base = U(cylz(10, 0, 0, 0, 10), stop);
+        return U(base, turned(xz_polygon({{5, 0}, {20, 0}, {20, 4}, {5, 4}}), 127.5 * PI / 180));
+    };
+    for (const char* c : {"feature/pad-down-to-cylinder", "feature/post-up-to-dome", "feature/rib-revolved-to-a-stop"})
+        WORKAROUND[c] = "no extrude or revolve up to a face: the boss is run on into the body it lands on and united";
 }
 
 // Categories and cases this runner does not build, and why.
@@ -864,7 +1093,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc >= 2 && std::string(argv[1]) == "--list") {
-        cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs();
+        cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed();
         for (auto& [k, v] : CASES) std::cout << k << "\tbuilt" << (WORKAROUND.count(k) ? "\tworkaround: " + WORKAROUND[k] : "") << "\n";
         for (auto& [k, v] : REFUSE) std::cout << k << "\trefused\t" << v << "\n";
         return 0;
@@ -874,7 +1103,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::string id = argv[1], out_stl = argv[2], out_step = argc >= 4 ? argv[3] : "";
-    cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs();
+    cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed();
     auto it = CASES.find(id);
     std::string why = it == CASES.end() ? refusal(id) : "";
     if (it == CASES.end() && why.empty()) {
@@ -890,7 +1119,12 @@ int main(int argc, char** argv) {
         double t = seconds();
         reply << "{\"status\": \"refused\", \"reason\": " << jstr(why) << ", \"seconds\": " << t << "}";
     } else {
-        BRep b = it->second();
+        BRep b;
+        try {
+            b = it->second();
+        } catch (const std::exception& e) {
+            g_declined = std::string("the constructor declined: ") + e.what();
+        }
         std::string declined = g_declined;
         if (declined.empty() && !g_failure.empty() && !std::getenv("BB_AS_IS")) declined = "bop::Report::failure: " + g_failure;
         if (declined.empty() && b.face_count() == 0) declined = "bop::apply returned an empty result" + (g_failure.empty() ? std::string() : ": " + g_failure);

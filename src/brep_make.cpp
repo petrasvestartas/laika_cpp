@@ -26,7 +26,8 @@ BRepRef face(BRep& b, int surface, std::vector<std::vector<Use>> loops, double t
             const Point &a = forward ? use.from : use.to, &c = forward ? use.to : use.from;
             Curve2d pc;
             if (b.m_edges[use.edge].curve_3d_index < 0 || (use.straight && !plane))
-                pc = Curve2d::line(a[0], a[1], c[0], c[1]);
+                // On a NURBS surface as a NURBS, which file_step writes beside the edge: a surface that folds onto itself is read by it.
+                pc = s.kind() == Surface::Kind::Nurbs ? Curve2d(NurbsCurve::create(false, 1, {a, c})) : Curve2d::line(a[0], a[1], c[0], c[1]);
             else if (plane)
                 pc = plane_pcurve(s, b.edge_curve(use.edge));
             else {
