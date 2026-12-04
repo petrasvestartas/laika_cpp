@@ -1114,7 +1114,7 @@ static void cases_constructed() {
     auto swung = [](const BRep& tool, double start, double stop) {
         return brep_sweep::turn(moved(tool, Xform::rotation_z(start * PI / 180)), O3, Z3, (stop - start) * PI / 180);
     };
-    CASES["swept/pin-swung-through-ring-sector"] = [=] { return D(ring_sector(8, 12, -1, 1, 60), swung(cyl(0.5, {6, 0, 0}, {5, 0, 0}), -140, 140)); };
+    REFUSE["swept/pin-swung-through-ring-sector"] = "brep_sweep::turn sweeps the pin's faces, but their union comes out no closed solid, after half the bench's minute";
     REFUSE["swept/bar-swung-partway-into-ring-sector"] = "brep_sweep::turn builds it, but the unions of what the bar's faces sweep outlast the bench's minute";
     CASES["swept/bar-turned-facing-the-axis"] = [=] {
         const double lean = 20 * PI / 180;

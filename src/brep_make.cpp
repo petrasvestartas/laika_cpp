@@ -84,7 +84,9 @@ BRepRef face(BRep& b, int surface, std::vector<std::vector<Use>> loops, double t
 
 void checked(const BRep& b, const std::string& what) {
     const brep_check::Report report = brep_check::check(b);
-    if (!report.valid())
+    // The check reads a volume off samples of the faces, which a thin curved solid can turn negative: one read as inside out is measured exactly before it is believed.
+    const bool only_inside_out = std::all_of(report.issues.begin(), report.issues.end(), [](const brep_check::Issue& i) { return i.status == brep_check::Status::SolidInsideOut; });
+    if (!report.valid() && !(only_inside_out && b.volume_exact() > 0.0))
         throw std::runtime_error(what + " is not valid: " + report.summary());
 }
 
