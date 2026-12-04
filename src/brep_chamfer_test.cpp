@@ -145,7 +145,18 @@ MINI_TEST("BRep Chamfer", "Ruled Chamfers") {
     const BRep grown = chamfer(cube, {{e, 1, 2, -1, false, 3}});
     MINI_CHECK(measures(grown, 980) && count(grown, Surface::Kind::Nurbs) == 1 && grown.face_count() == 7);
     // The rim of an elliptic cylinder: with L the ellipse's length the band 2 wide inside it has area 2 L - 4 pi, and under the chamfer's slope lies L d^2 / 2 - pi d^3 / 3.
-    const double length = 4 * 10 * std::comp_ellint_2(0.8), band = 2 * length - 4 * pi;
+    auto ellint_2 = [](double k) {
+        double a = 1, b = std::sqrt(1 - k * k), sum = k * k / 2, w = 0.5;
+        while (a - b > 1e-15) {
+            const double c = (a - b) / 2, m = (a + b) / 2;
+            b = std::sqrt(a * b);
+            a = m;
+            w *= 2;
+            sum += w * c * c;
+        }
+        return pi / (2 * a) * (1 - sum);
+    };
+    const double length = 4 * 10 * ellint_2(0.8), band = 2 * length - 4 * pi;
     const BRep elliptic = brep_sweep::extrude(brep_sweep::face({Curve::ellipse(Point(0, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), 10, 6)}), Vector(0, 0, 8));
     int rim = -1;
     for (int k = 0; k < elliptic.edge_count(); ++k)
