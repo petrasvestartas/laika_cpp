@@ -11,7 +11,7 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 | unit suite, from the repo root | 1842 / 1843 (`FileObj::Read Bunny` needs `laika_data`) |
 | score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly |
 | score subset (143 judged) | 134 / 131 / 138 |
-| brep-bench, 221 built | 146 pass / 75 refused / 0 wrong / 0 timeout (581 cases: 435 refused) |
+| brep-bench, 581 cases | 208 pass / 373 refused / 0 wrong / 0 timeout |
 | 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 50 equal / 28 volume-only / 60 different / 62 fail, 0 timeouts; 41 set apart (OCCT breaks a volume identity) |
 
 The full tier has not been rerun since these fixes. Real parts run about 3 times slower than OCCT (median).
@@ -31,9 +31,11 @@ The full tier has not been rerun since these fixes. Real parts run about 3 times
   elem16_self.
 - No unit test of their own: `coincident_part`, `on_parts`, same domain with edge tolerances, `cover_crossings`,
   the 2x vertex tolerance in `WireOpenUV`.
-- brep-bench refusals need constructors: extrude and revolve of a profile, sweep of a section, loft, sweep of a
-  solid (slide, turn, screw), chamfer, draft, fillet, moving faces; about 60 are `BRep::offset` / `BRep::hollow`
-  declines.
+- Constructors (`brep_sweep`: face, extrude, revolve, loft, skin, along, slide, turn) exist. Missing: chamfer (40
+  cases), draft (14), fillet (43), screw sweep, helix and spline paths, extrude or revolve up to a face, moving
+  faces (52); about 60 are `BRep::offset` / `BRep::hollow` declines. `turn` often fails in the union of its pieces.
+- `brep_check` reports thin curved solids as SolidInsideOut (a half disc revolved 140 degrees far from the axis);
+  `brep_make::checked` and `brep_sew::solid` measure exactly before believing it. The fix belongs in `brep_check`.
 - Later: healing at read as one step, the native interface without NURBS conversion (speed), history, removal of
   the old `brep_boolean` pipeline, proto, the Python and Rust ports.
 
