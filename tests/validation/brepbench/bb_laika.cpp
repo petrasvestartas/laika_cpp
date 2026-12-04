@@ -13,6 +13,7 @@
 #include "bop.h"
 #include "brep.h"
 #include "brep_chamfer.h"
+#include "brep_draft.h"
 #include "brep_edge_frame.h"
 #include "brep_measure.h"
 #include "brep_sew.h"
@@ -660,10 +661,6 @@ static void cases_offset_shell_thicken() {
     CASES["offset/flat-elliptic-cylinder-grown"] = [=] { return grown(elliptic(10, 2), 1); };
     CASES["shell/oblate-spheroid-hollowed"] = [=] { return shelled(spheroid(), {}, 1); };
     CASES["shell/prolate-spheroid-hollowed"] = [] { return shelled(scaled(ball(1, {0, 0, 0}), 3, 3, 6), {}, 1); };
-    CASES["draft/boss-on-plate"] = [] {
-        return U(box(-20, -20, 0, 20, 20, 5), frustum(8, 8 - 12 * std::tan(4 * PI / 180), {0, 0, 5}, {0, 0, 12}));
-    };
-    WORKAROUND["draft/boss-on-plate"] = "no draft: the drafted boss built as the frustum it becomes";
 }
 
 // ─────────────────────────────── NURBS faces ───────────────────────────────
@@ -1327,6 +1324,113 @@ static void cases_chamfer() {
         CASES["chamfer/wide-sector-rim-distance-" + std::to_string(d) + "-angle-" + std::to_string(a)] = [=] { return chamfered(sector(60.0 / 13, 25.0 / 13), {0, 60.0 / 13, 25.0 / 13}, CONE, d, a, true); };
 }
 
+// ─────────────────────────────── draft ───────────────────────────────
+
+// The faces that are not level: planes whose normal has no part along z, and cylinders; of those, the ones `keep` holds for.
+static std::vector<int> upright(const BRep& b, const std::function<bool(int, const Surface&)>& keep = nullptr) {
+    std::vector<int> found;
+    for (int f = 0; f < b.face_count(); ++f) {
+        const Surface& s = b.m_surfaces[b.m_faces[f].surface_index];
+        bool side = s.kind() == CYLINDER || (s.kind() == PLANE && std::abs(s.z()[2]) < 0.5);
+        if (side && (!keep || keep(f, s))) found.push_back(f);
+    }
+    return found;
+}
+
+// Whether every vertex of a face lies in the box.
+static bool within(const BRep& b, int f, double x0, double y0, double x1, double y1) {
+    for (const BRepRef& w : b.m_faces[f].wires)
+        for (const BRepRef& e : b.m_wires[w.index].edges)
+            for (int v : {b.m_edges[e.index].start_vertex, b.m_edges[e.index].end_vertex}) {
+                const Point& p = b.m_vertices[v].point;
+                if (p[0] < x0 - 1e-7 || p[0] > x1 + 1e-7 || p[1] < y0 - 1e-7 || p[1] > y1 + 1e-7) return false;
+            }
+    return true;
+}
+
+static BRep drafted(const BRep& b, const std::vector<int>& faces, double z, double degrees, double pull = 1) {
+    return brep_draft::draft(b, faces, Vector(0, 0, pull), Point(0, 0, z), degrees * PI / 180);
+}
+
+// The outline of the rectangle from (x0, y0) to (x1, y1) in z = 0 with its corners rounded to radius r.
+static std::vector<Curve> rounded_rectangle(double x0, double y0, double x1, double y1, double r) {
+    std::vector<Curve> c;
+    const double k = r * (1 - std::sqrt(0.5));
+    auto side = [&](double ax, double ay, double bx, double by) { c.push_back(seg(Point(ax, ay, 0), Point(bx, by, 0))); };
+    auto corner = [&](double ax, double ay, double mx, double my, double bx, double by) { c.push_back(brep_sweep::arc(Point(ax, ay, 0), Point(mx, my, 0), Point(bx, by, 0))); };
+    side(x0 + r, y0, x1 - r, y0), corner(x1 - r, y0, x1 - k, y0 + k, x1, y0 + r);
+    side(x1, y0 + r, x1, y1 - r), corner(x1, y1 - r, x1 - k, y1 - k, x1 - r, y1);
+    side(x1 - r, y1, x0 + r, y1), corner(x0 + r, y1, x0 + k, y1 - k, x0, y1 - r);
+    side(x0, y1 - r, x0, y0 + r), corner(x0, y0 + r, x0 + k, y0 + k, x0 + r, y0);
+    return c;
+}
+
+static BRep xy_prism(const std::vector<std::array<double, 2>>& pts, double height) {
+    std::vector<Point> q;
+    for (const auto& p : pts) q.push_back(Point(p[0], p[1], 0));
+    return brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon(q)), Vector(0, 0, height));
+}
+
+static void cases_draft() {
+    CASES["draft/boss-on-plate"] = [] {
+        BRep b = U(box(-20, -20, 0, 20, 20, 5), cylz(8, 0, 0, 5, 17));
+        return drafted(b, upright(b, [](int, const Surface& s) { return s.kind() == CYLINDER; }), 5, 4);
+    };
+    auto sides = [](double x, double y, double z, double neutral, double degrees) {
+        BRep b = box(0, 0, 0, x, y, z);
+        return drafted(b, upright(b), neutral, degrees);
+    };
+    CASES["draft/box-about-its-middle"] = [=] { return sides(20, 12, 10, 5, 5); };
+    CASES["draft/box-cross-drilled"] = [] {
+        BRep b = D(box(0, 0, 0, 30, 20, 20), cyl(4, {-1, 10, 10}, {32, 0, 0}));
+        return drafted(b, upright(b, [](int, const Surface& s) { return s.kind() == PLANE && std::abs(s.z()[0]) > 0.5; }), 0, 8);
+    };
+    CASES["draft/box-four-sides"] = [=] { return sides(20, 12, 10, 0, 5); };
+    CASES["draft/box-one-side"] = [] {
+        BRep b = box(0, 0, 0, 20, 12, 10);
+        return drafted(b, upright(b, [](int, const Surface& s) { return std::abs(s.z()[0]) > 0.5 && s.origin()[0] > 10; }), 0, 10);
+    };
+    CASES["draft/box-outward"] = [=] { return sides(20, 12, 10, 0, -5); };
+    CASES["draft/box-top-drafted-away"] = [=] { return sides(30, 10, 10, 0, 30); };
+    CASES["draft/cylinder-parted-both-ways"] = [] {
+        BRep b = U(cylz(10, 0, 0, 0, 10), cylz(10, 0, 0, 10, 20));
+        auto half = [](bool upper) {
+            return [upper](int, const Surface& s) { return s.kind() == CYLINDER && (0.5 * (s.domain(1).first + s.domain(1).second) * s.z()[2] + s.origin()[2] > 10) == upper; };
+        };
+        b = drafted(b, upright(b, half(true)), 10, 3);
+        return drafted(b, upright(b, half(false)), 10, 3, -1);
+    };
+    CASES["draft/hole-tapered"] = [] {
+        BRep b = D(box(-15, -15, 0, 15, 15, 20), cylz(6, 0, 0, -1, 21));
+        return drafted(b, upright(b, [](int, const Surface& s) { return s.kind() == CYLINDER; }), 0, 3);
+    };
+    CASES["draft/l-block-sides"] = [] {
+        BRep b = xy_prism({{0, 0}, {30, 0}, {30, 10}, {10, 10}, {10, 25}, {0, 25}}, 12);
+        return drafted(b, upright(b), 0, 6);
+    };
+    CASES["draft/l-block-sides-drafted-until-its-arms-close"] = [] {
+        BRep b = xy_prism({{0, 0}, {20, 0}, {20, 5}, {5, 5}, {5, 15}, {0, 15}}, 8);
+        return drafted(b, upright(b), 0, 30);
+    };
+    CASES["draft/pocket-walls"] = [] {
+        BRep b = D(box(0, 0, 0, 40, 30, 15), box(8, 8, 5, 32, 22, 16));
+        return drafted(b, upright(b, [&](int f, const Surface&) { return within(b, f, 8, 8, 32, 22); }), 5, 5);
+    };
+    CASES["draft/rounded-box-sides"] = [] {
+        BRep b = brep_sweep::extrude(brep_sweep::face(rounded_rectangle(0, 0, 30, 20, 4)), Vector(0, 0, 10));
+        return drafted(b, upright(b), 0, 5);
+    };
+    CASES["draft/rounded-pocket-walls"] = [] {
+        BRep pocket = at(brep_sweep::extrude(brep_sweep::face(rounded_rectangle(8, 8, 32, 22, 4)), Vector(0, 0, 11)), {0, 0, 5});
+        BRep b = D(box(0, 0, 0, 40, 30, 15), pocket);
+        return drafted(b, upright(b, [&](int f, const Surface&) { return within(b, f, 8, 8, 32, 22); }), 5, 5);
+    };
+    CASES["draft/t-block-sides-drafted-until-its-bar-and-stem-close"] = [] {
+        BRep b = xy_prism({{0, 0}, {20, 0}, {20, 4}, {13, 4}, {13, 16}, {7, 16}, {7, 4}, {0, 4}}, 8);
+        return drafted(b, upright(b), 0, 45);
+    };
+}
+
 // Categories and cases this runner does not build, and why.
 static std::string refusal(const std::string& id) {
     auto r = REFUSE.find(id);
@@ -1336,7 +1440,6 @@ static std::string refusal(const std::string& id) {
         return "not built: brep_sweep::slide and turn sweep a solid along a line or about an axis where its faces meet the motion along planes; no screw, no spline path, no torus, no two motions at once";
     if (cat == "sweep") return "brep_sweep::along does not build this sweep";
     if (cat == "fillet") return "laika_cpp has no fillet (rolling-ball blend)";
-    if (cat == "draft") return "laika_cpp has no draft";
     if (cat == "loft") return "brep_sweep::loft and skin do not build this loft";
     if (cat == "edit") return "laika_cpp has no direct edit that moves a solid's faces";
     if (cat == "fill") return "laika_cpp has no surface fill of a boundary";
@@ -1391,7 +1494,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc >= 2 && std::string(argv[1]) == "--list") {
-        cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed(), cases_chamfer();
+        cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed(), cases_chamfer(), cases_draft();
         for (auto& [k, v] : CASES) std::cout << k << "\tbuilt" << (WORKAROUND.count(k) ? "\tworkaround: " + WORKAROUND[k] : "") << "\n";
         for (auto& [k, v] : REFUSE) std::cout << k << "\trefused\t" << v << "\n";
         return 0;
@@ -1401,7 +1504,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::string id = argv[1], out_stl = argv[2], out_step = argc >= 4 ? argv[3] : "";
-    cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed(), cases_chamfer();
+    cases_boolean(), cases_primitives(), cases_tangent(), cases_scale_singular_parts(), cases_offset_shell_thicken(), cases_nurbs(), cases_constructed(), cases_chamfer(), cases_draft();
     auto it = CASES.find(id);
     std::string why = it == CASES.end() ? refusal(id) : "";
     if (it == CASES.end() && why.empty()) {

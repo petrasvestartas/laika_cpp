@@ -419,6 +419,7 @@ set(MINITEST_SOURCES
     src/brep_check_test.cpp
     src/brep_sweep_test.cpp
     src/brep_chamfer_test.cpp
+    src/brep_draft_test.cpp
     src/brep_sew_test.cpp
     src/bop_ff_test.cpp
     src/nurbs_offset_test.cpp
