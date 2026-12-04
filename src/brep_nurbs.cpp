@@ -328,7 +328,11 @@ BRep BRep::as_nurbs(bool unit_lengths) const {
         if (s.kind() != Surface::Kind::Nurbs) {
             NurbsSurface n = s.nurbs();
             for (int d = 0; d < 2; ++d)
-                if (s.period(d) > 0.0 || (d == 1 && s.kind() == Surface::Kind::Sphere) || unit_lengths)
+                if (s.profile().is_valid() && s.profile().kind() == Curve::Kind::Nurbs && d == (s.kind() == Surface::Kind::Extrusion ? 0 : 1))
+                    // Along a freeform profile the knots are the profile's own, of any spacing: moved as the pcurves were.
+                    for (double& k : n.m_nurbsknot[d])
+                        k = (k + shift(s, d)) * stretch(s, d);
+                else if (s.period(d) > 0.0 || (d == 1 && s.kind() == Surface::Kind::Sphere) || unit_lengths)
                     units(n.m_nurbsknot[d], (s.domain(d).second - s.domain(d).first) * stretch(s, d));
                 else
                     n.m_nurbsknot[d] = {s.domain(d).first * stretch(s, d), s.domain(d).second * stretch(s, d)};
