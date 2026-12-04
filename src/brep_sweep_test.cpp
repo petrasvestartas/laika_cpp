@@ -2,6 +2,7 @@
 #include "brep_check.h"
 #include "brep_sweep.h"
 #include "mini_test.h"
+#include "xform.h"
 #include <cmath>
 #include <map>
 #include <stdexcept>
@@ -227,5 +228,23 @@ MINI_TEST("BRep Sweep", "Along A Path") {
     MINI_CHECK(measures(frame, 160, 320) && frame.face_count() == 16);
     MINI_CHECK(throws([&] { brep_sweep::along(brep_sweep::face(bar), {Curve::line(a, b), Curve::line(b, a)}); }));
     MINI_CHECK(throws([&] { brep_sweep::along(brep_sweep::face(bar), {Curve::line(a, b), Curve::line(c, d)}); }));
+}
+
+MINI_TEST("BRep Sweep", "Solid Slid And Turned") {
+    // A cube slid aslant: the cube and the three faces that lead, a prism each.
+    const BRep cube = brep_sweep::slide(BRep::create_box(10, 10, 10), Vector(3, 4, 5));
+    MINI_CHECK(measures(cube, 2200, 600 + 20 * (std::sqrt(41.0) + std::sqrt(34.0) + 5)));
+    // A ball slid: cut along its great circle square to the slide, the half that leads sweeps a capsule.
+    const BRep capsule = brep_sweep::slide(BRep::create_sphere(2), Vector(0, 0, 5));
+    MINI_CHECK(measures(capsule, 32 * pi / 3 + 20 * pi, 36 * pi));
+    // A cylinder slid across its axis: cut along the plane through its axis, a stadium prism.
+    const BRep stadium = brep_sweep::slide(BRep::create_cylinder(2, 8), Vector(5, 0, 0));
+    MINI_CHECK(measures(stadium, 32 * pi + 160, 40 * pi + 120));
+    // A ball turned a quarter about an axis beside it: a quarter torus between two half balls.
+    BRep ball = BRep::create_sphere(1);
+    ball.transform(Xform::translation(5, 0, 0));
+    const BRep sausage = brep_sweep::turn(ball, Point(0, 0, 0), Vector(0, 0, 1), pi / 2);
+    MINI_CHECK(measures(sausage, 4 * pi / 3 + 2.5 * pi * pi, 4 * pi + 5 * pi * pi));
+    MINI_CHECK(throws([&] { brep_sweep::slide(BRep::create_torus(5, 1), Vector(1, 0, 0)); }));
 }
 

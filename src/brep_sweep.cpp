@@ -160,6 +160,20 @@ BRep sweep(const BRep& sheet, const Motion& m, double tolerance) {
                 }
             }
     }
+    // Where the rims tell nothing (a face that ends on its contact with the motion), points within the faces do.
+    if (most <= tolerance && least >= -tolerance) {
+        const std::vector<Mesh> meshes = sheet.face_meshes();
+        for (int f = 0; f < nf; ++f) {
+            const Surface& s = sheet.m_surfaces[sheet.m_faces[f].surface_index];
+            const auto [points, triangles] = meshes[f].to_vertices_and_faces();
+            for (const auto& t : triangles) {
+                const std::pair<double, double> uv = s.closest_parameters(points[t[0]] + ((points[t[1]] - points[t[0]]) + (points[t[2]] - points[t[0]])) * (1.0 / 3.0));
+                const double d = s.normal_at(uv.first, uv.second).dot(m.velocity(s.point_at(uv.first, uv.second))) * (turned[f] == F ? 1.0 : -1.0);
+                least = std::min(least, d);
+                most = std::max(most, d);
+            }
+        }
+    }
     require(most > tolerance || least < -tolerance, "The profile lies along its own motion");
     require(!(most > tolerance && least < -tolerance), m.turn ? "The profile crosses the axis it is turned about" : "The profile's faces look both ways along the direction");
     const bool ahead = most > tolerance;

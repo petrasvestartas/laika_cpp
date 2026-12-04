@@ -1074,6 +1074,39 @@ static void cases_constructed() {
     for (const char* c : {"loft/twisted-tapering-square", "loft/twisted-thin-blade"})
         REFUSE[c] = "brep_sweep::loft and skin rule straight between sections or rails; they take no spiral guide";
 
+    // a solid slid: the kernel's own sweep of a solid, cut from the stock where the case cuts
+    CASES["swept/box-slid-aslant"] = [] { return brep_sweep::slide(box(0, 0, 0, 10, 6, 4), Vector(8, 5, 3)); };
+    CASES["swept/box-slid-along-its-face"] = [] { return brep_sweep::slide(box(0, 0, 0, 10, 6, 4), Vector(8, 5, 0)); };
+    CASES["swept/rounded-block-slid-aslant"] = [] { return grown(brep_sweep::slide(box(1, 1, 1, 9, 5, 3), Vector(8, 5, 3)), 1); };
+    const Vector aslant(8 * 0.3, 0, 8 * std::sqrt(1 - 0.09));
+    CASES["swept/bar-plunged-aslant-into-plate"] = [=] {
+        BRep bar = brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon({Point(6, 0, -7), Point(6, 1, -6), Point(6, 0, -5), Point(6, -1, -6)})), Vector(8, 0, 0));
+        return D(box(0, -5, 0, 20, 5, 4), brep_sweep::slide(bar, aslant));
+    };
+    CASES["swept/drum-plunged-aslant-into-plate"] = [=] { return D(box(0, -5, 0, 20, 5, 4), brep_sweep::slide(cyl(2, {6, 0, -5}, {8, 0, 0}), aslant)); };
+    CASES["swept/drum-pushed-through-plate"] = [] { return D(box(0, -5, 0, 20, 5, 4), brep_sweep::slide(cyl(2, {6, 0, -5}, {8, 0, 0}), Vector(0, 0, 16))); };
+    CASES["swept/core-drill-pushed-aslant-through-plate"] = [] {
+        V3 u{std::sin(PI / 6), 0, std::cos(PI / 6)}, foot{-18 * u.x, 0, 2 - 18 * u.z}, run{12 * u.x, 0, 12 * u.z};
+        return D(box(-10, -10, 0, 10, 10, 4), brep_sweep::slide(D(cyl(2.5, foot, run), cyl(1.5, foot, run)), Vector(24 * u.x, 0, 24 * u.z)));
+    };
+    CASES["swept/drill-pushed-through-plate"] = [] {
+        double shoulder = 6 + 2 / std::tan(59 * PI / 180);
+        BRep drill = brep_sweep::revolve(brep_sweep::face(brep_sweep::polygon({Point(10, 0, 6), Point(12, 0, shoulder), Point(12, 0, 14), Point(10, 0, 14)})), Point(10, 0, 0), Z3);
+        return D(box(0, -5, 0, 20, 5, 4), brep_sweep::slide(drill, Vector(0, 0, -20)));
+    };
+    CASES["swept/end-mill-slid-across-block"] = [] { return D(box(0, -5, 0, 20, 5, 10), brep_sweep::slide(cylz(2, -5, 0, 7, 15), Vector(30, 0, 0))); };
+    CASES["swept/tilted-box-pushed-aslant-through-plate"] = [] {
+        const Vector e1(2.0 / 3, 1.0 / 3, 2.0 / 3), e2(-2.0 / 3, 2.0 / 3, 1.0 / 3);
+        BRep tilted = at(moved(BRep::create_box(4, 3, 2), Xform::from_axes(e1, e2, e1.cross(e2))), {-2, -1, -8});
+        return D(box(-15, -15, 0, 15, 15, 4), brep_sweep::slide(tilted, Vector(4, 2, 18)));
+    };
+    CASES["swept/v-bit-engraving-stopped"] = [] { return D(box(0, -10, -10, 30, 10, 0), brep_sweep::slide(frustum(5, 0, {5, 0, 3}, {0, 0, -5}), Vector(15, 0, 0))); };
+    CASES["swept/v-wheel-slid-across-block"] = [] {
+        double h = 3 * std::tan(PI / 6);
+        BRep wheel = brep_sweep::revolve(brep_sweep::face(brep_sweep::polygon({Point(-8, 0, 8), Point(-8, -h, 11), Point(-8, h, 11)})), Point(-8, 0, 14), Vector(0, 1, 0));
+        return D(box(0, -5, 0, 20, 5, 10), brep_sweep::slide(wheel, Vector(36, 0, 0)));
+    };
+
     CASES["parts/turned-shaft"] = [] {
         double h = 4 / std::sqrt(2.0);
         return turned({seg(xz(0, 0), xz(20, 0)), seg(xz(20, 0), xz(20, 60)), seg(xz(20, 60), xz(16, 60)), brep_sweep::arc(xz(16, 60), xz(16 - h, 64 - h), xz(12, 64)),
