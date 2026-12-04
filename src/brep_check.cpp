@@ -129,7 +129,7 @@ struct Checker {
     }
 
     void edges() {
-        const int n = o.samples;
+        const int n = o.control;
         edge_size.assign(b.m_edges.size(), 0.0);
         for (int i = 0; i < (int)b.m_edges.size(); ++i) {
             const BRepEdge& e = b.m_edges[i];
