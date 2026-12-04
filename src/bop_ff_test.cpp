@@ -247,6 +247,18 @@ MINI_TEST("Bop FF", "Cylinder Plane Tangent") {
     MINI_CHECK(fuzzy.curves.size() == 1 && worst_fit(cylinder, fc, lifted, 0, fuzzy) <= 1.0 && fuzzy.curves[0].tolerance >= 0.5e-6 && fuzzy.curves[0].tolerance < 5e-6);
 }
 
+MINI_TEST("Bop FF", "Freeform Patches Tangent All Over") {
+    // 00171214_fillet_17 against its copy turned 5 degrees, faces 4 and 4: a surface that ripples through its copy at a sine under 4.5e-5 has no section, as IntWalk_PWalking starts no line at a tangent point.
+    const BRep a = patch(bump());
+    std::vector<Point> points;
+    for (int i = 0; i < 5; ++i)
+        for (int j = 0; j < 5; ++j)
+            points.push_back(Point(i, j, 0.3 * std::sin(i + 0.7 * j) + ((i + j) % 2 ? 1e-5 : -1e-5)));
+    const BRep b = patch(NurbsSurface::create(false, false, 3, 3, 5, 5, points));
+    const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 0.0);
+    MINI_CHECK(!r.same_domain && r.curves.empty());
+}
+
 MINI_TEST("Bop FF", "Planes At A Shallow Angle") {
     // IntTools_Tools::ComputeIntRange: the section of two planes a thousandth of a radian apart may lie 3e-4 along them.
     const BRep a = BRep::create_box(2, 2, 2);

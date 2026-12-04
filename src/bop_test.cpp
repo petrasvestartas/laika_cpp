@@ -50,6 +50,24 @@ MINI_TEST("BRep BOP", "Same Domain Faces") {
     MINI_CHECK(common.face_count() == 6);
 }
 
+MINI_TEST("BRep BOP", "Edge In A Loose Face") {
+    // ComputeToleranceOfCB: an edge lying in a face of the other solid carries that face's tolerance and its distance from it.
+    BRep a = BRep::create_box(2, 2, 2);
+    for (BRepVertex& v : a.m_vertices)
+        v.tolerance = 1e-5;
+    for (BRepEdge& e : a.m_edges)
+        e.tolerance = 1e-5;
+    for (BRepFace& f : a.m_faces)
+        f.tolerance = 1e-5;
+    const BRep b = moved(BRep::create_box(2, 2, 2), 2 + 4e-6, 0.5, 0.5);
+    bop::Report report;
+    const BRep result = bop::apply(a, b, bop::Operation::Union, 0.0, &report);
+    double widest = 0.0;
+    for (const BRepEdge& e : result.m_edges)
+        widest = std::max(widest, e.tolerance);
+    MINI_CHECK(report.solid && std::abs(widest - 1.4e-5) < 1e-7);
+}
+
 MINI_TEST("BRep BOP", "Loose Contact") {
     BRep a = BRep::create_box(2, 2, 2), b = moved(BRep::create_box(2, 2, 2), 2 + 4e-6, 0.5, 0.5);
     for (BRepVertex& v : b.m_vertices)

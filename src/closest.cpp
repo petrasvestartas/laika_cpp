@@ -155,8 +155,8 @@ static std::pair<double, double> curve_curve_seed(const NurbsCurve& curve0, cons
 // ═══════════════════════════════════════════════════════════════════════════
 // Surface helpers
 // ═══════════════════════════════════════════════════════════════════════════
-/// Parameters of the closest sample on a grid whose resolution follows the window size.
-static std::pair<double, double> surface_seed(
+/// Parameters of the closest samples on a grid whose resolution follows the window size and the spans.
+static std::vector<std::pair<double, double>> surface_seeds(
     const NurbsSurface& surface,
     const Point& test_point,
     double u0,
@@ -172,33 +172,44 @@ static std::pair<double, double> surface_seed(
     std::tie(domain_u0, domain_u1) = surface.domain(0);
     std::tie(domain_v0, domain_v1) = surface.domain(1);
 
-    const int full_u = std::max(10, surface.order(0));
-    const int full_v = std::max(10, surface.order(1));
+    // A sample for every span: a surface of many turns (a thread) has a foot on each, and Newton reaches only the one it starts beside.
+    const int full_u = std::max({10, surface.order(0), surface.span_count(0)});
+    const int full_v = std::max({10, surface.order(1), surface.span_count(1)});
     const double u_frac = (u1 - u0) / std::max(domain_u1 - domain_u0, 1e-12);
     const double v_frac = (v1 - v0) / std::max(domain_v1 - domain_v0, 1e-12);
     const int u_samples = std::max(3, (int)std::ceil(full_u * std::min(1.0, u_frac)));
     const int v_samples = std::max(3, (int)std::ceil(full_v * std::min(1.0, v_frac)));
     const double du_param = (u1 - u0) / u_samples;
     const double dv_param = (v1 - v0) / v_samples;
-    double best_u = u0;
-    double best_v = v0;
-    double best_dist = std::numeric_limits<double>::infinity();
+    std::vector<double> dist((u_samples + 1) * (v_samples + 1));
 
-    for (int i = 0; i <= u_samples; i++) {
+    for (int i = 0; i <= u_samples; i++)
+        for (int j = 0; j <= v_samples; j++)
+            dist[i * (v_samples + 1) + j] = surface.point(u0 + i * du_param, v0 + j * dv_param).distance(test_point);
+
+    // The lows of the grid, nearest first: the three nearest stand for the turns and folds the point may be closest to.
+    std::vector<std::array<double, 3>> lows;
+
+    for (int i = 0; i <= u_samples; i++)
         for (int j = 0; j <= v_samples; j++) {
-            const double uu = u0 + i * du_param;
-            const double vv = v0 + j * dv_param;
-            const double dist = surface.point(uu, vv).distance(test_point);
+            const double here = dist[i * (v_samples + 1) + j];
+            bool low = true;
 
-            if (dist < best_dist) {
-                best_dist = dist;
-                best_u = uu;
-                best_v = vv;
-            }
+            for (int a = std::max(0, i - 1); a <= std::min(u_samples, i + 1) && low; a++)
+                for (int b = std::max(0, j - 1); b <= std::min(v_samples, j + 1) && low; b++)
+                    low = dist[a * (v_samples + 1) + b] >= here;
+
+            if (low)
+                lows.push_back({here, u0 + i * du_param, v0 + j * dv_param});
         }
-    }
 
-    return {best_u, best_v};
+    std::stable_sort(lows.begin(), lows.end(), [](const std::array<double, 3>& a, const std::array<double, 3>& b) { return a[0] < b[0]; });
+    std::vector<std::pair<double, double>> seeds;
+
+    for (size_t k = 0; k < lows.size() && k < 3; k++)
+        seeds.push_back({lows[k][1], lows[k][2]});
+
+    return seeds;
 }
 
 /// Newton on the perpendicular-foot conditions from the seed, clamped to the window.
@@ -1206,7 +1217,8 @@ std::tuple<double, double, double> Closest::surface_point(
     if (parallelogram_foot(surface, test_point, u0, u1, v0, v1, foot_u, foot_v))
         return {foot_u, foot_v, surface.point_at(foot_u, foot_v).distance(test_point)};
 
-    const std::pair<double, double> seed = surface_seed(surface, test_point, u0, u1, v0, v1);
+    const std::vector<std::pair<double, double>> seeds = surface_seeds(surface, test_point, u0, u1, v0, v1);
+    const std::pair<double, double> seed = seeds[0];
     double u = 0.0;
     double v = 0.0;
     std::tie(u, v) = surface_newton(surface, test_point, u0, u1, v0, v1, seed);
@@ -1229,6 +1241,19 @@ std::tuple<double, double, double> Closest::surface_point(
         double other_v = 0.0;
         std::tie(other_u, other_v) = surface_newton(surface, test_point, u0, u1, v0, v1,
             {(ends & 1) ? u0 + u1 - seed.first : seed.first, (ends & 2) ? v0 + v1 - seed.second : seed.second});
+        const double other_gap = surface.point(other_u, other_v).distance(test_point);
+
+        if (other_gap < gap) {
+            u = other_u;
+            v = other_v;
+            gap = other_gap;
+        }
+    }
+
+    for (size_t k = 1; k < seeds.size() && gap > 1e-7; ++k) {
+        double other_u = 0.0;
+        double other_v = 0.0;
+        std::tie(other_u, other_v) = surface_newton(surface, test_point, u0, u1, v0, v1, seeds[k]);
         const double other_gap = surface.point(other_u, other_v).distance(test_point);
 
         if (other_gap < gap) {

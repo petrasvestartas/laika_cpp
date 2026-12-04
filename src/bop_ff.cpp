@@ -960,8 +960,11 @@ bool restriction(const Context& c, const std::vector<Node>& nodes) {
 }
 
 // Faces on one surface that share only a part of their boxes: a's samples over the box of the seeds lie on b, and the surfaces
-// curve alike there, so that the box is no band of a tangent curve or point.
-bool overlap(const Context& c, const std::vector<std::pair<Node, double>>& found) {
+// curve alike there, so that the box is no band of a tangent curve or point. Freeform surfaces that lie on each other past the
+// tolerance cross in ripples: where their normals are parallel to 0.999999999 at every seed (IntImp_ComputeTangence) and a's samples
+// over the box lie as near b as that angle keeps them, IntWalk_PWalking starts no line and they have no section (`rippled`).
+bool overlap(const Context& c, const std::vector<std::pair<Node, double>>& found, bool& rippled) {
+    rippled = false;
     if (found.size() < 3)
         return false;
     std::array<double, 4> box = {infinity, -infinity, infinity, -infinity};
@@ -978,7 +981,13 @@ bool overlap(const Context& c, const std::vector<std::pair<Node, double>>& found
         if (contact(c, found[i].first.x, k))
             strong = std::max({strong, std::abs(k.l1), std::abs(k.l2)});
     }
-    return std::min(along, across) > 1000 * c.tol && strong * (along * along + across * across) < 2 * c.tol && covered(c.a, box, c.b, c.tol) >= 9;
+    if (std::min(along, across) <= 1000 * c.tol)
+        return false;
+    if (strong * (along * along + across * across) < 2 * c.tol && covered(c.a, box, c.b, c.tol) >= 9)
+        return true;
+    rippled = !c.a.analytic && !c.b.analytic && std::all_of(found.begin(), found.end(), [](const auto& seed) { return seed.second < 4.5e-5; })
+        && covered(c.a, box, c.b, 4.5e-5 * std::hypot(along, across)) >= 9;
+    return false;
 }
 
 // IntPatch_PrmPrmIntersection: walk every seed not yet on a line, both ways, across seams of closed faces; seeds where the surfaces only touch are points.
@@ -1609,9 +1618,10 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
         } catch (const std::exception&) {
         }
         result = {};
-        if (overlap(c, found))
+        bool rippled = false;
+        if (overlap(c, found, rippled))
             result.same_domain = true;
-        else {
+        else if (!rippled) {
             march(c, found, result);
             cut_crossings(result.curves);
             // A plane's sections IntPatch has in closed form: they are not walked.

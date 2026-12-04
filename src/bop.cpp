@@ -273,7 +273,11 @@ struct Builder {
                         if (!sample(a))
                             continue;
                         const auto [u, v] = sb.closest_parameters(a.point);
-                        if (sb.point_at(u, v).distance(a.point) > fa.tolerance + fb.tolerance + std::max(ds.fuzzy, 1e-7) || fb.region.state(Point(u, v, 0)) < 0)
+                        // The faces as far off their surfaces as their edges are (the edge tolerances AreFacesSameDomain adds).
+                        double held = 0.0;
+                        for (int image : a.images)
+                            held = std::max(held, ds.block_tolerance(ds.blocks[image]));
+                        if (sb.point_at(u, v).distance(a.point) > std::max(fa.tolerance, held) + std::max(fb.tolerance, held) + std::max(ds.fuzzy, 1e-7) || fb.region.state(Point(u, v, 0)) < 0)
                             continue;
                     }
                     a.twin = list[j];

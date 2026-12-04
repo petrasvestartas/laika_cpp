@@ -5,6 +5,7 @@
 #include <cmath>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <tuple>
 
 namespace laika_cpp::bop {
@@ -149,6 +150,7 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
         closed.push_back(std::all_of(count.begin(), count.end(), [](const auto& c) { return c.second == 2; }));
     }
     std::vector<int> around(list.size(), -1);
+    std::vector<std::optional<BRep>> parts(list.size());
     for (size_t h = 0; h < list.size(); ++h) {
         // A point the classifier cannot decide is no answer: the next face's is tried before the mesh; one on the other shell is not inside it.
         std::vector<Point> samples;
@@ -166,8 +168,10 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
         for (size_t o = 0; o < list.size() && !samples.empty(); ++o) {
             if (o == h || !closed[o] || around[o] == static_cast<int>(h) || !inside(boxes[h], boxes[o]) || size(boxes[o]) < (1.0 - 1e-9) * size(boxes[h]) || (around[h] >= 0 && size(boxes[o]) >= size(boxes[around[h]])))
                 continue;
-            // The point classifier reads NURBS.
-            const BRep part = subset(result, list[o]).as_nurbs();
+            // The point classifier reads NURBS: a shell is converted once, however many shells are asked against it.
+            if (!parts[o])
+                parts[o] = subset(result, list[o]).as_nurbs();
+            const BRep& part = *parts[o];
             brep_classify::State state = brep_classify::State::Unknown;
             for (size_t i = 0; i < samples.size() && state != brep_classify::State::Inside && state != brep_classify::State::Outside; ++i)
                 try {

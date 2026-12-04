@@ -460,6 +460,23 @@ MINI_TEST("Closest", "Nurbscurves Closest") {
     MINI_CHECK(pairs[0].second == 1);
 }
 
+MINI_TEST("Closest", "Surface Of Many Turns") {
+    // A ramp of five turns: a point on it has a foot on every turn, and only a seed beside its own finds the one at no distance.
+    const double pi = 3.14159265358979323846;
+    std::vector<Point> points;
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j <= 40; ++j)
+            points.push_back(Point((4 + 2 * i) * std::cos(0.25 * pi * j), (4 + 2 * i) * std::sin(0.25 * pi * j), 0.25 * j));
+    const NurbsSurface s = NurbsSurface::create(false, false, 1, 3, 2, 41, points);
+    const std::pair<double, double> u = s.domain(0), v = s.domain(1);
+    double worst = 0.0;
+    for (int i = 1; i < 200; ++i) {
+        const Point p = s.point_at(0.5 * (u.first + u.second), v.first + (v.second - v.first) * i / 200.0);
+        worst = std::max(worst, s.closest_point(p).distance(p));
+    }
+    MINI_CHECK(worst < 1e-6);
+}
+
 MINI_TEST("Closest", "Boxes Closest") {
     // using laika_cpp::AABB;
     // using laika_cpp::Closest;
