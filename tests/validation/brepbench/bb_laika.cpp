@@ -1107,6 +1107,29 @@ static void cases_constructed() {
         return D(box(0, -5, 0, 20, 5, 10), brep_sweep::slide(wheel, Vector(36, 0, 0)));
     };
 
+    // a solid turned about the z axis
+    auto ring_sector = [](double inner, double outer, double low, double high, double degrees) {
+        return turned(xz_polygon({{inner, low}, {outer, low}, {outer, high}, {inner, high}}), degrees * PI / 180);
+    };
+    auto swung = [](const BRep& tool, double start, double stop) {
+        return brep_sweep::turn(moved(tool, Xform::rotation_z(start * PI / 180)), O3, Z3, (stop - start) * PI / 180);
+    };
+    CASES["swept/pin-swung-through-ring-sector"] = [=] { return D(ring_sector(8, 12, -1, 1, 60), swung(cyl(0.5, {6, 0, 0}, {5, 0, 0}), -140, 140)); };
+    REFUSE["swept/bar-swung-partway-into-ring-sector"] = "brep_sweep::turn builds it, but the unions of what the bar's faces sweep outlast the bench's minute";
+    CASES["swept/bar-turned-facing-the-axis"] = [=] {
+        const double lean = 20 * PI / 180;
+        const Vector u(std::cos(lean), 0, -std::sin(lean)), along(std::sin(lean), 0, std::cos(lean));
+        BRep bar = at(moved(BRep::create_box(3, 4, 6), Xform::from_axes(u, Vector(0, 1, 0), along)), {10 + 1.5 * u[0], 0, 1.5 * u[2]});
+        return D(ring_sector(8, 12, -1, 1, 60), swung(bar, -140, 140));
+    };
+    CASES["swept/drum-swung-partway-into-ring-sector"] = [=] { return D(ring_sector(8, 12, -1, 1, 60), swung(cylz(1, 10, 0, -0.5, 0.5), -140, 30)); };
+    CASES["swept/end-mill-turned-about-a-line-through-its-end"] = [=] { return D(box(-10, -10, -5, 10, 10, 0), swung(cylz(3, 1.5, 0, -2, 4), 0, 120)); };
+    CASES["swept/coin-turned-about-a-line-through-its-rim"] = [=] { return swung(cyl(2, {2, 0, 0}, {0, 0.5, 0}), 0, 90); };
+    CASES["swept/rod-spun-about-a-line-through-it"] = [=] { return swung(cyl(0.5, {-3, 0, 0}, {8, 0, 0}), 0, 120); };
+    CASES["swept/ball-swung-across-its-own-center-line"] = [=] { return swung(ball(2, {1, 0, 0}), 0, 120); };
+    CASES["swept/ball-swung-groove"] = [=] { return D(box(-6, -6, -8, 18, 18, 0), swung(ball(3, {12, 0, 0}, {0, 1, 0}), 0, 90)); };
+    CASES["swept/square-bar-on-its-edge-swung"] = [=] { return swung(prism({{4, 0}, {6, 2}, {8, 0}, {6, -2}}, 0, 3), 0, 90); };
+
     CASES["parts/turned-shaft"] = [] {
         double h = 4 / std::sqrt(2.0);
         return turned({seg(xz(0, 0), xz(20, 0)), seg(xz(20, 0), xz(20, 60)), seg(xz(20, 60), xz(16, 60)), brep_sweep::arc(xz(16, 60), xz(16 - h, 64 - h), xz(12, 64)),
@@ -1158,23 +1181,24 @@ static std::string refusal(const std::string& id) {
     auto r = REFUSE.find(id);
     if (r != REFUSE.end()) return r->second;
     std::string cat = id.substr(0, id.find('/'));
-    if (cat == "swept" || cat == "cnc") return "laika_cpp has no sweep of a solid along a path (slide, turn or screw)";
-    if (cat == "sweep") return "laika_cpp has no sweep of a section along a path";
+    if (cat == "swept" || cat == "cnc")
+        return "not built: brep_sweep::slide and turn sweep a solid along a line or about an axis where its faces meet the motion along planes; no screw, no spline path, no torus, no two motions at once";
+    if (cat == "sweep") return "brep_sweep::along does not build this sweep";
     if (cat == "fillet") return "laika_cpp has no fillet (rolling-ball blend)";
     if (cat == "chamfer") return "laika_cpp has no chamfer";
     if (cat == "draft") return "laika_cpp has no draft";
-    if (cat == "loft") return "laika_cpp has no loft of sections into a solid";
+    if (cat == "loft") return "brep_sweep::loft and skin do not build this loft";
     if (cat == "edit") return "laika_cpp has no direct edit that moves a solid's faces";
     if (cat == "fill") return "laika_cpp has no surface fill of a boundary";
     if (cat == "offset" || cat == "shell" || cat == "thicken")
-        return "not written in this runner: its source needs a fillet, an ellipse, a revolve or a NURBS face";
+        return "not written in this runner: its source needs a fillet or is not written";
     if (cat == "nurbs" || cat == "spline" || cat == "integration")
-        return "not written in this runner: needs rational or revolved NURBS faces, built by hand with BRep's low-level builders";
-    if (cat == "geometry") return "laika_cpp has no primitive for this surface and no extrude or revolve of a curve";
-    if (cat == "parts") return "laika_cpp has no revolve, extrude of a curved outline, fillet or draft";
+        return "not written in this runner";
+    if (cat == "geometry") return "not written in this runner";
+    if (cat == "parts") return "laika_cpp has no fillet and no draft";
     if (cat == "feature") return "laika_cpp has no extrude or revolve up to a face";
     if (cat == "scale") {
-        if (id.find("screwed") != std::string::npos || id.find("spun") != std::string::npos) return "laika_cpp has no sweep of a solid";
+        if (id.find("screwed") != std::string::npos || id.find("spun") != std::string::npos) return "brep_sweep::slide and turn do not build this sweep of a solid";
         if (id.find("grown") != std::string::npos) return "not written in this runner: offset cases not implemented here";
         if (id.find("rounded") != std::string::npos) return "laika_cpp has no fillet";
     }

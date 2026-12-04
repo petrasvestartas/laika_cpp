@@ -160,11 +160,14 @@ BRep turn(const BRep& solid, const Point& origin, const Vector& axis, double ang
     return through(
         solid, [&](const Point& p) { return w.cross(p - origin); },
         [&](const Surface& s, Cut& cut) {
-            // A plane touches the turn along the plane through the axis that holds its normal, a sphere along the plane through its centre square to the centre's way.
+            // A plane touches the turn along the plane through the axis that holds its normal; a sphere, and a cylinder along the axis, along the plane through its centre square to the centre's way.
             if (s.kind() == Surface::Kind::Plane)
                 cut = {origin, s.z().cross(w)};
-            else if (s.kind() == Surface::Kind::Sphere)
+            else if (s.kind() == Surface::Kind::Sphere || (s.kind() == Surface::Kind::Cylinder && s.z().cross(w).magnitude() < 1e-9))
                 cut = {s.origin(), w.cross(s.origin() - origin)};
+            else if (s.kind() == Surface::Kind::Cylinder && std::abs((s.origin() - origin).dot(s.z().cross(w).normalized())) < tolerance)
+                // A cylinder whose axis meets the turn's: along the plane of the two axes.
+                cut = {s.origin(), s.z().cross(w)};
             else
                 return false;
             return cut.normal.magnitude() > 1e-12;

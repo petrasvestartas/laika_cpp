@@ -35,7 +35,7 @@ BRep along(const BRep& profile, const std::vector<Curve>& path, double tolerance
 /// Everything a solid passes through slid along a vector: the solid, united with what each of its faces that leads the slide sweeps (extrude). A sphere, cylinder or cone that leads on one part and trails on another is first cut along its contact with the slide, a plane. Throws where a face of another kind leads in part, and where a cut or a union fails.
 BRep slide(const BRep& solid, const Vector& direction, double tolerance = 1e-7);
 
-/// Everything a solid passes through turned about an axis by an angle of at most a whole turn: the solid, united with what each of its faces that leads the turn sweeps (revolve, half a turn at a time). A plane or a sphere that leads in part is first cut along its contact with the turn, a plane. Throws where a face of another kind leads in part, and where a cut or a union fails.
+/// Everything a solid passes through turned about an axis by an angle of at most a whole turn: the solid, united with what each of its faces that leads the turn sweeps (revolve, half a turn at a time). A plane, a sphere, or a cylinder whose axis lies along the turn's or meets it, that leads in part is first cut along its contact with the turn, a plane. Throws where a face of another kind leads in part, and where a cut or a union fails.
 BRep turn(const BRep& solid, const Point& origin, const Vector& axis, double angle, double tolerance = 1e-7);
 
 }
