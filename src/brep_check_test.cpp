@@ -1,5 +1,6 @@
 #include "bop.h"
 #include "brep_check.h"
+#include "brep_sweep.h"
 #include "mini_test.h"
 #include "xform.h"
 #include <cmath>
@@ -270,4 +271,14 @@ MINI_TEST("BRep Check", "Twenty Three Control Points") {
     use.range = {0.0, 0.0};
     MINI_CHECK(brep_check::deviation(b, 0) < 1e-13 && !flags(b, Status::EdgeOffPCurve));
     MINI_CHECK(std::abs(brep_check::deviation(b, 0, 16) - 0.01) < 1e-12);
+}
+
+MINI_TEST("BRep Check", "Thin Curved Solid Far From Origin") {
+    const BRep far = brep_sweep::revolve(brep_sweep::face({brep_sweep::arc(Point(20, 0, -0.5), Point(20, 0.5, 0), Point(20, 0, 0.5)), Curve::line(Point(20, 0, 0.5), Point(20, 0, -0.5))}), Point(0, 0, 0), Vector(0, 0, 1), 7.0 * Tolerance::PI / 9.0);
+    MINI_CHECK(brep_check::check(far).valid());
+    const BRep pair = bop::apply(far, moved(BRep::create_box(2, 2, 2), -200, 0, 0), bop::Operation::Union, 0.0);
+    MINI_CHECK(pair.solid_count() == 2 && brep_check::check(pair).valid());
+    BRep flipped = far;
+    flipped.m_solids[0].shells[0].orientation = brep_reverse(flipped.m_solids[0].shells[0].orientation);
+    MINI_CHECK(flags(flipped, Status::SolidInsideOut));
 }

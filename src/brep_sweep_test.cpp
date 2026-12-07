@@ -155,9 +155,9 @@ MINI_TEST("BRep Sweep", "Revolve") {
     MINI_CHECK(brep_check::check(hyperboloid).valid() && std::abs(hyperboloid.volume_exact(1e-9) - 256 * pi) < 256e-8 * pi);
     MINI_CHECK(std::abs(brep_area::area(hyperboloid) - 564.4508882371365) < 1e-6);
 
-    // A half disk square to its way, thin and far from the axis: the angle times its moment about its diameter, where brep_check's sampled volume comes out negative.
+    // A half disk square to its way, thin and far from the axis: the angle times its moment about its diameter.
     const BRep far = brep_sweep::revolve(brep_sweep::face({brep_sweep::arc(Point(20, 0, -0.5), Point(20, 0.5, 0), Point(20, 0, 0.5)), Curve::line(Point(20, 0, 0.5), Point(20, 0, -0.5))}), O, Z, 7 * pi / 9);
-    MINI_CHECK(far.is_solid() && std::abs(far.volume_exact(1e-9) - 7 * pi / 108) < 1e-8);
+    MINI_CHECK(brep_check::check(far).valid() && far.is_solid() && std::abs(far.volume_exact(1e-9) - 7 * pi / 108) < 1e-8);
 
     MINI_CHECK(throws([] { brep_sweep::revolve(brep_sweep::face(xz({{-1, 0}, {3, 0}, {3, 4}})), O, Z); }));
     MINI_CHECK(throws([] { brep_sweep::revolve(brep_sweep::face({circle_xy(5, 0, 1)}), O, Z); }));

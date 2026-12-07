@@ -285,7 +285,7 @@ BRep solid(const std::vector<BRep>& sheets, double tolerance) {
         b.m_shells.clear();
         b.m_solids.clear();
         b.add_solid({{b.add_shell(refs), F}});
-        if (!brep_check::check(b).has(brep_check::Status::SolidInsideOut) || b.volume_exact() > 0.0)
+        if (!brep_check::check(b).has(brep_check::Status::SolidInsideOut))
             break;
     }
     b.update_tolerances();

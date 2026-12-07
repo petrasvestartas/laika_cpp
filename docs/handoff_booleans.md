@@ -8,17 +8,17 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 1886 / 1886 with `laika_data` (`FileObj::Read Bunny` needs it) |
+| unit suite, from the repo root | 1887 / 1887 with `laika_data` (`FileObj::Read Bunny` needs it) |
 | score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly |
 | score subset (143 judged) | 134 / 131 / 138 |
 | brep-bench, 581 cases | 303 pass / 278 refused / 0 wrong (304 / 276 / 1 as-is) |
-| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 79 equal / 36 volume-only / 59 different / 26 fail, 0 timeouts |
+| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 80 equal / 37 volume-only / 59 different / 24 fail, 0 timeouts |
 
 The full tier has not been rerun since these fixes. Real parts run about 3 times slower than OCCT (median).
 
 ## Open, by cause
 
-The 26 failures:
+The 24 failures (all 24 where OCCT's reference breaks a volume identity or Monte Carlo check):
 
 | case | rows | first difference |
 |---|---|---|
@@ -27,7 +27,6 @@ The 26 failures:
 | threaded_rod_cutter#rot5z | 5 | OCCT's reference is wrong by Monte Carlo and identities (`|A|=|B|=169.332`, MC `I=154.3±13, A-B=2.45±1.7`; OCCT `I=0, A-B=B-A=169.331, X=169.332`, breaking `X=(A-B)+(B-A)` by `169.33`) |
 | bottle_from_brep#rot5z | 5 | OCCT's reference breaks volume identities (`|A|=|B|=6962.954`, OCCT `I=0, A-B=B-A=4171.142, U=X=8342.285`, breaking `|A|=I+(A-B)` by `+2791.81` and `U=|A|+|B|-I` by `-5583.62`) |
 | 00290572_chamfer_12#rot5z | 3 | OCCT's reference is wrong by Monte Carlo (`|A|=|B|=8593.110`, MC `I=3634±410, A-B=4437±460`; OCCT `I=0, U=A-B=143.207, B-A=0 valid=0, X=FAIL`) |
-| 00042148_fillet_11#rot30x | 2 | SolidInsideOut on a sane secondary solid far from global centre |
 
 - The 59 "different" rows are not investigated; in 23 OCCT's reference fails or is inconsistent. The rest: 16P-03303,
   sample_round, doorlatch, 00015160_chamfer_12#sph, fillet_10#rot30x, 00290572_chamfer_12#cyl, Pump_TopCover, elem
@@ -45,8 +44,6 @@ The 26 failures:
   chains, ball corners between planes), `brep_tweak` (faces replaced or moved, topology kept).
   Missing: screw sweep, helix and spline paths, extrude or revolve up to a face, most `edit/*` cases; about 60 are
   `BRep::offset` / `BRep::hollow` declines. `turn` often fails in the union of its pieces.
-- `brep_check` reports thin curved solids as SolidInsideOut (a half disc revolved 140 degrees far from the axis);
-  `brep_make::checked` and `brep_sew::solid` measure exactly before believing it. The fix belongs in `brep_check`.
 - Later: healing at read as one step, the native interface without NURBS conversion (speed), history, removal of
   the old `brep_boolean` pipeline, proto, the Python and Rust ports.
 

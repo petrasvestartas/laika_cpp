@@ -1,4 +1,5 @@
 #include "brep_check.h"
+#include "brep_measure.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -274,12 +275,15 @@ struct Checker {
         };
         double total = 0.0;
         for (const Use& use : uses) {
-            double before = primitive(use.uv[0]);
-            for (size_t k = 1; k < use.uv.size(); ++k) {
-                const double after = primitive(use.uv[k]);
-                const double step = use.uv[k][1 - dir] - use.uv[k - 1][1 - dir];
-                total += (dir == 0 ? 0.5 : -0.5) * (before + after) * step;
-                before = after;
+            const Curve2d& c = b.m_curves_2d[use.curve];
+            const int panels = c.kind() == Curve::Kind::Line ? 1 : 2;
+            const double h = (use.s1 - use.s0) / panels, sign = dir == 0 ? 1.0 : -1.0;
+            for (int k = 0; k < panels; ++k) {
+                const double a = use.s0 + k * h;
+                for (int i = 0; i < 8; ++i) {
+                    const std::vector<Vector> d = c.evaluate(a + 0.5 * h * (1.0 + x[i]), 1);
+                    total += sign * 0.5 * h * w[i] * primitive({d[0][0], d[0][1]}) * d[1][1 - dir];
+                }
             }
         }
         return total;
@@ -364,6 +368,29 @@ struct Checker {
                 hi[a] = std::max(hi[a], v.point[a]);
             }
         const Vector centre = b.m_vertices.empty() ? Vector(0, 0, 0) : Vector(0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.5 * (lo[2] + hi[2]));
+        std::vector<int> owner(b.m_faces.size(), -1);
+        std::vector<Vector> solid_centre(b.m_solids.size(), centre);
+        bool distinct = true;
+        for (int i = 0; i < (int)b.m_solids.size(); ++i) {
+            Point slo(1e300, 1e300, 1e300), shi(-1e300, -1e300, -1e300);
+            bool any = false;
+            for (const BRepRef& sh : b.m_solids[i].shells)
+                for (const BRepRef& fr : b.m_shells[sh.index].faces) {
+                    if (owner[fr.index] >= 0 && owner[fr.index] != i)
+                        distinct = false;
+                    owner[fr.index] = i;
+                    for (const BRepRef& wr : b.m_faces[fr.index].wires)
+                        for (const BRepRef& er : b.wire_edges(wr))
+                            for (int vi : {b.m_edges[er.index].start_vertex, b.m_edges[er.index].end_vertex})
+                                for (int a = 0; a < 3; ++a) {
+                                    slo[a] = std::min(slo[a], b.m_vertices[vi].point[a]);
+                                    shi[a] = std::max(shi[a], b.m_vertices[vi].point[a]);
+                                    any = true;
+                                }
+                }
+            if (any)
+                solid_centre[i] = Vector(0.5 * (slo[0] + shi[0]), 0.5 * (slo[1] + shi[1]), 0.5 * (slo[2] + shi[2]));
+        }
         integral.assign(b.m_faces.size(), std::nan(""));
         for (int f = 0; f < (int)b.m_faces.size(); ++f) {
             const Surface& s = b.m_surfaces[b.m_faces[f].surface_index];
@@ -439,7 +466,7 @@ struct Checker {
                     add(Status::SeamBoundary, Entity::Face, f, use.edge, "edge " + std::to_string(use.edge) + " bounds face " + std::to_string(f) + " on both sides with one pcurve: a boundary on its own seam that is no seam pair");
             crossings(f, s, uses, box);
             if (complete && !(ring[0] && ring[1]))
-                integral[f] = face_integral(s, uses, centre, box, ring[0] ? 1 : 0);
+                integral[f] = face_integral(s, uses, distinct && owner[f] >= 0 ? solid_centre[owner[f]] : centre, box, ring[0] ? 1 : 0);
         }
     }
 
@@ -501,8 +528,11 @@ struct Checker {
                 }
             }
             // A solid thinner than its tolerances has no inside to turn out: each face may lie as far off as its loosest bound, over no more than the square of its extent.
-            if (known && volume < -margin)
-                add(Status::SolidInsideOut, Entity::Solid, i, volume, "solid " + std::to_string(i) + " encloses a negative volume " + num(volume));
+            if (known && volume < -margin) {
+                const brep_measure::Volume exact = brep_measure::solid_volume_closure(b, i, 1e-3);
+                if (!std::isfinite(exact.value) || exact.value < -std::max(margin, exact.closure_error))
+                    add(Status::SolidInsideOut, Entity::Solid, i, volume, "solid " + std::to_string(i) + " encloses a negative volume " + num(volume));
+            }
         }
     }
 
