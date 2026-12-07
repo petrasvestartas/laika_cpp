@@ -683,3 +683,23 @@ MINI_TEST("BRep BOP", "Grazing Section Subpiece Absorbed By Shared Edge") {
     const BRep sum = bop::apply(a, b, bop::Operation::Union, 0.0, &report);
     MINI_CHECK(report.solid && report.failure.empty());
 }
+
+MINI_TEST("BRep BOP", "Shallow Rim Crossing Near Loose Face Boundary") {
+    BRep a = moved(BRep::create_box(0.2, 0.2, 0.2), 0.1, 0, -0.1);
+    for (int i = 0; i < a.edge_count(); ++i) {
+        const Point p = a.m_vertices[a.m_edges[i].start_vertex].point, q = a.m_vertices[a.m_edges[i].end_vertex].point;
+        if (std::abs(p[0]) < 1e-9 && std::abs(q[0]) < 1e-9 && std::abs(p[2]) < 1e-9 && std::abs(q[2]) < 1e-9) {
+            a.m_edges[i].tolerance = 8e-4;
+            a.m_vertices[a.m_edges[i].start_vertex].tolerance = 8e-4;
+            a.m_vertices[a.m_edges[i].end_vertex].tolerance = 8e-4;
+        }
+    }
+    BRep half = bop::apply(BRep::create_cylinder(0.09, 0.1), moved(BRep::create_box(0.2, 0.2, 0.2), 0, 0.1, 0.05), bop::Operation::Intersection, 0.0);
+    half.transform(Xform::rotation_x(-4.5, true) * Xform::rotation_z(110, true) * Xform::translation(-0.09, 0, 0));
+    half.transform(Xform::translation(0.011, 0.02, -0.00025));
+    for (bop::Operation op : {bop::Operation::Difference, bop::Operation::Union, bop::Operation::Xor}) {
+        bop::Report report;
+        const BRep r = bop::apply(a, half, op, 0.0, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && r.volume_exact() > 0.0);
+    }
+}
