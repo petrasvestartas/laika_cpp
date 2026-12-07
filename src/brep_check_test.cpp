@@ -255,3 +255,19 @@ MINI_TEST("BRep Check", "Edge Without PCurve") {
     b.m_edges[0].pcurves.resize(1);
     MINI_CHECK(flags(b, Status::EdgeWithoutPCurve));
 }
+
+MINI_TEST("BRep Check", "Twenty Three Control Points") {
+    BRep b = square({Point(0, 0, 0), Point(1, 0, 0), Point(1, 1, 0), Point(0, 1, 0)});
+    BRepCurveOnSurface& use = b.m_edges[0].pcurves[0];
+    const Point a = b.m_curves_2d[use.curve_2d_index].point_at(b.pcurve_range(use).first), z = b.m_curves_2d[use.curve_2d_index].point_at(b.pcurve_range(use).second);
+    const Vector d = z - a, n(-d[1], d[0], 0);
+    NurbsCurve pc(3, false, 2, 45);
+    for (int j = 0; j <= 44; ++j) {
+        pc.m_nurbsknot[j] = j / 44.0;
+        pc.set_cv(j, a + d * (j / 44.0) + n * ((j % 2) * 0.01));
+    }
+    use.curve_2d_index = b.add_curve_2d(Curve2d(pc));
+    use.range = {0.0, 0.0};
+    MINI_CHECK(brep_check::deviation(b, 0) < 1e-13 && !flags(b, Status::EdgeOffPCurve));
+    MINI_CHECK(std::abs(brep_check::deviation(b, 0, 16) - 0.01) < 1e-12);
+}

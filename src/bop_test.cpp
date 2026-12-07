@@ -616,3 +616,42 @@ MINI_TEST("BRep BOP", "Touch Beside A Pave Outside The Face") {
     const BRep cut = bop::apply(block, quarter, bop::Operation::Difference, 0.0, &report);
     MINI_CHECK(report.solid && report.failure.empty());
 }
+
+MINI_TEST("BRep BOP", "Grazing Run Absorbed By Rim Pave") {
+    // IntTools_EdgeFace::MakeType: a loose edge crossing a face's rim at a shallow angle stays within tolerance for two units into the face before rising past it; the run is one touch absorbed by the rim pave, not a second pave where it leaves the tolerance band.
+    const BRep base = moved(BRep::create_box(10, 10, 2), 0, 0, 1);
+    BRep wedge = moved(BRep::create_box(2, 10, 2), 0, -2, 3).transformed(Xform::translation(0, -5, 2) * Xform::rotation_x(0.00286, true) * Xform::translation(0, 5, -2));
+    for (BRepVertex& v : wedge.m_vertices)
+        v.tolerance = 1e-4;
+    for (BRepEdge& e : wedge.m_edges)
+        e.tolerance = 1e-4;
+    const bop::DS ds = bop::fill(base, wedge, 0.0);
+    for (const bop::Edge& e : ds.edges)
+        MINI_CHECK(e.operand == 0 || e.blocks.size() <= 2);
+    bop::Report report;
+    const BRep united = bop::apply(base, wedge, bop::Operation::Union, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty());
+}
+
+MINI_TEST("BRep BOP", "Loose Seam Pave Put On Analytic Section") {
+    // IntTools_Context::IsVertexOnLine, ToleranceFF: a cylinder's seam bowed 4.5e-6 off its surface with edge tolerance 2.3e-6 crosses a cutting plane 4.5e-6 off the plane-cylinder section circle, within twice the vertex reach.
+    BRep cyl = BRep::create_cylinder(5, 6);
+    for (int i = 0; i < cyl.edge_count(); ++i)
+        if (!cyl.m_edges[i].degenerated && cyl.m_edges[i].start_vertex != cyl.m_edges[i].end_vertex) {
+            const Point a = cyl.m_vertices[cyl.m_edges[i].start_vertex].point, z = cyl.m_vertices[cyl.m_edges[i].end_vertex].point;
+            const Point m(0.5 * (a[0] + z[0]) + 9e-6, 0.5 * (a[1] + z[1]), 0.5 * (a[2] + z[2]));
+            cyl.m_edges[i].curve_3d_index = cyl.add_curve_3d(Curve(NurbsCurve::create(false, 2, {a, m, z})));
+            cyl.m_edges[i].range = {0.0, 0.0};
+            cyl.m_edges[i].tolerance = 2.3e-6;
+            cyl.m_vertices[cyl.m_edges[i].start_vertex].tolerance = 2.3e-6;
+            cyl.m_vertices[cyl.m_edges[i].end_vertex].tolerance = 2.3e-6;
+        }
+    cyl.transform(Xform::rotation_z(30, true));
+    const BRep box = moved(BRep::create_box(20, 20, 6), 0, 0, 6);
+    const bop::DS ds = bop::fill(cyl, box, 0.0);
+    MINI_CHECK(!ds.ef_vertices.empty() && !ds.curves.empty() && !ds.curves[0].paves.empty());
+    MINI_CHECK(ds.curves[0].paves[0].vertex == ds.real(std::get<2>(ds.ef_vertices[0])) && ds.log.empty());
+    bop::Report report;
+    const BRep cut = bop::apply(cyl, box, bop::Operation::Difference, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty());
+}

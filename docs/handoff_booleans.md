@@ -8,41 +8,39 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 1880 / 1880 with `laika_data` (`FileObj::Read Bunny` needs it) |
+| unit suite, from the repo root | 1884 / 1884 with `laika_data` (`FileObj::Read Bunny` needs it) |
 | score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly |
 | score subset (143 judged) | 134 / 131 / 138 |
 | brep-bench, 581 cases | 303 pass / 278 refused / 0 wrong (304 / 276 / 1 as-is) |
-| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 69 equal / 31 volume-only / 59 different / 41 fail, 0 timeouts |
+| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 74 equal / 33 volume-only / 59 different / 34 fail, 0 timeouts |
 
 The full tier has not been rerun since these fixes. Real parts run about 3 times slower than OCCT (median).
 
 ## Open, by cause
 
-The 41 failures:
+The 34 failures:
 
 | case | rows | first difference |
 |---|---|---|
 | main_block #box, #rot30x, #rot5z | 8 | OCCT's reference is wrong by Monte Carlo. First DS difference for #box is EF: TreatNewVertices fuses 9 EF vertices into one of tolerance 1.23, ours keeps them apart |
-| stock #rot30x, #rot5z | 10 | the file's face 45 folds back 0.024 along its boundary; our reader reports pcurve deviation as edge tolerance (0.0248), OCCT keeps 9.7e-6 measured at 23 control points; a spurious EE vertex and three FF pairs without a block follow. Tolerance alone does not fix it |
-| linkrods#rot5z | 5 | reader gives BE99 tolerance 3.837e-5, OCCT 3.47e-5, so an EE vertex where OCCT has none; then FF AF34 x BF33 has 8 fragments against OCCT's 2 curves |
+| stock#rot5z | 3 | stock#rot30x (all 5) and stock#rot5z a-b, b-a pass now; on intersection, union and xor OCCT's reference is inconsistent |
+| linkrods#rot5z | 5 | BE99 tolerance matches OCCT now; remaining difference is FF AF34 x BF33 (8 fragments, 1 kept sub-block along shared BE106 against OCCT's 2 curves, 0 new blocks) |
 | threaded_rod_cutter#rot5z, bottle_from_brep#rot5z | 10 | OCCT's reference fails or is inconsistent; not investigated |
-| 00290572_chamfer_12#rot5z | 3 | STEP vertex 3.05 from its edge curve; our VV ball 5.68 against OCCT's 4.37 swallows 11 more vertices |
-| joint34_rot | 3 | AE24/BE76 split 3 against 2, AF30 has an extra In block; cause not found |
-| 00042148_fillet_11#rot30x | 2 | SolidInsideOut on a sane input; cause not found |
+| 00290572_chamfer_12#rot5z | 3 | OCCT's reference is wrong by Monte Carlo; STEP vertex 3.05 from its edge curve, our VV ball 5.68 against OCCT's 4.37 swallows 11 more vertices |
+| joint34_rot | 3 | AE24/BE76 split 3 against 2, AF30 has an extra In block; IntTools_EdgeEdge::ComputeLineLine not translated |
+| 00042148_fillet_11#rot30x | 2 | SolidInsideOut on a sane secondary solid far from global centre |
 
 - The 59 "different" rows are not investigated; in 23 OCCT's reference fails or is inconsistent. The rest: 16P-03303,
   sample_round, doorlatch, 00015160_chamfer_12#sph, fillet_10#rot30x, 00290572_chamfer_12#cyl, Pump_TopCover, elem
   cases, cylinder600bore#rot5z, dripmanifold#rot30x.
 - OCCT steps known to differ and not translated: IntTools_EdgeEdge::ComputeLineLine (two straight edges are coincident
   only when both ends of one lie on the other's line; two 0.16 boxes with tolerance 5e-4, one turned 1.5 degrees and
-  lifted 2e-4, fail all four operations with us); IntTools_Context::IsVertexOnLine limits in PutPaveOnCurve;
-  `make_in_blocks` wants the exact middle sample inside the face; `tolerant_ef` adds a pave where OCCT's MakeType
-  absorbs it.
+  lifted 2e-4, fail all four operations with us); IsExistingPaveBlock sub-block absorption into a shared edge.
 - amacchina000#rot5z equals OCCT now, but neither is exact: the two domes differ by up to 0.0212 and both kernels
   call them the same face.
 - OCCT's reference is wrong (Monte Carlo): main_block, sample_round#rot30x, threaded_rod_cutter#rot5z,
-  chamfer_12#rot5z, elem16_self. The judge skips identities for main_block.
-- No unit test of their own: `coincident_part`, the IsCoincident stretch rule and pave rule of `tolerant_ef`.
+  chamfer_12#rot5z, elem16_self, Pump_TopCover#rot30x. The judge skips identities for main_block.
+- No unit test of their own: `coincident_part` and the IsCoincident stretch rule.
 - Constructors exist: `brep_sweep` (face, extrude, revolve, loft, skin, along, slide, turn), `brep_chamfer`,
   `brep_draft` (planes and cylinders), `brep_fillet` / `brep_blend` (rolling ball, constant or running radius, tangent
   chains, ball corners between planes), `brep_tweak` (faces replaced or moved, topology kept).
@@ -52,12 +50,6 @@ The 41 failures:
   `brep_make::checked` and `brep_sew::solid` measure exactly before believing it. The fix belongs in `brep_check`.
 - Later: healing at read as one step, the native interface without NURBS conversion (speed), history, removal of
   the old `brep_boolean` pipeline, proto, the Python and Rust ports.
-
-## Unfinished work
-
-Branch `claude/brep-bench-wip` holds the next boolean step, cut off by a usage limit and not verified: edits to
-`src/brep_check.{h,cpp}` and `src/file_step.cpp` (STEP edge tolerances as OCCT measures them, toward stock and
-linkrods). Review, finish and gate it before taking it.
 
 ## Method
 
