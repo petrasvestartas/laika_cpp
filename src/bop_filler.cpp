@@ -1652,12 +1652,19 @@ struct Filler {
             return false;
         };
         // PutStickPavesOnCurve: an end no vertex took, where the surfaces touch and the section vanishes in a crease, takes a vertex of both faces within 4.5e-4 that no section of the pair holds.
-        for (double t : {t0, t1}) {
-            const Point ua = c.pcurve_a->point_at(t), ub = c.pcurve_b->point_at(t);
+        const auto crease = [&](double s) {
+            const Point ua = c.pcurve_a->point_at(s), ub = c.pcurve_b->point_at(s);
             Vector na = ds.surface_of(ds.faces[ia]).normal_at(ua[0], ua[1]), nb = ds.surface_of(ds.faces[ib]).normal_at(ub[0], ub[1]);
             na.normalize_self();
             nb.normalize_self();
-            if (near(t) || 1.0 - std::abs(na.dot(nb)) > 5e-9)
+            return 1.0 - std::abs(na.dot(nb)) <= 5e-9;
+        };
+        for (double t : {t0, t1}) {
+            if (near(t))
+                continue;
+            const bool on_end = crease(t);
+            const bool overrun = !on_end && (ds.faces[ia].region.state(c.pcurve_a->point_at(t)) < 0 || ds.faces[ib].region.state(c.pcurve_b->point_at(t)) < 0);
+            if (!on_end && !overrun)
                 continue;
             std::array<std::vector<int>, 2> held = {face_vertices(ds.faces[ia]), face_vertices(ds.faces[ib])};
             for (int v : candidates) {
@@ -1670,8 +1677,11 @@ struct Filler {
                         free = free && ds.real(p.vertex) != v;
                 if (!free)
                     continue;
-                put(v, d);
-                c.paves.push_back({v, t});
+                const double tp = on_end ? t : parameter(w, at(v), t0, t1);
+                if (!on_end && !crease(tp))
+                    continue;
+                put(v, on_end ? d : w.point_at(tp).distance(at(v)));
+                c.paves.push_back({v, tp});
                 break;
             }
         }
@@ -1781,37 +1791,57 @@ struct Filler {
             const Span pa = ranged(cc.pcurve_a, {t0, t1}, block.first.t, block.last.t), pb = ranged(cc.pcurve_b, {t0, t1}, block.first.t, block.last.t);
             if (ds.faces[ia].region.state(pa.at(0.5)) < 0 || ds.faces[ib].region.state(pb.at(0.5)) < 0)
                 continue;
-            // IsExistingPaveBlock: a piece whose ends and middle lie on a block of either face is that block.
+            // IsExistingPaveBlock: a piece whose ends and middle lie on a block of either face is that block (the closest when several reach).
             int existing = -1;
+            double best_off = 1e300;
+            const bool block_closed = block.first.vertex == block.last.vertex;
             for (int f : {ia, ib})
                 for (int b : face_blocks(ds.faces[f])) {
                     const PaveBlock& old = ds.blocks[b];
-                    if (old.edge >= 0 && ds.edges[old.edge].degenerated)
+                    const bool in_both = face_has(ds.faces[ia], b) && face_has(ds.faces[ib], b);
+                    if (old.edge < 0 ? !in_both : ds.edges[old.edge].degenerated)
+                        continue;
+                    if ((old.first.vertex == old.last.vertex) != block_closed)
                         continue;
                     // A block shared with a face or another edge may lie as far off as its vertices reach, twice that when both faces hold it; one between the same vertices running the same way, up to ten times the curve's tolerance.
-                    const double fat = std::max({tol(block.first.vertex), tol(block.last.vertex), tol(old.first.vertex), tol(old.last.vertex)}) + ds.fuzzy;
+                    const bool same_ends = key(old) == key(block);
+                    const double fat = (same_ends ? std::max({tol(block.first.vertex), tol(block.last.vertex), tol(old.first.vertex), tol(old.last.vertex)}) : std::max(tol(old.first.vertex), tol(old.last.vertex))) + ds.fuzzy;
                     double reach = ds.block_tolerance(old) + c.tolerance + ds.fuzzy;
                     bool shared = old.common >= 0;
                     for (const Face& g : ds.faces)
                         shared = shared || std::find(g.in_blocks.begin(), g.in_blocks.end(), b) != g.in_blocks.end();
+                    const Curve& oc = ds.block_curve(old);
+                    const double lo = std::min(old.first.t, old.last.t), hi = std::max(old.first.t, old.last.t);
+                    Vector t1 = w.tangent_at(0.5 * (block.first.t + block.last.t)), t2 = oc.tangent_at(parameter(oc, mid, lo, hi));
+                    const bool aligned = t1.magnitude() > 1e-15 && t2.magnitude() > 1e-15 && std::abs(t1.normalized().dot(t2.normalized())) >= 0.9063;
                     if (shared)
-                        reach = std::max(reach, fat) * (face_has(ds.faces[ia], b) && face_has(ds.faces[ib], b) ? 2.0 : 1.0);
-                    else if (key(old) == key(block) && (!straight(w) || !straight(ds.block_curve(old)))) {
-                        const Curve& oc = ds.block_curve(old);
-                        Vector t1 = w.tangent_at(0.5 * (block.first.t + block.last.t)), t2 = oc.tangent_at(parameter(oc, mid, oc.domain().first, oc.domain().second));
-                        t1.normalize_self();
-                        t2.normalize_self();
-                        if (std::abs(t1.dot(t2)) >= 0.9063)
-                            reach = std::max(reach, 2.0 * std::min({1e-3, 10.0 * (c.tolerance + ds.fuzzy), std::max(c.tolerance + ds.fuzzy, fat)}));
-                    }
-                    bool on = existing < 0;
-                    for (int v : {block.first.vertex, block.last.vertex})
-                        on = on && (v == old.first.vertex || v == old.last.vertex || on_block(old, at(v), reach + tol(v)));
-                    // HasSameBounds: the block ends where the piece ends, not somewhere along it.
-                    for (int v : {old.first.vertex, old.last.vertex})
-                        on = on && (v == block.first.vertex || v == block.last.vertex || std::min(at(v).distance(at(block.first.vertex)), at(v).distance(at(block.last.vertex))) <= reach + tol(v) + fat);
-                    if (on && on_block(old, mid, reach))
-                        existing = b;
+                        reach = std::max(reach, fat) * (in_both ? 2.0 : 1.0);
+                    else if (same_ends && (!straight(w) || !straight(oc)) && aligned)
+                        reach = std::max(reach, 2.0 * std::min({1e-3, 10.0 * (c.tolerance + ds.fuzzy), std::max(c.tolerance + ds.fuzzy, fat)}));
+                    const auto in_span = [&](const Point& p, double ptol) {
+                        double t = oc.kind() != Curve::Kind::Nurbs ? parameter(oc, p, lo, hi) : oc.closest_parameter(p);
+                        if (oc.kind() == Curve::Kind::Nurbs && (t < lo || t > hi)) {
+                            NurbsCurve piece = oc.nurbs();
+                            if (!piece.trim(lo, hi))
+                                return false;
+                            t = piece.closest_parameter(p);
+                        }
+                        const Point q = oc.point_at(t);
+                        if ((t <= lo && (p - q).dot(oc.tangent_at(lo)) < 0.0) || (t >= hi && (p - q).dot(oc.tangent_at(hi)) > 0.0))
+                            return p.distance(at(old.first.vertex)) <= tol(old.first.vertex) + ptol + ds.fuzzy
+                                || p.distance(at(old.last.vertex)) <= tol(old.last.vertex) + ptol + ds.fuzzy;
+                        return q.distance(p) <= reach;
+                    };
+                    bool on = same_ends || (aligned && in_span(mid, c.tolerance));
+                    for (const Pave& end : {block.first, block.last})
+                        on = on && (end.vertex == old.first.vertex || end.vertex == old.last.vertex || in_span(w.point_at(end.t), tol(end.vertex)));
+                    // HasSameBounds: a block of one face alone stands for the piece only where it ends with the piece; one both faces already hold covers any sub-piece along it.
+                    if (!in_both)
+                        for (int v : {old.first.vertex, old.last.vertex})
+                            on = on && (v == block.first.vertex || v == block.last.vertex || std::min(at(v).distance(at(block.first.vertex)), at(v).distance(at(block.last.vertex))) <= reach + tol(v) + fat);
+                    const double off = on ? off_block(old, mid) : 1e300;
+                    if (on && off <= reach && off < best_off)
+                        existing = b, best_off = off;
                 }
             if (existing < 0) {
                 existing = static_cast<int>(ds.blocks.size());

@@ -655,3 +655,31 @@ MINI_TEST("BRep BOP", "Loose Seam Pave Put On Analytic Section") {
     const BRep cut = bop::apply(cyl, box, bop::Operation::Difference, 0.0, &report);
     MINI_CHECK(report.solid && report.failure.empty());
 }
+
+MINI_TEST("BRep BOP", "Grazing Section Subpiece Absorbed By Shared Edge") {
+    const BRep a = moved(BRep::create_box(6, 6, 2), 0, 0, -1);
+    const BRep cyl = BRep::create_cylinder(1, 3).transformed(Xform::translation(0, -1.5, 0.5) * Xform::rotation_x(80, true));
+    BRep b = bop::apply(cyl, moved(BRep::create_box(6, 6, 4), 0, 0, 2), bop::Operation::Intersection, 0.0).as_nurbs(false);
+    for (BRepFace& face : b.m_faces) {
+        NurbsSurface s = b.m_surfaces[face.surface_index].nurbs();
+        if (s.cv_count(0) < 4)
+            continue;
+        s.increase_degree(1, 4);
+        for (int i = 0; i < s.cv_count(0); ++i) {
+            const Point p = s.get_cv(i, 2);
+            const double w = s.weight(i, 2);
+            s.set_cv(i, 2, Point(p[0], p[1], p[2] - 1.2e-5 * w));
+        }
+        b.m_surfaces[face.surface_index] = Surface(s);
+    }
+    for (BRepEdge& e : b.m_edges)
+        e.tolerance = std::max(e.tolerance, 4e-5);
+    for (BRepVertex& v : b.m_vertices)
+        v.tolerance = std::max(v.tolerance, 4e-5);
+    const bop::DS ds = bop::fill(a, b, 0.0);
+    for (const bop::Face& f : ds.faces)
+        MINI_CHECK(f.sc_blocks.empty());
+    bop::Report report;
+    const BRep sum = bop::apply(a, b, bop::Operation::Union, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty());
+}

@@ -8,25 +8,25 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 1884 / 1884 with `laika_data` (`FileObj::Read Bunny` needs it) |
+| unit suite, from the repo root | 1885 / 1885 with `laika_data` (`FileObj::Read Bunny` needs it) |
 | score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly |
 | score subset (143 judged) | 134 / 131 / 138 |
 | brep-bench, 581 cases | 303 pass / 278 refused / 0 wrong (304 / 276 / 1 as-is) |
-| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 74 equal / 33 volume-only / 59 different / 34 fail, 0 timeouts |
+| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 79 equal / 33 volume-only / 59 different / 29 fail, 0 timeouts |
 
 The full tier has not been rerun since these fixes. Real parts run about 3 times slower than OCCT (median).
 
 ## Open, by cause
 
-The 34 failures:
+The 29 failures:
 
 | case | rows | first difference |
 |---|---|---|
-| main_block #box, #rot30x, #rot5z | 8 | OCCT's reference is wrong by Monte Carlo. First DS difference for #box is EF: TreatNewVertices fuses 9 EF vertices into one of tolerance 1.23, ours keeps them apart |
-| stock#rot5z | 3 | stock#rot30x (all 5) and stock#rot5z a-b, b-a pass now; on intersection, union and xor OCCT's reference is inconsistent |
-| linkrods#rot5z | 5 | BE99 tolerance matches OCCT now; remaining difference is FF AF34 x BF33 (8 fragments, 1 kept sub-block along shared BE106 against OCCT's 2 curves, 0 new blocks) |
-| threaded_rod_cutter#rot5z, bottle_from_brep#rot5z | 10 | OCCT's reference fails or is inconsistent; not investigated |
-| 00290572_chamfer_12#rot5z | 3 | OCCT's reference is wrong by Monte Carlo; STEP vertex 3.05 from its edge curve, our VV ball 5.68 against OCCT's 4.37 swallows 11 more vertices |
+| main_block #box, #rot30x, #rot5z | 8 | OCCT's reference is wrong by Monte Carlo (`|A|=509.957`: `#box` MC `I=160±16, A-B=328±22` vs OCCT `I=182.57, A-B=158.75`; `#rot30x` MC `I=300±20` vs OCCT `I=0, valid=0`; `#rot5z` MC `I=431±20` vs OCCT `I=3.7e-6, valid=0`) |
+| stock#rot5z | 3 | stock#rot30x (all 5) and stock#rot5z a-b, b-a pass now; on intersection, union and xor STEP face 45 folds back 0.024 and OCCT breaks `|A|=I+(A-B)` by `-0.00142`, `U=|A|+|B|-I` by `+0.00283`, `X=(A-B)+(B-A)` by `-0.00155` |
+| threaded_rod_cutter#rot5z | 5 | OCCT's reference is wrong by Monte Carlo and identities (`|A|=|B|=169.332`, MC `I=154.3±13, A-B=2.45±1.7`; OCCT `I=0, A-B=B-A=169.331, X=169.332`, breaking `X=(A-B)+(B-A)` by `169.33`) |
+| bottle_from_brep#rot5z | 5 | OCCT's reference breaks volume identities (`|A|=|B|=6962.954`, OCCT `I=0, A-B=B-A=4171.142, U=X=8342.285`, breaking `|A|=I+(A-B)` by `+2791.81` and `U=|A|+|B|-I` by `-5583.62`) |
+| 00290572_chamfer_12#rot5z | 3 | OCCT's reference is wrong by Monte Carlo (`|A|=|B|=8593.110`, MC `I=3634±410, A-B=4437±460`; OCCT `I=0, U=A-B=143.207, B-A=0 valid=0, X=FAIL`) |
 | joint34_rot | 3 | AE24/BE76 split 3 against 2, AF30 has an extra In block; IntTools_EdgeEdge::ComputeLineLine not translated |
 | 00042148_fillet_11#rot30x | 2 | SolidInsideOut on a sane secondary solid far from global centre |
 
@@ -35,7 +35,7 @@ The 34 failures:
   cases, cylinder600bore#rot5z, dripmanifold#rot30x.
 - OCCT steps known to differ and not translated: IntTools_EdgeEdge::ComputeLineLine (two straight edges are coincident
   only when both ends of one lie on the other's line; two 0.16 boxes with tolerance 5e-4, one turned 1.5 degrees and
-  lifted 2e-4, fail all four operations with us); IsExistingPaveBlock sub-block absorption into a shared edge.
+  lifted 2e-4, fail all four operations with us).
 - amacchina000#rot5z equals OCCT now, but neither is exact: the two domes differ by up to 0.0212 and both kernels
   call them the same face.
 - OCCT's reference is wrong (Monte Carlo): main_block, sample_round#rot30x, threaded_rod_cutter#rot5z,
