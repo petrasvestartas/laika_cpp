@@ -817,15 +817,22 @@ struct Filler {
         const Surface& s = ds.surface_of(f);
         const double tolerance = edge.tolerance + f.tolerance + ds.fuzzy;
         const auto gap = [&](const Point& q) { return s.closest_point(q).distance(q); };
+        const std::vector<Pave> paves = ordered(edge);
+        size_t block = 0;
+        while (block + 2 < paves.size() && paves[block + 1].t < t)
+            ++block;
+        Edge pb = edge;
+        pb.t0 = paves[block].t;
+        pb.t1 = paves[block + 1].t;
         // The common part of a crossing runs where the edge stays within the tolerance of the surface: by its angle where that is steep, else measured.
         Vector tangent = c.tangent_at(t), normal = s.normal_at(uv[0], uv[1]);
         tangent.normalize_self();
         normal.normalize_self();
         const double sine = std::abs(tangent.dot(normal));
-        double reach = std::min(tolerance / std::max(sine, 0.05), extent(c, edge));
+        double reach = std::min(tolerance / std::max(sine, 0.05), extent(c, pb));
         bool through = false;
         if (sine <= 0.05) {
-            const std::array<double, 2> part = common_part(c, edge, t, tolerance, gap);
+            const std::array<double, 2> part = common_part(c, pb, t, tolerance, gap);
             // IntTools_EdgeFace::MakeType: a common part that stops short of the edge's ends is a vertex, however long: where the edge passes through the surface in it, there.
             const auto above = [&](double at) {
                 const Point q = c.point_at(at);
@@ -833,7 +840,7 @@ struct Filler {
                 const Point on = s.point_at(u, v);
                 return s.normal_at(u, v).dot(Vector(q[0] - on[0], q[1] - on[1], q[2] - on[2])) > 0.0;
             };
-            through = part[0] > edge.t0 && part[1] < edge.t1 && above(part[0]) != above(part[1]);
+            through = part[0] > pb.t0 && part[1] < pb.t1 && above(part[0]) != above(part[1]);
             if (through) {
                 double lo = part[0], hi = part[1];
                 for (int k = 0; k < 60; ++k)
@@ -849,18 +856,44 @@ struct Filler {
             return;
         const Point p = c.point_at(t);
         // A hit where the edge lies on the surface to both sides is no vertex. An edge that crosses at an angle is within a wide tolerance for longer than the probe: it is looked at past that reach.
-        const double step = std::max(probe(c, edge, tolerance), sine > 0.05 ? 1.5 * reach * (edge.t1 - edge.t0) / extent(c, edge) : 0.0);
-        if (!through && t - step > edge.t0 && t + step < edge.t1 && gap(c.point_at(t - step)) <= tolerance && gap(c.point_at(t + step)) <= tolerance)
+        const double step = std::max(probe(c, pb, tolerance), sine > 0.05 ? 1.5 * reach * (pb.t1 - pb.t0) / std::max(extent(c, pb), 1e-300) : 0.0);
+        if (!through && t - step > pb.t0 && t + step < pb.t1 && gap(c.point_at(t - step)) <= tolerance && gap(c.point_at(t + step)) <= tolerance)
             return;
-        // PerformEF, a common part that reaches a pave of the edge: no new vertex, the pave's vertex grows to cover where the edge meets the face.
-        for (const Pave& pave : edge.paves) {
-            const double d = at(pave.vertex).distance(p), limit = tol(pave.vertex) < 0.01 ? std::min(1e4 * tol(pave.vertex), 0.1) : 1e4 * tol(pave.vertex);
-            if (d - reach > std::max(tol(pave.vertex), ds.vertices[ds.real(pave.vertex)].reach) || d >= limit)
+        // PerformEF, a common part that reaches a pave of its block (CheckFacePaves, ForceInterfVF): an edge between two vertices of the face is an In block; else no new vertex, and where the edge truly meets the surface the nearest pave on the face grows to cover it.
+        const std::vector<int> known = face_vertices(f);
+        const auto in_known = [&](int v) { return std::find(known.begin(), known.end(), v) != known.end(); };
+        const auto reaches = [&](int v) {
+            const double d = at(v).distance(p), limit = tol(v) < 0.01 ? std::min(1e4 * tol(v), 0.1) : 1e4 * tol(v);
+            return d - reach <= std::max(tol(v), ds.vertices[v].reach) && d < limit;
+        };
+        int v0 = ds.real(paves[block].vertex), v1 = ds.real(paves[block + 1].vertex);
+        const bool flat = s.kind() == Surface::Kind::Plane || (s.kind() == Surface::Kind::Nurbs && s.nurbs().degree(0) == 1 && s.nurbs().degree(1) == 1);
+        if (v0 != v1 && ((reaches(v0) && reaches(v1)) || (straight(c) && flat && (reaches(v0) || reaches(v1)))) && in_known(v0) && in_known(v1))
+            return;
+        if (at(v1).distance(p) < at(v0).distance(p))
+            std::swap(v0, v1);
+        for (int v : v0 == v1 ? std::vector<int>{v0} : std::vector<int>{v0, v1}) {
+            if (!reaches(v))
                 continue;
-            grow(pave.vertex, d);
-            const std::vector<int> known = face_vertices(f);
-            if (state == 1 && std::find(known.begin(), known.end(), ds.real(pave.vertex)) == known.end())
-                f.in_vertices.push_back(ds.real(pave.vertex));
+            const double d = at(v).distance(p), limit = tol(v) < 0.01 ? std::min(1e4 * tol(v), 0.1) : 1e4 * tol(v);
+            bool in_face = in_known(v);
+            if (!in_face) {
+                for (int ge : f.edges)
+                    in_face = in_face || (!ds.edges[ge].degenerated && nearest(ds.edges[ge], at(v)).distance(at(v)) <= tol(v) + ds.edges[ge].tolerance + ds.fuzzy);
+                const auto [u, w] = s.closest_parameters(at(v));
+                const int sv = f.region.state(Point(u, w, 0));
+                const double dv = s.point_at(u, w).distance(at(v));
+                if (!in_face && sv >= 0 && dv < limit) {
+                    in_face = true;
+                    grow(v, dv + f.tolerance);
+                    if (sv == 1 && std::find(f.in_vertices.begin(), f.in_vertices.end(), v) == f.in_vertices.end())
+                        f.in_vertices.push_back(v);
+                }
+            }
+            if (!in_face)
+                continue;
+            if (s.point_at(uv[0], uv[1]).distance(p) < 1e-9)
+                grow(v, d);
             return;
         }
         const int v = vertex_at(e, f, p, edge.tolerance);
@@ -1875,7 +1908,7 @@ struct Filler {
 DS fill(const BRep& a, const BRep& b, double fuzzy) {
     DS ds;
     ds.fuzzy = fuzzy;
-    Filler filler{ds, {}, {}, {}, {}, {}};
+    Filler filler{ds, {}, {}, {}, {}, {}, {}};
     filler.init(a, b);
     filler.perform_vv();
     filler.perform_ve();

@@ -1,6 +1,6 @@
 # occt_pieces.py <case>: per face of A and B, how many pieces OCCT keeps inside and outside the other operand
 import sys, os
-sys.path.insert(0, '/home/user/laika_cpp/tests/validation/score')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../score'))
 import occt_ref as R
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut
 from OCP.TopoDS import TopoDS

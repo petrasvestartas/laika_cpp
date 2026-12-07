@@ -1,6 +1,6 @@
 # occt_ds.py <specA> <specB> [fuzzy]: OCCT's filled BOPDS_DS, one line per face and per interference
-import sys
-sys.path.insert(0, '/home/user/laika_cpp/tests/validation/score')
+import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../score'))
 import occt_ref as R
 from OCP.BOPAlgo import BOPAlgo_PaveFiller
 from OCP.collections import List_TopoDS_Shape as TopTools_ListOfShape

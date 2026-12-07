@@ -603,3 +603,16 @@ MINI_TEST("BRep BOP", "Edge Lying On A Face Over A Part") {
     MINI_CHECK(joined.solid && joined.failure.empty() && shared.solid && shared.failure.empty());
     MINI_CHECK(std::abs(both.volume_exact() - 3 * Tolerance::PI) < 1e-5 && std::abs(part.volume_exact() - Tolerance::PI) < 1e-5);
 }
+
+MINI_TEST("BRep BOP", "Touch Beside A Pave Outside The Face") {
+    // PerformEF (CheckFacePaves, ForceInterfVF): a cylinder touching a box's upright face 0.0002 above its bottom edge stays within 2e-8 of that upright's corner, which lies outside the cylinder's quarter face. The touch is held by the EE pave on the face's rim, not absorbed by the corner below it.
+    const BRep block = moved(BRep::create_box(20, 10, 1.0001), 10, 5, 1.49995);
+    const BRep rod = moved(BRep::create_cylinder(0.9999, 22), -1, 9.0001, 1.0001).transformed(Xform::rotation_y(90, true));
+    const BRep quarter = bop::apply(rod, moved(BRep::create_box(24, 2, 2), 10, 10.0001, 2.0001), bop::Operation::Intersection);
+    const bop::DS ds = bop::fill(block, quarter, 0.0);
+    for (const bop::Vertex& v : ds.vertices)
+        MINI_CHECK(v.tolerance < 1e-6);
+    bop::Report report;
+    const BRep cut = bop::apply(block, quarter, bop::Operation::Difference, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty());
+}

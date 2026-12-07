@@ -35,7 +35,7 @@ double off(const Spine& s, int i, const Point& x, const Point& e, Vector& n) {
 Cross ball(const Spine& s, double t, double radius, bool convex) {
     const Station st = brep_edge_frame::station(s, t);
     if (radius <= 0.0)
-        return {st.e, st.e, st.e, st.e, 1.0};
+        return {st.e, st.e, st.e, st.e, std::sqrt(0.5 * std::max(0.0, 1.0 + st.n[0].dot(st.n[1])))};
     const double side = convex ? -radius : radius;
     Point c = st.e + (st.n[0] + st.n[1]) * (side / (1.0 + st.n[0].dot(st.n[1])));
     std::array<Vector, 2> n{st.n[0], st.n[1]};

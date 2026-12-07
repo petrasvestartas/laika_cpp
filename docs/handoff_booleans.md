@@ -4,14 +4,14 @@ Goal: `bop::apply(a, b, bop::Operation, fuzzy, bop::Report*)` gives union, inter
 STEP parts and hard cases, as accurate and as fast as OCCT. OCCT and SMLib are oracles only, never linked. The code
 is a close translation of OCCT BOPAlgo / IntTools into our own types; such files are listed in `NOTICE-OCCT.md`.
 
-## State (2026-12-04, after 9aa4fea)
+## State (2026-12-07)
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | all but `FileObj::Read Bunny`, which needs `laika_data` |
+| unit suite, from the repo root | 1880 / 1880 with `laika_data` (`FileObj::Read Bunny` needs it) |
 | score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly |
 | score subset (143 judged) | 134 / 131 / 138 |
-| brep-bench, 581 cases | 301 pass / 280 refused / 0 wrong (last run, after chamfer, draft and fillet; not rerun after the merge with the boolean step) |
+| brep-bench, 581 cases | 303 pass / 278 refused / 0 wrong (304 / 276 / 1 as-is) |
 | 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 69 equal / 31 volume-only / 59 different / 41 fail, 0 timeouts |
 
 The full tier has not been rerun since these fixes. Real parts run about 3 times slower than OCCT (median).
@@ -37,7 +37,7 @@ The 41 failures:
   only when both ends of one lie on the other's line; two 0.16 boxes with tolerance 5e-4, one turned 1.5 degrees and
   lifted 2e-4, fail all four operations with us); IntTools_Context::IsVertexOnLine limits in PutPaveOnCurve;
   `make_in_blocks` wants the exact middle sample inside the face; `tolerant_ef` adds a pave where OCCT's MakeType
-  absorbs it; `ef_point` lacks CheckFacePaves.
+  absorbs it.
 - amacchina000#rot5z equals OCCT now, but neither is exact: the two domes differ by up to 0.0212 and both kernels
   call them the same face.
 - OCCT's reference is wrong (Monte Carlo): main_block, sample_round#rot30x, threaded_rod_cutter#rot5z,
@@ -45,8 +45,7 @@ The 41 failures:
 - No unit test of their own: `coincident_part`, the IsCoincident stretch rule and pave rule of `tolerant_ef`.
 - Constructors exist: `brep_sweep` (face, extrude, revolve, loft, skin, along, slide, turn), `brep_chamfer`,
   `brep_draft` (planes and cylinders), `brep_fillet` / `brep_blend` (rolling ball, constant or running radius, tangent
-  chains, ball corners between planes), `brep_tweak` (faces replaced or moved, topology kept). The last three commits
-  (1eea483, 0907d11, b609aa0) were cut off by a usage limit and are not reviewed: run the suite and the bench first.
+  chains, ball corners between planes), `brep_tweak` (faces replaced or moved, topology kept).
   Missing: screw sweep, helix and spline paths, extrude or revolve up to a face, most `edit/*` cases; about 60 are
   `BRep::offset` / `BRep::hollow` declines. `turn` often fails in the union of its pieces.
 - `brep_check` reports thin curved solids as SolidInsideOut (a half disc revolved 140 degrees far from the axis);

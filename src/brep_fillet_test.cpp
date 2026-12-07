@@ -80,6 +80,11 @@ MINI_TEST("BRep Fillet", "Edge Between Planes") {
     const BRep slab = box(10, 4, 6);
     const BRep half = fillet(slab, {{edge_at(slab, Point(5, 0, 6)), 2}, {edge_at(slab, Point(5, 4, 6)), 2}});
     MINI_CHECK(measures(half, 10 * (4 * 4 + 2 * pi), 2 * (16 + 2 * pi) + 10 * (4 + 4 + 4 + 2 * pi)));
+    // Two rounds two ten-thousandths short of meeting leave a narrow strip between them.
+    const BRep plate = box(20, 10, 2);
+    const double r = 0.9999;
+    const BRep strip = fillet(plate, {{edge_at(plate, Point(10, 10, 0)), r}, {edge_at(plate, Point(10, 10, 2)), r}});
+    MINI_CHECK(measures(strip, 20 * (20 - 2 * (1 - pi / 4) * r * r), 40 * (10 - r) + 20 * (2 - 2 * r) + 40 + 2 * (20 - 2 * (1 - pi / 4) * r * r) + 20 * pi * r) && strip.face_count() == 8);
 }
 
 MINI_TEST("BRep Fillet", "Concave Edge") {
@@ -148,6 +153,9 @@ MINI_TEST("BRep Fillet", "Radius Running Along An Edge") {
     MINI_CHECK(measures(growing, 1000 - (1 - pi / 4) * 70 / 3));
     const BRep vanishing = fillet(cube, {{edge, up ? 2.0 : 0.0, up ? 0.0 : 2.0}});
     MINI_CHECK(measures(vanishing, 1000 - (1 - pi / 4) * 40 / 3));
+    for (const BRepFace& f : vanishing.m_faces)
+        if (vanishing.m_surfaces[f.surface_index].kind() == Surface::Kind::Nurbs)
+            MINI_CHECK(vanishing.m_surfaces[f.surface_index].nurbs().cv_count(0) == 2);
 }
 
 MINI_TEST("BRep Fillet", "Conic Section") {
