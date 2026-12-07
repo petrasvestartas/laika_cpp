@@ -335,3 +335,21 @@ MINI_TEST("Bop FF", "Rippled Domes Start No Line") {
     MINI_CHECK(!along.same_domain && along.curves.empty());
     MINI_CHECK(!across.same_domain && across.curves.size() == 1 && nearest_on_curves(across, Point(2, 0, -0.08)) < 0.05);
 }
+
+MINI_TEST("Bop FF", "Plane Across Grazing Envelope End") {
+    // A half-cylinder turned about a parallel axis has S_u nearly collinear with S_v at u -> 0 (r = 11 - 5/11 u^2), so an axial plane cuts a curve with du/ds -> infinity at that bound and needs end-span refinement past eight rounds.
+    std::vector<Point> pts;
+    for (int i = 0; i <= 16; ++i) {
+        const double u = 0.01 + 3.12 * i / 16.0;
+        for (int j = 0; j <= 16; ++j) {
+            const double v = 1.5 * j / 16.0, x = 10.0 + std::cos(u), y = std::sin(u);
+            pts.push_back(Point(x * std::cos(v) - y * std::sin(v), x * std::sin(v) + y * std::cos(v), 0.3 * v));
+        }
+    }
+    const BRep env = patch(NurbsSurface::create(false, false, 3, 3, 17, 17, pts));
+    const double c60 = 0.5, s60 = 0.5 * std::sqrt(3.0);
+    const BRep axial = patch(NurbsSurface::create(false, false, 1, 1, 2, 2,
+        {Point(8 * c60, 8 * s60, -1), Point(8 * c60, 8 * s60, 1), Point(12 * c60, 12 * s60, -1), Point(12 * c60, 12 * s60, 1)}));
+    const bop_ff::Result r = bop_ff::intersect(axial, 0, env, 0, 0.0);
+    MINI_CHECK(r.curves.size() == 1 && r.curves[0].tolerance < 1e-6 && worst_fit(axial, 0, env, 0, r) <= 1.0);
+}

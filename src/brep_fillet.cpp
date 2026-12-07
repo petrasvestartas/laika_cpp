@@ -158,6 +158,7 @@ std::vector<std::pair<BRep, bool>> corners(const BRep& b, const std::vector<Edge
 BRep fillet(const BRep& solid, const std::vector<Edge>& edges, double tolerance) {
     require(solid.is_solid(), "A fillet needs a solid");
     require(!edges.empty(), "A fillet needs an edge");
+    const brep_classify::Solid classified(solid, false);
     std::vector<Tool> tools;
     for (const Edge& e : edges) {
         require(e.radius > 0.0 || e.radius_end > 0.0, "A fillet needs a radius");
@@ -165,7 +166,7 @@ BRep fillet(const BRep& solid, const std::vector<Edge>& edges, double tolerance)
         const auto [t0, t1] = s.curve.domain();
         const Station mid = brep_edge_frame::station(s, 0.5 * (t0 + t1));
         const bool convex = mid.g[1].dot(mid.n[0]) < 0.0;
-        tools.push_back(brep_blend::wedge(solid, s, e.edge, [&](double t) { return ball(s, t, e.radius_end < 0.0 ? e.radius : e.radius + (e.radius_end - e.radius) * (t - t0) / (t1 - t0), convex); }, tolerance));
+        tools.push_back(brep_blend::wedge(solid, s, e.edge, [&](double t) { return ball(s, t, e.radius_end < 0.0 ? e.radius : e.radius + (e.radius_end - e.radius) * (t - t0) / (t1 - t0), convex); }, tolerance, &classified));
     }
     return brep_blend::applied(solid, tools, corners(solid, edges, tools, tolerance), "A rounded solid", tolerance);
 }

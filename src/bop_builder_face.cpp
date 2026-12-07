@@ -298,6 +298,18 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             outer_of.push_back(static_cast<int>(i));
             faces.push_back({loops[i]});
         }
+    std::vector<Region> outer_regions(outer_of.size());
+    std::vector<std::vector<int>> outer_images(outer_of.size());
+    for (size_t f = 0; f < outer_of.size(); ++f)
+        if (outer_of[f] >= 0) {
+            outer_images[f] = images(loops[outer_of[f]]);
+            outer_regions[f].eps = near;
+            outer_regions[f].whole = region.whole;
+            if (region.whole)
+                outer_regions[f].period = region.period;
+            outer_regions[f].add_loop(polygons[outer_of[f]]);
+        } else
+            outer_regions[f] = bands[-outer_of[f] - 1];
     for (size_t i = 0; i < loops.size(); ++i) {
         if (winds[i] >= 0 || areas[i] >= -small)
             continue;
@@ -305,20 +317,19 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
         const std::vector<int> own = images(loops[i]);
         for (size_t f = 0; f < outer_of.size(); ++f) {
             // The same edges walked the other way bound the face on the other side, not a hole of it.
-            if (outer_of[f] >= 0 && images(loops[outer_of[f]]) == own)
+            if (outer_of[f] >= 0 && outer_images[f] == own)
                 continue;
-            Region r;
-            if (outer_of[f] >= 0) {
-                r.eps = near;
-                r.whole = region.whole;
-                if (region.whole)
-                    r.period = region.period;
-                r.add_loop(polygons[outer_of[f]]);
-            } else
-                r = bands[-outer_of[f] - 1];
+            const Region& r = outer_regions[f];
             int inside = 0;
-            for (const Point& p : polygons[i])
-                inside += r.state(p);
+            const auto& poly = polygons[i];
+            if (poly.size() > 6) {
+                const int s0 = r.state(poly[0]), s1 = r.state(poly[poly.size() / 3]), s2 = r.state(poly[2 * poly.size() / 3]);
+                if (s0 == s1 && s1 == s2 && s0 != 0)
+                    inside = s0;
+            }
+            if (inside == 0)
+                for (const Point& p : poly)
+                    inside += r.state(p);
             // A band holds a hole only when no closed loop inside it does.
             if (inside > 0 && (best < 0 || outer_of[best] < 0 || (outer_of[f] >= 0 && areas[outer_of[f]] < areas[outer_of[best]])))
                 best = static_cast<int>(f);

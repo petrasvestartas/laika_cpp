@@ -162,6 +162,10 @@ bool Region::interior(Point& uv) const {
 }
 
 int samples(const Curve& curve) {
+    if (curve.kind() == Curve::Kind::Line)
+        return 2;
+    if (curve.kind() != Curve::Kind::Nurbs)
+        return 36;
     return std::clamp(4 * curve.nurbs().cv_count(), 8, 256);
 }
 

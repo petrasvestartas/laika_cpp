@@ -1,5 +1,6 @@
 #include "brep_blend.h"
 #include "bop.h"
+#include "brep_check.h"
 #include "brep_classify.h"
 #include "brep_make.h"
 #include "brep_sew.h"
@@ -7,6 +8,7 @@
 #include "primitives.h"
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace laika_cpp::brep_blend {
 namespace {
@@ -72,7 +74,12 @@ std::vector<Curve> outline(const std::vector<Point>& x) {
 
 }
 
-Tool wedge(const BRep& b, const Spine& s, int edge, const std::function<Cross(double)>& cross, double tolerance) {
+Tool wedge(const BRep& b, const Spine& s, int edge, const std::function<Cross(double)>& cross, double tolerance, const brep_classify::Solid* classified) {
+    std::unique_ptr<brep_classify::Solid> local_solid;
+    if (!classified) {
+        local_solid = std::make_unique<brep_classify::Solid>(b, false);
+        classified = local_solid.get();
+    }
     const auto [t0, t1] = s.curve.domain();
     const double tm = 0.5 * (t0 + t1);
     const Station mid = brep_edge_frame::station(s, tm);
@@ -83,12 +90,12 @@ Tool wedge(const BRep& b, const Spine& s, int edge, const std::function<Cross(do
     const Cross m = cross(tm);
     const double weight = m.weight;
     require(m.p.distance(m.q) > tolerance, "A blend needs a width on either face");
-    require(brep_classify::point(b, m.p, tolerance) == State::Boundary && brep_classify::point(b, m.q, tolerance) == State::Boundary, "A blend runs off a face of its edge");
+    require(brep_classify::point(*classified, m.p, tolerance) == State::Boundary && brep_classify::point(*classified, m.q, tolerance) == State::Boundary, "A blend runs off a face of its edge");
     // Past its two faces a straight section runs on where that changes nothing, so that it crosses them rather than ends on them.
     std::array<double, 2> past{0.0, 0.0};
     if (weight <= 0.0)
         for (int i = 0; i < 2; ++i)
-            if (brep_classify::point(b, (i ? m.q : m.p) + ((i ? m.q : m.p) - (i ? m.p : m.q)) * 0.125, tolerance) == harmless)
+            if (brep_classify::point(*classified, (i ? m.q : m.p) + ((i ? m.q : m.p) - (i ? m.p : m.q)) * 0.125, tolerance) == harmless)
                 past[i] = 0.125;
     const auto inside = [&](const std::array<Point, 3>& tri, const Point& x) {
         double least = 1e300, most = -1e300;
@@ -105,7 +112,7 @@ Tool wedge(const BRep& b, const Spine& s, int edge, const std::function<Cross(do
     };
     double beyond = 0.0;
     for (double k : {1.0, 2.0, 4.0, 0.5, 0.25}) {
-        bool ok = brep_classify::point(b, apex(m, k), tolerance) == harmless;
+        bool ok = brep_classify::point(*classified, apex(m, k), tolerance) == harmless;
         const std::array<Point, 3> tri{m.p + (m.p - m.q) * 0.25, m.q + (m.q - m.p) * 0.25, apex(m, k)};
         for (int i = 0; i < 2 && ok; ++i)
             for (double f : {0.25, 0.5, 0.75})
@@ -129,7 +136,7 @@ Tool wedge(const BRep& b, const Spine& s, int edge, const std::function<Cross(do
             const Cross& x = tool.ends[end];
             const Vector d = s.curve.evaluate(end ? t1 : t0, 1)[1] * (end ? 1.0 : -1.0);
             const double reach = std::max(x.e.distance(x.p), x.e.distance(x.q));
-            if (reach > tolerance && brep_classify::point(b, x.p + (x.q - x.p) * 0.5 + d.normalized() * (0.01 * reach), tolerance) == harmless)
+            if (reach > tolerance && brep_classify::point(*classified, x.p + (x.q - x.p) * 0.5 + d.normalized() * (0.01 * reach), tolerance) == harmless)
                 (end ? tb : ta) += (end ? 1.0 : -1.0) * reach / d.magnitude();
         }
     if (!closed)
@@ -259,13 +266,17 @@ BRep applied(const BRep& solid, const std::vector<Tool>& tools, const std::vecto
         }
     }
     steps.insert(steps.end(), closing.begin(), closing.end());
+    const auto vol_of = [](const BRep& s) {
+        const double v = brep_check::solid_volume(s);
+        return std::isfinite(v) ? v : s.volume_exact(1e-4);
+    };
     BRep result = solid;
-    double volume = solid.volume_exact();
+    double volume = vol_of(solid);
     for (const auto& [tool, cut] : steps) {
         bop::Report report;
         result = bop::apply(result, tool, cut ? bop::Operation::Difference : bop::Operation::Union, 0.0, &report);
         require(report.failure.empty(), what + ": a wedge is not " + (cut ? "cut: " : "joined: ") + report.failure);
-        const double after = result.volume_exact();
+        const double after = vol_of(result);
         require(cut ? after < volume : after > volume, what + ": a wedge changes nothing");
         volume = after;
     }

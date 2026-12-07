@@ -74,4 +74,7 @@ bool crossing(const Curve2d& p, double p0, double p1, const Curve2d& q, double q
 /// BRepCheck_Analyzer: every vertex, edge, wire, face, shell and solid measured natively on its Surface, Curve and Curve2d, without meshing
 Report check(const BRep& brep, const Options& options = {});
 
+/// Fast Green's-theorem solid volume over face pcurves, or NaN where a face is doubly periodic or lacks complete pcurves
+double solid_volume(const BRep& brep);
+
 }

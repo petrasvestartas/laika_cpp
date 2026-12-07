@@ -1061,9 +1061,29 @@ static void cases_constructed() {
     };
     CASES["loft/slab-pinched-on-four-guides"] = [=] { return on_guides({{12, 3.2, 0}, {18, -2.8, 8}, {15, 0.2, 19}, {3, 12.2, 24}}); };
     CASES["loft/square-spire-on-four-guides"] = [=] { return on_guides({{9, 9, 0}, {15, 15, 8}, {12, 12, 19}, {0, 0, 24}}); };
-    for (const char* c : {"sweep/helical-pipe", "sweep/helical-pipe-forty-turns", "sweep/helical-pipe-round-ends", "spline/pipe-on-planar-cubic", "spline/pipe-on-twisted-cubic",
-                          "spline/square-on-planar-cubic"})
-        REFUSE[c] = "brep_sweep::along runs along lines and arcs of circles only: no helix and no spline for a path";
+    auto helical_pipe = [=](double turns, bool round) {
+        const Vector t0 = Vector(0, 10, 5.0 / (2 * PI)).normalized();
+        const BRep disk = brep_sweep::face({Curve::circle(Point(10, 0, 0), X3, t0.cross(X3), 1)});
+        return brep_sweep::along(disk, {brep_sweep::spiral(O3, Z3, 5, 2 * PI * turns, Point(10, 0, 0))}, 1e-7, round);
+    };
+    CASES["sweep/helical-pipe"] = [=] { return helical_pipe(3, false); };
+    CASES["sweep/helical-pipe-forty-turns"] = [=] { return helical_pipe(40, false); };
+    CASES["sweep/helical-pipe-round-ends"] = [=] { return helical_pipe(3, true); };
+    CASES["spline/pipe-on-planar-cubic"] = [=] {
+        const Vector t0 = Vector(3, -4, 0).normalized();
+        return brep_sweep::along(brep_sweep::face({Curve::circle(O3, Z3, t0.cross(Z3), 20)}),
+                                 {Curve(NurbsCurve::create(false, 3, {O3, Point(12, -16, 0), Point(32, -16, 0), Point(44, 0, 0)}))});
+    };
+    CASES["spline/pipe-on-twisted-cubic"] = [=] {
+        const Vector t0 = Vector(3, 4, 0).normalized();
+        return brep_sweep::along(brep_sweep::face({Curve::circle(O3, Z3, t0.cross(Z3), 8)}),
+                                 {Curve(NurbsCurve::create(false, 3, {O3, Point(12, 16, 0), Point(26, 8, 0), Point(24, 0, 16)}))});
+    };
+    CASES["spline/square-on-planar-cubic"] = [=] {
+        const Vector u(-0.6, 0.8, 0);
+        const BRep sq = brep_sweep::face(brep_sweep::polygon({O3 - u * 10 - Z3 * 10, O3 + u * 10 - Z3 * 10, O3 + u * 10 + Z3 * 10, O3 - u * 10 + Z3 * 10}));
+        return brep_sweep::along(sq, {Curve(NurbsCurve::create(false, 3, {O3, Point(16, 12, 0), Point(18, 26, 0), Point(12, 34, 0)}))});
+    };
     REFUSE["sweep/round-cornered-pipe"] = "brep_sweep::along miters a corner of its path; it has no round joint";
     REFUSE["sweep/narrowing-bend"] = "brep_sweep::along carries one section unchanged; it has no section that narrows round a bend";
     for (const char* c : {"loft/twisted-tapering-square", "loft/twisted-thin-blade"})
@@ -1125,6 +1145,54 @@ static void cases_constructed() {
     CASES["swept/ball-swung-groove"] = [=] { return D(box(-6, -6, -8, 18, 18, 0), swung(ball(3, {12, 0, 0}, {0, 1, 0}), 0, 90)); };
     CASES["swept/square-bar-on-its-edge-swung"] = [=] { return swung(prism({{4, 0}, {6, 2}, {8, 0}, {6, -2}}, 0, 3), 0, 90); };
 
+    // a solid screwed about an axis
+    auto screwed = [](const BRep& tool, const Point& origin, const Vector& axis, double pitch, double start, double stop) {
+        const Vector w = axis.normalized();
+        const double a0 = start * PI / 180;
+        const Xform place = Xform::translation(w[0] * pitch * start / 360, w[1] * pitch * start / 360, w[2] * pitch * start / 360)
+            * (Xform::translation(origin[0], origin[1], origin[2]) * (Xform::rotation(w, a0) * Xform::translation(-origin[0], -origin[1], -origin[2])));
+        return brep_sweep::screw(moved(tool, place), origin, w, pitch, (stop - start) * PI / 180);
+    };
+    CASES["swept/tetrahedron-screwed"] = [=] {
+        const Point a(5, 1, 1), b(5, -1, -1), c(3, 1, -1), d(3, -1, 1);
+        const BRep tet = brep_sew::solid({brep_sweep::face(brep_sweep::polygon({a, b, c})), brep_sweep::face(brep_sweep::polygon({a, d, b})),
+                                          brep_sweep::face(brep_sweep::polygon({a, c, d})), brep_sweep::face(brep_sweep::polygon({b, d, c}))});
+        return screwed(tet, O3, Z3, 5, 0, 540);
+    };
+    CASES["swept/box-screwed-inside-a-rod"] = [=] { return D(cylz(5, 0, 0, 0, 20), screwed(box(2.5, -0.5, 2, 3.5, 0.5, 3), O3, Z3, 4, 0, 720)); };
+    CASES["swept/box-screwed-inside-a-tilted-rod"] = [=] {
+        const Vector u(2.0 / 3, -2.0 / 3, 1.0 / 3), v(2.0 / 3, 1.0 / 3, -2.0 / 3), w(1.0 / 3, 2.0 / 3, 2.0 / 3);
+        const Xform frame = Xform::from_axes(u, v, w);
+        const BRep rod = cyl(5, {0, 0, 0}, {20 * w[0], 20 * w[1], 20 * w[2]});
+        const BRep tool = moved(box(2.5, -0.5, 2, 3.5, 0.5, 3), frame);
+        return D(rod, screwed(tool, O3, w, 4, 0, 720));
+    };
+    CASES["scale/box-screwed-inside-a-rod-a-hundred-times-larger"] = [=] {
+        return D(cylz(500, 0, 0, 0, 2000), screwed(box(250, -50, 200, 350, 50, 300), O3, Z3, 400, 0, 720));
+    };
+    CASES["swept/ball-thread-groove"] = [] { return D(cylz(5, 0, 0, 0, 20), brep_sweep::screw(ball(1, {5, 0, -2}), O3, Z3, 4, 12 * PI)); };
+    CASES["swept/square-bar-screwed-partway-up-rod"] = [=] { return D(cylz(5, 0, 0, 0, 20), screwed(box(4, -8, -1, 12, 8, 1), O3, Z3, 6, -120, 600)); };
+    CASES["swept/square-bar-screwed-through-rod"] = [=] { return D(cylz(5, 0, 0, 0, 20), screwed(box(4, -8, -1, 12, 8, 1), O3, Z3, 6, -90, 1350)); };
+    CASES["swept/short-bar-screwed-through-rod"] = [=] { return D(cylz(5, 0, 0, 0, 20), screwed(box(4, -1.5, -1, 12, 1.5, 1), O3, Z3, 6, -90, 1350)); };
+    CASES["swept/fine-thread-with-sharp-crests"] = [=] { return D(cylz(5, 0, 0, 0, 20), screwed(box(4.5, -8, -0.45, 12, 8, 0.45), O3, Z3, 1, -180, 7380)); };
+    CASES["swept/ball-end-mill-screwed-across-ring-sector"] = [=] {
+        const double s = std::sqrt(0.5);
+        const BRep mill = brep_sweep::revolve(brep_sweep::face({brep_sweep::arc(xz(10, -1), xz(10 + s, -s), xz(11, 0)), seg(xz(11, 0), xz(11, 3)),
+                                                                seg(xz(11, 3), xz(10, 3)), seg(xz(10, 3), xz(10, -1))}),
+                                              Point(10, 0, 0), Z3);
+        return D(moved(ring_sector(8, 12, -2, 2, 60), Xform::rotation_z(-PI / 6)), screwed(mill, O3, Z3, 3, -60, 60));
+    };
+    CASES["swept/drum-screwed-across-ring-sector"] = [=] { return D(ring_sector(8, 12, -1, 1, 60), screwed(cylz(1, 10, 0, -0.5, 0.5), O3, Z3, 0.5, -140, 140)); };
+    CASES["swept/frustum-screwed-across-ring-sector"] = [=] {
+        return D(ring_sector(8, 12, -1, 1, 60), screwed(frustum(0.4, 1, {10, 0, -0.6}, {0, 0, 2}), O3, Z3, 2, -140, 140));
+    };
+    CASES["swept/ball-screwed-round-a-tight-helix"] = [] { return brep_sweep::screw(ball(2, {1.5, 0, 0}), O3, Z3, 3, 4 * PI); };
+    CASES["swept/ball-screwed-round-a-tight-helix-on-a-tilted-axis"] = [] {
+        const Vector w(1.0 / 3, 2.0 / 3, 2.0 / 3);
+        return brep_sweep::screw(ball(2, {1, -1, 0.5}), O3, w, 3, 4 * PI);
+    };
+    CASES["scale/ball-screwed-round-a-tight-helix-ten-times-larger"] = [] { return brep_sweep::screw(ball(20, {15, 0, 0}), O3, Z3, 30, 4 * PI); };
+
     CASES["parts/turned-shaft"] = [] {
         double h = 4 / std::sqrt(2.0);
         return turned({seg(xz(0, 0), xz(20, 0)), seg(xz(20, 0), xz(20, 60)), seg(xz(20, 60), xz(16, 60)), brep_sweep::arc(xz(16, 60), xz(16 - h, 64 - h), xz(12, 64)),
@@ -1152,23 +1220,28 @@ static void cases_constructed() {
         return U(U(turn, cyl(20, {-40, 0, 18}, {40, 0, 0})), cyl(20, {18, 0, -40}, {0, 0, 40}));
     };
 
-    // extrude and revolve up to a face: the kernel has no such feature; the boss is run on into the body it lands on and united
+    // extrude and revolve up to a face
     CASES["feature/pad-down-to-cylinder"] = [] {
-        BRep pad = brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon({Point(-3, -3, 15), Point(3, -3, 15), Point(3, 3, 15), Point(-3, 3, 15)})), Vector(0, 0, -15));
-        return U(cyl(10, {-20, 0, 0}, {40, 0, 0}), pad);
+        BRep body = cyl(10, {-20, 0, 0}, {40, 0, 0});
+        BRep sq = brep_sweep::face(brep_sweep::polygon({Point(-3, -3, 15), Point(3, -3, 15), Point(3, 3, 15), Point(-3, 3, 15)}));
+        return U(body, brep_sweep::extrude_to(sq, Vector(0, 0, -1), body));
     };
     CASES["feature/post-up-to-dome"] = [] {
         BRep shell = D(I(ball(20, {0, 0, 0}), box(-21, -21, 0, 21, 21, 21)), ball(18, {0, 0, 0}));
         BRep dome = U(cylz(20, 0, 0, -2, 0), shell);
-        return U(dome, brep_sweep::extrude(brep_sweep::face({ring(3, 0)}), Vector(0, 0, 19)));
+        return U(dome, brep_sweep::extrude_to(brep_sweep::face({ring(3, 0)}), Vector(0, 0, 1), dome));
     };
     CASES["feature/rib-revolved-to-a-stop"] = [] {
         BRep stop = moved(turned(xz_polygon({{0, 0}, {25, 0}, {25, 10}, {0, 10}}), PI / 12), Xform::rotation_z(2 * PI / 3));
         BRep base = U(cylz(10, 0, 0, 0, 10), stop);
-        return U(base, turned(xz_polygon({{5, 0}, {20, 0}, {20, 4}, {5, 4}}), 127.5 * PI / 180));
+        return U(base, brep_sweep::revolve_to(brep_sweep::face(xz_polygon({{5, 0}, {20, 0}, {20, 4}, {5, 4}})), O3, Z3, base));
     };
-    for (const char* c : {"feature/pad-down-to-cylinder", "feature/post-up-to-dome", "feature/rib-revolved-to-a-stop"})
-        WORKAROUND[c] = "no extrude or revolve up to a face: the boss is run on into the body it lands on and united";
+    CASES["feature/hole-through-the-upper-arm"] = [] {
+        BRep bracket = moved(brep_sweep::extrude(brep_sweep::face(xz_polygon({{0, 0}, {40, 0}, {40, 6}, {6, 6}, {6, 24}, {40, 24}, {40, 30}, {0, 30}})), Vector(0, 20, 0)),
+                             Xform::translation(0, -10, 0));
+        BRep hole = brep_sweep::face({Curve::circle(Point(28, 0, 30), Vector(1, 0, 0), Vector(0, 1, 0), 4)});
+        return D(bracket, brep_sweep::extrude_to(hole, Vector(0, 0, -1), bracket));
+    };
 }
 
 // ─────────────────────────────── chamfer ───────────────────────────────
@@ -1758,7 +1831,7 @@ static std::string refusal(const std::string& id) {
     if (r != REFUSE.end()) return r->second;
     std::string cat = id.substr(0, id.find('/'));
     if (cat == "swept" || cat == "cnc")
-        return "not built: brep_sweep::slide and turn sweep a solid along a line or about an axis where its faces meet the motion along planes; no screw, no spline path, no torus, no two motions at once";
+        return "not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once";
     if (cat == "sweep") return "brep_sweep::along does not build this sweep";
     if (cat == "loft") return "brep_sweep::loft and skin do not build this loft";
     if (cat == "edit") return "brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)";
@@ -1769,9 +1842,9 @@ static std::string refusal(const std::string& id) {
         return "not written in this runner";
     if (cat == "geometry") return "not written in this runner";
     if (cat == "parts") return "laika_cpp has no fillet and no draft";
-    if (cat == "feature") return "laika_cpp has no extrude or revolve up to a face";
+    if (cat == "feature") return "not written in this runner";
     if (cat == "scale") {
-        if (id.find("screwed") != std::string::npos || id.find("spun") != std::string::npos) return "brep_sweep::slide and turn do not build this sweep of a solid";
+        if (id.find("screwed") != std::string::npos || id.find("spun") != std::string::npos) return "brep_sweep::slide, turn and screw do not build non-planar contacts";
         if (id.find("grown") != std::string::npos) return "not written in this runner: offset cases not implemented here";
         if (id.find("rounded") != std::string::npos) return "laika_cpp has no fillet";
     }

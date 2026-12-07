@@ -379,19 +379,30 @@ struct Builder {
             if (pieces[k].twin < 0)
                 groups[root(static_cast<int>(k))].push_back(static_cast<int>(k));
         const std::vector<std::array<int, 2>> votes = edge_states(operands);
+        std::array<Box, 2> op_box;
+        for (const Face& f : ds.faces)
+            for (int d = 0; d < 3; ++d) {
+                op_box[f.operand].lo[d] = std::min(op_box[f.operand].lo[d], f.box.lo[d]);
+                op_box[f.operand].hi[d] = std::max(op_box[f.operand].hi[d], f.box.hi[d]);
+            }
         std::array<std::unique_ptr<brep_classify::Solid>, 2> solids;
+        std::array<bool, 2> tried_solid{};
         std::array<std::unique_ptr<Mesh>, 2> meshes;
         std::array<bool, 2> meshed{};
-        // The point classifier reads NURBS.
         std::array<BRep, 2> plain;
-        for (int o = 0; o < 2; ++o)
-            try {
-                if (!ds.brep(o).is_nurbs())
-                    plain[o] = ds.brep(o).as_nurbs();
-                solids[o] = std::make_unique<brep_classify::Solid>(ds.brep(o).is_nurbs() ? ds.brep(o) : plain[o]);
-            } catch (const std::exception& error) {
-                report.log.push_back(std::string("classifier: ") + error.what());
+        const auto get_solid = [&](int o) -> const brep_classify::Solid* {
+            if (!tried_solid[o]) {
+                tried_solid[o] = true;
+                try {
+                    if (!ds.brep(o).is_nurbs())
+                        plain[o] = ds.brep(o).as_nurbs();
+                    solids[o] = std::make_unique<brep_classify::Solid>(ds.brep(o).is_nurbs() ? ds.brep(o) : plain[o], false);
+                } catch (const std::exception& error) {
+                    report.log.push_back(std::string("classifier: ") + error.what());
+                }
             }
+            return solids[o].get();
+        };
         for (const auto& [unused, group] : groups) {
             const int other = 1 - ds.faces[pieces[group[0]].face].operand;
             int state = 2, first = -1, in = 0, out = 0;
@@ -409,14 +420,21 @@ struct Builder {
                     continue;
                 if (first < 0)
                     first = group[i];
-                if (!solids[other])
+                const double tolerance = std::max(ds.faces[piece.face].tolerance, 1e-7) + ds.fuzzy;
+                Box probe;
+                probe.add(piece.point);
+                if (!op_box[other].overlaps(probe, tolerance)) {
+                    state = -1;
+                    break;
+                }
+                const brep_classify::Solid* classifier = get_solid(other);
+                if (!classifier)
                     break;
                 try {
-                    const double tolerance = std::max(ds.faces[piece.face].tolerance, 1e-7) + ds.fuzzy;
                     // A point on the other operand tells nothing: a piece that touches it where it was sampled, as a ball does a face, is asked at other places.
                     std::vector<Point> points{piece.point};
                     for (size_t k = 0; k < points.size() && state == 2; ++k) {
-                        const brep_classify::State s = brep_classify::point(*solids[other], points[k], tolerance);
+                        const brep_classify::State s = brep_classify::point(*classifier, points[k], tolerance);
                         state = s == brep_classify::State::Inside ? 1 : s == brep_classify::State::Outside ? -1 : 2;
                         on = on || s == brep_classify::State::Boundary;
                         if (k > 0 || state != 2)
@@ -641,12 +659,29 @@ void cover_crossings(BRep& b) {
     };
     for (const BRepFace& f : b.m_faces) {
         const Surface& s = b.m_surfaces[f.surface_index];
+        std::map<int, int> degree;
+        bool any_curved = false;
+        for (const BRepRef& wire : f.wires)
+            for (const BRepRef& use : b.m_wires[wire.index].edges) {
+                const BRepEdge& e = b.m_edges[use.index];
+                const auto pc = std::find_if(e.pcurves.begin(), e.pcurves.end(), [&](const BRepCurveOnSurface& c) { return c.surface_index == f.surface_index; });
+                if (e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex || pc == e.pcurves.end())
+                    continue;
+                ++degree[e.start_vertex];
+                ++degree[e.end_vertex];
+                const bool second = use.orientation == BRepOrientation::Reversed && pc->curve_2d_index_2 >= 0;
+                any_curved = any_curved || b.m_curves_2d[second ? pc->curve_2d_index_2 : pc->curve_2d_index].kind() != Curve::Kind::Line;
+            }
+        if (!any_curved)
+            continue;
         std::vector<End> ends;
         for (const BRepRef& wire : f.wires)
             for (const BRepRef& use : b.m_wires[wire.index].edges) {
                 const BRepEdge& e = b.m_edges[use.index];
                 const auto pc = std::find_if(e.pcurves.begin(), e.pcurves.end(), [&](const BRepCurveOnSurface& c) { return c.surface_index == f.surface_index; });
                 if (e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex || pc == e.pcurves.end())
+                    continue;
+                if (degree[e.start_vertex] < 2 && degree[e.end_vertex] < 2)
                     continue;
                 const bool second = use.orientation == BRepOrientation::Reversed && pc->curve_2d_index_2 >= 0;
                 const auto [t0, t1] = b.pcurve_range(*pc, second);
@@ -657,7 +692,10 @@ void cover_crossings(BRep& b) {
                     length += c.at(k / 8.0).distance(c.at((k + 1) / 8.0));
                 // Half of the pcurve from each end, sampled closer towards the vertex.
                 for (bool last : {false, true}) {
-                    ends.push_back({last ? e.end_vertex : e.start_vertex, use.index, length, &p, {}, {}});
+                    const int vtx = last ? e.end_vertex : e.start_vertex;
+                    if (degree[vtx] < 2)
+                        continue;
+                    ends.push_back({vtx, use.index, length, &p, {}, {}});
                     for (int k = 0; k <= 32; ++k) {
                         ends.back().t.push_back(last ? t1 - (t1 - t0) * k * k / 2048.0 : t0 + (t1 - t0) * k * k / 2048.0);
                         ends.back().uv.push_back(p.point_at(ends.back().t.back()));
