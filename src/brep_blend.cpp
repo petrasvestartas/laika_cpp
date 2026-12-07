@@ -195,33 +195,85 @@ Tool wedge(const BRep& b, const Spine& s, int edge, const std::function<Cross(do
     for (size_t piece = 0; piece + 1 < breaks.size(); ++piece) {
         const double u0 = breaks[piece], u1 = breaks[piece + 1];
         std::array<NurbsCurve, 5> rails; // the control point's as it is weighted, and the weight
+        const auto weighted = [&](double t) {
+            std::vector<Point> x = profile(t);
+            if (weight > 0.0)
+                x[3] = Point(x[3][0] * x[4][0], x[3][1] * x[4][0], x[3][2] * x[4][0]);
+            return x;
+        };
+        std::array<Vector, 5> d0{}, d1{};
+        if (!straight) {
+            const double du = 1e-3 * (u1 - u0);
+            std::array<std::vector<Point>, 5> s0, s1;
+            for (int m = 0; m < 5; ++m) {
+                s0[m] = weighted(u0 + m * du);
+                s1[m] = weighted(u1 - m * du);
+            }
+            for (int i = 0; i < 5; ++i) {
+                d0[i] = (Vector(s0[0][i][0], s0[0][i][1], s0[0][i][2]) * -25.0 + Vector(s0[1][i][0], s0[1][i][1], s0[1][i][2]) * 48.0
+                    + Vector(s0[2][i][0], s0[2][i][1], s0[2][i][2]) * -36.0 + Vector(s0[3][i][0], s0[3][i][1], s0[3][i][2]) * 16.0
+                    + Vector(s0[4][i][0], s0[4][i][1], s0[4][i][2]) * -3.0) * (1.0 / (12.0 * du));
+                d1[i] = (Vector(s1[0][i][0], s1[0][i][1], s1[0][i][2]) * 25.0 + Vector(s1[1][i][0], s1[1][i][1], s1[1][i][2]) * -48.0
+                    + Vector(s1[2][i][0], s1[2][i][1], s1[2][i][2]) * 36.0 + Vector(s1[3][i][0], s1[3][i][1], s1[3][i][2]) * -16.0
+                    + Vector(s1[4][i][0], s1[4][i][1], s1[4][i][2]) * 3.0) * (1.0 / (12.0 * du));
+            }
+        }
+        std::vector<std::vector<Point>> cached;
         for (int n = straight ? 1 : 8;; n *= 2) {
             require(n <= 2048, "A blend's surface is not met within the tolerance");
-            const auto weighted = [&](double t) {
-                std::vector<Point> x = profile(t);
-                if (weight > 0.0)
-                    x[3] = Point(x[3][0] * x[4][0], x[3][1] * x[4][0], x[3][2] * x[4][0]);
-                return x;
-            };
+            if (cached.empty()) {
+                cached.resize(n + 1);
+                for (int k = 0; k <= n; ++k)
+                    cached[k] = weighted(u0 + (u1 - u0) * k / n);
+            }
             std::array<std::vector<Point>, 5> points;
-            std::vector<double> parameters;
+            std::vector<double> parameters(n + 1);
+            for (int i = 0; i < 5; ++i)
+                points[i].resize(n + 1);
             for (int k = 0; k <= n; ++k) {
-                parameters.push_back(u0 + (u1 - u0) * k / n);
-                const std::vector<Point> x = weighted(parameters.back());
+                parameters[k] = u0 + (u1 - u0) * k / n;
                 for (int i = 0; i < 5; ++i)
-                    points[i].push_back(x[i]);
+                    points[i][k] = cached[k][i];
             }
             for (int i = 0; i < 5; ++i)
-                rails[i] = straight ? NurbsCurve::create(false, 1, points[i]) : NurbsCurve::create_interpolated(points[i], parameters);
+                rails[i] = straight ? NurbsCurve::create(false, 1, points[i])
+                    : NurbsCurve::create_interpolated_with_end_derivatives(points[i], parameters, d0[i], d1[i]);
+            if (straight)
+                break;
             double off = 0.0;
-            for (int k = 0; k < n && !straight; k += std::max(1, n / 16)) {
-                const double t = u0 + (u1 - u0) * (k + 0.5) / n;
-                const std::vector<Point> x = weighted(t);
-                for (int i = 0; i < 5; ++i)
-                    off = std::max(off, rails[i].point_at(t).distance(x[i]));
+            const int step = std::max(1, n / 16);
+            std::vector<std::pair<int, std::vector<Point>>> probes;
+            for (int k = 0; k < n; k += step)
+                probes.push_back({k, weighted(u0 + (u1 - u0) * (k + 0.5) / n)});
+            for (int i = 0; i < 5; ++i) {
+                double err = 0.0;
+                for (const auto& [k, x] : probes)
+                    err = std::max(err, rails[i].point_at(u0 + (u1 - u0) * (k + 0.5) / n).distance(x[i]));
+                if (err >= 0.01 * tolerance || !rails[i].is_valid()) {
+                    NurbsCurve alt = NurbsCurve::create_interpolated(points[i], parameters);
+                    if (alt.is_valid()) {
+                        double alt_err = 0.0;
+                        for (const auto& [k, x] : probes)
+                            alt_err = std::max(alt_err, alt.point_at(u0 + (u1 - u0) * (k + 0.5) / n).distance(x[i]));
+                        if (!rails[i].is_valid() || alt_err < err) {
+                            rails[i] = std::move(alt);
+                            err = alt_err;
+                        }
+                    }
+                }
+                off = std::max(off, err);
             }
             if (off < 0.01 * tolerance)
                 break;
+            std::vector<std::vector<Point>> next(2 * n + 1);
+            for (int k = 0; k <= n; ++k)
+                next[2 * k] = std::move(cached[k]);
+            for (auto& [k, x] : probes)
+                next[2 * k + 1] = std::move(x);
+            for (int k = 0; k < n; ++k)
+                if (next[2 * k + 1].empty())
+                    next[2 * k + 1] = weighted(u0 + (u1 - u0) * (k + 0.5) / n);
+            cached = std::move(next);
         }
         if (weight <= 0.0)
             sheets.push_back(brep_sew::face(Primitives::create_ruled(rails[0], rails[1]), tolerance));

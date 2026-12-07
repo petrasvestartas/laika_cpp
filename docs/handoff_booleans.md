@@ -8,14 +8,15 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 1892 / 1892 with `laika_data` (`FileObj::Read Bunny` needs it) |
+| unit suite, from the repo root | 1894 / 1894 with `laika_data` (`FileObj::Read Bunny` needs it) |
 | score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly |
 | score subset (143 judged) | 134 / 131 / 138 |
-| brep-bench, 581 cases | 321 pass / 1 built / 259 refused / 0 wrong (322 / 1 / 258 / 0 as-is, 0 workarounds) |
-| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 86 equal / 31 volume-only / 59 different / 24 fail, 0 timeouts |
+| brep-bench, 581 cases | 322 pass / 1 built / 258 refused / 0 wrong (322 / 1 / 258 / 0 as-is, 0 workarounds) |
+| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 86 equal / 32 volume-only / 58 different / 24 fail, 0 timeouts |
 
-The full tier has not been rerun since these fixes. On the 280 common passing `brep-bench` cases `laika_cpp` runs at
-13.31 ms geomean vs OCCT 9.18 ms (11.26 ms vs OCCT 11.78 ms on `boolean/`).
+The full tier has not been rerun since these fixes. On the 280 baseline common passing `brep-bench` cases `laika_cpp`
+runs at 7.40 ms geomean vs OCCT 9.18 ms (9.16 ms vs OCCT 11.00 ms across all 298 common passing cases; 7.02 ms vs OCCT
+11.78 ms on `boolean/`).
 
 ## Open, by cause
 
@@ -29,19 +30,16 @@ The 24 failures (all 24 where OCCT's reference breaks a volume identity or Monte
 | bottle_from_brep#rot5z | 5 | OCCT's reference breaks volume identities (`|A|=|B|=6962.954`, OCCT `I=0, A-B=B-A=4171.142, U=X=8342.285`, breaking `|A|=I+(A-B)` by `+2791.81` and `U=|A|+|B|-I` by `-5583.62`) |
 | 00290572_chamfer_12#rot5z | 3 | OCCT's reference is wrong by Monte Carlo (`|A|=|B|=8593.110`, MC `I=3634±410, A-B=4437±460`; OCCT `I=0, U=A-B=143.207, B-A=0 valid=0, X=FAIL`) |
 
-- Of the 59 "different" rows, 23 are marked `where=occt` by the judge and 21 more are OCCT reference bugs by Monte
+- Of the 58 "different" rows, 23 are marked `where=occt` by the judge and 21 more are OCCT reference bugs by Monte
   Carlo or identities: `sample_round#rot30x` (4), `Pump_TopCover#rot30x` (5), `elem16_self` (5), `elem04_self` (1),
-  `00015160_chamfer_12#sph` (1), `doorlatch#sph` (2), `00290572_chamfer_12#cyl` (3). Of the remaining 15,
-  `00170968_fillet_10#rot30x xor` hits the 5M quadrature budget in `brep_measure`, and 14 (`16P-03303`, `elem00_*`)
-  match topology and internal identities within `1e-9` but miss `gap` with unmeasured `occt_closure`.
-- OCCT steps known to differ and not translated: IntTools_EdgeEdge::ComputeLineLine (two straight edges are coincident
-  only when both ends of one lie on the other's line; two 0.16 boxes with tolerance 5e-4, one turned 1.5 degrees and
-  lifted 2e-4, fail all four operations with us), recursive `PostTreatFF`, and `PutSEInOtherFaces`.
+  `00015160_chamfer_12#sph` (1), `doorlatch#sph` (2), `00290572_chamfer_12#cyl` (3). All 14 remaining rows
+  (`16P-03303`, `elem00_*`) match topology and internal identities within `1e-9` but miss `gap` with unmeasured
+  `occt_closure`.
+- OCCT steps known to differ and not translated: recursive `PostTreatFF` and `PutSEInOtherFaces`.
 - amacchina000#rot5z equals OCCT now, but neither is exact: the two domes differ by up to 0.0212 and both kernels
   call them the same face.
 - OCCT's reference is wrong (Monte Carlo): main_block, sample_round#rot30x, threaded_rod_cutter#rot5z,
   chamfer_12#rot5z, elem16_self, Pump_TopCover#rot30x. The judge skips identities for main_block and elem04_self.
-- No unit test of their own: `coincident_part` and the IsCoincident stretch rule.
 - Constructors exist: `brep_sweep` (face, extrude, revolve, loft, skin, spiral, along on lines/arcs/helices/splines
   with optional round caps, slide, turn, screw, extrude_to, revolve_to), `brep_chamfer`, `brep_draft` (planes and
   cylinders), `brep_fillet` / `brep_blend` (rolling ball, constant or running radius, tangent chains, ball corners

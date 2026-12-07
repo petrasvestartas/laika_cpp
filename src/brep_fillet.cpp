@@ -2,6 +2,8 @@
 #include "bop.h"
 #include "brep_blend.h"
 #include "brep_classify.h"
+#include "brep_sew.h"
+#include "brep_sweep.h"
 #include "xform.h"
 #include <algorithm>
 #include <cmath>
@@ -75,6 +77,83 @@ BRep combined(const BRep& a, const BRep& b, bop::Operation operation) {
     return result;
 }
 
+bool halfspace_solid(const std::vector<std::pair<Point, Vector>>& keep, double size, double tolerance, BRep& out) {
+    struct Half {
+        Point on;
+        Vector out;
+    };
+    std::vector<Half> planes;
+    planes.reserve(keep.size());
+    for (const auto& [on, inward] : keep) {
+        const double len = inward.magnitude();
+        if (len <= 1e-15)
+            return false;
+        planes.push_back({on, inward * (-1.0 / len)});
+    }
+    const double eps = std::max(tolerance, 1e-9 * size);
+    std::vector<Point> pts;
+    for (size_t i = 0; i < planes.size(); ++i)
+        for (size_t j = i + 1; j < planes.size(); ++j)
+            for (size_t k = j + 1; k < planes.size(); ++k) {
+                const Vector &a = planes[i].out, &b = planes[j].out, &c = planes[k].out;
+                const double det = a.dot(b.cross(c));
+                if (std::abs(det) < 1e-10)
+                    continue;
+                const Point o = planes[i].on;
+                const Point p = o + (c.cross(a) * b.dot(planes[j].on - o) + a.cross(b) * c.dot(planes[k].on - o)) * (1.0 / det);
+                bool ok = true;
+                for (const Half& h : planes)
+                    if (h.out.dot(p - h.on) > 10.0 * eps) {
+                        ok = false;
+                        break;
+                    }
+                for (const Point& prev : pts)
+                    if (prev.distance(p) <= 10.0 * eps) {
+                        ok = false;
+                        break;
+                    }
+                if (ok)
+                    pts.push_back(p);
+            }
+    if (pts.size() < 4)
+        return false;
+    std::vector<BRep> sheets;
+    for (const Half& h : planes) {
+        std::vector<Point> ring;
+        for (const Point& p : pts)
+            if (std::abs(h.out.dot(p - h.on)) <= 10.0 * eps)
+                ring.push_back(p);
+        if (ring.size() < 3)
+            continue;
+        Point cm(0, 0, 0);
+        for (const Point& p : ring)
+            cm += Vector(p[0], p[1], p[2]) * (1.0 / ring.size());
+        const Vector ref = std::abs(h.out[0]) < 0.9 ? Vector(1, 0, 0) : Vector(0, 1, 0);
+        const Vector ux = (ref - h.out * ref.dot(h.out)).normalized(), uy = h.out.cross(ux);
+        std::vector<std::pair<double, Point>> sorted;
+        sorted.reserve(ring.size());
+        for (const Point& p : ring)
+            sorted.push_back({std::atan2((p - cm).dot(uy), (p - cm).dot(ux)), p});
+        std::sort(sorted.begin(), sorted.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+        std::vector<Point> poly;
+        for (const auto& [ang, p] : sorted)
+            if (poly.empty() || poly.back().distance(p) > 10.0 * eps)
+                poly.push_back(p);
+        if (poly.size() >= 3 && poly.front().distance(poly.back()) <= 10.0 * eps)
+            poly.pop_back();
+        if (poly.size() >= 3)
+            sheets.push_back(brep_sweep::face(brep_sweep::polygon(poly), {}, tolerance));
+    }
+    if (sheets.size() < 4)
+        return false;
+    try {
+        out = brep_sew::solid(sheets, std::max(tolerance, 20.0 * eps));
+        return out.is_solid();
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 /// What a ball that touches every face at a vertex leaves of the corner past the rounds' ends, where every edge at the vertex, three or more, is rounded to one radius and they are all convex or all concave.
 std::vector<std::pair<BRep, bool>> corners(const BRep& b, const std::vector<Edge>& edges, const std::vector<Tool>& tools, double tolerance) {
     std::map<int, std::vector<std::pair<int, int>>> at; // vertex -> (round, end)
@@ -134,17 +213,30 @@ std::vector<std::pair<BRep, bool>> corners(const BRep& b, const std::vector<Edge
             require(std::abs(std::abs((centre - plane.first).dot(plane.second)) - radius) < tolerance, "No ball of the radius touches every face at a rounded vertex");
         // The corner past the planes through the centre square to each edge, less the ball.
         const double size = 4.0 * (centre.distance(v) + radius);
-        BRep block = half(centre, away[0] * -1.0, size);
-        for (size_t i = 1; i < away.size(); ++i)
-            block = combined(block, half(centre, away[i] * -1.0, size), bop::Operation::Intersection);
         if (!convex) {
-            // What fills an inside corner stays in it: within the faces, an eighth of the radius into the solid so that it crosses them.
             Point deepest = v;
-            for (const auto& [face, plane] : planes) {
-                block = combined(block, half(v - plane.second * (0.125 * radius), plane.second, size), bop::Operation::Intersection);
+            for (const auto& [face, plane] : planes)
                 deepest = deepest - plane.second * (0.125 * radius);
-            }
             require(brep_classify::point(b, deepest, tolerance) == brep_classify::State::Inside, "A rounded inside corner has no solid behind it");
+        }
+        std::vector<std::pair<Point, Vector>> keep = {
+            {centre - Vector(size, 0, 0), Vector(1, 0, 0)}, {centre + Vector(size, 0, 0), Vector(-1, 0, 0)},
+            {centre - Vector(0, size, 0), Vector(0, 1, 0)}, {centre + Vector(0, size, 0), Vector(0, -1, 0)},
+            {centre - Vector(0, 0, size), Vector(0, 0, 1)}, {centre + Vector(0, 0, size), Vector(0, 0, -1)}
+        };
+        for (const Vector& w : away)
+            keep.push_back({centre, w * -1.0});
+        if (!convex)
+            for (const auto& [face, plane] : planes)
+                keep.push_back({v - plane.second * (0.125 * radius), plane.second});
+        BRep block;
+        if (!halfspace_solid(keep, size, tolerance, block)) {
+            block = half(centre, away[0] * -1.0, size);
+            for (size_t i = 1; i < away.size(); ++i)
+                block = combined(block, half(centre, away[i] * -1.0, size), bop::Operation::Intersection);
+            if (!convex)
+                for (const auto& [face, plane] : planes)
+                    block = combined(block, half(v - plane.second * (0.125 * radius), plane.second, size), bop::Operation::Intersection);
         }
         BRep sphere = BRep::create_sphere(radius);
         sphere.transform(Xform::translation(centre[0], centre[1], centre[2]));

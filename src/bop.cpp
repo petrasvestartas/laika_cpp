@@ -252,6 +252,11 @@ struct Builder {
                 if (a.face == fa && a.twin < 0)
                     for (size_t k = 0; k < pieces.size(); ++k)
                         if (pieces[k].face == fb && pieces[k].twin < 0 && pieces[k].images == a.images) {
+                            if (sample(a)) {
+                                const auto [u, v] = ds.surface_of(ds.faces[fb]).closest_parameters(a.point);
+                                if (region_of(pieces[k]).state(Point(u, v, 0)) < 0)
+                                    continue;
+                            }
                             a.twin = static_cast<int>(k);
                             pieces[k].twin = static_cast<int>(&a - pieces.data());
                             a.state = pieces[k].state = 0;
@@ -277,7 +282,7 @@ struct Builder {
                         double held = 0.0;
                         for (int image : a.images)
                             held = std::max(held, ds.block_tolerance(ds.blocks[image]));
-                        if (sb.point_at(u, v).distance(a.point) > std::max(fa.tolerance, held) + std::max(fb.tolerance, held) + std::max(ds.fuzzy, 1e-7) || fb.region.state(Point(u, v, 0)) < 0)
+                        if (sb.point_at(u, v).distance(a.point) > std::max(fa.tolerance, held) + std::max(fb.tolerance, held) + std::max(ds.fuzzy, 1e-7) || region_of(b).state(Point(u, v, 0)) < 0)
                             continue;
                     }
                     a.twin = list[j];
@@ -287,7 +292,7 @@ struct Builder {
     }
 
     /// BOPTools_AlgoTools::IsInternalFace: at an edge shared with the other operand, a piece is inside it when it leaves the edge below the nearest of that operand's faces there; per piece the count of edges that say inside and outside
-    std::vector<std::array<int, 2>> edge_states(std::map<int, int>& operands) const {
+    std::vector<std::array<int, 2>> edge_states(std::map<int, int>& operands, std::vector<std::pair<int, std::vector<int>>>& lone_sections) const {
         struct Side {
             int piece;
             Vector inward, outward;
@@ -323,8 +328,8 @@ struct Builder {
         }
         // A piece that leaves a shared edge almost along the other operand's face there is told by the edges it leaves steeply, where it has any; shallow edges that disagree tell nothing.
         std::vector<std::array<int, 2>> votes(pieces.size(), {0, 0}), faint = votes;
-        bool lone = false;
-        for (const auto& [image, sides] : around)
+        for (const auto& [image, sides] : around) {
+            std::vector<int> lone_pieces;
             for (const Side& p : sides) {
                 if (pieces[p.piece].twin >= 0)
                     continue;
@@ -333,16 +338,17 @@ struct Builder {
                     if (ds.faces[pieces[q.piece].face].operand != ds.faces[pieces[p.piece].face].operand && (!nearest || p.inward.dot(q.inward) > p.inward.dot(nearest->inward)))
                         nearest = &q;
                 const double height = nearest ? p.inward.dot(nearest->outward) : 0.0;
-                lone = lone || (!nearest && ds.blocks[image].edge < 0);
+                if (!nearest && ds.blocks[image].edge < 0)
+                    lone_pieces.push_back(p.piece);
                 if (std::abs(height) > 1e-3)
                     ++(std::abs(height) > 0.1 ? votes : faint)[p.piece][height < 0.0 ? 0 : 1];
             }
+            if (!lone_pieces.empty())
+                lone_sections.push_back({image, std::move(lone_pieces)});
+        }
         for (size_t k = 0; k < votes.size(); ++k)
             if (votes[k][0] + votes[k][1] == 0 && (faint[k][0] == 0 || faint[k][1] == 0))
                 votes[k] = faint[k];
-        // A section bounds pieces of both operands: where one of them was not split along it, its pieces lie on both sides.
-        if (lone)
-            report.log.push_back("classification undecided: a section splits the faces of one operand only");
         return votes;
     }
 
@@ -378,7 +384,8 @@ struct Builder {
         for (size_t k = 0; k < pieces.size(); ++k)
             if (pieces[k].twin < 0)
                 groups[root(static_cast<int>(k))].push_back(static_cast<int>(k));
-        const std::vector<std::array<int, 2>> votes = edge_states(operands);
+        std::vector<std::pair<int, std::vector<int>>> lone_sections;
+        const std::vector<std::array<int, 2>> votes = edge_states(operands, lone_sections);
         std::array<Box, 2> op_box;
         for (const Face& f : ds.faces)
             for (int d = 0; d < 3; ++d) {
@@ -476,6 +483,27 @@ struct Builder {
             for (int k : group)
                 pieces[k].state = in > 0 && out > 0 && votes[k][0] != votes[k][1] ? (votes[k][0] > votes[k][1] ? 1 : -1) : state == 1 ? 1 : -1;
         }
+        bool lone = false;
+        for (const auto& [img, lp] : lone_sections) {
+            bool tangent_slit = lp.size() == 2 && lp[0] != lp[1]
+                && std::abs(pieces[lp[0]].state) == 1 && pieces[lp[0]].state == pieces[lp[1]].state
+                && ds.blocks[img].curve >= 0;
+            if (tangent_slit) {
+                const Section& sc = ds.curves[ds.blocks[img].curve];
+                const Point mid = ds.block_point(ds.blocks[img], 0.5);
+                const Surface &sa = ds.surface_of(ds.faces[sc.face_a]), &sb = ds.surface_of(ds.faces[sc.face_b]);
+                const auto [ua, va] = sa.closest_parameters(mid);
+                const auto [ub, vb] = sb.closest_parameters(mid);
+                Vector na = sa.normal_at(ua, va), nb = sb.normal_at(ub, vb);
+                na.normalize_self();
+                nb.normalize_self();
+                tangent_slit = std::abs(na.dot(nb)) > 1.0 - 1e-4;
+            }
+            if (!tangent_slit)
+                lone = true;
+        }
+        if (lone)
+            report.log.push_back("classification undecided: a section splits the faces of one operand only");
     }
 
     int emit_vertex(int v) {

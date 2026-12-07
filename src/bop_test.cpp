@@ -703,3 +703,53 @@ MINI_TEST("BRep BOP", "Shallow Rim Crossing Near Loose Face Boundary") {
         MINI_CHECK(report.solid && report.failure.empty() && r.volume_exact() > 0.0);
     }
 }
+
+MINI_TEST("BRep BOP", "ComputeLineLine Skew Loose Boxes And IsCoincident") {
+    // IntTools_EdgeEdge::ComputeLineLine: two 0.16 boxes with tolerance 5e-4, one turned 1.5 degrees and lifted 2e-4, cross at vertices rather than coinciding along their straight edges.
+    auto loose_box = [](const Xform& xf) {
+        BRep b = BRep::create_box(0.16, 0.16, 0.16).transformed(xf);
+        for (BRepVertex& v : b.m_vertices)
+            v.tolerance = 5e-4;
+        for (BRepEdge& e : b.m_edges)
+            e.tolerance = 5e-4;
+        return b;
+    };
+    const BRep a = loose_box(Xform::identity());
+    const BRep b = loose_box(Xform::translation(0.0, 0.0, 2e-4) * Xform::rotation_z(1.5, true));
+    double vols[5]{};
+    const bop::Operation ops[5] = {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor};
+    for (int i = 0; i < 5; ++i) {
+        bop::Report report;
+        const BRep r = bop::apply(a, b, ops[i], 0.0, &report);
+        MINI_CHECK(report.solid && report.failure.empty());
+        vols[i] = r.volume_exact();
+    }
+    const double va = 0.16 * 0.16 * 0.16;
+    MINI_CHECK(std::abs((vols[0] + vols[2]) - va) < 1e-5 && std::abs(vols[1] - (2 * va - vols[0])) < 1e-5 && std::abs(vols[4] - (vols[2] + vols[3])) < 1e-5);
+
+    // IntTools_EdgeEdge::IsCoincident and IntTools_EdgeFace::IsCoincident: aligned overlapping edges and an in-face edge with slight bow within tolerance form common / in blocks.
+    const BRep c1 = moved(BRep::create_box(4, 4, 4), 0, 0, 0);
+    const BRep c2 = moved(BRep::create_box(2, 4, 2), 0, 0, 1);
+    const bop::DS ds = bop::fill(c1, c2, 0.0);
+    MINI_CHECK(!ds.commons.empty());
+    int in_total = 0;
+    for (const bop::Face& f : ds.faces)
+        in_total += static_cast<int>(f.in_blocks.size());
+    MINI_CHECK(in_total > 0);
+}
+
+MINI_TEST("BRep BOP", "Tangent Slit Across Crown And Nurbs Void Shell") {
+    // A rational NURBS barrel vault whose crown z = 16 touches a wider box z >= 16 along a dead-end slit on the box face: both vault halves stay outside the box.
+    const BRep vault = BRep::create_cylinder(15, 24).transformed(Xform::translation(0, 0, -12) * Xform::rotation_y(90, true) * Xform::translation(0, 0, 1)).as_nurbs(false);
+    const BRep base = bop::apply(vault, moved(BRep::create_box(24, 24, 20), 0, 0, 10), bop::Operation::Intersection);
+    bop::Report rep_tan;
+    const BRep untouched = bop::apply(base, moved(BRep::create_box(48, 48, 24), 0, 0, 28), bop::Operation::Difference, 0.0, &rep_tan);
+    MINI_CHECK(rep_tan.solid && rep_tan.failure.empty() && std::abs(untouched.volume_exact() - base.volume_exact()) < 1e-4);
+
+    // NURBS outer sphere with only seam/pole vertices enclosing an 8-vertex box cavity: boxes[h] must use the NURBS control hull so the cavity stays an inner void shell.
+    const BRep outer_nurbs = BRep::create_sphere(10).as_nurbs(false);
+    const BRep inner_box = BRep::create_box(8, 8, 8);
+    bop::Report rep_void;
+    const BRep hollow = bop::apply(outer_nurbs, inner_box, bop::Operation::Difference, 0.0, &rep_void);
+    MINI_CHECK(rep_void.solid && rep_void.failure.empty() && hollow.solid_count() == 1 && hollow.shell_count() == 2);
+}

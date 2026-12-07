@@ -91,6 +91,7 @@ std::array<double, 2> kronrod(const Function& function, double first, double las
 constexpr size_t budget = 5000000;
 
 struct Work {
+    size_t limit = budget;
     size_t total = 0;
     size_t inner = 0;
     size_t outer = 0;
@@ -117,7 +118,7 @@ double integrate(const Function& function, double first, double last,
     ++(inner ? work.inner : work.outer);
     int& maximum_depth = inner ? work.inner_depth : work.outer_depth;
     maximum_depth = std::max(maximum_depth, depth);
-    if (++work.total > budget)
+    if (++work.total > work.limit)
         throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
     std::array<double, 3>* known = sums ? &sums->found.try_emplace({sums->line[0], sums->line[1], std::bit_cast<std::uint64_t>(first),
         std::bit_cast<std::uint64_t>(last)}, std::array<double, 3>{NAN, NAN, NAN}).first->second : nullptr;
@@ -136,7 +137,7 @@ double integrate(const Function& function, double first, double last,
     if (inner) {
         // This is an additional quadrature pass, not free work or a larger budget.
         ++work.inner;
-        if (++work.total > budget)
+        if (++work.total > work.limit)
             throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
         const double higher = known && !std::isnan((*known)[2]) ? (*known)[2] : gauss(function, first, last, higher_nodes, higher_weights);
         if (known)
@@ -176,7 +177,7 @@ double integrate_polynomial(const Function& function,
         return 0.0;
     ++work.outer;
     work.outer_depth = std::max(work.outer_depth, depth);
-    if (++work.total > budget)
+    if (++work.total > work.limit)
         throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
     const nurbs_interval::Interval fine_box = enclosed_gauss(function, first, last, nodes, weights);
     const nurbs_interval::Interval coarse_box = enclosed_gauss(function, first, last, coarse_nodes, coarse_weights);
@@ -592,7 +593,7 @@ double polynomial_volume(SurfaceEvaluator& surface, int orientation, Work& work)
     double compensation = 0;
     for (size_t i = 1; i < u.size(); ++i)
         for (size_t j = 1; j < v.size(); ++j) {
-            if (++work.total > budget)
+            if (++work.total > work.limit)
                 throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
             const double du = (u[i] - u[i - 1]) * 0.5;
             const double dv = (v[j] - v[j - 1]) * 0.5;
@@ -657,7 +658,7 @@ double gauge_error(const BRep& brep, int face, const NurbsSurface& surface, doub
                     // Charge every certified integration rectangle, as with an
                     // adaptive integration interval; never hide new work.
                     ++work.inner;
-                    if (++work.total > budget)
+                    if (++work.total > work.limit)
                         throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
                     // Bound the flux on a FULL original V knot cell. Dividing
                     // restricted control differences by an ULP-sized gap would
@@ -771,17 +772,17 @@ double face_volume(const BRep& brep, int face, const Frame& frame, double tolera
     } else {
         double residual = NAN;
         auto built = std::make_shared<const plane::Primitive>(
-            surface, trim_hull(brep, face, surface), cached ? budget - work.total : 0,
+            surface, trim_hull(brep, face, surface), cached && work.total < work.limit ? work.limit - work.total : 0,
             [&]() {
                 ++work.polynomial_coefficients;
-                if (++work.total > budget)
+                if (++work.total > work.limit)
                     throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
             },
             [&](double anchor, size_t required) {
                 // Check the gauge BEFORE spending the coefficient budget. Every
                 // certificate rectangle is charged, even if this cache is declined.
                 residual = gauge_error(brep, face, surface, anchor, work);
-                return required <= budget - work.total && reserve(residual);
+                return work.total < work.limit && required <= work.limit - work.total && reserve(residual);
             });
         if (!built->cells.empty()) {
             cache = built;
@@ -853,6 +854,7 @@ double face_volume(const BRep& brep, int face, const Frame& frame, double tolera
 
 double sum_volume(const BRep& brep, const Frame& frame, double tolerance, Sums& sums, std::vector<double>* shares = nullptr) {
     Work work;
+    work.limit = std::max(budget, size_t(30000) * static_cast<size_t>(std::max(0, brep.face_count())));
     PrimitiveMemo memo;
     double volume = 0.0;
     for (const BRepSolid& solid : brep.m_solids)

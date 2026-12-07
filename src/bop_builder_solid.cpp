@@ -176,8 +176,15 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
                         box.add(result.m_vertices[v].point);
             // A round face has few vertices, or one: its surface over the box of its pcurves tells where it reaches.
             const Surface& s = result.m_surfaces[result.m_faces[face.index].surface_index];
-            if (s.kind() == Surface::Kind::Nurbs || s.kind() == Surface::Kind::Plane)
+            if (s.kind() == Surface::Kind::Plane)
                 continue;
+            if (s.kind() == Surface::Kind::Nurbs) {
+                const NurbsSurface& ns = s.nurbs();
+                for (int i = 0; i < ns.cv_count(0); ++i)
+                    for (int j = 0; j < ns.cv_count(1); ++j)
+                        box.add(ns.get_cv(i, j));
+                continue;
+            }
             const Region region = face_region(result, face.index, 1e-7);
             for (int i = 0; i <= 8 && !region.loops.empty(); ++i)
                 for (int j = 0; j <= 8; ++j)

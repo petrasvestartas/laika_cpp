@@ -2,6 +2,7 @@
 #include "bop_ff.h"
 #include "curve_intersection.h"
 #include "curve_surface_intersection.h"
+#include "flat_bvh.h"
 #include "intersection_analytic.h"
 #include "nurbs_implicit.h"
 #include <algorithm>
@@ -144,6 +145,7 @@ std::vector<int> active_faces(const BRep& brep) {
 struct Filler {
     DS& ds;
     std::array<std::vector<int>, 2> act_v{}, act_e{}, act_f{};
+    std::array<FlatBvh, 2> e_bvh{}, f_bvh{};
     std::map<int, Curve> edge_forms{};
     std::map<int, Surface> face_forms{};
     std::map<std::pair<int, int>, std::vector<std::array<double, 2>>> lying{}; // (edge, edge of the other operand) -> the pave blocks of the first, as ranges, that EE made common with blocks of the second
@@ -380,6 +382,18 @@ struct Filler {
             for (int i = 0; i < brep.vertex_count(); ++i)
                 if (used_v[i])
                     act_v[o].push_back(ds.vertex_offset[o] + i);
+            std::vector<FlatBvh::Item> e_items, f_items;
+            e_items.reserve(act_e[o].size());
+            for (int e : act_e[o])
+                if (!ds.edges[e].degenerated)
+                    e_items.push_back({ds.edges[e].box.lo, ds.edges[e].box.hi, e});
+            e_bvh[o].build(std::move(e_items));
+            f_items.reserve(act_f[o].size());
+            for (int f : act_f[o]) {
+                const Face& face = ds.faces[ds.face_offset[o] + f];
+                f_items.push_back({face.box.lo, face.box.hi, f});
+            }
+            f_bvh[o].build(std::move(f_items));
         }
     }
 
@@ -486,10 +500,26 @@ struct Filler {
                 v = parent[v] = parent[parent[v]];
             return v;
         };
-        for (int v : act_v[0])
-            for (int w : act_v[1])
+        std::vector<FlatBvh::Item> v_items;
+        v_items.reserve(act_v[1].size());
+        for (int w : act_v[1]) {
+            Box wb;
+            wb.add(at(w), tol(w));
+            v_items.push_back({wb.lo, wb.hi, w});
+        }
+        FlatBvh v1_bvh;
+        v1_bvh.build(std::move(v_items));
+        std::vector<int> hits;
+        for (int v : act_v[0]) {
+            Box vb;
+            vb.add(at(v), tol(v));
+            hits.clear();
+            v1_bvh.query_box(vb.lo, vb.hi, ds.fuzzy, [&](int w) { hits.push_back(w); });
+            std::sort(hits.begin(), hits.end());
+            for (int w : hits)
                 if (at(v).distance(at(w)) <= tol(v) + tol(w) + ds.fuzzy)
                     parent[root(v)] = root(w);
+        }
         std::map<int, std::vector<int>> groups;
         for (int o = 0; o < 2; ++o)
             for (int v : act_v[o])
@@ -500,13 +530,19 @@ struct Filler {
     }
 
     void perform_ve() {
+        std::vector<int> hits;
         for (int o = 0; o < 2; ++o)
-            for (int v : real_vertices(o))
-                for (int e : act_e[1 - o]) {
+            for (int v : real_vertices(o)) {
+                Box box;
+                box.add(at(v), tol(v));
+                hits.clear();
+                e_bvh[1 - o].query_box(box.lo, box.hi, ds.fuzzy, [&](int e) { hits.push_back(e); });
+                std::sort(hits.begin(), hits.end());
+                for (int e : hits) {
                     Edge& edge = ds.edges[e];
-                    Box box;
-                    box.add(at(v), tol(v));
-                    if (edge.degenerated || !box.overlaps(edge.box) || has_pave(e, v))
+                    Box cur;
+                    cur.add(at(v), tol(v));
+                    if (edge.degenerated || !cur.overlaps(edge.box) || has_pave(e, v))
                         continue;
                     const Curve& c = ds.curve_of(edge);
                     const double t = parameter(c, at(v), edge.t0, edge.t1);
@@ -516,6 +552,7 @@ struct Filler {
                     grow(v, d + edge.tolerance);
                     add_pave(e, v, t);
                 }
+            }
     }
 
     /// The paves of an edge in order: its pave blocks as they stand
@@ -556,11 +593,42 @@ struct Filler {
         return parts;
     }
 
+    /// IntTools_EdgeEdge::ComputeLineLine: a straight edge coincides with another's line only when both of its ends lie within tolerance of that line
+    bool line_on_line(int ea, int eb, double tolerance) {
+        const Edge &a = ds.edges[ea], &b = ds.edges[eb];
+        const Curve &ca = ds.curve_of(a), &cb = ds.curve_of(b);
+        const Point o2 = cb.point_at(0.5 * (b.t0 + b.t1)), p1 = ca.point_at(a.t0), p2 = ca.point_at(a.t1);
+        const Vector d2 = form(eb).x().normalized();
+        return (p1 - o2).cross(d2).magnitude() <= tolerance && (p2 - o2).cross(d2).magnitude() <= tolerance;
+    }
+
     /// The part of edge ea that runs within the tolerance of edge eb, where that is a quarter of it or more (the coincidence IntTools_EdgeEdge looks for before any crossing)
-    bool coincident_part(int ea, int eb, double tolerance, std::array<double, 2>& part) const {
+    bool coincident_part(int ea, int eb, double tolerance, std::array<double, 2>& part) {
         const Edge& a = ds.edges[ea];
         const Edge& b = ds.edges[eb];
         const Curve& ca = ds.curve_of(a);
+        if (form(ea).kind() == Curve::Kind::Line && form(eb).kind() == Curve::Kind::Line) {
+            if (!line_on_line(ea, eb, tolerance))
+                return false;
+            const Curve& cb = ds.curve_of(b);
+            const Point p1 = ca.point_at(a.t0), p2 = ca.point_at(a.t1), ob = cb.point_at(b.t0);
+            const Vector va = p2 - p1, db = (cb.point_at(b.t1) - ob);
+            const double la = va.magnitude(), lb = db.magnitude();
+            if (!(la > 0.0 && lb > 0.0))
+                return false;
+            const Vector ub = db * (1.0 / lb);
+            double s1 = (p1 - ob).dot(ub), s2 = (p2 - ob).dot(ub);
+            const bool rev = s1 > s2;
+            if (rev)
+                std::swap(s1, s2);
+            if (s2 < 0.0 || s1 > lb)
+                return false;
+            const double c1 = std::max(0.0, s1), c2 = std::min(lb, s2);
+            const double f1 = rev ? (s2 - c2) / la : (c1 - s1) / la;
+            const double f2 = rev ? (s2 - c1) / la : (c2 - s1) / la;
+            part = {a.t0 + std::clamp(f1, 0.0, 1.0) * (a.t1 - a.t0), a.t0 + std::clamp(f2, 0.0, 1.0) * (a.t1 - a.t0)};
+            return part[1] - part[0] > 2.0 * probe(ca, a, tolerance);
+        }
         const auto gap = [&](const Point& q) { return nearest(b, q).distance(q); };
         const auto t = [&](int i) { return a.t0 + (a.t1 - a.t0) * i / 8; };
         std::array<int, 9> known;
@@ -586,8 +654,14 @@ struct Filler {
     }
 
     void perform_ee() {
-        for (int ea : act_e[0])
-            for (int eb : act_e[1]) {
+        std::vector<int> hits;
+        for (int ea : act_e[0]) {
+            if (ds.edges[ea].degenerated)
+                continue;
+            hits.clear();
+            e_bvh[1].query_box(ds.edges[ea].box.lo, ds.edges[ea].box.hi, ds.fuzzy, [&](int eb) { hits.push_back(eb); });
+            std::sort(hits.begin(), hits.end());
+            for (int eb : hits) {
                 const Edge& a = ds.edges[ea];
                 const Edge& b = ds.edges[eb];
                 if (a.degenerated || b.degenerated || !a.box.overlaps(b.box))
@@ -646,6 +720,7 @@ struct Filler {
                 if (!r.complete || ee_need_tolerant || tolerance > 1e-6)
                     tolerant_ee(ea, eb, tolerance);
             }
+        }
     }
 
     bool analytic_ee(int ea, int eb, double tolerance, curve_intersection::Result& r, bool& need_tolerant) {
@@ -659,14 +734,12 @@ struct Filler {
                 r.points.push_back({p, ta, tb, false});
         };
         if (a.kind() == Curve::Kind::Line && b.kind() == Curve::Kind::Line) {
+            if (line_on_line(ea, eb, tolerance) || line_on_line(eb, ea, tolerance))
+                return false;
             const Vector da = a.x(), db = b.x(), w = a.origin() - b.origin();
             const double ab = da.dot(db), denom = 1.0 - ab * ab;
-            if (denom <= 1e-6) {
-                const double perp = (w - db * w.dot(db)).magnitude();
-                if (perp > wide)
-                    return true;
-                return false;
-            }
+            if (denom <= 1e-12)
+                return true;
             const double sa = (ab * w.dot(db) - w.dot(da)) / denom, sb = (w.dot(db) - ab * w.dot(da)) / denom;
             const Point pa = a.origin() + da * sa, pb = b.origin() + db * sb;
             const double gap = pa.distance(pb);
@@ -788,8 +861,10 @@ struct Filler {
         const double sine = da.cross(db).magnitude();
         double reach = std::min(tolerance / std::max(sine, 0.05), extent(ca, a));
         // A hit inside a common part is no vertex: the edges stay together on both sides of it. Edges that cross at an angle are within a wide tolerance for longer than the probe: they are looked at past that reach.
+        const bool skew_lines = form(ea).kind() == Curve::Kind::Line && form(eb).kind() == Curve::Kind::Line
+            && !line_on_line(ea, eb, tolerance) && !line_on_line(eb, ea, tolerance);
         const double step = std::max(probe(ca, a, tolerance), sine > 0.05 ? 1.5 * reach * (a.t1 - a.t0) / extent(ca, a) : 0.0);
-        if (ta - step > a.t0 && ta + step < a.t1 && gap(ca.point_at(ta - step)) <= tolerance && gap(ca.point_at(ta + step)) <= tolerance)
+        if (!skew_lines && ta - step > a.t0 && ta + step < a.t1 && gap(ca.point_at(ta - step)) <= tolerance && gap(ca.point_at(ta + step)) <= tolerance)
             return;
         if (sine <= 0.05) {
             const std::array<double, 2> part = common_part(ca, a, ta, tolerance, gap);
@@ -854,9 +929,15 @@ struct Filler {
     }
 
     void perform_vf() {
+        std::vector<int> hits;
         for (int o = 0; o < 2; ++o)
-            for (int v : real_vertices(o))
-                for (int fi : act_f[1 - o]) {
+            for (int v : real_vertices(o)) {
+                Box qbox;
+                qbox.add(at(v), tol(v));
+                hits.clear();
+                f_bvh[1 - o].query_box(qbox.lo, qbox.hi, ds.fuzzy, [&](int fi) { hits.push_back(fi); });
+                std::sort(hits.begin(), hits.end());
+                for (int fi : hits) {
                     Face& f = ds.faces[ds.face_offset[1 - o] + fi];
                     Box box;
                     box.add(at(v), tol(v));
@@ -873,6 +954,7 @@ struct Filler {
                     grow(v, d + f.tolerance);
                     f.in_vertices.push_back(v);
                 }
+            }
     }
 
     int vertex_at(int e, const Face& f, const Point& p, double tolerance) {
@@ -920,9 +1002,15 @@ struct Filler {
     }
 
     void perform_ef() {
+        std::vector<int> hits;
         for (int o = 0; o < 2; ++o)
-            for (int e : act_e[o])
-                for (int fi : act_f[1 - o]) {
+            for (int e : act_e[o]) {
+                if (ds.edges[e].degenerated)
+                    continue;
+                hits.clear();
+                f_bvh[1 - o].query_box(ds.edges[e].box.lo, ds.edges[e].box.hi, ds.fuzzy, [&](int fi) { hits.push_back(fi); });
+                std::sort(hits.begin(), hits.end());
+                for (int fi : hits) {
                     const int fid = ds.face_offset[1 - o] + fi;
                     Face& f = ds.faces[fid];
                     const Edge& edge = ds.edges[e];
@@ -1024,6 +1112,7 @@ struct Filler {
                     if (!r.complete || cut || ef_need_tolerant || tolerance > 1e-6 || (on < 5 && !exact && form(e).kind() != Curve::Kind::Nurbs && form(f, fid).kind() != Surface::Kind::Nurbs))
                         tolerant_ef(e, fid, tolerance, r, on_edge);
                 }
+            }
     }
 
     void ef_point(int e, int fid, double t, Point uv) {
@@ -1392,15 +1481,21 @@ struct Filler {
 
     /// In blocks (IntTools_EdgeFace::IsCoincident as ForceInterfEF calls it): a block between two vertices of a face of the other operand that runs on it
     void make_in_blocks() {
+        std::vector<int> hits;
         for (int o = 0; o < 2; ++o)
             for (int fi : act_f[1 - o]) {
                 const int fid = ds.face_offset[1 - o] + fi;
                 Face& f = ds.faces[fid];
+                hits.clear();
+                e_bvh[o].query_box(f.box.lo, f.box.hi, ds.fuzzy, [&](int e) { hits.push_back(e); });
+                if (hits.empty())
+                    continue;
+                std::sort(hits.begin(), hits.end());
                 const Surface& s = ds.surface_of(f);
                 std::vector<int> known = face_vertices(f);
                 std::sort(known.begin(), known.end());
                 const bool flat = s.kind() == Surface::Kind::Plane || (s.kind() == Surface::Kind::Nurbs && s.nurbs().degree(0) == 1 && s.nurbs().degree(1) == 1);
-                for (int e : act_e[o]) {
+                for (int e : hits) {
                     const Edge& edge = ds.edges[e];
                     if (edge.degenerated || !edge.box.overlaps(f.box))
                         continue;
@@ -1531,9 +1626,14 @@ struct Filler {
     }
 
     void perform_ff() {
-        for (int fa : act_f[0])
-            for (int fb : act_f[1]) {
-                const int ia = ds.face_offset[0] + fa, ib = ds.face_offset[1] + fb;
+        std::vector<int> hits;
+        for (int fa : act_f[0]) {
+            const int ia = ds.face_offset[0] + fa;
+            hits.clear();
+            f_bvh[1].query_box(ds.faces[ia].box.lo, ds.faces[ia].box.hi, ds.fuzzy, [&](int fb) { hits.push_back(fb); });
+            std::sort(hits.begin(), hits.end());
+            for (int fb : hits) {
+                const int ib = ds.face_offset[1] + fb;
                 if (!ds.faces[ia].box.overlaps(ds.faces[ib].box))
                     continue;
                 bop_ff::Result r;
@@ -1600,6 +1700,7 @@ struct Filler {
                         ds.vertices[ds.real(ds.curves[first + i].paves[0].vertex)].joint = false;
                 }
             }
+        }
         for (const auto& [u, v] : micro)
             ds.merge({u, v});
     }
