@@ -4,7 +4,7 @@ See also `NOTICE-OCCT.md` for clean-room algorithmic translations from Open CASC
 
 ## springrep
 
-Clean-room C++23 algorithmic adaptations in `src/brep_near.*`, `src/brep_offset.cpp`, `src/brep_hollow.cpp`, and `src/brep_thicken.cpp` (Rossignac & Requicha 1986 Minkowski slab/tube/ball parallel-body offset and erosion, Farouki & Neff 1990 planar parallel-curve cusp and swallowtail trimming, moved-face plus rolling-ball blend solid offset and hollowing, and sharp/rounded multi-face sheet thickening) reference algorithmic designs from `springrep` (<https://github.com/springcraft-ai/springrep>), licensed under either of Apache License, Version 2.0 or MIT License.
+Clean-room C++23 algorithmic adaptations in `src/brep_near.*`, `src/brep_offset.cpp`, `src/brep_hollow.cpp`, `src/brep_thicken.cpp`, and `src/brep_tweak.cpp` (Rossignac & Requicha 1986 Minkowski slab/tube/ball parallel-body offset, erosion, and colliding face-offset fallback, Farouki & Neff 1990 planar parallel-curve cusp and swallowtail trimming, moved-face plus rolling-ball blend solid offset and hollowing, sharp/rounded multi-face sheet thickening, and neighbor-material surface-extension face deletion) reference algorithmic designs from `springrep` (<https://github.com/springcraft-ai/springrep>), licensed under either of Apache License, Version 2.0 or MIT License.
 
 ```text
 MIT License

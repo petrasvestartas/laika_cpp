@@ -1,6 +1,10 @@
+#include "bop.h"
 #include "brep_area.h"
+#include "brep_chamfer.h"
 #include "brep_check.h"
 #include "brep_draft.h"
+#include "brep_fillet.h"
+#include "brep_near.h"
 #include "brep_sweep.h"
 #include "brep_tweak.h"
 #include "mini_test.h"
@@ -126,4 +130,91 @@ MINI_TEST("BRep Tweak", "Faces Moved") {
             wall = f;
     MINI_CHECK(measures(brep_tweak::move(bored, {{wall, -1}}), 400 - 36 * pi, 200 - 18 * pi + 160 + 24 * pi));
     MINI_CHECK(throws([&] { brep_tweak::move(b, {{top, -11}}); }));
+}
+
+MINI_TEST("BRep Tweak", "Faces Transformed And Merged") {
+    // Two holes widened until their walls merge into one opening.
+    BRep plate = box(40, 30, 8);
+    const auto cyl_at = [](double r, double x, double y, double z0, double z1) {
+        return BRep::create_cylinder(r, z1 - z0).transformed(Xform::translation(x, y, z0));
+    };
+    plate = bop::apply(plate, cyl_at(3, 15, 15, -1, 9), bop::Operation::Difference);
+    plate = bop::apply(plate, cyl_at(3, 25, 15, -1, 9), bop::Operation::Difference);
+    std::map<int, double> widen;
+    for (int f = 0; f < plate.face_count(); ++f) {
+        const Surface& s = plate.m_surfaces[plate.m_faces[f].surface_index];
+        const Surface rec = s.kind() == Surface::Kind::Nurbs ? Surface::recognized(s.nurbs(), 1e-8) : s;
+        if (rec.kind() == Surface::Kind::Cylinder)
+            widen[f] = -3.0;
+    }
+    const BRep merged = brep_tweak::move(plate, widen);
+    const BRep expected_merged = bop::apply(bop::apply(box(40, 30, 8), cyl_at(6, 15, 15, -1, 9), bop::Operation::Difference), cyl_at(6, 25, 15, -1, 9), bop::Operation::Difference);
+    MINI_CHECK(measures(merged, expected_merged.volume_exact(1e-9), brep_area::area(expected_merged)));
+
+    // Block top and its back round carried up rigidly by 6 without stretching the round.
+    const BRep blk = box(40, 30, 10);
+    int back_top_e = -1;
+    for (int e = 0; e < blk.edge_count(); ++e) {
+        const Curve c = blk.edge_curve(e);
+        const Point m = c.point_at(0.5 * (c.domain().first + c.domain().second));
+        if (std::abs(m[1] - 30.0) < 1e-6 && std::abs(m[2] - 10.0) < 1e-6)
+            back_top_e = e;
+    }
+    const BRep rounded = brep_fillet::fillet(blk, {{back_top_e, 3.0}});
+    std::vector<int> carried;
+    for (int f = 0; f < rounded.face_count(); ++f) {
+        Point p;
+        Vector n;
+        if (brep_near::face_interior_sample(rounded, f, p, n) && (std::abs(p[2] - 10.0) < 1e-5 || (p[1] > 27.0 && p[2] > 7.0)))
+            carried.push_back(f);
+    }
+    const BRep raised = brep_tweak::transform(rounded, carried, Xform::translation(0, 0, 6));
+    MINI_CHECK(measures(raised, 40 * 30 * 16 - (1 - pi / 4) * 9 * 40, 2 * (40 * 30 + 40 * 16 + 30 * 16) - 2 * 3 * 40 + (pi / 2) * 3 * 40 - 2 * (1 - pi / 4) * 9));
+}
+
+MINI_TEST("BRep Tweak", "Faces Deleted") {
+    // Inner-loop hole deletion on a drilled block.
+    const BRep drilled = bop::apply(box(20, 10, 10), BRep::create_cylinder(3, 12).transformed(Xform::translation(10, 5, -1)), bop::Operation::Difference);
+    std::vector<int> hole_wall;
+    for (int f = 0; f < drilled.face_count(); ++f) {
+        const Surface& s = drilled.m_surfaces[drilled.m_faces[f].surface_index];
+        const Surface rec = s.kind() == Surface::Kind::Nurbs ? Surface::recognized(s.nurbs(), 1e-8) : s;
+        if (rec.kind() == Surface::Kind::Cylinder)
+            hole_wall.push_back(f);
+    }
+    MINI_CHECK(measures(brep_tweak::delete_faces(drilled, hole_wall), 2000, 1000));
+
+    // Edge round deleted from a box, restoring the sharp box.
+    const BRep blk = box(20, 10, 10);
+    int top_right_e = -1;
+    for (int e = 0; e < blk.edge_count(); ++e) {
+        const Curve c = blk.edge_curve(e);
+        const Point m = c.point_at(0.5 * (c.domain().first + c.domain().second));
+        if (std::abs(m[0] - 20.0) < 1e-6 && std::abs(m[2] - 10.0) < 1e-6)
+            top_right_e = e;
+    }
+    const BRep rounded = brep_fillet::fillet(blk, {{top_right_e, 2.0}});
+    std::vector<int> round_faces;
+    for (int f = 0; f < rounded.face_count(); ++f) {
+        Point p;
+        Vector n;
+        if (brep_near::face_interior_sample(rounded, f, p, n) && p[0] > 18.0 + 1e-4 && p[2] > 8.0 + 1e-4 && p[0] < 20.0 - 1e-4 && p[2] < 10.0 - 1e-4)
+            round_faces.push_back(f);
+    }
+    MINI_CHECK(measures(brep_tweak::delete_faces(rounded, round_faces), 2000, 1000));
+
+    // Flat deleted on a cut sphere, restoring the full sphere.
+    const BRep sph = BRep::create_sphere(5);
+    const BRep flat_sph = bop::apply(sph, BRep::create_box(12, 12, 3).transformed(Xform::translation(0, 0, 4.5)), bop::Operation::Difference);
+    std::vector<int> flat_face;
+    for (int f = 0; f < flat_sph.face_count(); ++f) {
+        const Surface& s = flat_sph.m_surfaces[flat_sph.m_faces[f].surface_index];
+        const Surface rec = s.kind() == Surface::Kind::Nurbs ? Surface::recognized(s.nurbs(), 1e-8) : s;
+        if (rec.kind() == Surface::Kind::Plane)
+            flat_face.push_back(f);
+    }
+    MINI_CHECK(measures(brep_tweak::delete_faces(flat_sph, flat_face), 500.0 * pi / 3.0, 100.0 * pi));
+
+    // Deleting a single face of a sharp box leaves an unclosed gap and must throw.
+    MINI_CHECK(throws([&] { brep_tweak::delete_faces(blk, {0}); }));
 }

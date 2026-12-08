@@ -167,6 +167,8 @@ Surface recognized_face_surface(const BRep& b, int face, double* normal_flip = n
     return rec;
 }
 
+}
+
 bool face_interior_sample(const BRep& b, int face, Point& pt, Vector& outward) {
     if (face < 0 || face >= b.face_count())
         return false;
@@ -274,6 +276,8 @@ bool face_interior_sample(const BRep& b, int face, Point& pt, Vector& outward) {
     outward = s.normal_at(u, v) * ori_sgn;
     return outward.magnitude() > 0.5;
 }
+
+namespace {
 
 Vector face_outward_at(const BRep& b, int face, const Point& p) {
     const Surface& s = b.m_surfaces[b.m_faces[face].surface_index];

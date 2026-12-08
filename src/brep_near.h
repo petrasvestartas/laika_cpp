@@ -5,6 +5,8 @@
 
 namespace laika_cpp::brep_near {
 
+bool face_interior_sample(const BRep& brep, int face, Point& point, Vector& outward);
+
 BRep slab(const BRep& brep, int face, double by, double tolerance = 1e-7);
 
 BRep tube(const BRep& brep, int edge, double radius, double tolerance = 1e-7);

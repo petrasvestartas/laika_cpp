@@ -146,23 +146,47 @@ Tool wedge(const BRep& b, const Spine& s, int edge, const std::function<Cross(do
                 continue;
             tool.open[end] = !on_rim(b, s.face[0], edge, x.p, tolerance) || !on_rim(b, s.face[1], edge, x.q, tolerance);
         }
-    if (s.curve.kind() == Curve::Kind::Circle) {
-        tb = std::min(tb, ta + TURN - 1e-3);
-        const Point o = s.curve.origin();
-        const Vector z = s.curve.z();
+    const Curve circ = s.curve.kind() == Curve::Kind::Nurbs ? Curve::recognized(s.curve.nurbs(), 1e-8) : s.curve;
+    if (circ.kind() == Curve::Kind::Circle) {
+        if (s.curve.kind() == Curve::Kind::Circle)
+            tb = std::min(tb, ta + TURN - 1e-3);
+        const Point o = circ.origin();
+        Vector z = circ.z().normalized();
+        const Point pa = s.curve.point_at(ta);
+        const Vector da = s.curve.evaluate(ta, 1)[1];
+        if ((pa - o).cross(da).dot(z) < 0.0)
+            z = z * -1.0;
         const auto polar = [&](const Point& p) { return std::array<double, 2>{((p - o) - z * (p - o).dot(z)).magnitude(), (p - o).dot(z)}; };
         bool turned = true;
         const std::vector<Point> first = profile(ta);
         for (double t : {0.5 * (ta + tb), tb}) {
             const std::vector<Point> other = profile(t);
             for (size_t i = 0; i < first.size(); ++i)
-                turned = turned && (i == 4 ? std::abs(first[i][0] - other[i][0]) : std::hypot(polar(first[i])[0] - polar(other[i])[0], polar(first[i])[1] - polar(other[i])[1])) < 1e-7 * (1.0 + s.curve.radius());
+                turned = turned && (i == 4 ? std::abs(first[i][0] - other[i][0]) : std::hypot(polar(first[i])[0] - polar(other[i])[0], polar(first[i])[1] - polar(other[i])[1])) < 1e-7 * (1.0 + circ.radius());
         }
         if (turned) {
-            const Vector radial = ((s.curve.point_at(ta) - o) - z * (s.curve.point_at(ta) - o).dot(z)).normalized();
-            const std::vector<Curve> section = weight <= 0.0 ? brep_sweep::polygon(clipped({first[0], first[1], first[2]}, o, z, radial)) : outline(first);
-            tool.solid = brep_sweep::revolve(brep_sweep::face(section, {}, tolerance), o, z, closed ? TURN : tb - ta, tolerance);
-            return tool;
+            const Vector radial = ((pa - o) - z * (pa - o).dot(z)).normalized();
+            const Vector tang = z.cross(radial);
+            double sweep_ang = TURN;
+            if (!closed) {
+                const auto ang_of = [&](double t) {
+                    const Vector r = s.curve.point_at(t) - o;
+                    double a = std::atan2(r.dot(tang), r.dot(radial));
+                    if (a < -1e-12)
+                        a += TURN;
+                    return std::max(0.0, a);
+                };
+                const double am = ang_of(0.5 * (ta + tb));
+                double ab = ang_of(tb);
+                if (ab + 1e-9 < am)
+                    ab += TURN;
+                sweep_ang = std::min(ab, TURN - 1e-3);
+            }
+            if (sweep_ang > 1e-6) {
+                const std::vector<Curve> section = weight <= 0.0 ? brep_sweep::polygon(clipped({first[0], first[1], first[2]}, o, z, radial)) : outline(first);
+                tool.solid = brep_sweep::revolve(brep_sweep::face(section, {}, tolerance), o, z, closed ? TURN : sweep_ang, tolerance);
+                return tool;
+            }
         }
     }
     const std::vector<Point> a = profile(ta), h = profile(0.5 * (ta + tb)), q = profile(0.25 * ta + 0.75 * tb), e = profile(tb);
