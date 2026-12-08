@@ -8,15 +8,15 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 1896 / 1896 with `laika_data` (`FileObj::Read Bunny` needs it) |
+| unit suite, from the repo root | 1899 / 1899 with `laika_data` (`FileObj::Read Bunny` needs it) |
 | score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly |
 | score subset (143 judged) | 134 / 131 / 138 (`0` undrawn faces across 9,644 faces; 40 / 40 dual-oracle) |
-| brep-bench, 581 cases | 325 pass / 1 built / 255 refused / 0 wrong (325 / 1 / 255 / 0 as-is, 0 workarounds) |
+| brep-bench, 581 cases | 439 pass / 2 built / 140 refused / 0 wrong (439 / 2 / 140 / 0 as-is, 0 workarounds) |
 | 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 86 equal / 32 volume-only / 58 different / 24 fail, 0 timeouts |
 
-The full tier has not been rerun since these fixes. On the 280 baseline common passing `brep-bench` cases `laika_cpp`
-runs at 7.46 ms geomean vs OCCT 9.18 ms (9.76 ms vs OCCT 11.53 ms across all 301 common passing cases; 7.51 ms vs OCCT
-11.78 ms on `boolean/`).
+The full tier has not been rerun since these fixes. Across all 383 common passing `brep-bench` cases `laika_cpp`
+runs at 9.19 ms geomean vs OCCT 10.47 ms (5.77 ms vs OCCT 8.96 ms on the 267 `claude/brep-bench` baseline common cases;
+7.80 ms vs OCCT 11.53 ms on the 301 previous common cases; 7.24 ms vs OCCT 11.78 ms on `boolean/`).
 
 ## Open, by cause
 
@@ -43,8 +43,10 @@ The 24 failures (all 24 where OCCT's reference breaks a volume identity or Monte
 - Constructors exist: `brep_sweep` (face, extrude, revolve, loft, skin, spiral, along on lines/arcs/helices/splines
   with optional round caps, slide, turn, screw, extrude_to, revolve_to), `brep_chamfer`, `brep_draft` (planes and
   cylinders), `brep_fillet` / `brep_blend` (rolling ball, constant or running radius, tangent chains, ball corners
-  between planes), `brep_tweak` (faces replaced or moved, topology kept).
-  Missing: topology-changing `edit/*` cases, concave/self-trimming `BRep::offset` / `BRep::hollow` / `BRep::thicken`,
+  between planes, square planar/cylindrical rims, all-edges convex polyhedra), `brep_tweak` (faces replaced or moved,
+  topology kept), `BRep::offset` / `brep_hollow` / `brep_thicken` / `brep_near` (topology-changing solid offset,
+  hollowing, and single/multi-face sharp or rounded sheet thickening: 63/63 `offset`, 51/51 `shell`, 24/24 `thicken`).
+  Missing: topology-changing `edit/*` cases (face deletion and colliding moves), closing/parted `draft/*`,
   mitered/round pipe corners in `along`, guided lofts, N-sided fill, and analytic canal/envelope `swept/*` cases.
 - Later: healing at read as one step, the native interface without NURBS conversion (speed), history, removal of
   the old `brep_boolean` pipeline, proto, the Python and Rust ports.

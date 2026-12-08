@@ -464,31 +464,34 @@ static int face_through(const BRep& b, V3 p) {
     return best;
 }
 
-static BRep grown(const BRep& s, double d) {
-    return attempt("BRep::offset", s, [&] { return s.offset(d); });
+static BRep grown(const BRep& s, double d, bool sharp = false) {
+    return attempt("BRep::offset", s, [&] { return s.offset(d, 1e-7, sharp); });
 }
 
 // Shelled to a wall t thick (inward, or outward), open at the faces through the given points; none: a closed cavity,
 // the solid less itself shrunk.
-static BRep shelled(const BRep& s, const std::vector<V3>& open, double t, bool outward = false) {
+static BRep shelled(const BRep& s, const std::vector<V3>& open, double t, bool outward = false, bool sharp = true) {
     if (open.empty()) return D(s, grown(s, -t)); // hollow() without openings gives the inner body alone
     return attempt("BRep::hollow", s, [&] {
         std::vector<int> faces;
         for (V3 p : open) faces.push_back(face_through(s, p));
-        return s.hollow(faces, outward ? t : -t);
+        return s.hollow(faces, outward ? t : -t, 1e-7, sharp);
     });
 }
 
 // The face of the solid s through p, alone, as a sheet (its normal the solid's outward one), thickened by t along it.
 static BRep thickened(BRep s, V3 p, double t) {
-    return attempt("brep_thicken::face", s, [&] {
+    return attempt("brep_thicken::sheet", s, [&] {
         int f = face_through(s, p);
-        BRepOrientation o = s.face_orientation(f);
-        s.m_faces = {s.m_faces[f]};
-        s.m_shells.clear();
-        s.m_solids.clear();
-        s.add_shell({{0, o}});
-        return brep_thicken::face(s, t);
+        return brep_thicken::sheet(brep_sew::faces(s, {f}), t > 0 ? t : 0.0, t < 0 ? -t : 0.0, true);
+    });
+}
+
+static BRep thickened_sheet(const BRep& s, const std::vector<V3>& pts, double front, double back = 0.0, bool sharp = true) {
+    return attempt("brep_thicken::sheet", s, [&] {
+        std::vector<int> faces;
+        for (V3 p : pts) faces.push_back(face_through(s, p));
+        return brep_thicken::sheet(brep_sew::faces(s, faces), front, back, sharp);
     });
 }
 
@@ -569,7 +572,10 @@ static void cases_offset_shell_thicken() {
     CASES["offset/torus-grown-to-its-hole"] = [] { return grown(torus(4, 2), 2); };
     CASES["offset/torus-grown-past-its-hole"] = [] { return grown(torus(4, 2), 3); };
     CASES["offset/torus-shrunk"] = [] { return grown(torus(10, 3), -1.5); };
-    REFUSE["offset/l-block-grown-sharp"] = "BRep::offset has no choice of join: sharp edges only through offset_convex, and this solid is not convex";
+    CASES["offset/l-block-grown-sharp"] = [=] { return grown(prism(L, 0, 8), 1, true); };
+    CASES["scale/drilled-plate-grown-by-its-hole-ten-times-larger"] = [] {
+        return grown(D(box(-100, -100, 0, 100, 100, 40), cylz(30, 0, 0, -10, 50)), 30);
+    };
 
     auto bx = [] { return box(0, 0, 0, 10, 8, 6); };
     const V3 top{5, 4, 6};
@@ -581,8 +587,8 @@ static void cases_offset_shell_thicken() {
     CASES["shell/box-hairline-cavity"] = [=] { return shelled(bx(), {top}, 3.99); };
     CASES["shell/box-paper-thin"] = [=] { return shelled(bx(), {top}, 0.001); };
     CASES["shell/box-walls-meeting"] = [=] { return shelled(bx(), {top}, 4); };
-    CASES["shell/box-open-top-outward"] = [=] { return shelled(bx(), {top}, 1, true); };
-    CASES["shell/box-open-top-outward-sharp"] = [=] { return shelled(bx(), {top}, 1, true); };
+    CASES["shell/box-open-top-outward"] = [=] { return shelled(bx(), {top}, 1, true, false); };
+    CASES["shell/box-open-top-outward-sharp"] = [=] { return shelled(bx(), {top}, 1, true, true); };
     auto capsule = [] { return U(cylz(5, 0, 0, 0, 10), ball(5, {0, 0, 10})); };
     CASES["shell/capsule-open-at-its-dome"] = [=] { return shelled(capsule(), {{0, 0, 15}}, 1); };
     CASES["shell/capsule-open-base"] = [=] { return shelled(capsule(), {{0, 0, 0}}, 1); };
@@ -615,8 +621,8 @@ static void cases_offset_shell_thicken() {
     const Outline step{{0, 0}, {20, 0}, {20, 20}, {15, 20}, {15, 5}, {0, 5}};
     CASES["shell/l-block-open-at-its-step-sharp"] = [=] { return shelled(prism(step, 0, 20), {{7.5, 5, 10}}, 1); };
     CASES["shell/l-block-open-at-its-step-outward-sharp"] = [=] { return shelled(prism(step, 0, 20), {{7.5, 5, 10}}, 1, true); };
-    CASES["shell/l-block-open-top"] = [=] { return shelled(prism(L, 0, 8), {{2, 2, 8}}, 1); };
-    CASES["shell/l-block-open-top-sharp"] = [=] { return shelled(prism(L, 0, 8), {{2, 2, 8}}, 1); };
+    CASES["shell/l-block-open-top"] = [=] { return shelled(prism(L, 0, 8), {{2, 2, 8}}, 1, false, false); };
+    CASES["shell/l-block-open-top-sharp"] = [=] { return shelled(prism(L, 0, 8), {{2, 2, 8}}, 1, false, true); };
     CASES["shell/sphere-hollowed"] = [] { return shelled(ball(5, {0, 0, 0}), {}, 1); };
     auto ball_below = [](double h) { return shelled(D(ball(5, {0, 0, 0}), box(-6, -6, h, 6, 6, 6)), {{0, 0, h}}, 1); };
     CASES["shell/sphere-open-at-a-cap"] = [=] { return ball_below(3); };
@@ -641,11 +647,6 @@ static void cases_offset_shell_thicken() {
     CASES["thicken/sphere-skin"] = [] { return thickened(ball(5, {0, 0, 0}), {3, 0, 4}, 1); };
     CASES["thicken/spherical-cap"] = [] { return thickened(D(ball(10, {0, 0, 0}), box(-11, -11, -11, 11, 11, 6)), {0, 0, 10}, 2); };
     CASES["thicken/torus-inner-half"] = [] { return thickened(I(torus(6, 2), cylz(6, 0, 0, -3, 3)), {4, 0, 0}, 1); };
-    for (const char* c : {"thicken/angle-bracket-inward", "thicken/angle-bracket-rounded", "thicken/angle-bracket-sharp", "thicken/bent-flange",
-                          "thicken/bent-flange-past-its-bend", "thicken/cup-past-its-bend", "thicken/narrow-cup-thickened-twice-its-bend",
-                          "thicken/open-box-inward", "thicken/open-box-outward-rounded", "thicken/open-box-outward-sharp",
-                          "thicken/pan-thickened-three-times-its-bend", "thicken/v-bracket-sharp"})
-        REFUSE[c] = "brep_thicken::face thickens one face; this sheet has several";
 
     auto spheroid = [] { return scaled(ball(1, {0, 0, 0}), 6, 6, 3); };
     auto elliptic = [](double a, double b) { return scaled(cylz(1, 0, 0, 0, 10), a, b, 1); };
@@ -1806,6 +1807,131 @@ static void cases_fillet() {
         return rounded_variably(b, {5 * std::cos(0.3), 5 * std::sin(0.3), 6}, 1, 1, 2);
     };
     CASES["fillet/variable-radius-to-a-point"] = [=] { return rounded_variably(cube(), {10, 10, 5}, 2, 2, 0); };
+
+    // Multi-face thicken and filleted-source offset/shell cases
+    auto angle_box = [] { return box(0, 0, 0, 10, 8, 10); };
+    CASES["thicken/angle-bracket-inward"] = [=] { return thickened_sheet(angle_box(), {{5, 4, 0}, {0, 4, 5}}, 0, 1, true); };
+    CASES["thicken/angle-bracket-rounded"] = [=] { return thickened_sheet(angle_box(), {{5, 4, 0}, {0, 4, 5}}, 1, 0, false); };
+    CASES["thicken/angle-bracket-sharp"] = [=] { return thickened_sheet(angle_box(), {{5, 4, 0}, {0, 4, 5}}, 1, 0, true); };
+    CASES["thicken/v-bracket-sharp"] = [] {
+        double h = 5 * std::sqrt(3.0);
+        BRep tri = brep_sweep::extrude(brep_sweep::face(xz_polygon({{0, 0}, {10, 0}, {5, h}})), Vector(0, 8, 0));
+        return thickened_sheet(tri, {{5, 4, 0}, {2.5, 4, 0.5 * h}}, 1, 0, true);
+    };
+    auto tray_box = [] { return box(0, 0, 0, 10, 10, 10); };
+    const std::vector<V3> tray_pts{{5, 5, 0}, {0, 5, 5}, {10, 5, 5}, {5, 0, 5}, {5, 10, 5}};
+    CASES["thicken/open-box-inward"] = [=] { return thickened_sheet(tray_box(), tray_pts, 0, 1, true); };
+    CASES["thicken/open-box-outward-rounded"] = [=] { return thickened_sheet(tray_box(), tray_pts, 1, 0, false); };
+    CASES["thicken/open-box-outward-sharp"] = [=] { return thickened_sheet(tray_box(), tray_pts, 1, 0, true); };
+    auto flange_solid = [] {
+        double s = std::sqrt(2.0);
+        return brep_sweep::extrude(
+            brep_sweep::face({seg(xz(-10, 0), xz(0, 0)), brep_sweep::arc(xz(0, 0), xz(s, 2 - s), xz(2, 2)),
+                              seg(xz(2, 2), xz(2, 12)), seg(xz(2, 12), xz(-10, 12)), seg(xz(-10, 12), xz(-10, 0))}),
+            Vector(0, 8, 0));
+    };
+    const std::vector<V3> flange_pts{{-5, 4, 0}, {std::sqrt(2.0), 4, 2 - std::sqrt(2.0)}, {2, 4, 7}};
+    CASES["thicken/bent-flange"] = [=] { return thickened_sheet(flange_solid(), flange_pts, 1, 0, true); };
+    CASES["thicken/bent-flange-past-its-bend"] = [=] { return thickened_sheet(flange_solid(), flange_pts, 0, 3, true); };
+    auto cup_solid = [](double c, double r, double H) {
+        BRep s = cylz(c + r, 0, 0, 0, H);
+        return rounded(s, circles(s, c + r, [](const Curve& cv) { return std::abs(cv.origin()[2]) < 1e-7; }), r);
+    };
+    auto cup_thickened = [=](double c, double r, double H, double t) {
+        double s = r / std::sqrt(2.0);
+        return thickened_sheet(cup_solid(c, r, H), {{0, 0, 0}, {c + s, 0, r - s}, {c + r, 0, 0.5 * (r + H)}}, 0, t, true);
+    };
+    CASES["thicken/cup-past-its-bend"] = [=] { return cup_thickened(4, 2, 10, 3); };
+    CASES["thicken/narrow-cup-thickened-twice-its-bend"] = [=] { return cup_thickened(3, 2, 10, 4); };
+    CASES["thicken/pan-thickened-three-times-its-bend"] = [=] { return cup_thickened(5, 1, 8, 3); };
+
+    auto ball_on_plate = [](double rf) {
+        BRep b = U(cylz(8, 0, 0, -2, 0), ball(3, {0, 0, 1}));
+        return rounded(b, circles(b, std::sqrt(8.0)), rf);
+    };
+    CASES["offset/filleted-ball-on-plate-grown-past-its-fillet"] = [=] { return grown(ball_on_plate(1.0), 2.0); };
+    CASES["offset/filleted-ball-on-plate-grown-twice-its-fillet"] = [=] { return grown(ball_on_plate(1.5), 3.0); };
+    CASES["offset/filleted-blind-bore-grown-past-its-fillet"] = [] {
+        BRep b = D(cylz(10, 0, 0, 0, 8), cylz(5, 0, 0, 2, 9));
+        b = rounded(b, circles(b, 5.0, [](const Curve& c) { return std::abs(c.origin()[2] - 2.0) < 1e-7; }), 2.0);
+        return grown(b, 3.0);
+    };
+    auto cone_boss = [](double rf) {
+        BRep b = U(cylz(8, 0, 0, -2, 0), frustum(4, 1, {0, 0, 0}, {0, 0, 6}));
+        return rounded(b, circles(b, 4.0, [](const Curve& c) { return std::abs(c.origin()[2]) < 1e-7; }), rf);
+    };
+    CASES["offset/filleted-cone-boss-grown-by-its-fillet"] = [=] { return grown(cone_boss(1.0), 1.0); };
+    CASES["offset/filleted-cone-boss-grown-past-its-fillet"] = [=] { return grown(cone_boss(1.0), 2.0); };
+    CASES["offset/filleted-cone-boss-grown-twice-its-fillet"] = [=] { return grown(cone_boss(1.5), 3.0); };
+    CASES["offset/filleted-post-grown-past-its-fillet"] = [] {
+        BRep b = U(cylz(8, 0, 0, -4, 0), cylz(3, 0, 0, 0, 8));
+        b = rounded(b, circles(b, 3.0, [](const Curve& c) { return std::abs(c.origin()[2]) < 1e-7; }), 2.0);
+        return grown(b, 3.0);
+    };
+    CASES["offset/frustum-top-rounded-shrunk-past-its-round"] = [] {
+        BRep b = frustum(6, 3, {0, 0, 0}, {0, 0, 6});
+        b = rounded(b, circles(b, 3.0), 1.5);
+        return grown(b, -2.0);
+    };
+    auto rounded_frustum_solid = [] {
+        BRep b = frustum(6, 3, {0, 0, 0}, {0, 0, 6});
+        std::vector<int> rims = circles(b, 6.0);
+        for (int e : circles(b, 3.0)) rims.push_back(e);
+        return rounded(b, rims, 1.5);
+    };
+    CASES["offset/rounded-frustum-shrunk-past-its-rounds"] = [=] { return grown(rounded_frustum_solid(), -2.0); };
+    CASES["offset/rounded-frustum-shrunk-to-a-stub"] = [=] { return grown(rounded_frustum_solid(), -2.5); };
+    auto rounded_hemi_solid = [] {
+        BRep b = D(ball(5, {0, 0, 0}), box(-6, -6, -6, 6, 6, 0));
+        return rounded(b, circles(b, 5.0, [](const Curve& c) { return std::abs(c.z()[2]) > 0.9; }), 1.0);
+    };
+    CASES["offset/rounded-hemisphere-shrunk-past-its-round"] = [=] { return grown(rounded_hemi_solid(), -1.5); };
+    auto rounded_puck_solid = [] {
+        BRep b = cylz(6, 0, 0, 0, 10);
+        return rounded(b, circles(b, 6.0), 2.0);
+    };
+    CASES["offset/rounded-puck-shrunk-by-its-rounds"] = [=] { return grown(rounded_puck_solid(), -2.0); };
+    CASES["offset/rounded-puck-shrunk-past-its-rounds"] = [=] { return grown(rounded_puck_solid(), -3.0); };
+    auto turned_post_solid = [] {
+        BRep b = U(cylz(5, 0, 0, 0, 6), frustum(5, 2, {0, 0, 6}, {0, 0, 4}));
+        return rounded(b, circles(b, 5.0, [](const Curve& c) { return std::abs(c.origin()[2] - 6.0) < 1e-7; }), 1.0);
+    };
+    CASES["offset/turned-post-shrunk-past-its-round"] = [=] { return grown(turned_post_solid(), -1.5); };
+    CASES["offset/turned-post-shrunk-twice-past-its-round"] = [=] { return grown(turned_post_solid(), -2.0); };
+    CASES["offset/l-block-rounded-inside-grown-past-its-round"] = [] {
+        BRep b = xy_prism({{0, 0}, {20, 0}, {20, 5}, {5, 5}, {5, 15}, {0, 15}}, 8);
+        b = rounded(b, uprights(b, {{5, 5}}), 4.0);
+        return grown(b, 5.0);
+    };
+    CASES["offset/pocketed-block-grown-past-its-corners"] = [] {
+        BRep pocket = at(brep_sweep::extrude(brep_sweep::face(rounded_rectangle(-10, -7, 10, 7, 2)), Vector(0, 0, 7)), {0, 0, 4});
+        return grown(D(box(-20, -15, 0, 20, 15, 10), pocket), 3.0);
+    };
+    CASES["offset/windowed-plate-grown-past-its-corners"] = [] {
+        BRep window = at(brep_sweep::extrude(brep_sweep::face(rounded_rectangle(-10, -7, 10, 7, 2)), Vector(0, 0, 6)), {0, 0, -1});
+        return grown(D(box(-20, -15, 0, 20, 15, 4), window), 3.0);
+    };
+
+    CASES["shell/frustum-bottom-rounded-shelled-open-past-its-round"] = [] {
+        BRep b = frustum(6, 3, {0, 0, 0}, {0, 0, 6});
+        b = rounded(b, circles(b, 6.0), 1.5);
+        return shelled(b, {{0, 0, 6}}, 2.0);
+    };
+    CASES["shell/puck-bottom-rounded-shelled-open-past-its-round"] = [] {
+        BRep b = cylz(6, 0, 0, 0, 10);
+        b = rounded(b, circles(b, 6.0, [](const Curve& c) { return std::abs(c.origin()[2]) < 1e-7; }), 2.0);
+        return shelled(b, {{0, 0, 10}}, 3.0);
+    };
+    auto rounded_plate_box = [] {
+        BRep b = box(0, 0, 0, 20, 14, 10);
+        return rounded(b, uprights(b, {{0, 0}, {20, 0}, {20, 14}, {0, 14}}), 2.0);
+    };
+    CASES["shell/round-consumed"] = [=] { return shelled(rounded_plate_box(), {{10, 7, 10}}, 3.0); };
+    CASES["shell/round-shrunk-to-an-edge"] = [=] { return shelled(rounded_plate_box(), {{10, 7, 10}}, 2.0); };
+    CASES["shell/rounded-tray"] = [=] { return shelled(rounded_plate_box(), {{10, 7, 10}}, 1.0); };
+    CASES["shell/rounded-frustum-hollowed-past-its-rounds"] = [=] { return shelled(rounded_frustum_solid(), {}, 2.0); };
+    CASES["shell/rounded-hemisphere-hollowed-past-its-round"] = [=] { return shelled(rounded_hemi_solid(), {}, 2.0); };
+    CASES["shell/rounded-puck-hollowed-past-its-rounds"] = [=] { return shelled(rounded_puck_solid(), {}, 3.0); };
 }
 
 // ─────────────────────────────── edit ───────────────────────────────

@@ -4,6 +4,7 @@
 #include "brep.pb.h"
 #include "brep_boolean.h"
 #include "brep_measure.h"
+#include "brep_near.h"
 #include "brep_offset.h"
 #include "closest.h"
 #include "fmt/core.h"
@@ -4639,12 +4640,38 @@ BRep BRep::boolean_xor(const BRep& other, double tolerance) const {
     return brep_boolean::apply(*this, other, brep_boolean::Operation::Xor, tolerance);
 }
 
-BRep BRep::offset(double distance, double tolerance) const {
+BRep BRep::offset(double distance, double tolerance, bool sharp) const {
 
-    if (!is_nurbs())
-        return as_nurbs().offset(distance, tolerance);
+    if (m_solids.empty()) {
+        if (!is_nurbs())
+            return as_nurbs().offset(distance, tolerance, sharp);
+        return brep_offset::shape(*this, distance, tolerance);
+    }
 
-    return brep_offset::shape(*this, distance, tolerance);
+    const bool box_like = !sharp && solid_count() == 1 && m_solids[0].shells.size() == 1 && face_count() == 6
+        && std::all_of(m_faces.begin(), m_faces.end(), [&](const BRepFace& f) {
+            const Surface& s = m_surfaces[f.surface_index];
+            return s.kind() == Surface::Kind::Plane || Surface::recognized(s.nurbs(), 1e-10).kind() == Surface::Kind::Plane;
+        });
+
+    if (box_like) {
+        try {
+            return brep_offset::shape(is_nurbs() ? *this : as_nurbs(), distance, tolerance);
+        } catch (const std::invalid_argument&) {
+            throw;
+        } catch (const std::exception&) {
+        }
+    }
+
+    try {
+        return brep_near::offset_solid(*this, distance, tolerance, sharp);
+    } catch (const std::invalid_argument&) {
+        throw;
+    } catch (const std::exception&) {
+        if (sharp || box_like || solid_count() != 1 || m_solids[0].shells.size() != 1)
+            throw;
+        return brep_offset::shape(is_nurbs() ? *this : as_nurbs(), distance, tolerance);
+    }
 }
 
 /// A box on the side of the plane its normal points away from, past everything the surfaces of the shape reach.

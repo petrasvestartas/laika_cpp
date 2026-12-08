@@ -5,11 +5,11 @@ laika_cpp refuses a result bop marks with Report::failure, as-is writes it as th
 
 | cases | n | laika_cpp | laika_cpp as-is | OCCT | SMLib |
 |---|---|---|---|---|---|
-| all cases | 581 | 325 / 1 / 255 / 0 / 0 / 0 / 0 | 325 / 1 / 255 / 0 / 0 / 0 / 0 | 465 / 0 / 72 / 36 / 6 / 2 / 0 | 86 / 0 / 2 / 18 / 0 / 0 / 475 |
+| all cases | 581 | 439 / 2 / 140 / 0 / 0 / 0 / 0 | 439 / 2 / 140 / 0 / 0 / 0 / 0 | 465 / 0 / 72 / 36 / 6 / 2 / 0 | 86 / 0 / 2 / 18 / 0 / 0 / 475 |
 | boolean-tagged | 199 | 145 / 1 / 53 / 0 / 0 / 0 / 0 | 145 / 1 / 53 / 0 / 0 / 0 / 0 | 165 / 0 / 29 / 4 / 1 / 0 / 0 | 44 / 0 / 1 / 13 / 0 / 0 / 141 |
 | boolean/ category | 34 | 34 / 0 / 0 / 0 / 0 / 0 / 0 | 34 / 0 / 0 / 0 / 0 / 0 / 0 | 34 / 0 / 0 / 0 / 0 / 0 / 0 | 28 / 0 / 0 / 1 / 0 / 0 / 5 |
-| cases built | 414 | 325 / 1 / 88 / 0 / 0 / 0 / 0 | 325 / 1 / 88 / 0 / 0 / 0 / 0 | 362 / 0 / 24 / 25 / 1 / 2 / 0 | 85 / 0 / 2 / 17 / 0 / 0 / 310 |
-| cases built, the first runner's | 228 | 217 / 1 / 10 / 0 / 0 / 0 / 0 | 217 / 1 / 10 / 0 / 0 / 0 / 0 | 205 / 0 / 10 / 11 / 1 / 1 / 0 | 78 / 0 / 1 / 17 / 0 / 0 / 132 |
+| cases built | 454 | 439 / 2 / 13 / 0 / 0 / 0 / 0 | 439 / 2 / 13 / 0 / 0 / 0 / 0 | 390 / 0 / 27 / 30 / 5 / 2 / 0 | 85 / 0 / 2 / 17 / 0 / 0 / 350 |
+| cases built, the first runner's | 229 | 218 / 1 / 10 / 0 / 0 / 0 / 0 | 218 / 1 / 10 / 0 / 0 / 0 / 0 | 205 / 0 / 11 / 11 / 1 / 1 / 0 | 78 / 0 / 1 / 17 / 0 / 0 / 133 |
 
 ## Wrong and crashed
 
@@ -20,417 +20,457 @@ laika_cpp refuses a result bop marks with Report::failure, as-is writes it as th
 
 | case | ours | as-is | OCCT | SMLib | our s | OCCT s | why |
 |---|---|---|---|---|---|---|---|
-| boolean/boss-on-a-lobe-of-the-same-radius | pass | pass | pass | missing | 0.0041718 | 0.0126789 |  |
-| boolean/box-minus-through-cylinder | pass | pass | pass | pass | 0.00165864 | 0.00504801 |  |
-| boolean/boxes-common | pass | pass | pass | pass | 0.00139045 | 0.00555102 |  |
-| boolean/boxes-cut | pass | pass | pass | pass | 0.00153338 | 0.00580142 |  |
-| boolean/boxes-sharing-a-face | pass | pass | pass | pass | 0.00159726 | 0.0050542 |  |
-| boolean/boxes-sharing-part-of-a-face | pass | pass | pass | pass | 0.00158878 | 0.00561552 |  |
-| boolean/boxes-union | pass | pass | pass | pass | 0.00184263 | 0.00678749 |  |
-| boolean/chain-of-three-balls | pass | pass | pass | missing | 0.0095317 | 0.014687 |  |
-| boolean/chain-of-three-balls-halved | pass | pass | pass | missing | 0.0132922 | 0.0196206 |  |
-| boolean/countersink-undercutting-a-counterbore | pass | pass | pass | missing | 0.0195719 | 0.020699 |  |
-| boolean/cross-drilled-cube | pass | pass | pass | pass | 0.347451 | 0.27491 |  |
-| boolean/drilled-plate | pass | pass | pass | pass | 0.0129713 | 0.0249563 |  |
-| boolean/elbow-tighter-than-its-tube | pass | pass | pass | missing | 0.0293368 | 0.0324203 |  |
-| boolean/golf-ball | pass | pass | pass | pass | 1.30767 | 1.02902 |  |
-| boolean/half-cylinder-boss-tangent | pass | pass | pass | pass | 0.00385745 | 0.00711793 |  |
-| boolean/half-torus | pass | pass | pass | pass | 0.00304051 | 0.00424222 |  |
-| boolean/hemisphere | pass | pass | pass | pass | 0.00093839 | 0.00372374 |  |
-| boolean/indexed-pattern | pass | pass | pass | pass | 0.0137869 | 0.0152912 |  |
-| boolean/linked-tori | pass | pass | pass | pass | 0.0317442 | 0.00710901 |  |
-| boolean/napkin-ring | pass | pass | pass | pass | 0.0015768 | 0.00440614 |  |
-| boolean/nested-shells | pass | pass | pass | wrong | 0.00921448 | 0.00547712 |  |
-| boolean/offset-hole-sphere | pass | pass | pass | pass | 0.00818092 | 0.0232847 |  |
-| boolean/reuleaux-tetrahedron | pass | pass | pass | pass | 0.0338723 | 0.0305482 |  |
-| boolean/ring-of-balls | pass | pass | pass | pass | 0.071191 | 0.0689591 |  |
-| boolean/sphere-lens | pass | pass | pass | pass | 0.00726644 | 0.00847922 |  |
-| boolean/sphere-pocket | pass | pass | pass | pass | 0.00124658 | 0.0047357 |  |
-| boolean/spheres-union | pass | pass | pass | pass | 0.00750148 | 0.00936849 |  |
-| boolean/steinmetz-common | pass | pass | pass | pass | 0.00673736 | 0.00823576 |  |
-| boolean/steinmetz-union | pass | pass | pass | pass | 0.00612376 | 0.0092946 |  |
-| boolean/stepped-shaft | pass | pass | pass | pass | 0.00338326 | 0.00409837 |  |
-| boolean/tori-common | pass | pass | pass | pass | 0.0301391 | 0.01072 |  |
-| boolean/tube | pass | pass | pass | pass | 0.00236515 | 0.00462837 |  |
-| boolean/tube-flush-ends | pass | pass | pass | pass | 0.00301846 | 0.00441868 |  |
-| boolean/unequal-lens-aslant | pass | pass | pass | pass | 0.0071979 | 0.0127654 |  |
-| chamfer/ball-in-conical-seat-distance-1-angle-45 | pass | pass | pass | missing | 0.0290347 | 0.0123883 |  |
-| chamfer/ball-in-conical-seat-distance-2-angle-30 | pass | pass | pass | missing | 0.022622 | 0.0123592 |  |
-| chamfer/ball-in-conical-seat-distance-3-angle-15 | pass | pass | pass | missing | 0.0236001 | 0.0126044 |  |
-| chamfer/ball-on-plate-rim-distance-1-angle-50 | pass | pass | pass | missing | 0.01348 | 0.00994395 |  |
-| chamfer/ball-on-plate-rim-distance-2-angle-40 | pass | pass | pass | missing | 0.00908219 | 0.0101155 |  |
-| chamfer/ball-on-plate-rim-distance-2-angle-45 | pass | pass | pass | missing | 0.0191895 | 0.0104607 |  |
-| chamfer/ball-on-post-two-distances | pass | pass | pass | missing | 0.0105371 | 0.00852926 |  |
-| chamfer/ball-segment-rim-chamfered-to-its-center | pass | pass | pass | missing | 0.00973085 | 0.00685233 |  |
-| chamfer/ball-segment-rim-two-distances | pass | pass | pass | missing | 0.00877321 | 0.00834188 |  |
-| chamfer/block-ridge | pass | pass | refused | pass | 0.00220387 | 0.00120783 |  |
-| chamfer/bored-ball-rim-chamfered-through-its-bore | pass | pass | pass | missing | 0.00860926 | 0.00807815 |  |
-| chamfer/bored-ball-rim-two-distances | pass | pass | pass | missing | 0.00763312 | 0.00887496 |  |
-| chamfer/box-top-asymmetric | pass | pass | pass | pass | 0.00509277 | 0.00526386 |  |
-| chamfer/capped-frustum-rim-distance-1-angle-45 | pass | pass | pass | missing | 0.0116895 | 0.0119 |  |
-| chamfer/capped-frustum-rim-distance-1-angle-60 | pass | pass | pass | missing | 0.00998089 | 0.011999 |  |
-| chamfer/capped-frustum-rim-distance-2-angle-45 | pass | pass | pass | missing | 0.0183985 | 0.0122978 |  |
-| chamfer/cube-all-edges | pass | pass | pass | pass | 0.0228934 | 0.00955738 |  |
-| chamfer/cube-all-edges-mitered | pass | pass | pass | pass | 0.0117283 | 0.0155859 |  |
-| chamfer/cylinder-rim-to-point | pass | pass | pass | refused | 0.00556981 | 0.00328903 |  |
-| chamfer/elliptic-cylinder-rim | pass | pass | pass | missing | 0.18676 | 0.0075775 |  |
-| chamfer/elliptic-hole-rim | pass | pass | pass | missing | 0.214482 | 0.0351693 |  |
-| chamfer/hemisphere-rim-chamfered-to-its-center | pass | pass | pass | missing | 0.0160383 | 0.00714717 |  |
-| chamfer/hemisphere-rim-distance-1-angle-45 | pass | pass | pass | missing | 0.00788716 | 0.00735875 |  |
-| chamfer/hemisphere-rim-distance-2-angle-45 | pass | pass | pass | missing | 0.00809047 | 0.00762259 |  |
-| chamfer/hemisphere-rim-two-distances | pass | pass | pass | missing | 0.0103902 | 0.00839367 |  |
-| chamfer/hole-through-post-at-plate-edge | pass | pass | pass | missing | 0.110505 | 0.0104712 |  |
-| chamfer/l-block-inside-consumed | pass | pass | refused | pass | 0.00205449 | 0.00463667 |  |
-| chamfer/lens-rim-two-distances | pass | pass | pass | missing | 0.00802723 | 0.00861459 |  |
-| chamfer/narrow-sector-rim-distance-2-angle-45 | pass | pass | pass | missing | 0.0157089 | 0.00883114 |  |
-| chamfer/octahedron-all-edges | pass | pass | refused | pass | 0.0269494 | 0.00939567 |  |
-| chamfer/octahedron-all-edges-mitered | pass | pass | pass | pass | 0.0190076 | 0.0371036 |  |
-| chamfer/spherical-sector-rim-distance-1-angle-45 | pass | pass | pass | missing | 0.0131825 | 0.008873 |  |
-| chamfer/spherical-sector-rim-distance-2-angle-60 | pass | pass | pass | missing | 0.01032 | 0.00883936 |  |
-| chamfer/spherical-sector-rim-distance-3-angle-30 | pass | pass | pass | missing | 0.0137599 | 0.00876217 |  |
-| chamfer/spherical-sector-rim-two-distances | pass | pass | pass | missing | 0.0122171 | 0.00936755 |  |
-| chamfer/spline-boss-rim | pass | pass | pass | missing | 0.306714 | 0.00874903 |  |
-| chamfer/variable-distance-edge | pass | pass | pass | missing | 0.00887358 | 0.0157021 |  |
-| chamfer/variable-distance-semicircular-rim | pass | pass | refused | missing | 0.0740179 | 2.969e-06 |  |
-| chamfer/wide-sector-rim-distance-1-angle-45 | pass | pass | pass | missing | 0.00953899 | 0.00895516 |  |
-| chamfer/wide-sector-rim-distance-2-angle-30 | pass | pass | pass | missing | 0.0169474 | 0.00912165 |  |
-| chamfer/wide-sector-rim-distance-3-angle-20 | pass | pass | pass | missing | 0.0113274 | 0.00886662 |  |
-| draft/boss-on-plate | pass | pass | pass | missing | 0.00202183 | 0.00494992 |  |
-| draft/box-about-its-middle | pass | pass | pass | missing | 0.000436837 | 0.00402845 |  |
-| draft/box-cross-drilled | pass | pass | pass | missing | 0.00221782 | 0.00701644 |  |
-| draft/box-four-sides | pass | pass | pass | missing | 0.000627578 | 0.00394484 |  |
-| draft/box-one-side | pass | pass | pass | missing | 0.000646099 | 0.00349022 |  |
-| draft/box-outward | pass | pass | pass | missing | 0.000637618 | 0.00397807 |  |
-| draft/box-top-drafted-away | refused | refused | refused | missing | 0.000431254 | 0.0011588 | the constructor declined: A solid with faces replaced is not valid: 2 issues: LoopSelfInte |
-| draft/cylinder-parted-both-ways | pass | pass | pass | missing | 0.00197959 | 0.00462477 |  |
-| draft/hole-tapered | pass | pass | pass | missing | 0.00161543 | 0.00586473 |  |
-| draft/l-block-sides | pass | pass | pass | missing | 0.000747461 | 0.00620016 |  |
-| draft/l-block-sides-drafted-until-its-arms-close | refused | refused | pass | missing | 0.00108884 | 0.0330118 | the constructor declined: A solid with faces replaced is not valid: 2 issues: LoopSelfInte |
-| draft/pocket-walls | pass | pass | pass | missing | 0.00202002 | 0.00767816 |  |
-| draft/rounded-box-sides | pass | pass | pass | missing | 0.00245981 | 0.00874188 |  |
-| draft/rounded-pocket-walls | pass | pass | pass | missing | 0.00485803 | 0.0148478 |  |
-| draft/t-block-sides-drafted-until-its-bar-and-stem-close | refused | refused | pass | missing | 0.00254921 | 0.033912 | the constructor declined: A solid with faces replaced is not valid: 4 issues: LoopSelfInte |
-| edit/block-top-moved-up | pass | pass | wrong | missing | 0.0102962 | 0.00756202 |  |
-| edit/hole-widened | pass | pass | wrong | missing | 0.0103604 | 0.00738871 |  |
-| edit/l-block-riser-moved | pass | pass | pass | missing | 0.00180519 | 0.00602365 |  |
-| feature/hole-through-the-upper-arm | pass | pass | pass | missing | 0.00218224 | 0.00649487 |  |
-| feature/pad-down-to-cylinder | pass | pass | pass | missing | 0.00864107 | 0.0084208 |  |
-| feature/post-up-to-dome | pass | pass | pass | missing | 0.0152849 | 0.00971563 |  |
-| feature/rib-revolved-to-a-stop | pass | pass | pass | missing | 0.0171857 | 0.0168359 |  |
-| fillet/ball-and-post | pass | pass | pass | pass | 0.0277635 | 0.0100759 |  |
-| fillet/bezier-dome-one-edge | refused | refused | wrong | pass | 0.109014 | 0.0477588 | the constructor declined: A rounded solid: a blend ends where its faces go on, and no othe |
-| fillet/boss-s-curve | pass | pass | refused | pass | 0.0564729 | 0.00195699 |  |
-| fillet/box-all-edges | pass | pass | pass | pass | 0.244457 | 0.0103737 |  |
-| fillet/box-one-edge | pass | pass | pass | pass | 0.00320966 | 0.0041328 |  |
-| fillet/conic-edge | pass | pass | pass | pass | 0.0121997 | 0.0199088 |  |
-| fillet/cylinder-rim | pass | pass | pass | pass | 0.0244243 | 0.00356506 |  |
-| fillet/cylinder-rim-to-dome | pass | pass | pass | pass | 0.0059445 | 0.00313302 |  |
-| fillet/elliptic-boss-root | pass | pass | pass | missing | 0.407155 | 0.0246344 |  |
-| fillet/elliptic-cylinder-rim | pass | pass | pass | missing | 0.400822 | 0.00943756 |  |
-| fillet/elliptic-hole-rim | pass | pass | pass | missing | 0.441649 | 0.0368256 |  |
-| fillet/elliptic-section-cylinder-rim | pass | pass | pass | missing | 0.0267778 | 0.00295742 |  |
-| fillet/eye-across-a-bar | pass | pass | pass | missing | 0.0354427 | 0.0168242 |  |
-| fillet/frame-rim-lobe-into-reverse-arc | pass | pass | pass | missing | 0.291747 | 0.0120868 |  |
-| fillet/half-cylinder-every-edge-rounded | refused | refused | pass | missing | 0.00562023 | 0.00730635 | the constructor declined: Rounds that meet at a vertex are closed between planar faces |
-| fillet/hole-waist | pass | pass | refused | pass | 0.0630795 | 0.00273299 |  |
-| fillet/knife-edge | pass | pass | pass | missing | 0.00338375 | 0.00580839 |  |
-| fillet/l-block-end-mixed-corner | pass | pass | pass | pass | 0.0594247 | 0.0197869 |  |
-| fillet/l-block-inside-consumed | pass | pass | refused | pass | 0.00416965 | 0.00450165 |  |
-| fillet/l-pocket-floor-round-as-tight-as-its-corners | pass | pass | pass | missing | 3.19527 | 0.0270322 |  |
-| fillet/lobed-plate-rims | pass | pass | pass | missing | 0.877689 | 0.0173031 |  |
-| fillet/nearly-flat-ridge | pass | pass | crashed | missing | 0.00373726 | 0.0944405 |  |
-| fillet/notched-cube-inside-corner | pass | pass | pass | pass | 0.0378931 | 0.00915542 |  |
-| fillet/nurbs-cylinder-rim | pass | pass | pass | pass | 0.451987 | 0.0237241 |  |
-| fillet/octahedron-all-edges | pass | pass | pass | wrong | 0.414184 | 0.0163078 |  |
-| fillet/parabolic-cylinder-rim | pass | pass | pass | missing | 0.0276536 | 0.00343648 |  |
-| fillet/plate-full-round | pass | pass | refused | missing | 0.276698 | 0.00308031 |  |
-| fillet/plate-rim-over-a-blended-lug | pass | pass | pass | missing | 0.352132 | 0.0211439 |  |
-| fillet/pocket-floor-round-as-tight-as-its-corners | pass | pass | pass | missing | 1.57021 | 0.0141404 |  |
-| fillet/rectangular-pyramid-all-edges | refused | refused | pass | wrong | 0.0205416 | 0.0138565 | the constructor declined: No ball of the radius touches every face at a rounded vertex |
-| fillet/round-swallowing-a-tiny-face | refused | refused | refused | missing | 0.000717621 | 0.00722808 | the constructor declined: A blend runs off a face of its edge |
-| fillet/rounded-block-top-rim | pass | pass | pass | pass | 0.170171 | 0.00874178 |  |
-| fillet/slab-half-round | pass | pass | refused | pass | 0.00803935 | 0.00117749 |  |
-| fillet/sliver-strip | pass | pass | pass | pass | 0.00667327 | 0.00476431 |  |
-| fillet/spline-boss-rim | pass | pass | pass | missing | 0.496207 | 0.0107515 |  |
-| fillet/square-boss-root-mixed-corners | pass | pass | pass | pass | 0.819069 | 0.0112314 |  |
-| fillet/tee-of-two-cylinders | pass | pass | wrong | pass | 1.73418 | 0.0284055 |  |
-| fillet/vane-on-a-spherical-crown | refused | refused | pass | missing | 0.086258 | 0.0476105 | the constructor declined: A rounded solid: a blend ends where its faces go on, and no othe |
-| fillet/variable-radius-concave-edge | pass | pass | wrong | missing | 0.014017 | 0.0150129 |  |
-| fillet/variable-radius-edge | pass | pass | wrong | pass | 0.0145837 | 0.0133773 |  |
-| fillet/variable-radius-obtuse-edge | pass | pass | wrong | missing | 0.0198955 | 0.0149832 |  |
-| fillet/variable-radius-semicircular-rim | pass | pass | wrong | missing | 0.14182 | 0.0171058 |  |
-| fillet/variable-radius-to-a-point | pass | pass | wrong | missing | 0.0173515 | 0.0108346 |  |
-| geometry/ellipsoid | pass | pass | pass | missing | 0.000377623 | 0.00289956 |  |
-| geometry/ellipsoid-half | pass | pass | pass | missing | 0.00903987 | 0.0289933 |  |
-| geometry/elliptic-cylinder | pass | pass | pass | missing | 0.00063436 | 0.00269779 |  |
-| geometry/elliptic-hole | pass | pass | pass | missing | 0.0147793 | 0.024317 |  |
-| geometry/high-degree-bezier-dome | pass | pass | pass | missing | 0.0149812 | 0.0643561 |  |
-| geometry/horn-torus | pass | pass | pass | missing | 0.000114483 | 0.00218242 |  |
-| geometry/hyperboloid | pass | pass | pass | missing | 0.000593626 | 0.00286963 |  |
-| geometry/hyperboloid-of-two-sheets | pass | pass | pass | missing | 0.00056769 | 0.00264688 |  |
-| geometry/hyperboloid-ruled | pass | pass | pass | missing | 0.00124833 | 0.00342091 |  |
-| geometry/lemon | pass | pass | pass | missing | 0.00035474 | 0.0024405 |  |
-| geometry/nurbs-cone | pass | pass | pass | missing | 0.00115869 | 0.00928756 |  |
-| geometry/nurbs-sphere | pass | pass | pass | missing | 0.0012189 | 0.00275357 |  |
-| geometry/oblate-spheroid | pass | pass | pass | missing | 0.000358876 | 0.00250483 |  |
-| geometry/paraboloid | pass | pass | pass | missing | 0.000517916 | 0.00271791 |  |
-| geometry/periodic-bspline-prism | pass | pass | pass | missing | 0.000423395 | 0.0027053 |  |
-| geometry/periodic-bspline-ring | pass | pass | pass | missing | 0.000500656 | 0.0030111 |  |
-| geometry/saddle-drum | pass | pass | pass | missing | 0.00693643 | 0.033606 |  |
-| geometry/saddle-drum-bored | pass | pass | pass | missing | 0.0201934 | 0.0542482 |  |
-| geometry/spindle-torus | pass | pass | pass | missing | 0.000525989 | 0.00247857 |  |
-| geometry/torus-nearly-horn | pass | pass | pass | missing | 9.8267e-05 | 0.00219451 |  |
-| loft/slab-pinched-on-four-guides | pass | pass | pass | missing | 0.00373853 | 0.073687 |  |
-| loft/square-spire-on-four-guides | pass | pass | pass | missing | 0.00297122 | 0.0780986 |  |
-| loft/square-to-octagon | pass | pass | pass | missing | 0.00114347 | 0.00509416 |  |
-| loft/square-to-round | pass | pass | pass | missing | 0.00262166 | 0.00622812 |  |
-| loft/square-to-round-three-times-larger | pass | pass | pass | missing | 0.00402009 | 0.00632722 |  |
-| nurbs/bezier-dome | pass | pass | pass | missing | 0.000358403 | 0.0237886 |  |
-| nurbs/bspline-dome | pass | pass | pass | missing | 0.000572971 | 0.0389962 |  |
-| nurbs/cuspidal-patch-sliced-through-its-cusp | pass | pass | pass | missing | 0.00511628 | 0.0214973 |  |
-| nurbs/drilled-dome | pass | pass | pass | missing | 0.0107716 | 0.0396859 |  |
-| nurbs/drum-in-a-nurbs-sleeve | pass | pass | pass | missing | 0.0241395 | 0.0384842 |  |
-| nurbs/flat-bspline-slabs-united | pass | pass | pass | missing | 0.0403994 | 0.0365284 |  |
-| nurbs/folded-patch-notched-at-its-rim | pass | pass | wrong | missing | 0.00547948 | 0.0198213 |  |
-| nurbs/groin-vault | pass | pass | wrong | missing | 0.0199373 | 0.349754 |  |
-| nurbs/lens-of-two-nurbs-balls | pass | pass | pass | missing | 0.0106164 | 0.0506965 |  |
-| nurbs/patch-over-a-near-layer-pierced | pass | pass | pass | missing | 0.00913508 | 0.024921 |  |
-| nurbs/pinched-patch-sliced-beside-its-pinch | pass | pass | pass | missing | 0.00647315 | 0.0286546 |  |
-| nurbs/sliced-dome | pass | pass | pass | missing | 0.00968877 | 0.0459368 |  |
-| nurbs/vault-tangent-plane | pass | pass | pass | missing | 0.0071873 | 0.0254365 |  |
-| offset/ball-tipped-cone-shrunk-past-its-tip | refused | refused | pass | missing | 0.0835319 | 0.00243069 | BRep::offset declined: Surface offset refinement cannot meet sampled tolerance; completed= |
-| offset/ball-tipped-cone-shrunk-twice-its-tip | refused | refused | pass | missing | 0.0831823 | 0.00231194 | BRep::offset declined: Surface offset refinement cannot meet sampled tolerance; completed= |
-| offset/barrel-shrunk | refused | refused | pass | missing | 0.0135225 | 0.00379237 | BRep::offset declined: Inward joins require distinct two-face edges without seams or poles |
-| offset/blind-bored-block-grown-past-its-bore | refused | refused | refused | missing | 0.00421141 | 0.00477787 | BRep::offset declined: BRep offset proves a focal collapse in the original trimmed face |
-| offset/box-grown | pass | pass | pass | missing | 0.0863531 | 0.0088398 |  |
-| offset/box-shrunk | pass | pass | pass | missing | 0.00547617 | 0.00606889 |  |
-| offset/box-with-a-spheroidal-cavity-grown | refused | refused | refused | missing | 0.00635222 | 0.00306425 | BRep::offset declined: Native BRep offset requires shell selection for multiple solids or  |
-| offset/box-with-a-spheroidal-cavity-shrunk | refused | refused | refused | missing | 0.00627774 | 0.00304009 | BRep::offset declined: Native BRep offset requires shell selection for multiple solids or  |
-| offset/cone-grown | refused | refused | pass | missing | 0.0151128 | 0.00308874 | BRep::offset declined: Surface offset has an undefined normal; a unique pole limit is requ |
-| offset/cylinder-cut-at-thirty-degrees-grown | refused | refused | pass | missing | 0.136058 | 0.00788822 | BRep::offset declined: BRep offset join cannot meet sampled surface tolerance |
-| offset/cylinder-grown | pass | pass | pass | missing | 0.0144816 | 0.00314747 |  |
-| offset/drilled-plate-grown | refused | refused | pass | missing | 0.125468 | 0.0116303 | BRep::offset declined: BRep offset join cannot meet sampled surface tolerance |
-| offset/drilled-plate-grown-by-its-hole | refused | refused | refused | missing | 0.007729 | 0.00532219 | BRep::offset declined: BRep offset reaches or crosses a focal collapse; topology reconstru |
-| offset/drilled-plate-grown-past-its-hole | refused | refused | refused | missing | 0.00407031 | 0.00564582 | BRep::offset declined: BRep offset proves a focal collapse in the original trimmed face |
-| offset/dumbbell-split | refused | refused | pass | missing | 0.0701973 | 0.0233615 | BRep::offset declined: Inward arrangement has no single section-only region with the origi |
-| offset/elliptic-cylinder-grown | refused | refused | pass | missing | 0.0728122 | 0.00692282 | BRep::offset declined: Surface offset refinement cannot meet sampled tolerance; completed= |
-| offset/elliptic-cylinder-shrunk | refused | refused | pass | missing | 0.0828967 | 0.0281483 | BRep::offset declined: Surface offset refinement cannot meet sampled tolerance; completed= |
-| offset/elliptic-cylinder-shrunk-past-its-curvature | refused | refused | timeout | missing | 0.00407757 | 0.0404206 | BRep::offset declined: BRep offset reaches or crosses a focal collapse; topology reconstru |
-| offset/flanged-drum-shrunk | refused | refused | pass | missing | 0.0120328 | 0.011152 | BRep::offset declined: Inward construction requires one outer wire per source face; inward |
-| offset/flat-elliptic-cylinder-grown | refused | refused | pass | missing | 0.0698374 | 0.0084784 | BRep::offset declined: Surface offset refinement cannot meet sampled tolerance; completed= |
-| offset/grooved-drum-grown | refused | refused | wrong | missing | 0.129742 | 0.0132066 | BRep::offset declined: BRep offset join cannot meet sampled surface tolerance |
-| offset/l-block-grown | refused | refused | pass | missing | 0.00684322 | 0.0135172 | BRep::offset declined: BRep offset concave, tangent-transition or mixed sharp joins requir |
-| offset/l-block-shrunk | pass | pass | pass | missing | 0.0464791 | 0.010091 |  |
-| offset/napkin-ring-grown | refused | refused | pass | missing | 0.140667 | 0.00537895 | BRep::offset declined: BRep offset join cannot meet sampled surface tolerance |
-| offset/nurbs-ball-grown | pass | pass | refused | missing | 0.0015635 | 0.00140168 |  |
-| offset/oblate-spheroid-grown | refused | refused | wrong | missing | 0.0235265 | 0.00704186 | BRep::offset declined: Surface offset has an undefined normal; a unique pole limit is requ |
-| offset/plate-with-a-square-hole-grown | refused | refused | pass | missing | 0.00524469 | 0.0185585 | BRep::offset declined: BRep offset concave, tangent-transition or mixed sharp joins requir |
-| offset/plus-shaped-plate-grown | refused | refused | pass | missing | 0.00991004 | 0.0251785 | BRep::offset declined: BRep offset concave, tangent-transition or mixed sharp joins requir |
-| offset/plus-shaped-plate-shrunk | pass | pass | pass | missing | 0.108489 | 0.0208589 |  |
-| offset/recessed-plate-grown-past-its-recess | refused | refused | pass | missing | 0.00687225 | 0.0213499 | BRep::offset declined: BRep offset proves a focal collapse in the original trimmed face |
-| offset/slant-cut-cylinder-grown | refused | refused | pass | missing | 0.15018 | 0.00825333 | BRep::offset declined: BRep offset join cannot meet sampled surface tolerance |
-| offset/slant-cut-cylinder-grown-by-a-half | refused | refused | pass | missing | 0.142197 | 0.00837964 | BRep::offset declined: BRep offset join cannot meet sampled surface tolerance |
-| offset/slant-cut-cylinder-grown-by-four | refused | refused | pass | missing | 0.146336 | 0.00849262 | BRep::offset declined: BRep offset join cannot meet sampled surface tolerance |
-| offset/slant-cut-cylinder-grown-by-one-and-a-half | refused | refused | pass | missing | 0.141097 | 0.00825734 | BRep::offset declined: BRep offset join cannot meet sampled surface tolerance |
-| offset/slant-cut-cylinder-grown-by-two | refused | refused | pass | missing | 0.148182 | 0.00826372 | BRep::offset declined: BRep offset join cannot meet sampled surface tolerance |
-| offset/slant-cut-cylinder-grown-past-its-ellipse-curvature | refused | refused | pass | missing | 0.147167 | 0.00837198 | BRep::offset declined: BRep offset join cannot meet sampled surface tolerance |
-| offset/square-pocketed-block-grown | refused | refused | pass | missing | 0.00843921 | 0.0178592 | BRep::offset declined: BRep offset concave, tangent-transition or mixed sharp joins requir |
-| offset/star-prism-grown | refused | refused | pass | missing | 0.010599 | 0.0281707 | BRep::offset declined: BRep offset concave, tangent-transition or mixed sharp joins requir |
-| offset/tetrahedron-grown | pass | pass | pass | missing | 0.0433597 | 0.00756409 |  |
-| offset/torus-grown-past-its-hole | refused | refused | wrong | missing | 0.000740423 | 0.00258067 | BRep::offset declined: BRep torus offset collapses or self-intersects |
-| offset/torus-grown-to-its-hole | refused | refused | pass | missing | 0.00139948 | 0.0025619 | BRep::offset declined: BRep torus offset collapses or self-intersects |
-| offset/torus-shrunk | pass | pass | pass | missing | 0.0023369 | 0.00283378 |  |
-| offset/u-shaped-plate-grown | refused | refused | pass | missing | 0.00516492 | 0.017356 | BRep::offset declined: BRep offset concave, tangent-transition or mixed sharp joins requir |
-| offset/wide-hole-plate-grown-by-its-hole | refused | refused | refused | missing | 0.0063625 | 0.0560364 | BRep::offset declined: BRep offset reaches or crosses a focal collapse; topology reconstru |
-| parts/flange | pass | pass | pass | missing | 0.021392 | 0.0193339 |  |
-| parts/pin-lug | pass | pass | pass | missing | 0.00138865 | 0.00512311 |  |
-| parts/pocketed-tray | pass | pass | pass | missing | 0.0225359 | 0.0183391 |  |
-| parts/shelf-bracket | pass | pass | pass | missing | 0.000744963 | 0.00402817 |  |
-| parts/star-handle | pass | pass | pass | missing | 0.00475152 | 0.00798644 |  |
-| parts/turned-shaft | pass | pass | pass | missing | 0.000749356 | 0.00330193 |  |
-| parts/v-belt-pulley | pass | pass | pass | missing | 0.00651994 | 0.00725695 |  |
-| primitives/box | pass | pass | pass | pass | 0.000235875 | 0.00277618 |  |
-| primitives/cone-frustum | pass | pass | pass | pass | 0.000190292 | 0.00238028 |  |
-| primitives/cylinder | pass | pass | pass | pass | 0.000189798 | 0.00242932 |  |
-| primitives/extruded-l | pass | pass | pass | pass | 0.00114992 | 0.00344014 |  |
-| primitives/revolved-sector | pass | pass | pass | pass | 0.00056009 | 0.00338484 |  |
-| primitives/revolved-washer | pass | pass | pass | pass | 0.000483253 | 0.00297447 |  |
-| primitives/sphere | pass | pass | pass | pass | 9.1306e-05 | 0.00216132 |  |
-| primitives/torus | pass | pass | pass | pass | 0.000111002 | 0.00218764 |  |
-| scale/ball-screwed-round-a-tight-helix-ten-times-larger | refused | refused | refused | missing | 0.000167904 | 2.147e-06 | the constructor declined: A ball screwed along a helix tighter than itself folds |
-| scale/balls-united-a-million-from-the-origin | pass | pass | pass | missing | 0.00834329 | 0.0103857 |  |
-| scale/balls-united-tens-of-metres-across | pass | pass | pass | missing | 0.021084 | 0.0133085 |  |
-| scale/box-screwed-inside-a-rod-a-hundred-times-larger | pass | pass | pass | missing | 10.328 | 14.3255 |  |
-| scale/cylinders-crossed-a-million-from-the-origin | pass | pass | pass | missing | 0.00745309 | 0.0100678 |  |
-| scale/micro-cylinder-rim-rounded-unequally | pass | pass | pass | missing | 0.022127 | 0.00296859 |  |
-| scale/micron-balls-united | pass | pass | pass | missing | 0.00374663 | 0.00709811 |  |
-| scale/micron-cylinders-crossed | pass | pass | pass | missing | 0.00380123 | 0.00644525 |  |
-| scale/villarceau-half-torus-ten-thousand-times-larger | pass | pass | pass | missing | 0.0181471 | 0.0785281 |  |
-| scale/viviani-common-a-thousand-times-larger | pass | pass | pass | missing | 0.0162689 | 0.0562642 |  |
-| scale/viviani-cut-a-thousand-times-larger | pass | pass | pass | missing | 0.0153868 | 0.0571421 |  |
-| scale/viviani-union-a-thousand-times-larger | pass | pass | pass | missing | 0.0186486 | 0.0585783 |  |
-| shell/ball-tipped-cone-hollowed-past-its-tip | refused | refused | pass | missing | 0.0804919 | 0.008915 | BRep::offset declined: Surface offset refinement cannot meet sampled tolerance; completed= |
-| shell/ball-tipped-cone-shelled-open-past-its-tip | refused | refused | pass | missing | 0.0981557 | 0.00962604 | BRep::hollow declined: Surface offset refinement cannot meet sampled tolerance; completed= |
-| shell/bored-frustum-sealed-below-its-opening | refused | refused | pass | missing | 0.015912 | 0.011158 | BRep::hollow declined: Native hollow openings currently require one outer wire |
-| shell/bored-frustum-sealed-below-its-opening-at-three-point-one-times-the-size | refused | refused | pass | missing | 0.0120816 | 0.0118375 | BRep::hollow declined: Native hollow openings currently require one outer wire |
-| shell/box-five-faces-open | refused | refused | pass | missing | 0.00304895 | 0.00423516 | BRep::hollow declined: Native hollowing adjacent openings require a combined rim arrangeme |
-| shell/box-hairline-cavity | pass | pass | pass | missing | 0.0365254 | 0.0064195 |  |
-| shell/box-hollowed | pass | pass | pass | missing | 0.00658134 | 0.00690093 |  |
-| shell/box-open-top | pass | pass | pass | missing | 0.0386628 | 0.00645309 |  |
-| shell/box-open-top-and-bottom | pass | pass | pass | missing | 0.0450102 | 0.00626877 |  |
-| shell/box-open-top-and-front | refused | refused | pass | missing | 0.00290557 | 0.00616426 | BRep::hollow declined: Native hollowing adjacent openings require a combined rim arrangeme |
-| shell/box-open-top-outward | refused | refused | pass | missing | 0.00187704 | 0.00843791 | BRep::hollow declined: Native hollowing outward arc joins at openings are not implemented |
-| shell/box-open-top-outward-sharp | refused | refused | pass | missing | 0.00302173 | 0.00580717 | BRep::hollow declined: Native hollowing outward arc joins at openings are not implemented |
-| shell/box-paper-thin | pass | pass | pass | missing | 0.0435412 | 0.00649922 |  |
-| shell/box-walls-meeting | refused | refused | wrong | missing | 0.0194641 | 0.00642162 | BRep::hollow declined: Inward section collapses between triple vertices; inward stage sync |
-| shell/capsule-open-at-its-dome | refused | refused | pass | missing | 0.010426 | 0.00627213 | BRep::hollow declined: Native hollowing adjacent openings require a combined rim arrangeme |
-| shell/capsule-open-base | refused | refused | pass | missing | 0.0112913 | 0.00533401 | BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles |
-| shell/cone-open-base | refused | refused | pass | missing | 0.0276055 | 0.00431918 | BRep::hollow declined: Surface offset has an undefined normal; a unique pole limit is requ |
-| shell/cylinder-open-top | refused | refused | pass | missing | 0.00646381 | 0.0040167 | BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles |
-| shell/cylinder-side-open | refused | refused | refused | missing | 0.00279596 | 0.000486047 | BRep::hollow declined: Native hollowing adjacent openings require a combined rim arrangeme |
-| shell/drilled-block-open-at-its-bore | refused | refused | pass | missing | 0.0143529 | 0.00976167 | BRep::hollow declined: Native hollowing adjacent openings require a combined rim arrangeme |
-| shell/drilled-block-open-top | refused | refused | pass | missing | 0.0176607 | 0.00958058 | BRep::hollow declined: Native hollow openings currently require one outer wire |
-| shell/dumbbell-neck-filled | refused | refused | pass | missing | 0.106815 | 0.0200789 | BRep::hollow declined: Inward adjacent faces require exactly one transverse section branch |
-| shell/frustum-open-at-both-ends-closing-below-its-top | refused | refused | refused | missing | 0.0894148 | 0.00241654 | BRep::hollow declined: Surface offset refinement cannot meet sampled tolerance; completed= |
-| shell/frustum-sealed-below-its-opening | refused | refused | wrong | missing | 0.0842706 | 0.0037969 | BRep::hollow declined: Surface offset refinement cannot meet sampled tolerance; completed= |
-| shell/frustum-too-thick-to-hollow | refused | refused | pass | missing | 0.0847365 | 0.00326206 | BRep::hollow declined: Surface offset refinement cannot meet sampled tolerance; completed= |
-| shell/half-torus-open-ends | refused | refused | pass | missing | 0.029684 | 0.00505052 | BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles |
-| shell/hemisphere-open | refused | refused | pass | missing | 0.0106249 | 0.00432928 | BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles |
-| shell/hemisphere-shelled-outward-open-at-its-dome | refused | refused | pass | missing | 0.0083253 | 0.00509582 | BRep::hollow declined: Native hollowing outward arc joins at openings are not implemented |
-| shell/hemisphere-shelled-outward-open-at-its-dome-by-a-half | refused | refused | pass | missing | 0.00845673 | 0.00475416 | BRep::hollow declined: Native hollowing outward arc joins at openings are not implemented |
-| shell/hemisphere-shelled-outward-open-at-its-dome-by-two | refused | refused | pass | missing | 0.00638186 | 0.00481845 | BRep::hollow declined: Native hollowing outward arc joins at openings are not implemented |
-| shell/hole-skin-merging-wall | refused | refused | pass | missing | 0.0146103 | 0.0106303 | BRep::hollow declined: Native hollow openings currently require one outer wire |
-| shell/l-block-open-at-its-step-outward-sharp | refused | refused | wrong | missing | 0.00529344 | 0.00843496 | BRep::hollow declined: Native hollowing outward arc joins at openings are not implemented |
-| shell/l-block-open-at-its-step-sharp | refused | refused | wrong | missing | 0.0394091 | 0.00802488 | BRep::hollow declined: Inward arrangement has no single section-only region with the origi |
-| shell/l-block-open-top | refused | refused | pass | missing | 0.041888 | 0.0101283 | BRep::hollow declined: Inward adjacent faces require exactly one transverse section branch |
-| shell/l-block-open-top-sharp | refused | refused | pass | missing | 0.0354377 | 0.0106851 | BRep::hollow declined: Inward adjacent faces require exactly one transverse section branch |
-| shell/oblate-spheroid-hollowed | refused | refused | wrong | missing | 0.0346428 | 0.00898666 | BRep::offset declined: Surface offset has an undefined normal; a unique pole limit is requ |
-| shell/prolate-spheroid-hollowed | refused | refused | wrong | missing | 0.0212428 | 0.0091136 | BRep::offset declined: Surface offset has an undefined normal; a unique pole limit is requ |
-| shell/sphere-hollowed | pass | pass | pass | missing | 0.011183 | 0.00235361 |  |
-| shell/sphere-open-at-a-cap | refused | refused | pass | missing | 0.01192 | 0.00443512 | BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles |
-| shell/sphere-opening-sealed | refused | refused | wrong | missing | 0.0170289 | 0.00433548 | BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles |
-| shell/sphere-pinhole-opening | refused | refused | pass | missing | 0.0243688 | 0.00487106 | BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles |
-| shell/tall-frustum-sealed-below-its-opening | refused | refused | wrong | missing | 0.0935855 | 0.00376793 | BRep::hollow declined: Surface offset refinement cannot meet sampled tolerance; completed= |
-| shell/torus-hollowed | pass | pass | pass | missing | 0.0905276 | 0.00288288 |  |
-| singular/ball-cut-aslant-through-a-pole | pass | pass | pass | missing | 0.00173131 | 0.00568872 |  |
-| singular/ball-dimpled-a-hair-from-its-cutters-pole | pass | pass | pass | missing | 0.0088212 | 0.0122496 |  |
-| singular/ball-halved-through-its-poles | pass | pass | pass | missing | 0.00143611 | 0.00414593 |  |
-| singular/balls-meeting-through-a-pole | pass | pass | pass | missing | 0.00408972 | 0.00761864 |  |
-| singular/cone-cut-aslant-through-its-apex | pass | pass | pass | missing | 0.00280164 | 0.00406489 |  |
-| singular/cone-halved-through-its-apex | pass | pass | pass | missing | 0.00221994 | 0.00435027 |  |
-| singular/cylinder-hoof | pass | pass | pass | missing | 0.00262712 | 0.0062026 |  |
-| singular/napkin-ring-poles-near-its-rims | pass | pass | pass | missing | 0.0125034 | 0.014065 |  |
-| singular/napkin-ring-poles-on-its-rims | pass | pass | pass | missing | 0.00326042 | 0.0069625 |  |
-| singular/saddle-drum-cut-level-through-its-saddle | pass | pass | pass | missing | 0.0209806 | 0.0462627 |  |
-| singular/sectors-sharing-an-apex | pass | pass | pass | missing | 0.0177507 | 0.0312428 |  |
-| singular/sectors-sharing-an-apex-ten-times-larger | pass | pass | wrong | missing | 0.0154119 | 0.0300466 |  |
-| spline/peanut-prism | pass | pass | pass | missing | 0.000609433 | 0.00280768 |  |
-| spline/pipe-on-planar-cubic | pass | pass | pass | missing | 0.0237921 | 0.00426112 |  |
-| spline/pipe-on-twisted-cubic | pass | pass | pass | missing | 0.0273732 | 0.00464486 |  |
-| spline/rational-cap | pass | pass | pass | missing | 0.000528531 | 0.00282663 |  |
-| spline/rational-spheroid | pass | pass | pass | missing | 0.000351153 | 0.00287058 |  |
-| spline/revolved-cubic-dome | pass | pass | pass | missing | 0.000361918 | 0.00281134 |  |
-| spline/square-on-planar-cubic | pass | pass | pass | missing | 0.00761419 | 0.00481553 |  |
-| sweep/circle-along-a-nearly-full-arc | pass | pass | pass | missing | 0.000911827 | 0.0031001 |  |
-| sweep/circle-along-arc | pass | pass | pass | pass | 0.000906443 | 0.00306378 |  |
-| sweep/duct-elbow | pass | pass | pass | pass | 0.00159327 | 0.00420713 |  |
-| sweep/helical-pipe | pass | pass | pass | wrong | 0.0684514 | 0.00820942 |  |
-| sweep/helical-pipe-forty-turns | pass | pass | timeout | missing | 0.920773 | 0.243249 |  |
-| sweep/helical-pipe-round-ends | pass | pass | pass | wrong | 0.0762079 | 0.160461 |  |
-| sweep/hollow-reducer | pass | pass | pass | pass | 0.00408461 | 0.0330274 |  |
-| sweep/mitered-elbow | pass | pass | pass | pass | 0.00163726 | 0.00561627 |  |
-| sweep/mitered-picture-frame | pass | pass | pass | pass | 0.00428738 | 0.0160842 |  |
-| sweep/mitered-pipe-on-cube-edges | pass | pass | pass | pass | 0.00339027 | 0.0139837 |  |
-| sweep/square-along-a-nearly-full-arc | pass | pass | pass | missing | 0.000974506 | 0.00410554 |  |
-| sweep/twisted-duct | pass | pass | pass | pass | 0.00306402 | 0.00396642 |  |
-| swept/ball-end-mill-screwed-across-ring-sector | pass | pass | pass | missing | 0.913518 | 0.409897 |  |
-| swept/ball-screwed-round-a-tight-helix | refused | refused | refused | missing | 0.000146058 | 2.817e-06 | the constructor declined: A ball screwed along a helix tighter than itself folds |
-| swept/ball-screwed-round-a-tight-helix-on-a-tilted-axis | refused | refused | refused | missing | 0.000153974 | 2.741e-06 | the constructor declined: A ball screwed along a helix tighter than itself folds |
-| swept/ball-swung-across-its-own-center-line | pass | pass | pass | missing | 0.785311 | 0.0658313 |  |
-| swept/ball-swung-groove | pass | pass | pass | missing | 0.0213705 | 0.021258 |  |
-| swept/ball-thread-groove | pass | pass | pass | missing | 0.313576 | 0.578424 |  |
-| swept/bar-plunged-aslant-into-plate | pass | pass | pass | missing | 0.0055497 | 0.0249119 |  |
-| swept/bar-turned-facing-the-axis | pass | pass | pass | missing | 0.490888 | 0.218219 |  |
-| swept/box-screwed-inside-a-rod | pass | pass | pass | missing | 2.17642 | 10.5529 |  |
-| swept/box-screwed-inside-a-tilted-rod | pass | pass | pass | missing | 6.59529 | 10.5604 |  |
-| swept/box-slid-along-its-face | pass | pass | pass | missing | 0.00218541 | 0.0116741 |  |
-| swept/box-slid-aslant | pass | pass | pass | missing | 0.00378603 | 0.015544 |  |
-| swept/coin-turned-about-a-line-through-its-rim | refused | refused | pass | missing | 0.00187594 | 0.198311 | the constructor declined: A face of the solid leads its motion in part, along a contact th |
-| swept/core-drill-pushed-aslant-through-plate | pass | pass | pass | missing | 0.0384499 | 0.0151676 |  |
-| swept/drill-pushed-through-plate | pass | pass | pass | missing | 0.00874695 | 0.00854244 |  |
-| swept/drum-plunged-aslant-into-plate | pass | pass | pass | missing | 0.272673 | 0.134904 |  |
-| swept/drum-pushed-through-plate | pass | pass | pass | missing | 0.0182193 | 0.0192043 |  |
-| swept/drum-screwed-across-ring-sector | built | built | pass | missing | 0.616438 | 2.07208 |  |
-| swept/drum-swung-partway-into-ring-sector | pass | pass | pass | missing | 0.0253036 | 0.016247 |  |
-| swept/end-mill-slid-across-block | pass | pass | pass | missing | 0.0209714 | 0.0183667 |  |
-| swept/end-mill-turned-about-a-line-through-its-end | pass | pass | pass | missing | 0.0391918 | 0.0195106 |  |
-| swept/fine-thread-with-sharp-crests | pass | pass | pass | missing | 16.7428 | 12.3182 |  |
-| swept/frustum-screwed-across-ring-sector | pass | pass | pass | missing | 0.913128 | 0.451115 |  |
-| swept/rod-spun-about-a-line-through-it | refused | refused | refused | missing | 0.0188828 | 0.209732 | the constructor declined: A face of the solid still leads its motion in part after it is c |
-| swept/rounded-block-slid-aslant | pass | pass | wrong | missing | 0.168909 | 0.0224732 |  |
-| swept/short-bar-screwed-through-rod | pass | pass | pass | missing | 4.01736 | 2.0851 |  |
-| swept/square-bar-on-its-edge-swung | pass | pass | pass | missing | 0.00992837 | 0.0245246 |  |
-| swept/square-bar-screwed-partway-up-rod | pass | pass | pass | missing | 2.3183 | 0.592686 |  |
-| swept/square-bar-screwed-through-rod | pass | pass | pass | missing | 3.14011 | 1.31124 |  |
-| swept/tetrahedron-screwed | pass | pass | pass | missing | 0.495813 | 2.23203 |  |
-| swept/tilted-box-pushed-aslant-through-plate | pass | pass | pass | missing | 0.00560164 | 0.020171 |  |
-| swept/v-bit-engraving-stopped | pass | pass | pass | missing | 0.0174499 | 0.0220625 |  |
-| swept/v-wheel-slid-across-block | pass | pass | pass | missing | 0.0505071 | 0.0180901 |  |
-| tangent/ball-in-a-paraboloid-cup | pass | pass | pass | pass | 0.816902 | 0.0221898 |  |
-| tangent/ball-in-band | pass | pass | pass | pass | 0.00307676 | 0.0055734 |  |
-| tangent/bore-a-micron-from-the-wall | pass | pass | pass | wrong | 0.00248946 | 0.00458295 |  |
-| tangent/coaxial-overlap | pass | pass | pass | pass | 0.00194146 | 0.00488888 |  |
-| tangent/cone-hollowed-to-a-thousandth-wall | pass | pass | pass | missing | 0.00417466 | 0.0237213 |  |
-| tangent/cone-tip-on-face | pass | pass | pass | pass | 0.00158265 | 0.00512563 |  |
-| tangent/cube-turned-a-hair | pass | pass | pass | pass | 0.00400265 | 0.0114606 |  |
-| tangent/cylinder-bored-to-a-ten-thousandth-wall | pass | pass | pass | missing | 0.00378499 | 0.0202371 |  |
-| tangent/cylinder-bored-to-a-thirty-thousandth-wall | pass | pass | pass | missing | 0.00377399 | 0.0146716 |  |
-| tangent/cylinder-bored-to-a-thousandth-wall | pass | pass | pass | missing | 0.00667707 | 0.0401356 |  |
-| tangent/cylinder-inscribed-through-a-cube | pass | pass | pass | pass | 0.00862864 | 0.0096101 |  |
-| tangent/grazing-cylinders | pass | pass | pass | wrong | 0.00334579 | 0.0101461 |  |
-| tangent/hairline-slot | pass | pass | pass | wrong | 0.00153593 | 0.00678465 |  |
-| tangent/half-balls-overlapping | pass | pass | pass | pass | 0.00349896 | 0.00720539 |  |
-| tangent/half-tori-overlapping | pass | pass | pass | pass | 0.0127657 | 0.0139901 |  |
-| tangent/ice-cream-cone | pass | pass | pass | pass | 0.00238747 | 0.00618242 |  |
-| tangent/inscribed-ball-common | pass | pass | pass | pass | 0.0033826 | 0.0042458 |  |
-| tangent/inscribed-ball-union | pass | pass | pass | pass | 0.00356046 | 0.00499528 |  |
-| tangent/knife-edge-dish | pass | pass | pass | pass | 0.00311666 | 0.00440073 |  |
-| tangent/midsphere-common | pass | pass | pass | pass | 0.0239535 | 0.0328268 |  |
-| tangent/paraboloid-tip-a-ten-thousandth-high | pass | pass | pass | wrong | 0.00520837 | 0.0102771 |  |
-| tangent/paraboloid-tip-on-face | pass | pass | pass | pass | 0.0148566 | 0.0207364 |  |
-| tangent/pole-cap-a-ten-thousandth-high | pass | pass | pass | wrong | 0.000581121 | 0.00363861 |  |
-| tangent/small-box-widened-a-hundredth-cut | pass | pass | pass | missing | 0.00165004 | 0.0051781 |  |
-| tangent/small-cone-widened-a-hundredth-cut | pass | pass | pass | missing | 0.00450844 | 0.00671665 |  |
-| tangent/small-cube-raised-a-hundredth-common | pass | pass | pass | missing | 0.00170062 | 0.00534417 |  |
-| tangent/small-cube-raised-a-hundredth-cut | pass | pass | pass | missing | 0.00166055 | 0.00531081 |  |
-| tangent/small-cube-raised-a-hundredth-united | pass | pass | pass | missing | 0.00131496 | 0.00641371 |  |
-| tangent/small-cube-turned-about-its-edge-common | pass | pass | pass | missing | 0.00175361 | 0.00616829 |  |
-| tangent/small-cylinder-raised-a-hundredth-common | pass | pass | pass | missing | 0.00182131 | 0.00394967 |  |
-| tangent/small-cylinder-raised-a-hundredth-cut | pass | pass | pass | missing | 0.00183895 | 0.00398337 |  |
-| tangent/small-cylinder-raised-a-hundredth-united | pass | pass | pass | missing | 0.00163058 | 0.00436574 |  |
-| tangent/small-cylinder-slid-a-fiftieth-common | pass | pass | pass | missing | 0.00661578 | 0.00914203 |  |
-| tangent/small-cylinder-slid-a-fiftieth-cut | pass | pass | pass | missing | 0.0105304 | 0.00900702 |  |
-| tangent/small-cylinder-slid-a-fiftieth-united | pass | pass | pass | missing | 0.00751153 | 0.00970587 |  |
-| tangent/small-cylinder-widened-a-hundredth-cut | pass | pass | pass | missing | 0.00903159 | 0.00548826 |  |
-| tangent/tangent-tee-common | pass | pass | pass | wrong | 0.0149854 | 0.0249197 |  |
-| tangent/tangent-tee-union | pass | pass | pass | refused | 0.0128589 | 0.0261593 |  |
-| tangent/thin-lens | pass | pass | pass | wrong | 0.00382898 | 0.00472665 |  |
-| tangent/torus-in-drum | pass | pass | pass | pass | 0.0502163 | 0.0192131 |  |
-| tangent/torus-through-a-square-slab | pass | pass | pass | pass | 0.058472 | 0.0155461 |  |
-| tangent/villarceau-half-torus | pass | pass | pass | wrong | 0.00799664 | 0.0331582 |  |
-| tangent/viviani-common | pass | pass | pass | wrong | 0.0158592 | 0.0304648 |  |
-| tangent/viviani-cut | pass | pass | pass | wrong | 0.0123317 | 0.0306036 |  |
-| tangent/viviani-union | pass | pass | pass | wrong | 0.0129121 | 0.0322968 |  |
-| tangent/wedge-a-millionth-steep | pass | pass | pass | wrong | 0.0011006 | 0.00502042 |  |
-| thicken/cone-frustum | refused | refused | pass | missing | 0.072911 | 0.00305223 | brep_thicken::face declined: Surface offset refinement cannot meet sampled tolerance; comp |
-| thicken/half-pipe-inward | pass | pass | pass | missing | 0.015499 | 0.00343346 |  |
-| thicken/half-pipe-outward | pass | pass | pass | missing | 0.0184431 | 0.00346339 |  |
-| thicken/hemisphere-both-sides | pass | pass | pass | missing | 0.215648 | 0.00318151 |  |
-| thicken/hemisphere-to-its-center | refused | refused | wrong | missing | 0.0121483 | 0.00370866 | brep_thicken::face declined: BRep normal sweep reaches or crosses an analytic focal collap |
-| thicken/parabolic-trough | pass | pass | pass | missing | 0.0933775 | 0.0040359 |  |
-| thicken/plate-with-holes | pass | pass | pass | missing | 0.0239627 | 0.00410916 |  |
-| thicken/rectangle | pass | pass | pass | missing | 0.00610128 | 0.00357339 |  |
-| thicken/sphere-skin | refused | refused | pass | missing | 0.00201417 | 0.00280416 | brep_thicken::face declined: Face thickening requires an open face with a nondegenerate fr |
-| thicken/spherical-cap | pass | pass | pass | missing | 0.215908 | 0.00269741 |  |
-| thicken/torus-inner-half | pass | pass | pass | missing | 0.428964 | 0.00296444 |  |
-| thicken/tube | pass | pass | pass | missing | 0.0188284 | 0.00290485 |  |
+| boolean/boss-on-a-lobe-of-the-same-radius | pass | pass | pass | missing | 0.00470184 | 0.0126789 |  |
+| boolean/box-minus-through-cylinder | pass | pass | pass | pass | 0.00164835 | 0.00504801 |  |
+| boolean/boxes-common | pass | pass | pass | pass | 0.00103114 | 0.00555102 |  |
+| boolean/boxes-cut | pass | pass | pass | pass | 0.0010039 | 0.00580142 |  |
+| boolean/boxes-sharing-a-face | pass | pass | pass | pass | 0.00152804 | 0.0050542 |  |
+| boolean/boxes-sharing-part-of-a-face | pass | pass | pass | pass | 0.00138882 | 0.00561552 |  |
+| boolean/boxes-union | pass | pass | pass | pass | 0.00189987 | 0.00678749 |  |
+| boolean/chain-of-three-balls | pass | pass | pass | missing | 0.00947048 | 0.014687 |  |
+| boolean/chain-of-three-balls-halved | pass | pass | pass | missing | 0.0111283 | 0.0196206 |  |
+| boolean/countersink-undercutting-a-counterbore | pass | pass | pass | missing | 0.0179052 | 0.020699 |  |
+| boolean/cross-drilled-cube | pass | pass | pass | pass | 0.35424 | 0.27491 |  |
+| boolean/drilled-plate | pass | pass | pass | pass | 0.011718 | 0.0249563 |  |
+| boolean/elbow-tighter-than-its-tube | pass | pass | pass | missing | 0.0317047 | 0.0324203 |  |
+| boolean/golf-ball | pass | pass | pass | pass | 1.3141 | 1.02902 |  |
+| boolean/half-cylinder-boss-tangent | pass | pass | pass | pass | 0.00261194 | 0.00711793 |  |
+| boolean/half-torus | pass | pass | pass | pass | 0.003083 | 0.00424222 |  |
+| boolean/hemisphere | pass | pass | pass | pass | 0.00089625 | 0.00372374 |  |
+| boolean/indexed-pattern | pass | pass | pass | pass | 0.0128926 | 0.0152912 |  |
+| boolean/linked-tori | pass | pass | pass | pass | 0.0327107 | 0.00710901 |  |
+| boolean/napkin-ring | pass | pass | pass | pass | 0.00158454 | 0.00440614 |  |
+| boolean/nested-shells | pass | pass | pass | wrong | 0.0100159 | 0.00547712 |  |
+| boolean/offset-hole-sphere | pass | pass | pass | pass | 0.0131609 | 0.0232847 |  |
+| boolean/reuleaux-tetrahedron | pass | pass | pass | pass | 0.034348 | 0.0305482 |  |
+| boolean/ring-of-balls | pass | pass | pass | pass | 0.0681291 | 0.0689591 |  |
+| boolean/sphere-lens | pass | pass | pass | pass | 0.00727314 | 0.00847922 |  |
+| boolean/sphere-pocket | pass | pass | pass | pass | 0.00127369 | 0.0047357 |  |
+| boolean/spheres-union | pass | pass | pass | pass | 0.00752083 | 0.00936849 |  |
+| boolean/steinmetz-common | pass | pass | pass | pass | 0.00413668 | 0.00823576 |  |
+| boolean/steinmetz-union | pass | pass | pass | pass | 0.0070893 | 0.0092946 |  |
+| boolean/stepped-shaft | pass | pass | pass | pass | 0.00344606 | 0.00409837 |  |
+| boolean/tori-common | pass | pass | pass | pass | 0.0286722 | 0.01072 |  |
+| boolean/tube | pass | pass | pass | pass | 0.00199762 | 0.00462837 |  |
+| boolean/tube-flush-ends | pass | pass | pass | pass | 0.00400606 | 0.00441868 |  |
+| boolean/unequal-lens-aslant | pass | pass | pass | pass | 0.00656607 | 0.0127654 |  |
+| chamfer/ball-in-conical-seat-distance-1-angle-45 | pass | pass | pass | missing | 0.0266106 | 0.0123883 |  |
+| chamfer/ball-in-conical-seat-distance-2-angle-30 | pass | pass | pass | missing | 0.0258165 | 0.0123592 |  |
+| chamfer/ball-in-conical-seat-distance-3-angle-15 | pass | pass | pass | missing | 0.0250722 | 0.0126044 |  |
+| chamfer/ball-on-plate-rim-distance-1-angle-50 | pass | pass | pass | missing | 0.0158887 | 0.00994395 |  |
+| chamfer/ball-on-plate-rim-distance-2-angle-40 | pass | pass | pass | missing | 0.0121587 | 0.0101155 |  |
+| chamfer/ball-on-plate-rim-distance-2-angle-45 | pass | pass | pass | missing | 0.0165576 | 0.0104607 |  |
+| chamfer/ball-on-post-two-distances | pass | pass | pass | missing | 0.00998758 | 0.00852926 |  |
+| chamfer/ball-segment-rim-chamfered-to-its-center | pass | pass | pass | missing | 0.00750463 | 0.00685233 |  |
+| chamfer/ball-segment-rim-two-distances | pass | pass | pass | missing | 0.00697476 | 0.00834188 |  |
+| chamfer/block-ridge | pass | pass | refused | pass | 0.0022004 | 0.00120783 |  |
+| chamfer/bored-ball-rim-chamfered-through-its-bore | pass | pass | pass | missing | 0.0077157 | 0.00807815 |  |
+| chamfer/bored-ball-rim-two-distances | pass | pass | pass | missing | 0.0110843 | 0.00887496 |  |
+| chamfer/box-top-asymmetric | pass | pass | pass | pass | 0.00515559 | 0.00526386 |  |
+| chamfer/capped-frustum-rim-distance-1-angle-45 | pass | pass | pass | missing | 0.0188373 | 0.0119 |  |
+| chamfer/capped-frustum-rim-distance-1-angle-60 | pass | pass | pass | missing | 0.0114459 | 0.011999 |  |
+| chamfer/capped-frustum-rim-distance-2-angle-45 | pass | pass | pass | missing | 0.0154157 | 0.0122978 |  |
+| chamfer/cube-all-edges | pass | pass | pass | pass | 0.0218421 | 0.00955738 |  |
+| chamfer/cube-all-edges-mitered | pass | pass | pass | pass | 0.0114227 | 0.0155859 |  |
+| chamfer/cylinder-rim-to-point | pass | pass | pass | refused | 0.00798512 | 0.00328903 |  |
+| chamfer/elliptic-cylinder-rim | pass | pass | pass | missing | 0.184794 | 0.0075775 |  |
+| chamfer/elliptic-hole-rim | pass | pass | pass | missing | 0.219668 | 0.0351693 |  |
+| chamfer/hemisphere-rim-chamfered-to-its-center | pass | pass | pass | missing | 0.016154 | 0.00714717 |  |
+| chamfer/hemisphere-rim-distance-1-angle-45 | pass | pass | pass | missing | 0.0108394 | 0.00735875 |  |
+| chamfer/hemisphere-rim-distance-2-angle-45 | pass | pass | pass | missing | 0.00460568 | 0.00762259 |  |
+| chamfer/hemisphere-rim-two-distances | pass | pass | pass | missing | 0.0102658 | 0.00839367 |  |
+| chamfer/hole-through-post-at-plate-edge | pass | pass | pass | missing | 0.111967 | 0.0104712 |  |
+| chamfer/l-block-inside-consumed | pass | pass | refused | pass | 0.00326636 | 0.00463667 |  |
+| chamfer/lens-rim-two-distances | pass | pass | pass | missing | 0.0114987 | 0.00861459 |  |
+| chamfer/narrow-sector-rim-distance-2-angle-45 | pass | pass | pass | missing | 0.00876312 | 0.00883114 |  |
+| chamfer/octahedron-all-edges | pass | pass | refused | pass | 0.02504 | 0.00939567 |  |
+| chamfer/octahedron-all-edges-mitered | pass | pass | pass | pass | 0.0261426 | 0.0371036 |  |
+| chamfer/spherical-sector-rim-distance-1-angle-45 | pass | pass | pass | missing | 0.0167856 | 0.008873 |  |
+| chamfer/spherical-sector-rim-distance-2-angle-60 | pass | pass | pass | missing | 0.0105739 | 0.00883936 |  |
+| chamfer/spherical-sector-rim-distance-3-angle-30 | pass | pass | pass | missing | 0.00912676 | 0.00876217 |  |
+| chamfer/spherical-sector-rim-two-distances | pass | pass | pass | missing | 0.0164748 | 0.00936755 |  |
+| chamfer/spline-boss-rim | pass | pass | pass | missing | 0.305772 | 0.00874903 |  |
+| chamfer/variable-distance-edge | pass | pass | pass | missing | 0.00552353 | 0.0157021 |  |
+| chamfer/variable-distance-semicircular-rim | pass | pass | refused | missing | 0.0745089 | 2.969e-06 |  |
+| chamfer/wide-sector-rim-distance-1-angle-45 | pass | pass | pass | missing | 0.0120759 | 0.00895516 |  |
+| chamfer/wide-sector-rim-distance-2-angle-30 | pass | pass | pass | missing | 0.0137888 | 0.00912165 |  |
+| chamfer/wide-sector-rim-distance-3-angle-20 | pass | pass | pass | missing | 0.0134156 | 0.00886662 |  |
+| draft/boss-on-plate | pass | pass | pass | missing | 0.00147508 | 0.00494992 |  |
+| draft/box-about-its-middle | pass | pass | pass | missing | 0.000689646 | 0.00402845 |  |
+| draft/box-cross-drilled | pass | pass | pass | missing | 0.00275017 | 0.00701644 |  |
+| draft/box-four-sides | pass | pass | pass | missing | 0.000667314 | 0.00394484 |  |
+| draft/box-one-side | pass | pass | pass | missing | 0.000677384 | 0.00349022 |  |
+| draft/box-outward | pass | pass | pass | missing | 0.000704977 | 0.00397807 |  |
+| draft/box-top-drafted-away | refused | refused | refused | missing | 0.000381809 | 0.0011588 | the constructor declined: A moved edge shrinks to nothing or reverses direction |
+| draft/cylinder-parted-both-ways | pass | pass | pass | missing | 0.0018892 | 0.00462477 |  |
+| draft/hole-tapered | pass | pass | pass | missing | 0.00243667 | 0.00586473 |  |
+| draft/l-block-sides | pass | pass | pass | missing | 0.0011787 | 0.00620016 |  |
+| draft/l-block-sides-drafted-until-its-arms-close | refused | refused | pass | missing | 0.000752388 | 0.0330118 | the constructor declined: A moved edge shrinks to nothing or reverses direction |
+| draft/pocket-walls | pass | pass | pass | missing | 0.00149186 | 0.00767816 |  |
+| draft/rounded-box-sides | pass | pass | pass | missing | 0.00281349 | 0.00874188 |  |
+| draft/rounded-pocket-walls | pass | pass | pass | missing | 0.00743136 | 0.0148478 |  |
+| draft/t-block-sides-drafted-until-its-bar-and-stem-close | refused | refused | pass | missing | 0.000620963 | 0.033912 | the constructor declined: A moved edge shrinks to nothing or reverses direction |
+| edit/block-top-moved-up | pass | pass | wrong | missing | 0.0124955 | 0.00756202 |  |
+| edit/hole-widened | pass | pass | wrong | missing | 0.0128052 | 0.00738871 |  |
+| edit/l-block-riser-moved | pass | pass | pass | missing | 0.0018478 | 0.00602365 |  |
+| feature/hole-through-the-upper-arm | pass | pass | pass | missing | 0.00343228 | 0.00649487 |  |
+| feature/pad-down-to-cylinder | pass | pass | pass | missing | 0.00750623 | 0.0084208 |  |
+| feature/post-up-to-dome | pass | pass | pass | missing | 0.0145767 | 0.00971563 |  |
+| feature/rib-revolved-to-a-stop | pass | pass | pass | missing | 0.0169757 | 0.0168359 |  |
+| fillet/ball-and-post | pass | pass | pass | pass | 0.0288077 | 0.0100759 |  |
+| fillet/bezier-dome-one-edge | refused | refused | wrong | pass | 0.107878 | 0.0477588 | the constructor declined: A rounded solid: a blend ends where its faces go on, and no othe |
+| fillet/boss-s-curve | pass | pass | refused | pass | 0.0584148 | 0.00195699 |  |
+| fillet/box-all-edges | pass | pass | pass | pass | 0.0058019 | 0.0103737 |  |
+| fillet/box-one-edge | pass | pass | pass | pass | 0.00426454 | 0.0041328 |  |
+| fillet/conic-edge | pass | pass | pass | pass | 0.0165725 | 0.0199088 |  |
+| fillet/cylinder-rim | pass | pass | pass | pass | 0.000604923 | 0.00356506 |  |
+| fillet/cylinder-rim-to-dome | pass | pass | pass | pass | 0.00767057 | 0.00313302 |  |
+| fillet/elliptic-boss-root | pass | pass | pass | missing | 0.400402 | 0.0246344 |  |
+| fillet/elliptic-cylinder-rim | pass | pass | pass | missing | 0.390552 | 0.00943756 |  |
+| fillet/elliptic-hole-rim | pass | pass | pass | missing | 0.443985 | 0.0368256 |  |
+| fillet/elliptic-section-cylinder-rim | pass | pass | pass | missing | 0.0269081 | 0.00295742 |  |
+| fillet/eye-across-a-bar | pass | pass | pass | missing | 0.0359242 | 0.0168242 |  |
+| fillet/frame-rim-lobe-into-reverse-arc | pass | pass | pass | missing | 0.00432775 | 0.0120868 |  |
+| fillet/half-cylinder-every-edge-rounded | refused | refused | pass | missing | 0.00376475 | 0.00730635 | the constructor declined: Rounds that meet at a vertex are closed between planar faces |
+| fillet/hole-waist | pass | pass | refused | pass | 0.0640421 | 0.00273299 |  |
+| fillet/knife-edge | pass | pass | pass | missing | 0.00341394 | 0.00580839 |  |
+| fillet/l-block-end-mixed-corner | pass | pass | pass | pass | 0.0563844 | 0.0197869 |  |
+| fillet/l-block-inside-consumed | pass | pass | refused | pass | 0.00640779 | 0.00450165 |  |
+| fillet/l-pocket-floor-round-as-tight-as-its-corners | pass | pass | pass | missing | 3.20084 | 0.0270322 |  |
+| fillet/lobed-plate-rims | pass | pass | pass | missing | 0.00539958 | 0.0173031 |  |
+| fillet/nearly-flat-ridge | pass | pass | crashed | missing | 0.00396803 | 0.0944405 |  |
+| fillet/notched-cube-inside-corner | pass | pass | pass | pass | 0.0319592 | 0.00915542 |  |
+| fillet/nurbs-cylinder-rim | pass | pass | pass | pass | 0.00162529 | 0.0237241 |  |
+| fillet/octahedron-all-edges | pass | pass | pass | wrong | 0.00641691 | 0.0163078 |  |
+| fillet/parabolic-cylinder-rim | pass | pass | pass | missing | 0.0200225 | 0.00343648 |  |
+| fillet/plate-full-round | pass | pass | refused | missing | 0.2765 | 0.00308031 |  |
+| fillet/plate-rim-over-a-blended-lug | pass | pass | pass | missing | 0.342963 | 0.0211439 |  |
+| fillet/pocket-floor-round-as-tight-as-its-corners | pass | pass | pass | missing | 0.021205 | 0.0141404 |  |
+| fillet/rectangular-pyramid-all-edges | refused | refused | pass | wrong | 0.0213468 | 0.0138565 | the constructor declined: No ball of the radius touches every face at a rounded vertex |
+| fillet/round-swallowing-a-tiny-face | refused | refused | refused | missing | 0.000746983 | 0.00722808 | the constructor declined: A blend runs off a face of its edge |
+| fillet/rounded-block-top-rim | pass | pass | pass | pass | 0.014135 | 0.00874178 |  |
+| fillet/slab-half-round | pass | pass | refused | pass | 0.00791229 | 0.00117749 |  |
+| fillet/sliver-strip | pass | pass | pass | pass | 0.00835495 | 0.00476431 |  |
+| fillet/spline-boss-rim | pass | pass | pass | missing | 0.502061 | 0.0107515 |  |
+| fillet/square-boss-root-mixed-corners | pass | pass | pass | pass | 0.81421 | 0.0112314 |  |
+| fillet/tee-of-two-cylinders | pass | pass | wrong | pass | 1.7485 | 0.0284055 |  |
+| fillet/vane-on-a-spherical-crown | refused | refused | pass | missing | 0.0837313 | 0.0476105 | the constructor declined: A rounded solid: a blend ends where its faces go on, and no othe |
+| fillet/variable-radius-concave-edge | pass | pass | wrong | missing | 0.0186415 | 0.0150129 |  |
+| fillet/variable-radius-edge | pass | pass | wrong | pass | 0.0165579 | 0.0133773 |  |
+| fillet/variable-radius-obtuse-edge | pass | pass | wrong | missing | 0.0199409 | 0.0149832 |  |
+| fillet/variable-radius-semicircular-rim | pass | pass | wrong | missing | 0.14526 | 0.0171058 |  |
+| fillet/variable-radius-to-a-point | pass | pass | wrong | missing | 0.0144955 | 0.0108346 |  |
+| geometry/ellipsoid | pass | pass | pass | missing | 0.000311061 | 0.00289956 |  |
+| geometry/ellipsoid-half | pass | pass | pass | missing | 0.00900374 | 0.0289933 |  |
+| geometry/elliptic-cylinder | pass | pass | pass | missing | 0.000644681 | 0.00269779 |  |
+| geometry/elliptic-hole | pass | pass | pass | missing | 0.0125281 | 0.024317 |  |
+| geometry/high-degree-bezier-dome | pass | pass | pass | missing | 0.00971292 | 0.0643561 |  |
+| geometry/horn-torus | pass | pass | pass | missing | 0.000113455 | 0.00218242 |  |
+| geometry/hyperboloid | pass | pass | pass | missing | 0.000749148 | 0.00286963 |  |
+| geometry/hyperboloid-of-two-sheets | pass | pass | pass | missing | 0.000560955 | 0.00264688 |  |
+| geometry/hyperboloid-ruled | pass | pass | pass | missing | 0.00121282 | 0.00342091 |  |
+| geometry/lemon | pass | pass | pass | missing | 0.000526895 | 0.0024405 |  |
+| geometry/nurbs-cone | pass | pass | pass | missing | 0.00114849 | 0.00928756 |  |
+| geometry/nurbs-sphere | pass | pass | pass | missing | 0.00120927 | 0.00275357 |  |
+| geometry/oblate-spheroid | pass | pass | pass | missing | 0.000364457 | 0.00250483 |  |
+| geometry/paraboloid | pass | pass | pass | missing | 0.000524549 | 0.00271791 |  |
+| geometry/periodic-bspline-prism | pass | pass | pass | missing | 0.000494486 | 0.0027053 |  |
+| geometry/periodic-bspline-ring | pass | pass | pass | missing | 0.000519683 | 0.0030111 |  |
+| geometry/saddle-drum | pass | pass | pass | missing | 0.00728298 | 0.033606 |  |
+| geometry/saddle-drum-bored | pass | pass | pass | missing | 0.0178594 | 0.0542482 |  |
+| geometry/spindle-torus | pass | pass | pass | missing | 0.000559481 | 0.00247857 |  |
+| geometry/torus-nearly-horn | pass | pass | pass | missing | 0.000121097 | 0.00219451 |  |
+| loft/slab-pinched-on-four-guides | pass | pass | pass | missing | 0.00545332 | 0.073687 |  |
+| loft/square-spire-on-four-guides | pass | pass | pass | missing | 0.00278675 | 0.0780986 |  |
+| loft/square-to-octagon | pass | pass | pass | missing | 0.00144595 | 0.00509416 |  |
+| loft/square-to-round | pass | pass | pass | missing | 0.00402018 | 0.00622812 |  |
+| loft/square-to-round-three-times-larger | pass | pass | pass | missing | 0.00280228 | 0.00632722 |  |
+| nurbs/bezier-dome | pass | pass | pass | missing | 0.000255869 | 0.0237886 |  |
+| nurbs/bspline-dome | pass | pass | pass | missing | 0.000365029 | 0.0389962 |  |
+| nurbs/cuspidal-patch-sliced-through-its-cusp | pass | pass | pass | missing | 0.00766701 | 0.0214973 |  |
+| nurbs/drilled-dome | pass | pass | pass | missing | 0.00770586 | 0.0396859 |  |
+| nurbs/drum-in-a-nurbs-sleeve | pass | pass | pass | missing | 0.023787 | 0.0384842 |  |
+| nurbs/flat-bspline-slabs-united | pass | pass | pass | missing | 0.0403931 | 0.0365284 |  |
+| nurbs/folded-patch-notched-at-its-rim | pass | pass | wrong | missing | 0.00577178 | 0.0198213 |  |
+| nurbs/groin-vault | pass | pass | wrong | missing | 0.023211 | 0.349754 |  |
+| nurbs/lens-of-two-nurbs-balls | pass | pass | pass | missing | 0.0117416 | 0.0506965 |  |
+| nurbs/patch-over-a-near-layer-pierced | pass | pass | pass | missing | 0.00704046 | 0.024921 |  |
+| nurbs/pinched-patch-sliced-beside-its-pinch | pass | pass | pass | missing | 0.00955241 | 0.0286546 |  |
+| nurbs/sliced-dome | pass | pass | pass | missing | 0.00650619 | 0.0459368 |  |
+| nurbs/vault-tangent-plane | pass | pass | pass | missing | 0.00828341 | 0.0254365 |  |
+| offset/ball-tipped-cone-shrunk-past-its-tip | pass | pass | pass | missing | 0.00391904 | 0.00243069 |  |
+| offset/ball-tipped-cone-shrunk-twice-its-tip | pass | pass | pass | missing | 0.00309229 | 0.00231194 |  |
+| offset/barrel-shrunk | pass | pass | pass | missing | 0.00191904 | 0.00379237 |  |
+| offset/blind-bored-block-grown-past-its-bore | pass | pass | refused | missing | 0.0108324 | 0.00477787 |  |
+| offset/box-grown | pass | pass | pass | missing | 0.078927 | 0.0088398 |  |
+| offset/box-shrunk | pass | pass | pass | missing | 0.00718938 | 0.00606889 |  |
+| offset/box-with-a-spheroidal-cavity-grown | pass | pass | refused | missing | 0.124113 | 0.00306425 |  |
+| offset/box-with-a-spheroidal-cavity-shrunk | pass | pass | refused | missing | 0.0402688 | 0.00304009 |  |
+| offset/cone-grown | pass | pass | pass | missing | 0.0010283 | 0.00308874 |  |
+| offset/cylinder-cut-at-thirty-degrees-grown | pass | pass | pass | missing | 0.0764565 | 0.00788822 |  |
+| offset/cylinder-grown | pass | pass | pass | missing | 0.00093132 | 0.00314747 |  |
+| offset/drilled-plate-grown | pass | pass | pass | missing | 0.0082572 | 0.0116303 |  |
+| offset/drilled-plate-grown-by-its-hole | pass | pass | refused | missing | 0.530633 | 0.00532219 |  |
+| offset/drilled-plate-grown-past-its-hole | pass | pass | refused | missing | 0.0115708 | 0.00564582 |  |
+| offset/dumbbell-split | pass | pass | pass | missing | 0.084788 | 0.0233615 |  |
+| offset/elliptic-cylinder-grown | pass | pass | pass | missing | 0.0747337 | 0.00692282 |  |
+| offset/elliptic-cylinder-shrunk | pass | pass | pass | missing | 0.00933168 | 0.0281483 |  |
+| offset/elliptic-cylinder-shrunk-past-its-curvature | built | built | timeout | missing | 0.00704996 | 0.0404206 |  |
+| offset/filleted-ball-on-plate-grown-past-its-fillet | pass | pass | crashed | missing | 0.0409134 | 0.112609 |  |
+| offset/filleted-ball-on-plate-grown-twice-its-fillet | pass | pass | crashed | missing | 0.0386917 | 0.109568 |  |
+| offset/filleted-blind-bore-grown-past-its-fillet | pass | pass | pass | missing | 0.00589373 | 0.00379185 |  |
+| offset/filleted-cone-boss-grown-by-its-fillet | pass | pass | refused | missing | 0.0503448 | 0.00498258 |  |
+| offset/filleted-cone-boss-grown-past-its-fillet | pass | pass | pass | missing | 0.054968 | 0.00864995 |  |
+| offset/filleted-cone-boss-grown-twice-its-fillet | pass | pass | pass | missing | 0.0433841 | 0.00857164 |  |
+| offset/filleted-post-grown-past-its-fillet | pass | pass | pass | missing | 0.00472465 | 0.0037125 |  |
+| offset/flanged-drum-shrunk | pass | pass | pass | missing | 0.0033068 | 0.011152 |  |
+| offset/flat-elliptic-cylinder-grown | pass | pass | pass | missing | 0.168417 | 0.0084784 |  |
+| offset/frustum-top-rounded-shrunk-past-its-round | pass | pass | pass | missing | 0.0280595 | 0.00574906 |  |
+| offset/grooved-drum-grown | pass | pass | wrong | missing | 0.00872648 | 0.0132066 |  |
+| offset/l-block-grown | pass | pass | pass | missing | 0.0109295 | 0.0135172 |  |
+| offset/l-block-grown-sharp | pass | pass | pass | missing | 0.00213775 | 0.00754277 |  |
+| offset/l-block-rounded-inside-grown-past-its-round | pass | pass | refused | missing | 1.9288 | 0.00912019 |  |
+| offset/l-block-shrunk | pass | pass | pass | missing | 0.00767103 | 0.010091 |  |
+| offset/napkin-ring-grown | pass | pass | pass | missing | 0.00273574 | 0.00537895 |  |
+| offset/nurbs-ball-grown | pass | pass | refused | missing | 0.0124314 | 0.00140168 |  |
+| offset/oblate-spheroid-grown | pass | pass | wrong | missing | 0.00772236 | 0.00704186 |  |
+| offset/plate-with-a-square-hole-grown | pass | pass | pass | missing | 0.00764353 | 0.0185585 |  |
+| offset/plus-shaped-plate-grown | pass | pass | pass | missing | 0.0120963 | 0.0251785 |  |
+| offset/plus-shaped-plate-shrunk | pass | pass | pass | missing | 0.017964 | 0.0208589 |  |
+| offset/pocketed-block-grown-past-its-corners | pass | pass | pass | missing | 1.49884 | 0.024645 |  |
+| offset/recessed-plate-grown-past-its-recess | pass | pass | pass | missing | 0.00703477 | 0.0213499 |  |
+| offset/rounded-frustum-shrunk-past-its-rounds | pass | pass | pass | missing | 0.0619746 | 0.00610182 |  |
+| offset/rounded-frustum-shrunk-to-a-stub | pass | pass | pass | missing | 0.0601565 | 0.00623822 |  |
+| offset/rounded-hemisphere-shrunk-past-its-round | pass | pass | pass | missing | 0.0411666 | 0.0119534 |  |
+| offset/rounded-puck-shrunk-by-its-rounds | pass | pass | pass | missing | 0.00208349 | 0.0024076 |  |
+| offset/rounded-puck-shrunk-past-its-rounds | pass | pass | pass | missing | 0.00212611 | 0.002491 |  |
+| offset/slant-cut-cylinder-grown | pass | pass | pass | missing | 0.0740673 | 0.00825333 |  |
+| offset/slant-cut-cylinder-grown-by-a-half | pass | pass | pass | missing | 0.070536 | 0.00837964 |  |
+| offset/slant-cut-cylinder-grown-by-four | pass | pass | pass | missing | 0.0682742 | 0.00849262 |  |
+| offset/slant-cut-cylinder-grown-by-one-and-a-half | pass | pass | pass | missing | 0.070681 | 0.00825734 |  |
+| offset/slant-cut-cylinder-grown-by-two | pass | pass | pass | missing | 0.0747947 | 0.00826372 |  |
+| offset/slant-cut-cylinder-grown-past-its-ellipse-curvature | pass | pass | pass | missing | 0.0723156 | 0.00837198 |  |
+| offset/square-pocketed-block-grown | pass | pass | pass | missing | 1.18283 | 0.0178592 |  |
+| offset/star-prism-grown | pass | pass | pass | missing | 0.00872696 | 0.0281707 |  |
+| offset/tetrahedron-grown | pass | pass | pass | missing | 0.00315801 | 0.00756409 |  |
+| offset/torus-grown-past-its-hole | pass | pass | wrong | missing | 0.00118853 | 0.00258067 |  |
+| offset/torus-grown-to-its-hole | pass | pass | pass | missing | 0.00165407 | 0.0025619 |  |
+| offset/torus-shrunk | pass | pass | pass | missing | 0.000748888 | 0.00283378 |  |
+| offset/turned-post-shrunk-past-its-round | pass | pass | pass | missing | 0.0510558 | 0.0145076 |  |
+| offset/turned-post-shrunk-twice-past-its-round | pass | pass | pass | missing | 0.0481705 | 0.0185378 |  |
+| offset/u-shaped-plate-grown | pass | pass | pass | missing | 0.00993581 | 0.017356 |  |
+| offset/wide-hole-plate-grown-by-its-hole | pass | pass | refused | missing | 1.53572 | 0.0560364 |  |
+| offset/windowed-plate-grown-past-its-corners | pass | pass | pass | missing | 0.9483 | 0.0295462 |  |
+| parts/flange | pass | pass | pass | missing | 0.0266 | 0.0193339 |  |
+| parts/pin-lug | pass | pass | pass | missing | 0.00160878 | 0.00512311 |  |
+| parts/pocketed-tray | pass | pass | pass | missing | 0.0203273 | 0.0183391 |  |
+| parts/shelf-bracket | pass | pass | pass | missing | 0.000730658 | 0.00402817 |  |
+| parts/star-handle | pass | pass | pass | missing | 0.00487454 | 0.00798644 |  |
+| parts/turned-shaft | pass | pass | pass | missing | 0.000728438 | 0.00330193 |  |
+| parts/v-belt-pulley | pass | pass | pass | missing | 0.00925905 | 0.00725695 |  |
+| primitives/box | pass | pass | pass | pass | 0.000229536 | 0.00277618 |  |
+| primitives/cone-frustum | pass | pass | pass | pass | 0.000189986 | 0.00238028 |  |
+| primitives/cylinder | pass | pass | pass | pass | 0.000139438 | 0.00242932 |  |
+| primitives/extruded-l | pass | pass | pass | pass | 0.0011367 | 0.00344014 |  |
+| primitives/revolved-sector | pass | pass | pass | pass | 0.000595393 | 0.00338484 |  |
+| primitives/revolved-washer | pass | pass | pass | pass | 0.000461371 | 0.00297447 |  |
+| primitives/sphere | pass | pass | pass | pass | 0.000112891 | 0.00216132 |  |
+| primitives/torus | pass | pass | pass | pass | 0.000113057 | 0.00218764 |  |
+| scale/ball-screwed-round-a-tight-helix-ten-times-larger | refused | refused | refused | missing | 0.000176097 | 2.147e-06 | the constructor declined: A ball screwed along a helix tighter than itself folds |
+| scale/balls-united-a-million-from-the-origin | pass | pass | pass | missing | 0.00870951 | 0.0103857 |  |
+| scale/balls-united-tens-of-metres-across | pass | pass | pass | missing | 0.0176631 | 0.0133085 |  |
+| scale/box-screwed-inside-a-rod-a-hundred-times-larger | pass | pass | pass | missing | 10.3716 | 14.3255 |  |
+| scale/cylinders-crossed-a-million-from-the-origin | pass | pass | pass | missing | 0.00917472 | 0.0100678 |  |
+| scale/drilled-plate-grown-by-its-hole-ten-times-larger | pass | pass | refused | missing | 0.60222 | 0.00510398 |  |
+| scale/micro-cylinder-rim-rounded-unequally | pass | pass | pass | missing | 0.0240053 | 0.00296859 |  |
+| scale/micron-balls-united | pass | pass | pass | missing | 0.00571094 | 0.00709811 |  |
+| scale/micron-cylinders-crossed | pass | pass | pass | missing | 0.00517121 | 0.00644525 |  |
+| scale/villarceau-half-torus-ten-thousand-times-larger | pass | pass | pass | missing | 0.0199236 | 0.0785281 |  |
+| scale/viviani-common-a-thousand-times-larger | pass | pass | pass | missing | 0.015934 | 0.0562642 |  |
+| scale/viviani-cut-a-thousand-times-larger | pass | pass | pass | missing | 0.0193029 | 0.0571421 |  |
+| scale/viviani-union-a-thousand-times-larger | pass | pass | pass | missing | 0.0200249 | 0.0585783 |  |
+| shell/ball-tipped-cone-hollowed-past-its-tip | pass | pass | pass | missing | 0.00625417 | 0.008915 |  |
+| shell/ball-tipped-cone-shelled-open-past-its-tip | pass | pass | pass | missing | 0.0117621 | 0.00962604 |  |
+| shell/bored-frustum-sealed-below-its-opening | pass | pass | pass | missing | 0.0303927 | 0.011158 |  |
+| shell/bored-frustum-sealed-below-its-opening-at-three-point-one-times-the-size | pass | pass | pass | missing | 0.04351 | 0.0118375 |  |
+| shell/box-five-faces-open | pass | pass | pass | missing | 0.00271868 | 0.00423516 |  |
+| shell/box-hairline-cavity | pass | pass | pass | missing | 0.00253398 | 0.0064195 |  |
+| shell/box-hollowed | pass | pass | pass | missing | 0.0103787 | 0.00690093 |  |
+| shell/box-open-top | pass | pass | pass | missing | 0.0025667 | 0.00645309 |  |
+| shell/box-open-top-and-bottom | pass | pass | pass | missing | 0.00304073 | 0.00626877 |  |
+| shell/box-open-top-and-front | pass | pass | pass | missing | 0.00274248 | 0.00616426 |  |
+| shell/box-open-top-outward | pass | pass | pass | missing | 0.129067 | 0.00843791 |  |
+| shell/box-open-top-outward-sharp | pass | pass | pass | missing | 0.00165398 | 0.00580717 |  |
+| shell/box-paper-thin | pass | pass | pass | missing | 0.00269028 | 0.00649922 |  |
+| shell/box-walls-meeting | pass | pass | wrong | missing | 0.00365062 | 0.00642162 |  |
+| shell/capsule-open-at-its-dome | pass | pass | pass | missing | 0.0175859 | 0.00627213 |  |
+| shell/capsule-open-base | pass | pass | pass | missing | 0.0122628 | 0.00533401 |  |
+| shell/cone-open-base | pass | pass | pass | missing | 0.00620127 | 0.00431918 |  |
+| shell/cylinder-open-top | pass | pass | pass | missing | 0.00770471 | 0.0040167 |  |
+| shell/cylinder-side-open | pass | pass | refused | missing | 0.00475955 | 0.000486047 |  |
+| shell/drilled-block-open-at-its-bore | pass | pass | pass | missing | 0.0145467 | 0.00976167 |  |
+| shell/drilled-block-open-top | pass | pass | pass | missing | 0.0212761 | 0.00958058 |  |
+| shell/dumbbell-neck-filled | pass | pass | pass | missing | 0.101647 | 0.0200789 |  |
+| shell/frustum-bottom-rounded-shelled-open-past-its-round | pass | pass | wrong | missing | 0.0716595 | 0.00585386 |  |
+| shell/frustum-open-at-both-ends-closing-below-its-top | pass | pass | refused | missing | 0.00714026 | 0.00241654 |  |
+| shell/frustum-sealed-below-its-opening | pass | pass | wrong | missing | 0.0110858 | 0.0037969 |  |
+| shell/frustum-too-thick-to-hollow | pass | pass | pass | missing | 0.00563302 | 0.00326206 |  |
+| shell/half-torus-open-ends | pass | pass | pass | missing | 0.0211295 | 0.00505052 |  |
+| shell/hemisphere-open | pass | pass | pass | missing | 0.00868012 | 0.00432928 |  |
+| shell/hemisphere-shelled-outward-open-at-its-dome | pass | pass | pass | missing | 0.0108109 | 0.00509582 |  |
+| shell/hemisphere-shelled-outward-open-at-its-dome-by-a-half | pass | pass | pass | missing | 0.00794507 | 0.00475416 |  |
+| shell/hemisphere-shelled-outward-open-at-its-dome-by-two | pass | pass | pass | missing | 0.00928074 | 0.00481845 |  |
+| shell/hole-skin-merging-wall | pass | pass | pass | missing | 0.0242666 | 0.0106303 |  |
+| shell/l-block-open-at-its-step-outward-sharp | pass | pass | wrong | missing | 0.00304992 | 0.00843496 |  |
+| shell/l-block-open-at-its-step-sharp | pass | pass | wrong | missing | 0.0047115 | 0.00802488 |  |
+| shell/l-block-open-top | pass | pass | pass | missing | 0.0427709 | 0.0101283 |  |
+| shell/l-block-open-top-sharp | pass | pass | pass | missing | 0.00469971 | 0.0106851 |  |
+| shell/oblate-spheroid-hollowed | pass | pass | wrong | missing | 0.132875 | 0.00898666 |  |
+| shell/prolate-spheroid-hollowed | pass | pass | wrong | missing | 0.406412 | 0.0091136 |  |
+| shell/puck-bottom-rounded-shelled-open-past-its-round | pass | pass | wrong | missing | 0.0133774 | 0.00465512 |  |
+| shell/round-consumed | pass | pass | pass | missing | 0.0263198 | 0.0134037 |  |
+| shell/round-shrunk-to-an-edge | pass | pass | crashed | missing | 0.0306887 | 0.095552 |  |
+| shell/rounded-frustum-hollowed-past-its-rounds | pass | pass | wrong | missing | 0.0680816 | 0.00666994 |  |
+| shell/rounded-hemisphere-hollowed-past-its-round | pass | pass | crashed | missing | 0.045598 | 0.098653 |  |
+| shell/rounded-puck-hollowed-past-its-rounds | pass | pass | wrong | missing | 0.0122369 | 0.00521491 |  |
+| shell/rounded-tray | pass | pass | pass | missing | 0.030161 | 0.0141795 |  |
+| shell/sphere-hollowed | pass | pass | pass | missing | 0.00255174 | 0.00235361 |  |
+| shell/sphere-open-at-a-cap | pass | pass | pass | missing | 0.0123111 | 0.00443512 |  |
+| shell/sphere-opening-sealed | pass | pass | wrong | missing | 0.0163919 | 0.00433548 |  |
+| shell/sphere-pinhole-opening | pass | pass | pass | missing | 0.01132 | 0.00487106 |  |
+| shell/tall-frustum-sealed-below-its-opening | pass | pass | wrong | missing | 0.00767268 | 0.00376793 |  |
+| shell/torus-hollowed | pass | pass | pass | missing | 0.0850899 | 0.00288288 |  |
+| singular/ball-cut-aslant-through-a-pole | pass | pass | pass | missing | 0.00149204 | 0.00568872 |  |
+| singular/ball-dimpled-a-hair-from-its-cutters-pole | pass | pass | pass | missing | 0.00826489 | 0.0122496 |  |
+| singular/ball-halved-through-its-poles | pass | pass | pass | missing | 0.00157905 | 0.00414593 |  |
+| singular/balls-meeting-through-a-pole | pass | pass | pass | missing | 0.00437493 | 0.00761864 |  |
+| singular/cone-cut-aslant-through-its-apex | pass | pass | pass | missing | 0.0028356 | 0.00406489 |  |
+| singular/cone-halved-through-its-apex | pass | pass | pass | missing | 0.00237598 | 0.00435027 |  |
+| singular/cylinder-hoof | pass | pass | pass | missing | 0.0022178 | 0.0062026 |  |
+| singular/napkin-ring-poles-near-its-rims | pass | pass | pass | missing | 0.01285 | 0.014065 |  |
+| singular/napkin-ring-poles-on-its-rims | pass | pass | pass | missing | 0.00316381 | 0.0069625 |  |
+| singular/saddle-drum-cut-level-through-its-saddle | pass | pass | pass | missing | 0.0185555 | 0.0462627 |  |
+| singular/sectors-sharing-an-apex | pass | pass | pass | missing | 0.0153215 | 0.0312428 |  |
+| singular/sectors-sharing-an-apex-ten-times-larger | pass | pass | wrong | missing | 0.0204501 | 0.0300466 |  |
+| spline/peanut-prism | pass | pass | pass | missing | 0.000414969 | 0.00280768 |  |
+| spline/pipe-on-planar-cubic | pass | pass | pass | missing | 0.0243184 | 0.00426112 |  |
+| spline/pipe-on-twisted-cubic | pass | pass | pass | missing | 0.0246431 | 0.00464486 |  |
+| spline/rational-cap | pass | pass | pass | missing | 0.000531839 | 0.00282663 |  |
+| spline/rational-spheroid | pass | pass | pass | missing | 0.000476249 | 0.00287058 |  |
+| spline/revolved-cubic-dome | pass | pass | pass | missing | 0.000554214 | 0.00281134 |  |
+| spline/square-on-planar-cubic | pass | pass | pass | missing | 0.0114784 | 0.00481553 |  |
+| sweep/circle-along-a-nearly-full-arc | pass | pass | pass | missing | 0.000926436 | 0.0031001 |  |
+| sweep/circle-along-arc | pass | pass | pass | pass | 0.000881917 | 0.00306378 |  |
+| sweep/duct-elbow | pass | pass | pass | pass | 0.00162285 | 0.00420713 |  |
+| sweep/helical-pipe | pass | pass | pass | wrong | 0.0718952 | 0.00820942 |  |
+| sweep/helical-pipe-forty-turns | pass | pass | timeout | missing | 0.935926 | 0.243249 |  |
+| sweep/helical-pipe-round-ends | pass | pass | pass | wrong | 0.0700461 | 0.160461 |  |
+| sweep/hollow-reducer | pass | pass | pass | pass | 0.00267758 | 0.0330274 |  |
+| sweep/mitered-elbow | pass | pass | pass | pass | 0.00161983 | 0.00561627 |  |
+| sweep/mitered-picture-frame | pass | pass | pass | pass | 0.0067837 | 0.0160842 |  |
+| sweep/mitered-pipe-on-cube-edges | pass | pass | pass | pass | 0.00341795 | 0.0139837 |  |
+| sweep/square-along-a-nearly-full-arc | pass | pass | pass | missing | 0.000975191 | 0.00410554 |  |
+| sweep/twisted-duct | pass | pass | pass | pass | 0.00307959 | 0.00396642 |  |
+| swept/ball-end-mill-screwed-across-ring-sector | pass | pass | pass | missing | 0.91426 | 0.409897 |  |
+| swept/ball-screwed-round-a-tight-helix | refused | refused | refused | missing | 0.000189216 | 2.817e-06 | the constructor declined: A ball screwed along a helix tighter than itself folds |
+| swept/ball-screwed-round-a-tight-helix-on-a-tilted-axis | refused | refused | refused | missing | 0.000215071 | 2.741e-06 | the constructor declined: A ball screwed along a helix tighter than itself folds |
+| swept/ball-swung-across-its-own-center-line | pass | pass | pass | missing | 0.780628 | 0.0658313 |  |
+| swept/ball-swung-groove | pass | pass | pass | missing | 0.0257743 | 0.021258 |  |
+| swept/ball-thread-groove | pass | pass | pass | missing | 0.316489 | 0.578424 |  |
+| swept/bar-plunged-aslant-into-plate | pass | pass | pass | missing | 0.00561834 | 0.0249119 |  |
+| swept/bar-turned-facing-the-axis | pass | pass | pass | missing | 0.481453 | 0.218219 |  |
+| swept/box-screwed-inside-a-rod | pass | pass | pass | missing | 2.16718 | 10.5529 |  |
+| swept/box-screwed-inside-a-tilted-rod | pass | pass | pass | missing | 6.58125 | 10.5604 |  |
+| swept/box-slid-along-its-face | pass | pass | pass | missing | 0.00224728 | 0.0116741 |  |
+| swept/box-slid-aslant | pass | pass | pass | missing | 0.00379609 | 0.015544 |  |
+| swept/coin-turned-about-a-line-through-its-rim | refused | refused | pass | missing | 0.00173836 | 0.198311 | the constructor declined: A face of the solid leads its motion in part, along a contact th |
+| swept/core-drill-pushed-aslant-through-plate | pass | pass | pass | missing | 0.0630535 | 0.0151676 |  |
+| swept/drill-pushed-through-plate | pass | pass | pass | missing | 0.00998417 | 0.00854244 |  |
+| swept/drum-plunged-aslant-into-plate | pass | pass | pass | missing | 0.26938 | 0.134904 |  |
+| swept/drum-pushed-through-plate | pass | pass | pass | missing | 0.0193591 | 0.0192043 |  |
+| swept/drum-screwed-across-ring-sector | built | built | pass | missing | 0.621248 | 2.07208 |  |
+| swept/drum-swung-partway-into-ring-sector | pass | pass | pass | missing | 0.0211755 | 0.016247 |  |
+| swept/end-mill-slid-across-block | pass | pass | pass | missing | 0.0204895 | 0.0183667 |  |
+| swept/end-mill-turned-about-a-line-through-its-end | pass | pass | pass | missing | 0.0432679 | 0.0195106 |  |
+| swept/fine-thread-with-sharp-crests | pass | pass | pass | missing | 16.8352 | 12.3182 |  |
+| swept/frustum-screwed-across-ring-sector | pass | pass | pass | missing | 0.947429 | 0.451115 |  |
+| swept/rod-spun-about-a-line-through-it | refused | refused | refused | missing | 0.0195987 | 0.209732 | the constructor declined: A face of the solid still leads its motion in part after it is c |
+| swept/rounded-block-slid-aslant | pass | pass | wrong | missing | 0.00851006 | 0.0224732 |  |
+| swept/short-bar-screwed-through-rod | pass | pass | pass | missing | 4.07115 | 2.0851 |  |
+| swept/square-bar-on-its-edge-swung | pass | pass | pass | missing | 0.0101456 | 0.0245246 |  |
+| swept/square-bar-screwed-partway-up-rod | pass | pass | pass | missing | 2.31797 | 0.592686 |  |
+| swept/square-bar-screwed-through-rod | pass | pass | pass | missing | 3.12099 | 1.31124 |  |
+| swept/tetrahedron-screwed | pass | pass | pass | missing | 0.501627 | 2.23203 |  |
+| swept/tilted-box-pushed-aslant-through-plate | pass | pass | pass | missing | 0.00576001 | 0.020171 |  |
+| swept/v-bit-engraving-stopped | pass | pass | pass | missing | 0.0183382 | 0.0220625 |  |
+| swept/v-wheel-slid-across-block | pass | pass | pass | missing | 0.0548728 | 0.0180901 |  |
+| tangent/ball-in-a-paraboloid-cup | pass | pass | pass | pass | 0.802439 | 0.0221898 |  |
+| tangent/ball-in-band | pass | pass | pass | pass | 0.00200028 | 0.0055734 |  |
+| tangent/bore-a-micron-from-the-wall | pass | pass | pass | wrong | 0.00245438 | 0.00458295 |  |
+| tangent/coaxial-overlap | pass | pass | pass | pass | 0.00194837 | 0.00488888 |  |
+| tangent/cone-hollowed-to-a-thousandth-wall | pass | pass | pass | missing | 0.00421597 | 0.0237213 |  |
+| tangent/cone-tip-on-face | pass | pass | pass | pass | 0.00160392 | 0.00512563 |  |
+| tangent/cube-turned-a-hair | pass | pass | pass | pass | 0.0040193 | 0.0114606 |  |
+| tangent/cylinder-bored-to-a-ten-thousandth-wall | pass | pass | pass | missing | 0.00477894 | 0.0202371 |  |
+| tangent/cylinder-bored-to-a-thirty-thousandth-wall | pass | pass | pass | missing | 0.00574568 | 0.0146716 |  |
+| tangent/cylinder-bored-to-a-thousandth-wall | pass | pass | pass | missing | 0.00594523 | 0.0401356 |  |
+| tangent/cylinder-inscribed-through-a-cube | pass | pass | pass | pass | 0.00660969 | 0.0096101 |  |
+| tangent/grazing-cylinders | pass | pass | pass | wrong | 0.0040342 | 0.0101461 |  |
+| tangent/hairline-slot | pass | pass | pass | wrong | 0.00138867 | 0.00678465 |  |
+| tangent/half-balls-overlapping | pass | pass | pass | pass | 0.00466302 | 0.00720539 |  |
+| tangent/half-tori-overlapping | pass | pass | pass | pass | 0.0136716 | 0.0139901 |  |
+| tangent/ice-cream-cone | pass | pass | pass | pass | 0.00243458 | 0.00618242 |  |
+| tangent/inscribed-ball-common | pass | pass | pass | pass | 0.00190647 | 0.0042458 |  |
+| tangent/inscribed-ball-union | pass | pass | pass | pass | 0.00295372 | 0.00499528 |  |
+| tangent/knife-edge-dish | pass | pass | pass | pass | 0.00267885 | 0.00440073 |  |
+| tangent/midsphere-common | pass | pass | pass | pass | 0.024159 | 0.0328268 |  |
+| tangent/paraboloid-tip-a-ten-thousandth-high | pass | pass | pass | wrong | 0.00423664 | 0.0102771 |  |
+| tangent/paraboloid-tip-on-face | pass | pass | pass | pass | 0.0101812 | 0.0207364 |  |
+| tangent/pole-cap-a-ten-thousandth-high | pass | pass | pass | wrong | 0.000890309 | 0.00363861 |  |
+| tangent/small-box-widened-a-hundredth-cut | pass | pass | pass | missing | 0.00167912 | 0.0051781 |  |
+| tangent/small-cone-widened-a-hundredth-cut | pass | pass | pass | missing | 0.0053417 | 0.00671665 |  |
+| tangent/small-cube-raised-a-hundredth-common | pass | pass | pass | missing | 0.00150889 | 0.00534417 |  |
+| tangent/small-cube-raised-a-hundredth-cut | pass | pass | pass | missing | 0.00174903 | 0.00531081 |  |
+| tangent/small-cube-raised-a-hundredth-united | pass | pass | pass | missing | 0.00197162 | 0.00641371 |  |
+| tangent/small-cube-turned-about-its-edge-common | pass | pass | pass | missing | 0.00178011 | 0.00616829 |  |
+| tangent/small-cylinder-raised-a-hundredth-common | pass | pass | pass | missing | 0.00183007 | 0.00394967 |  |
+| tangent/small-cylinder-raised-a-hundredth-cut | pass | pass | pass | missing | 0.00106169 | 0.00398337 |  |
+| tangent/small-cylinder-raised-a-hundredth-united | pass | pass | pass | missing | 0.00140643 | 0.00436574 |  |
+| tangent/small-cylinder-slid-a-fiftieth-common | pass | pass | pass | missing | 0.0103492 | 0.00914203 |  |
+| tangent/small-cylinder-slid-a-fiftieth-cut | pass | pass | pass | missing | 0.00783731 | 0.00900702 |  |
+| tangent/small-cylinder-slid-a-fiftieth-united | pass | pass | pass | missing | 0.00676194 | 0.00970587 |  |
+| tangent/small-cylinder-widened-a-hundredth-cut | pass | pass | pass | missing | 0.00889792 | 0.00548826 |  |
+| tangent/tangent-tee-common | pass | pass | pass | wrong | 0.0167601 | 0.0249197 |  |
+| tangent/tangent-tee-union | pass | pass | pass | refused | 0.0172295 | 0.0261593 |  |
+| tangent/thin-lens | pass | pass | pass | wrong | 0.00489996 | 0.00472665 |  |
+| tangent/torus-in-drum | pass | pass | pass | pass | 0.0470915 | 0.0192131 |  |
+| tangent/torus-through-a-square-slab | pass | pass | pass | pass | 0.0602521 | 0.0155461 |  |
+| tangent/villarceau-half-torus | pass | pass | pass | wrong | 0.00803727 | 0.0331582 |  |
+| tangent/viviani-common | pass | pass | pass | wrong | 0.0123334 | 0.0304648 |  |
+| tangent/viviani-cut | pass | pass | pass | wrong | 0.0113525 | 0.0306036 |  |
+| tangent/viviani-union | pass | pass | pass | wrong | 0.0124143 | 0.0322968 |  |
+| tangent/wedge-a-millionth-steep | pass | pass | pass | wrong | 0.00104824 | 0.00502042 |  |
+| thicken/angle-bracket-inward | pass | pass | pass | missing | 0.00341087 | 0.0046139 |  |
+| thicken/angle-bracket-rounded | pass | pass | pass | missing | 0.00593664 | 0.00470043 |  |
+| thicken/angle-bracket-sharp | pass | pass | pass | missing | 0.00736344 | 0.00486318 |  |
+| thicken/bent-flange | pass | pass | pass | missing | 0.00912242 | 0.00502117 |  |
+| thicken/bent-flange-past-its-bend | pass | pass | wrong | missing | 0.014977 | 0.00530009 |  |
+| thicken/cone-frustum | pass | pass | pass | missing | 0.00226806 | 0.00305223 |  |
+| thicken/cup-past-its-bend | pass | pass | pass | missing | 0.0504689 | 0.00421845 |  |
+| thicken/half-pipe-inward | pass | pass | pass | missing | 0.00719176 | 0.00343346 |  |
+| thicken/half-pipe-outward | pass | pass | pass | missing | 0.00500693 | 0.00346339 |  |
+| thicken/hemisphere-both-sides | pass | pass | pass | missing | 0.0100689 | 0.00318151 |  |
+| thicken/hemisphere-to-its-center | pass | pass | wrong | missing | 0.00621664 | 0.00370866 |  |
+| thicken/narrow-cup-thickened-twice-its-bend | pass | pass | pass | missing | 0.0333992 | 0.00418816 |  |
+| thicken/open-box-inward | pass | pass | pass | missing | 0.0126738 | 0.00637722 |  |
+| thicken/open-box-outward-rounded | pass | pass | pass | missing | 0.33511 | 0.00835799 |  |
+| thicken/open-box-outward-sharp | pass | pass | pass | missing | 0.0191574 | 0.00577404 |  |
+| thicken/pan-thickened-three-times-its-bend | pass | pass | pass | missing | 0.0547747 | 0.00412843 |  |
+| thicken/parabolic-trough | pass | pass | pass | missing | 0.0940121 | 0.0040359 |  |
+| thicken/plate-with-holes | pass | pass | pass | missing | 0.0137899 | 0.00410916 |  |
+| thicken/rectangle | pass | pass | pass | missing | 0.000955894 | 0.00357339 |  |
+| thicken/sphere-skin | pass | pass | pass | missing | 0.00494614 | 0.00280416 |  |
+| thicken/spherical-cap | pass | pass | pass | missing | 0.00740179 | 0.00269741 |  |
+| thicken/torus-inner-half | pass | pass | pass | missing | 0.0178738 | 0.00296444 |  |
+| thicken/tube | pass | pass | pass | missing | 0.00174635 | 0.00290485 |  |
+| thicken/v-bracket-sharp | pass | pass | pass | missing | 0.00557859 | 0.00469683 |  |

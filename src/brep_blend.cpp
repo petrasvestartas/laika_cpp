@@ -56,7 +56,7 @@ bool on_rim(const BRep& b, int face, int except, const Point& x, double toleranc
 Curve conic(const Point& a, const Point& w, double weight, const Point& b) {
     const Point m = a + (b - a) * 0.5;
     const double sagitta = weight / (1.0 + weight);
-    if (std::abs(a.distance(w) - b.distance(w)) < 1e-12 * a.distance(b) && weight < 1.0 && std::abs(weight - a.distance(m) / a.distance(w)) < 1e-12)
+    if (std::abs(a.distance(w) - b.distance(w)) < 1e-8 * a.distance(b) && weight < 1.0 && std::abs(weight - a.distance(m) / a.distance(w)) < 1e-8)
         return brep_sweep::arc(a, m + (w - m) * sagitta, b);
     NurbsCurve c(3, true, 3, 3);
     for (int i = 0; i < 4; ++i)
@@ -156,7 +156,7 @@ Tool wedge(const BRep& b, const Spine& s, int edge, const std::function<Cross(do
         for (double t : {0.5 * (ta + tb), tb}) {
             const std::vector<Point> other = profile(t);
             for (size_t i = 0; i < first.size(); ++i)
-                turned = turned && (i == 4 ? std::abs(first[i][0] - other[i][0]) : std::hypot(polar(first[i])[0] - polar(other[i])[0], polar(first[i])[1] - polar(other[i])[1])) < 1e-11 * (1.0 + s.curve.radius());
+                turned = turned && (i == 4 ? std::abs(first[i][0] - other[i][0]) : std::hypot(polar(first[i])[0] - polar(other[i])[0], polar(first[i])[1] - polar(other[i])[1])) < 1e-7 * (1.0 + s.curve.radius());
         }
         if (turned) {
             const Vector radial = ((s.curve.point_at(ta) - o) - z * (s.curve.point_at(ta) - o).dot(z)).normalized();
@@ -168,10 +168,10 @@ Tool wedge(const BRep& b, const Spine& s, int edge, const std::function<Cross(do
     const std::vector<Point> a = profile(ta), h = profile(0.5 * (ta + tb)), q = profile(0.25 * ta + 0.75 * tb), e = profile(tb);
     bool straight = !closed, same = !closed && s.curve.kind() == Curve::Kind::Line;
     for (size_t i = 0; i < a.size(); ++i) {
-        straight = straight && (a[i] + (e[i] - a[i]) * 0.5).distance(h[i]) < 1e-12 * (1.0 + a[i].distance(e[i])) && (a[i] + (e[i] - a[i]) * 0.75).distance(q[i]) < 1e-12 * (1.0 + a[i].distance(e[i]));
-        same = same && (i == 4 ? a[i].distance(e[i]) : ((e[i] - a[i]) - (e[0] - a[0])).magnitude()) < 1e-12 * (1.0 + a[0].distance(e[0]));
+        straight = straight && (a[i] + (e[i] - a[i]) * 0.5).distance(h[i]) < 1e-8 * (1.0 + a[i].distance(e[i])) && (a[i] + (e[i] - a[i]) * 0.75).distance(q[i]) < 1e-8 * (1.0 + a[i].distance(e[i]));
+        same = same && (i == 4 ? a[i].distance(e[i]) : ((e[i] - a[i]) - (e[0] - a[0])).magnitude()) < 1e-8 * (1.0 + a[0].distance(e[0]));
     }
-    straight = straight && std::abs(a[4][0] - e[4][0]) < 1e-12;
+    straight = straight && std::abs(a[4][0] - e[4][0]) < 1e-8;
     if (straight && same) {
         tool.solid = brep_sweep::extrude(brep_sweep::face(outline(a), {}, tolerance), e[0] - a[0], tolerance);
         return tool;
@@ -246,10 +246,11 @@ Tool wedge(const BRep& b, const Spine& s, int edge, const std::function<Cross(do
             for (int k = 0; k < n; k += step)
                 probes.push_back({k, weighted(u0 + (u1 - u0) * (k + 0.5) / n)});
             for (int i = 0; i < 5; ++i) {
+                const double rail_tol = i == 2 ? tolerance : 0.01 * tolerance;
                 double err = 0.0;
                 for (const auto& [k, x] : probes)
                     err = std::max(err, rails[i].point_at(u0 + (u1 - u0) * (k + 0.5) / n).distance(x[i]));
-                if (err >= 0.01 * tolerance || !rails[i].is_valid()) {
+                if (err >= rail_tol || !rails[i].is_valid()) {
                     NurbsCurve alt = NurbsCurve::create_interpolated(points[i], parameters);
                     if (alt.is_valid()) {
                         double alt_err = 0.0;
@@ -261,7 +262,8 @@ Tool wedge(const BRep& b, const Spine& s, int edge, const std::function<Cross(do
                         }
                     }
                 }
-                off = std::max(off, err);
+                if (i != 2 || err >= tolerance)
+                    off = std::max(off, i == 2 ? err * 0.01 : err);
             }
             if (off < 0.01 * tolerance)
                 break;

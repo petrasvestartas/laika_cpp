@@ -1,582 +1,582 @@
 case	boolean	ours	as_is	occt	smlib	our_s	occt_s	vol	vol_exp	area	area_exp	why
-boolean/boss-on-a-lobe-of-the-same-radius	True	pass	pass	pass	missing	0.004171802	0.012678874	15870.8287	15870.8287	5076.10991	5076.10991	
-boolean/box-minus-through-cylinder	True	pass	pass	pass	pass	0.00165864	0.005048005	717.256661	717.256661	731.946891	731.946891	
-boolean/boxes-common	True	pass	pass	pass	pass	0.001390452	0.005551022	250	250	250	250	
-boolean/boxes-cut	True	pass	pass	pass	pass	0.00153338	0.005801417	750	750	550	550	
-boolean/boxes-sharing-a-face	True	pass	pass	pass	pass	0.001597263	0.005054202	2000	2000	1000	1000	
-boolean/boxes-sharing-part-of-a-face	True	pass	pass	pass	pass	0.001588784	0.005615525	2000	2000	1100	1100	
-boolean/boxes-union	True	pass	pass	pass	pass	0.001842634	0.006787488	1750	1750	950	950	
-boolean/chain-of-three-balls	True	pass	pass	pass	missing	0.009531705	0.014686957	859.779109	859.779109	529.941801	529.941801	
-boolean/chain-of-three-balls-halved	True	pass	pass	pass	missing	0.013292209	0.019620558	429.889555	429.889555	407.745557	407.745557	
-boolean/countersink-undercutting-a-counterbore	True	pass	pass	pass	missing	0.019571929	0.020698997	1029862.24	1029862.24	95877.5452	95877.5452	
-boolean/cross-drilled-cube	True	pass	pass	pass	pass	0.347450728	0.274909612	19755.2609	19755.2609	9970.34654	9970.34654	
-boolean/drilled-plate	True	pass	pass	pass	pass	0.012971266	0.024956337	18869.0266	18869.0266	7304.77868	7304.77868	
-boolean/elbow-tighter-than-its-tube	True	pass	pass	pass	missing	0.029336821	0.032420327	136053.439	136053.439	16109.1391	16109.1391	
-boolean/golf-ball	True	pass	pass	pass	pass	1.30767443	1.02901974	4124.02811	4124.02811	1314.85018	1314.85018	
-boolean/half-cylinder-boss-tangent	True	pass	pass	pass	pass	0.003857449	0.007117932	1392.69908	1392.69908	735.619449	735.619449	
-boolean/half-torus	True	pass	pass	pass	pass	0.003040508	0.004242223	394.784176	394.784176	419.916917	419.916917	
-boolean/hemisphere	True	pass	pass	pass	pass	0.00093839	0.003723742	261.799388	261.799388	235.619449	235.619449	
-boolean/indexed-pattern	True	pass	pass	pass	pass	0.013786947	0.015291166	5906.19419	5906.19419	3367.78732	3367.78732	
-boolean/linked-tori	True	pass	pass	pass	pass	0.031744229	0.007109012	29.6088132	29.6088132	118.435253	118.435253	
-boolean/napkin-ring	True	pass	pass	pass	pass	0.001576798	0.004406143	268.082573	268.082573	402.12386	402.12386	
-boolean/nested-shells	True	pass	pass	pass	wrong	0.009214476	0.005477119	2714.33605	2714.33605	2764.60154	2764.60154	
-boolean/offset-hole-sphere	True	pass	pass	pass	pass	0.008180922	0.023284743	29240.8444	29240.8444	6171.86195	6171.86195	
-boolean/reuleaux-tetrahedron	True	pass	pass	pass	pass	0.0338723	0.030548226	422.157734	422.157733	297.547172	297.547172	
-boolean/ring-of-balls	True	pass	pass	pass	pass	0.071190971	0.068959137	1320.56354	1320.56354	1170.86978	1170.86978	
-boolean/sphere-lens	True	pass	pass	pass	pass	0.007266442	0.008479221	108.908545	108.908545	125.663706	125.663706	
-boolean/sphere-pocket	True	pass	pass	pass	pass	0.001246579	0.004735705	3738.20061	3738.20061	1678.53982	1678.53982	
-boolean/spheres-union	True	pass	pass	pass	pass	0.00750148	0.009368494	938.289006	938.289006	502.654825	502.654825	
-boolean/steinmetz-common	True	pass	pass	pass	pass	0.006737359	0.008235763	666.666667	666.666667	400	400	
-boolean/steinmetz-union	True	pass	pass	pass	pass	0.006123762	0.009294605	4045.72231	4045.72231	1799.11486	1799.11486	
-boolean/stepped-shaft	True	pass	pass	pass	pass	0.003383259	0.00409837	1068.1415	1068.1415	659.734457	659.734457	
-boolean/tori-common	True	pass	pass	pass	pass	0.030139124	0.010720049	154.361489	154.361489	263.189451	263.189451	
-boolean/tube	True	pass	pass	pass	pass	0.002365155	0.00462837	502.654825	502.654825	603.185789	603.185789	
-boolean/tube-flush-ends	True	pass	pass	pass	pass	0.003018457	0.004418676	502.654825	502.654825	603.185789	603.185789	
-boolean/unequal-lens-aslant	True	pass	pass	pass	pass	0.007197898	0.012765438	42.2450113	42.2450113	69.3909885	69.3909885	
-chamfer/ball-in-conical-seat-distance-1-angle-45	False	pass	pass	pass	missing	0.029034738	0.012388323	2049.07394	2049.07394	974.919463	974.919463	
-chamfer/ball-in-conical-seat-distance-2-angle-30	False	pass	pass	pass	missing	0.022622016	0.012359196	2068.63287	2068.63287	969.224373	969.224373	
-chamfer/ball-in-conical-seat-distance-3-angle-15	False	pass	pass	pass	missing	0.023600054	0.01260443	2069.68482	2069.68482	969.934897	969.934897	
-chamfer/ball-on-plate-rim-distance-1-angle-50	False	pass	pass	pass	missing	0.013479975	0.009943953	1490.46527	1490.46527	766.242579	766.242579	
-chamfer/ball-on-plate-rim-distance-2-angle-40	False	pass	pass	pass	missing	0.009082191	0.010115459	1534.43342	1534.43342	758.185114	758.185114	
-chamfer/ball-on-plate-rim-distance-2-angle-45	False	pass	pass	pass	missing	0.019189513	0.010460662	1552.99397	1552.99397	759.225704	759.225704	
-chamfer/ball-on-post-two-distances	False	pass	pass	pass	missing	0.010537057	0.008529258	693.237119	693.237119	423.899369	423.899369	
-chamfer/ball-segment-rim-chamfered-to-its-center	False	pass	pass	pass	missing	0.009730845	0.006852329	438.1581	438.1581	289.675104	289.675104	
-chamfer/ball-segment-rim-two-distances	False	pass	pass	pass	missing	0.008773214	0.008341875	449.841642	449.841642	291.43283	291.43283	
-chamfer/block-ridge	False	pass	pass	refused	pass	0.00220387	0.001207826	200	200	216.568542	216.568542	
-chamfer/bored-ball-rim-chamfered-through-its-bore	False	pass	pass	pass	missing	0.008609257	0.008078151	345.340653	345.340653	406.001698	406.001698	
-chamfer/bored-ball-rim-two-distances	False	pass	pass	pass	missing	0.007633123	0.008874957	390.298894	390.298894	389.281389	389.281389	
-chamfer/box-top-asymmetric	False	pass	pass	pass	pass	0.005092774	0.005263864	1142.66667	1142.66667	709.219807	709.219807	
-chamfer/capped-frustum-rim-distance-1-angle-45	False	pass	pass	pass	missing	0.011689455	0.011899983	127.59072	127.59072	127.683242	127.683242	
-chamfer/capped-frustum-rim-distance-1-angle-60	False	pass	pass	pass	missing	0.009980886	0.011999015	116.515309	116.515309	120.896017	120.896017	
-chamfer/capped-frustum-rim-distance-2-angle-45	False	pass	pass	pass	missing	0.018398514	0.012297786	95.3457525	95.3457525	105.862881	105.862881	
-chamfer/cube-all-edges	False	pass	pass	pass	pass	0.022893424	0.009557382	802.666667	802.666667	447.359566	447.359566	
-chamfer/cube-all-edges-mitered	False	pass	pass	pass	pass	0.011728252	0.015585942	808	808	453.587878	453.587878	
-chamfer/cylinder-rim-to-point	False	pass	pass	pass	refused	0.005569811	0.003289026	523.598776	523.598776	346.691522	346.691522	
-chamfer/elliptic-cylinder-rim	False	pass	pass	pass	missing	0.186759526	0.007577502	1414.23406	1414.23406	720.40446	720.40446	
-chamfer/elliptic-hole-rim	False	pass	pass	pass	missing	0.214482412	0.035169256	2158.22546	2158.22546	1587.43925	1587.43925	
-chamfer/hemisphere-rim-chamfered-to-its-center	False	pass	pass	pass	missing	0.016038321	0.007147171	209.701967	209.701967	202.7902	202.7902	
-chamfer/hemisphere-rim-distance-1-angle-45	False	pass	pass	pass	missing	0.007887164	0.00735875	248.053682	248.053682	214.846973	214.846973	
-chamfer/hemisphere-rim-distance-2-angle-45	False	pass	pass	pass	missing	0.008090471	0.007622587	213.87539	213.87539	190.120403	190.120403	
-chamfer/hemisphere-rim-two-distances	False	pass	pass	pass	missing	0.010390232	0.008393674	234.396145	234.396145	207.325442	207.325442	
-chamfer/hole-through-post-at-plate-edge	True	pass	pass	pass	missing	0.110505384	0.010471208	213646.486	213646.486	31691.7309	31691.7309	
-chamfer/l-block-inside-consumed	False	pass	pass	refused	pass	0.002054488	0.004636672	755	755	509.994949	509.994949	
-chamfer/lens-rim-two-distances	False	pass	pass	pass	missing	0.008027232	0.008614588	85.1635951	85.1635951	101.475822	101.475822	
-chamfer/narrow-sector-rim-distance-2-angle-45	False	pass	pass	pass	missing	0.015708892	0.008831135	28.8296988	28.8296988	48.4501194	48.4501194	
-chamfer/octahedron-all-edges	False	pass	pass	refused	pass	0.026949403	0.009395668	917.333333	917.333333	478.380256	478.380256	
-chamfer/octahedron-all-edges-mitered	False	pass	pass	pass	pass	0.019007622	0.037103561	981.333333	981.333333	518.144758	518.144758	
-chamfer/spherical-sector-rim-distance-1-angle-45	False	pass	pass	pass	missing	0.0131825	0.008873005	94.2722263	94.2722263	108.404828	108.404828	
-chamfer/spherical-sector-rim-distance-2-angle-60	False	pass	pass	pass	missing	0.010320027	0.008839355	57.1519009	57.1519009	75.6039609	75.6039609	
-chamfer/spherical-sector-rim-distance-3-angle-30	False	pass	pass	pass	missing	0.013759886	0.008762173	61.2151312	61.2151312	82.1538408	82.1538408	
-chamfer/spherical-sector-rim-two-distances	False	pass	pass	pass	missing	0.012217122	0.009367553	84.0726472	84.0726472	100.890942	100.890942	
-chamfer/spline-boss-rim	False	pass	pass	pass	missing	0.306713852	0.008749026	1265.31065	1265.31065	736.40559	736.40559	
-chamfer/variable-distance-edge	False	pass	pass	pass	missing	0.008873577	0.015702054	980	980	584.681813	584.681813	
-chamfer/variable-distance-semicircular-rim	False	pass	pass	refused	missing	0.074017859	2.969e-06	219.256987	219.256987	215.00765	215.007651	
-chamfer/wide-sector-rim-distance-1-angle-45	False	pass	pass	pass	missing	0.009538987	0.008955162	148.770918	148.770918	149.577257	149.577257	
-chamfer/wide-sector-rim-distance-2-angle-30	False	pass	pass	pass	missing	0.01694742	0.009121651	134.420605	134.420605	139.497617	139.497617	
-chamfer/wide-sector-rim-distance-3-angle-20	False	pass	pass	pass	missing	0.01132736	0.008866618	125.658545	125.658545	136.62184	136.62184	
-cnc/ball-end-surface-raster	True	refused	refused	crashed	missing	2.593e-06	0.340193601		119999.944		21722.6912	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-cnc/bull-nose-profile	True	refused	refused	pass	missing	2.179e-06	11.8622202		208489.649		41667.5586	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-cnc/five-axis-dome	True	refused	refused	refused	missing	2.012e-06	7.78484513					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-cnc/flat-end-mill-profile	True	refused	refused	pass	missing	2.569e-06	2.90894254		147468.744		32743.752	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-cnc/pocket-with-an-island	True	refused	refused	pass	missing	2.085e-06	18.8164859		257360.112		52871.6363	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-draft/boss-on-plate	True	pass	pass	pass	missing	0.002021829	0.004949918	10168.5183	10168.5183	4532.98053	4532.98053	
-draft/box-about-its-middle	False	pass	pass	pass	missing	0.000436837	0.00402845	2402.55142	2402.55142	1123.97555	1123.97555	
-draft/box-cross-drilled	False	pass	pass	pass	missing	0.002217815	0.007016442	9508.99591	9508.99591	3564.81649	3564.81649	
-draft/box-four-sides	False	pass	pass	pass	missing	0.000627578	0.003944843	2130.24197	2130.24197	1034.38452	1034.38452	
-draft/box-one-side	False	pass	pass	pass	missing	0.000646099	0.003490224	2294.20381	2294.20381	1083.05926	1083.05926	
-draft/box-outward	False	pass	pass	pass	missing	0.000637618	0.003978069	2690.16941	2690.16941	1216.62829	1216.62829	
-draft/box-top-drafted-away	False	refused	refused	refused	missing	0.000431254	0.001158801		1154.70054		900	the constructor declined: A solid with faces replaced is not valid: 2 issues: LoopSelfIntersect, edges 10 and 8 of wire 3 cross in uv on face 3; LoopSelfIntersect, edges 9 and 11 of wire 5 cross in uv on face 5
-draft/cylinder-parted-both-ways	False	pass	pass	pass	missing	0.001979593	0.004624768	5959.64993	5959.64993	1789.57433	1789.57433	
-draft/hole-tapered	False	pass	pass	pass	missing	0.001615426	0.005864725	15319.8983	15319.8983	4751.80424	4751.80424	
-draft/l-block-sides	False	pass	pass	pass	missing	0.000747461	0.006200164	4593.02651	4593.02651	2034.02284	2034.02284	
-draft/l-block-sides-drafted-until-its-arms-close	False	refused	refused	pass	missing	0.001088838	0.033011779		306.717331		450	the constructor declined: A solid with faces replaced is not valid: 2 issues: LoopSelfIntersect, edges 14 and 13 of wire 3 cross in uv on face 3; LoopSelfIntersect, edges 17 and 16 of wire 6 cross in uv on face 6
-draft/pocket-walls	False	pass	pass	pass	missing	0.00202002	0.007678161	14297.3374	14297.3374	5228.47913	5228.47913	
-draft/rounded-box-sides	False	pass	pass	pass	missing	0.002459808	0.008741884	5463.2674	5463.2674	2000.7496	2000.7496	
-draft/rounded-pocket-walls	False	pass	pass	pass	missing	0.004858026	0.014847759	14466.9131	14466.9131	5158.67056	5158.67056	
-draft/t-block-sides-drafted-until-its-bar-and-stem-close	False	refused	refused	pass	missing	0.002549211	0.033911983		182		366.960461	the constructor declined: A solid with faces replaced is not valid: 4 issues: LoopSelfIntersect, edges 17 and 18 of wire 3 cross in uv on face 3; LoopSelfIntersect, edges 20 and 21 of wire 6 cross in uv on face 6; LoopSelfIntersect, edges 23 and 16 of wire 9 cross in uv on face 9
-edit/ball-flat-deleted	False	refused	refused	pass	missing	2.644e-06	0.004723528		523.598776		314.159265	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/ball-on-plate-root-bevel-deleted	False	refused	refused	pass	missing	2.035e-06	0.012209627		485.899664		552.920307	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/ball-on-plate-root-round-deleted	False	refused	refused	pass	missing	3.398e-06	0.014962347		485.899664		552.920307	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/blind-bore-floor-bevel-deleted	False	refused	refused	pass	missing	1.128e-06	0.00917238		3698.40711		1750.79645	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/blind-bore-floor-round-deleted	False	refused	refused	pass	missing	2.617e-06	0.00876265		3698.40711		1750.79645	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/block-bevel-deleted	False	refused	refused	pass	missing	2.036e-06	0.010759508		2000		1000	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/block-edge-round-deleted	False	refused	refused	pass	missing	2.672e-06	0.010782676		2000		1000	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/block-top-moved-up	False	pass	pass	wrong	missing	0.01029625	0.007562022	17943.3629	17943.3629	4985.57519	4985.57519	
-edit/block-two-rounds-deleted	False	refused	refused	pass	missing	2.553e-06	0.021989375		2000		1000	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/boss-deleted	False	refused	refused	pass	missing	2.797e-06	0.005165841		804.247719		603.185789	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/boss-root-round-deleted	False	refused	refused	pass	missing	2.864e-06	0.007928634		1030.44239		753.982237	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/box-every-round-deleted	False	refused	refused	pass	missing	2.117e-06	0.02320132		3840		1504	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/countersink-deleted	False	refused	refused	pass	missing	2.862e-06	0.012250088		1874.33629		1100.53096	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/cube-corner-rounds-deleted	False	refused	refused	pass	missing	1.971e-06	0.016535353		1000		600	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/cylinder-both-rims-rounds-deleted	False	refused	refused	pass	missing	2.738e-06	0.008642959		1130.97336		603.185789	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/cylinder-rim-bevel-deleted	False	refused	refused	pass	missing	2.019e-06	0.006592943		1130.97336		603.185789	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/cylinder-rim-round-deleted	False	refused	refused	pass	missing	1.499e-06	0.00592163		1130.97336		603.185789	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/domed-post-cap-turned-rounds-deleted	False	refused	refused	wrong	missing	2.58e-06	0.032020637		356.047167		263.893783	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/domed-post-round-deleted	False	refused	refused	wrong	missing	2.064e-06	0.016758788		356.047167		263.893783	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/double-frustum-ridge-round-deleted	False	refused	refused	pass	missing	2.267e-06	0.017056664		368.613538		263.193483	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/double-frustum-turned-rounds-deleted	False	refused	refused	pass	missing	1.331e-06	0.032344293		368.613538		263.193483	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/frustum-flat-deleted	False	refused	refused	pass	missing	2.067e-06	0.009045117		1319.46891		713.184684	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/frustum-rim-bevel-deleted	False	refused	refused	pass	missing	2.738e-06	0.007827029		395.840674		331.041667	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/frustum-rim-round-deleted	False	refused	refused	pass	missing	2.168e-06	0.006295313		395.840674		331.041667	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/frustum-ring-groove-deleted	False	refused	refused	pass	missing	1.99e-06	0.013365804		1319.46891		713.184684	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/half-torus-both-rims-rounds-deleted	False	refused	refused	pass	missing	1.524e-06	0.054516209		236.870506		387.666953	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/half-torus-outer-rim-round-deleted	False	refused	refused	pass	missing	2.091e-06	0.014932598		236.870506		387.666953	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/hemisphere-rim-round-deleted	False	refused	refused	wrong	missing	2.606e-06	0.012506151		261.799388		235.619449	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/hole-both-rim-rounds-deleted	False	refused	refused	pass	missing	2.02e-06	0.013565901		1874.33629		1100.53096	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/hole-deleted	False	refused	refused	pass	missing	2.891e-06	0.007330311		2000		1000	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/hole-rim-round-deleted	False	refused	refused	pass	missing	1.965e-06	0.009451505		1874.33629		1100.53096	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/hole-widened	False	pass	pass	wrong	missing	0.010360448	0.007388708	8368.49568	8368.49568	3563.9823	3563.9823	
-edit/holes-widened-until-merged	False	refused	refused	pass	missing	2.739e-06	0.012972537		7862.46752		3576.35105	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/hub-keyway-deleted	False	refused	refused	pass	missing	2.478e-06	0.016411259		5277.87566		2287.07945	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/l-block-inside-round-deleted	False	refused	refused	pass	missing	2.039e-06	0.016124722		1200		860	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/l-block-riser-moved	False	pass	pass	pass	missing	0.001805187	0.006023651	18000	18000	4600	4600	
-edit/l-block-step-deleted	False	refused	refused	pass	missing	2.775e-06	0.01129363		2400		1160	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/open-slot-deleted	False	refused	refused	pass	missing	2.056e-06	0.015825359		2000		1000	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/rounded-block-top-moved-up	False	refused	refused	wrong	missing	3.514e-06	0.013093607		19122.7433		4584.63273	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/rounded-box-top-rim-chain-deleted	False	refused	refused	pass	missing	1.331e-06	0.048071915		1858.19467		935.345115	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/rounded-frustum-rounds-deleted	False	refused	refused	pass	missing	1.204e-06	0.010072688		395.840674		331.041667	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/rounded-frustum-top-round-deleted	False	refused	refused	pass	missing	2.559e-06	0.007400942		352.101915		263.796044	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/shaft-flat-deleted	False	refused	refused	pass	missing	2.72e-06	0.011038758		1570.79633		785.398163	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/shaft-open-keyway-deleted	False	refused	refused	pass	missing	1.982e-06	0.009486562		1570.79633		785.398163	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/shaft-ring-groove-deleted	False	refused	refused	pass	missing	2.629e-06	0.009999189		1570.79633		785.398163	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/shaft-round-groove-deleted	False	refused	refused	pass	missing	2.605e-06	0.008055391		1570.79633		785.398163	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/shaft-two-flats-deleted	False	refused	refused	pass	missing	2.586e-06	0.025403733		1570.79633		785.398163	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/shaft-v-groove-deleted	False	refused	refused	pass	missing	2.016e-06	0.017574028		1570.79633		785.398163	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/side-notch-deleted	False	refused	refused	pass	missing	2.296e-06	0.012682982		2000		1000	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/tube-bore-ring-groove-deleted	False	refused	refused	pass	missing	2.019e-06	0.010367721		5277.87566		2287.07945	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/turned-post-cone-turned-rounds-deleted	False	refused	refused	pass	missing	3.305e-06	0.030951035		634.601716		389.557489	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-edit/turned-post-round-deleted	False	refused	refused	pass	missing	1.973e-06	0.015853497		634.601716		389.557489	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
-feature/hole-through-the-upper-arm	False	pass	pass	pass	missing	0.002182242	0.00649487	11458.4071	11458.4071	5386.26548	5386.26548	
-feature/pad-down-to-cylinder	False	pass	pass	pass	missing	0.008641069	0.008420805	12751.846	12751.846	3268.38195	3268.38195	
-feature/post-up-to-dome	False	pass	pass	pass	missing	0.015284876	0.009715628	7559.30989	7559.30989	7352.66529	7352.66529	
-feature/rib-revolved-to-a-stop	False	pass	pass	pass	missing	0.017185746	0.01683587	5085.45311	5085.45311	2445.44598	2445.44598	
-fill/coons-patch-of-four-lines	False	refused	refused	pass	missing	2.751e-06	0.004492285		750		528.078928	laika_cpp has no surface fill of a boundary
-fill/coons-patch-of-four-parabolas	False	refused	refused	pass	missing	1.897e-06	0.004607648		1000		614.121005	laika_cpp has no surface fill of a boundary
-fillet/ball-and-post	False	pass	pass	pass	pass	0.027763527	0.010075859	4467.13671	4467.13671	1395.71908	1395.71908	
-fillet/bezier-dome-one-edge	False	refused	refused	wrong	pass	0.109014391	0.047758816					the constructor declined: A rounded solid: a blend ends where its faces go on, and no other takes it on with the same section
-fillet/boss-s-curve	False	pass	pass	refused	pass	0.056472941	0.001956988	6718.97823	6718.97823	3911.72838	3911.72838	
-fillet/box-all-edges	False	pass	pass	pass	pass	0.244456718	0.010373674	975.587014	975.587014	547.362818	547.362818	
-fillet/box-one-edge	False	pass	pass	pass	pass	0.003209659	0.004132803	991.415927	991.415927	589.699112	589.699112	
-fillet/conic-edge	False	pass	pass	pass	pass	0.012199662	0.019908814	1985	1985	985.696757	985.696757	
-fillet/cylinder-rim	False	pass	pass	pass	pass	0.02442428	0.003565061	778.957433	778.957433	457.310241	457.310241	
-fillet/cylinder-rim-to-dome	False	pass	pass	pass	pass	0.005944498	0.003133019	654.498469	654.498469	392.699082	392.699082	
-fillet/elliptic-boss-root	False	pass	pass	pass	missing	0.407154948	0.024634436	5977.20797	5977.20797	3224.27817	3224.27817	
-fillet/elliptic-cylinder-rim	False	pass	pass	pass	missing	0.400821647	0.009437564	1466.54883	1466.54883	739.818668	739.818668	
-fillet/elliptic-hole-rim	False	pass	pass	pass	missing	0.441649458	0.036825585	2167.26667	2167.26667	1591.13392	1591.13392	
-fillet/elliptic-section-cylinder-rim	False	pass	pass	pass	missing	0.026777785	0.002957416	766.075973	766.075973	448.137747	448.137747	
-fillet/eye-across-a-bar	False	pass	pass	pass	missing	0.035442705	0.016824213	18307.7406	18307.7406	5384.4204	5384.4204	
-fillet/frame-rim-lobe-into-reverse-arc	False	pass	pass	pass	missing	0.29174671	0.012086825	33002.5565	33002.5565	8912.96954	8912.96954	
-fillet/half-cylinder-every-edge-rounded	False	refused	refused	pass	missing	0.005620232	0.00730635		376.548703		301.055305	the constructor declined: Rounds that meet at a vertex are closed between planar faces
-fillet/hole-waist	False	pass	pass	refused	pass	0.063079493	0.002732993	734.758662	734.758662	925.8595	925.8595	
-fillet/knife-edge	False	pass	pass	pass	missing	0.003383752	0.005808394	24.9640029	24.9640029	108.147921	108.147921	
-fillet/l-block-end-mixed-corner	False	pass	pass	pass	pass	0.059424667	0.019786916	2024.68316	2024.68316	1176.56221	1176.56221	
-fillet/l-block-inside-consumed	False	pass	pass	refused	pass	0.004169652	0.004501651	615.1549	615.1549	492.986723	492.986723	
-fillet/l-pocket-floor-round-as-tight-as-its-corners	False	pass	pass	pass	missing	3.19526642	0.027032234	10655.2717	10655.2717	4902.6572	4902.6572	
-fillet/lobed-plate-rims	False	pass	pass	pass	missing	0.877688938	0.01730308	65332.0519	65332.0519	14285.3622	14285.3622	
-fillet/nearly-flat-ridge	False	pass	pass	crashed	missing	0.00373726	0.094440479	240.794714	240.794714	236.266254	236.266254	
-fillet/notched-cube-inside-corner	False	pass	pass	pass	pass	0.037893126	0.009155417	7053.42258	7053.42258	2365.89159	2365.89159	
-fillet/nurbs-cylinder-rim	False	pass	pass	pass	pass	0.451987477	0.02372413	778.957433	778.957433	457.310241	457.310241	
-fillet/octahedron-all-edges	False	pass	pass	pass	wrong	0.414183629	0.016307785	1270.76571	1270.76571	619.295047	619.295047	
-fillet/parabolic-cylinder-rim	False	pass	pass	pass	missing	0.027653595	0.003436481	766.129728	766.129728	446.199358	446.199358	
-fillet/plate-full-round	False	pass	pass	refused	missing	0.276697678	0.003080314	6649.0087	6649.0087	2838.37158	2838.37158	
-fillet/plate-rim-over-a-blended-lug	False	pass	pass	pass	missing	0.352132127	0.021143911	52471.1037	52471.1037	11133.591	11133.591	
-fillet/pocket-floor-round-as-tight-as-its-corners	False	pass	pass	pass	missing	1.57021292	0.014140418	62443.8704	62443.8704	15341.3096	15341.3096	
-fillet/rectangular-pyramid-all-edges	False	refused	refused	pass	wrong	0.020541579	0.013856526		848.690972		527.660727	the constructor declined: No ball of the radius touches every face at a rounded vertex
-fillet/round-swallowing-a-tiny-face	False	refused	refused	refused	missing	0.000717621	0.007228076		498.926991		397.424778	the constructor declined: A blend runs off a face of its edge
-fillet/rounded-block-top-rim	False	pass	pass	pass	pass	0.170170607	0.00874178	1149.04363	1149.04363	733.093175	733.093175	
-fillet/slab-half-round	False	pass	pass	refused	pass	0.008039347	0.001177487	222.831853	222.831853	227.398224	227.398224	
-fillet/sliver-strip	False	pass	pass	pass	pass	0.00667327	0.004764306	391.417643	391.417643	501.975334	501.975334	
-fillet/spline-boss-rim	False	pass	pass	pass	missing	0.496207167	0.010751501	1280.73904	1280.73904	746.136083	746.136083	
-fillet/square-boss-root-mixed-corners	False	pass	pass	pass	pass	0.819069061	0.011231422	8535.66971	8535.66971	3639.75797	3639.75797	
-fillet/tee-of-two-cylinders	False	pass	pass	wrong	pass	1.73417571	0.028405524	4786.20621	4786.20621	1906.16973	1906.16973	
-fillet/vane-on-a-spherical-crown	False	refused	refused	pass	missing	0.086257987	0.047610456					the constructor declined: A rounded solid: a blend ends where its faces go on, and no other takes it on with the same section
-fillet/variable-radius-concave-edge	False	pass	pass	wrong	missing	0.014017028	0.015012945	1289.29941	1289.29941	889.618508	889.618508	
-fillet/variable-radius-edge	False	pass	pass	wrong	pass	0.014583717	0.013377308	994.992624	994.992624	592.499552	592.499552	
-fillet/variable-radius-obtuse-edge	False	pass	pass	wrong	missing	0.019895452	0.014983216	931.544832	931.544832	543.475069	543.475069	
-fillet/variable-radius-semicircular-rim	False	pass	pass	wrong	missing	0.141819705	0.017105839	228.318604	228.318604	221.090309	221.090309	
-fillet/variable-radius-to-a-point	False	pass	pass	wrong	missing	0.017351529	0.01083455	997.138642	997.138642	594.877838	594.877838	
-geometry/ellipsoid	False	pass	pass	pass	missing	0.000377623	0.002899563	301.592895	301.592895	231.248215	231.248215	
-geometry/ellipsoid-half	True	pass	pass	pass	missing	0.009039866	0.028993277	150.796447	150.796447	191.022331	191.022331	
-geometry/elliptic-cylinder	False	pass	pass	pass	missing	0.00063436	0.00269779	471.238898	471.238898	349.517768	349.517768	
-geometry/elliptic-hole	True	pass	pass	pass	missing	0.014779301	0.02431699	2619.61066	2619.61066	1527.42542	1527.42542	
-geometry/high-degree-bezier-dome	False	pass	pass	pass	missing	0.014981167	0.064356056	2795.3125	2795.3125	1358.75046	1358.75046	
-geometry/horn-torus	False	pass	pass	pass	missing	0.000114483	0.002182417	2467.4011	2467.4011	986.96044	986.96044	
-geometry/hyperboloid	False	pass	pass	pass	missing	0.000593626	0.002869633	804.247719	804.247719	564.450888	564.450888	
-geometry/hyperboloid-of-two-sheets	False	pass	pass	pass	missing	0.00056769	0.002646878	201.06193	201.06193	322.747245	322.747245	
-geometry/hyperboloid-ruled	False	pass	pass	pass	missing	0.001248331	0.003420906	523.598776	523.598776	426.266522	426.266522	
-geometry/lemon	False	pass	pass	pass	missing	0.00035474	0.002440502	57.2996675	57.2996675	76.5363816	76.5363816	
-geometry/nurbs-cone	False	pass	pass	pass	missing	0.001158685	0.009287558	261.799388	261.799388	254.160185	254.160185	
-geometry/nurbs-sphere	False	pass	pass	pass	missing	0.0012189	0.002753572	523.598776	523.598776	314.159265	314.159265	
-geometry/oblate-spheroid	False	pass	pass	pass	missing	0.000358876	0.002504834	452.389342	452.389342	312.187777	312.187777	
-geometry/paraboloid	False	pass	pass	pass	missing	0.000517916	0.002717906	804.247719	804.247719	542.208394	542.208394	
-geometry/periodic-bspline-prism	False	pass	pass	pass	missing	0.000423395	0.002705304	3333.33333	3333.33333	1315.95676	1315.95676	
-geometry/periodic-bspline-ring	False	pass	pass	pass	missing	0.000500656	0.003011103	1884.95559	1884.95559	1223.883	1223.883	
-geometry/saddle-drum	True	pass	pass	pass	missing	0.006936434	0.033606039	2010.6193	2010.6193	948.801479	948.801479	
-geometry/saddle-drum-bored	True	pass	pass	pass	missing	0.020193384	0.054248183	1727.87596	1727.87596	1079.7765	1079.7765	
-geometry/spindle-torus	False	pass	pass	pass	missing	0.000525989	0.00247857	1537.74033	1537.74033	668.712646	668.712646	
-geometry/torus-nearly-horn	False	pass	pass	pass	missing	9.8267e-05	0.002194511	2457.54137	2457.54137	984.986519	984.986519	
-integration/benchy	True	refused	refused	wrong	missing	2.551e-06	1.13818122		15550.9999		9432.40365	not written in this runner
-integration/utah-teapot	True	refused	refused	pass	missing	2.133e-06	0.244778989		25.9956738		52.2260168	not written in this runner
-loft/slab-pinched-on-four-guides	False	pass	pass	pass	missing	0.003738532	0.073687047	2436.06857	2436.06857	2124	2124	
-loft/square-spire-on-four-guides	False	pass	pass	pass	missing	0.002971218	0.078098631	9423.77143	9423.77143	2397.6	2397.6	
-loft/square-to-octagon	False	pass	pass	pass	missing	0.001143473	0.005094158	33760	33760	6188.2547	6188.2547	
-loft/square-to-round	False	pass	pass	pass	missing	0.002621658	0.006228122	35068.5835	35068.5835	6241.37284	6241.37284	
-loft/square-to-round-three-times-larger	False	pass	pass	pass	missing	0.004020093	0.00632722	946851.754	946851.754	56172.3556	56172.3556	
-loft/twisted-tapering-square	False	refused	refused	pass	missing	2.572e-06	0.005412735		17333.3333		4643.7644	brep_sweep::loft and skin rule straight between sections or rails; they take no spiral guide
-loft/twisted-thin-blade	False	refused	refused	pass	missing	2.072e-06	0.006366693		960		7351.88447	brep_sweep::loft and skin rule straight between sections or rails; they take no spiral guide
-nurbs/bezier-dome	False	pass	pass	pass	missing	0.000358403	0.023788557	3150	3150	1309.32293	1309.32293	
-nurbs/bspline-dome	False	pass	pass	pass	missing	0.000572971	0.038996152	3081.00556	3081.00556	1285.3684	1285.3684	
-nurbs/cuspidal-patch-sliced-through-its-cusp	True	pass	pass	pass	missing	0.005116282	0.021497296	0.510312722	0.510312722	4.29494915	4.29494915	
-nurbs/drilled-dome	True	pass	pass	pass	missing	0.010771648	0.039685865	2872.94489	2872.94489	1431.79569	1431.79569	
-nurbs/drum-in-a-nurbs-sleeve	True	pass	pass	pass	missing	0.024139524	0.03848425	1237.78751	1237.78751	697.433569	697.433569	
-nurbs/flat-bspline-slabs-united	True	pass	pass	pass	missing	0.040399391	0.036528374	700	700	610	610	
-nurbs/folded-patch-notched-at-its-rim	True	pass	pass	wrong	missing	0.005479478	0.019821278	0.48658855	0.48658855	4.12673856	4.12673856	
-nurbs/groin-vault	True	pass	pass	wrong	missing	0.019937279	0.349754099	7632	7632	2256	2256	
-nurbs/lens-of-two-nurbs-balls	True	pass	pass	pass	missing	0.010616361	0.050696542	108.908545	108.908545	125.663706	125.663706	
-nurbs/patch-over-a-near-layer-pierced	True	pass	pass	pass	missing	0.009135077	0.024920999	0.543369076	0.543369076	5.07025332	5.07025332	
-nurbs/pinched-patch-sliced-beside-its-pinch	True	pass	pass	pass	missing	0.006473149	0.028654627	0.524490649	0.524490649	4.59193121	4.59193121	
-nurbs/sliced-dome	True	pass	pass	pass	missing	0.009688768	0.045936817	2854.4123	2854.4123	1276.25412	1276.25411	
-nurbs/vault-tangent-plane	True	pass	pass	pass	missing	0.007187302	0.025436474	8175.39418	8175.39418	2404.93541	2404.93541	
-offset/ball-tipped-cone-shrunk-past-its-tip	False	refused	refused	pass	missing	0.083531944	0.002430692		95.5298446		129.783998	BRep::offset declined: Surface offset refinement cannot meet sampled tolerance; completed=5, u_parameters=513, v_parameters=129, maximum_error/tolerance=6871.595933
-offset/ball-tipped-cone-shrunk-twice-its-tip	False	refused	refused	pass	missing	0.083182305	0.002311935		44.2222348		77.6644415	BRep::offset declined: Surface offset refinement cannot meet sampled tolerance; completed=5, u_parameters=513, v_parameters=129, maximum_error/tolerance=6209.069888
-offset/barrel-shrunk	False	refused	refused	pass	missing	0.013522471	0.003792366		184.306769		175.929189	BRep::offset declined: Inward joins require distinct two-face edges without seams or poles; inward stage input topology; source edge -1; source vertex -1
-offset/blind-bored-block-grown-past-its-bore	False	refused	refused	refused	missing	0.00421141	0.004777867		13175.6984		3059.33105	BRep::offset declined: BRep offset proves a focal collapse in the original trimmed face
-offset/box-grown	False	pass	pass	pass	missing	0.086353146	0.008839796	935.587014	935.587014	539.362818	539.362818	
-offset/box-shrunk	False	pass	pass	pass	missing	0.005476175	0.006068892	192	192	208	208	
-offset/box-with-a-spheroidal-cavity-grown	False	refused	refused	refused	missing	0.006352218	0.003064246		10392.2363		2985.44103	BRep::offset declined: Native BRep offset requires shell selection for multiple solids or cavities
-offset/box-with-a-spheroidal-cavity-shrunk	False	refused	refused	refused	missing	0.006277741	0.003040089		4998.79878		2397.62476	BRep::offset declined: Native BRep offset requires shell selection for multiple solids or cavities
-offset/cone-grown	False	refused	refused	pass	missing	0.015112778	0.003088742		150.721758		154.835859	BRep::offset declined: Surface offset has an undefined normal; a unique pole limit is required
-offset/cylinder-cut-at-thirty-degrees-grown	False	refused	refused	pass	missing	0.136057691	0.007888223		598.540836		386.365503	BRep::offset declined: BRep offset join cannot meet sampled surface tolerance
-offset/cylinder-grown	False	pass	pass	pass	missing	0.014481641	0.003147468	1341.5898	1341.5898	645.333166	645.333166	
-offset/drilled-plate-grown	False	refused	refused	pass	missing	0.125467517	0.011630333		2781.02474		1449.39459	BRep::offset declined: BRep offset join cannot meet sampled surface tolerance
-offset/drilled-plate-grown-by-its-hole	False	refused	refused	refused	missing	0.007729	0.005322187		6300.90401		2070.48467	BRep::offset declined: BRep offset reaches or crosses a focal collapse; topology reconstruction is required
-offset/drilled-plate-grown-past-its-hole	False	refused	refused	refused	missing	0.004070309	0.005645819		8548.44725		2430.16666	BRep::offset declined: BRep offset proves a focal collapse in the original trimmed face
-offset/dumbbell-split	False	refused	refused	pass	missing	0.070197291	0.023361546		295.440473		366.095413	BRep::offset declined: Inward arrangement has no single section-only region with the original edge ancestry; inward stage face arrangements; source edge -1; source vertex -1
-offset/elliptic-cylinder-grown	False	refused	refused	pass	missing	0.072812183	0.006922819		896.459099		505.111424	BRep::offset declined: Surface offset refinement cannot meet sampled tolerance; completed=5, u_parameters=513, v_parameters=129, maximum_error/tolerance=8295.437549
-offset/elliptic-cylinder-shrunk	False	refused	refused	pass	missing	0.082896665	0.028148251		197.907869		203.427476	BRep::offset declined: Surface offset refinement cannot meet sampled tolerance; completed=5, u_parameters=513, v_parameters=129, maximum_error/tolerance=6519.095151
-offset/elliptic-cylinder-shrunk-past-its-curvature	False	refused	refused	timeout	missing	0.004077574	0.040420598					BRep::offset declined: BRep offset reaches or crosses a focal collapse; topology reconstruction is required
-offset/filleted-ball-on-plate-grown-past-its-fillet	False	refused	refused	crashed	missing	1.295e-06	0.112609187		1966.21068		944.145872	not written in this runner: its source needs a fillet or is not written
-offset/filleted-ball-on-plate-grown-twice-its-fillet	False	refused	refused	crashed	missing	2.169e-06	0.109567589		3024.91811		1177.45777	not written in this runner: its source needs a fillet or is not written
-offset/filleted-blind-bore-grown-past-its-fillet	False	refused	refused	pass	missing	2.582e-06	0.00379185		7025.94946		2050.26447	not written in this runner: its source needs a fillet or is not written
-offset/filleted-cone-boss-grown-by-its-fillet	False	refused	refused	refused	missing	2.131e-06	0.004982579		1190.97648		756.87599	not written in this runner: its source needs a fillet or is not written
-offset/filleted-cone-boss-grown-past-its-fillet	False	refused	refused	pass	missing	2.063e-06	0.008649946		2055.75809		976.654898	not written in this runner: its source needs a fillet or is not written
-offset/filleted-cone-boss-grown-twice-its-fillet	False	refused	refused	pass	missing	2.773e-06	0.008571642		3152.22164		1220.23988	not written in this runner: its source needs a fillet or is not written
-offset/filleted-post-grown-past-its-fillet	False	refused	refused	pass	missing	2.306e-06	0.003712497		4390.70928		1514.47002	not written in this runner: its source needs a fillet or is not written
-offset/flanged-drum-shrunk	False	refused	refused	pass	missing	0.012032817	0.01115202		624.366229		496.60238	BRep::offset declined: Inward construction requires one outer wire per source face; inward stage input topology; source edge -1; source vertex -1
-offset/flat-elliptic-cylinder-grown	False	refused	refused	pass	missing	0.069837372	0.0084784		1275.79285		753.272824	BRep::offset declined: Surface offset refinement cannot meet sampled tolerance; completed=5, u_parameters=513, v_parameters=129, maximum_error/tolerance=15110.470069
-offset/frustum-top-rounded-shrunk-past-its-round	False	refused	refused	pass	missing	1.265e-06	0.005749064		32.7273626		65.5819662	not written in this runner: its source needs a fillet or is not written
-offset/grooved-drum-grown	False	refused	refused	wrong	missing	0.129742086	0.013206623		4519.35015		1545.42376	BRep::offset declined: BRep offset join cannot meet sampled surface tolerance
-offset/l-block-grown	False	refused	refused	pass	missing	0.006843221	0.013517243		2197.27432		1138.4513	BRep::offset declined: BRep offset concave, tangent-transition or mixed sharp joins require intersection cleanup
-offset/l-block-grown-sharp	False	refused	refused	pass	missing	2.662e-06	0.007542775		2240		1228	BRep::offset has no choice of join: sharp edges only through offset_convex, and this solid is not convex
-offset/l-block-rounded-inside-grown-past-its-round	False	refused	refused	refused	missing	2.707e-06	0.009120192		9324.09951		2485.94717	not written in this runner: its source needs a fillet or is not written
-offset/l-block-shrunk	False	pass	pass	pass	missing	0.046479101	0.010090984	505.287611	505.287611	537.853982	537.853982	
-offset/napkin-ring-grown	False	refused	refused	pass	missing	0.140667164	0.00537895		737.077697		535.866389	BRep::offset declined: BRep offset join cannot meet sampled surface tolerance
-offset/nurbs-ball-grown	False	pass	pass	refused	missing	0.001563498	0.001401683	1436.75504	1436.75504	615.75216	615.75216	
-offset/oblate-spheroid-grown	False	refused	refused	wrong	missing	0.023526546	0.007041859		833.201216		453.62476	BRep::offset declined: Surface offset has an undefined normal; a unique pole limit is required
-offset/plate-with-a-square-hole-grown	False	refused	refused	pass	missing	0.005244687	0.018558474		533.103236		449.06193	BRep::offset declined: BRep offset concave, tangent-transition or mixed sharp joins require intersection cleanup
-offset/plus-shaped-plate-grown	False	refused	refused	pass	missing	0.009910041	0.025178495		316.159285		293.362818	BRep::offset declined: BRep offset concave, tangent-transition or mixed sharp joins require intersection cleanup
-offset/plus-shaped-plate-shrunk	False	pass	pass	pass	missing	0.108489036	0.020858949	27.7168147	27.7168147	80.2831853	80.2831853	
-offset/pocketed-block-grown-past-its-corners	False	refused	refused	pass	missing	2.127e-06	0.024645008		25008.1087		5633.35564	not written in this runner: its source needs a fillet or is not written
-offset/recessed-plate-grown-past-its-recess	False	refused	refused	pass	missing	0.006872254	0.021349934		8554.1492		2428.38259	BRep::offset declined: BRep offset proves a focal collapse in the original trimmed face
-offset/rounded-frustum-shrunk-past-its-rounds	False	refused	refused	pass	missing	2.627e-06	0.006101821		32.7273626		65.5819662	not written in this runner: its source needs a fillet or is not written
-offset/rounded-frustum-shrunk-to-a-stub	False	refused	refused	pass	missing	2.121e-06	0.006238222		9.19722796		30.6329675	not written in this runner: its source needs a fillet or is not written
-offset/rounded-hemisphere-shrunk-past-its-round	False	refused	refused	pass	missing	3.352e-06	0.011953358		35.6047167		75.3982237	not written in this runner: its source needs a fillet or is not written
-offset/rounded-puck-shrunk-by-its-rounds	False	refused	refused	pass	missing	2.582e-06	0.002407596		301.592895		251.327412	not written in this runner: its source needs a fillet or is not written
-offset/rounded-puck-shrunk-past-its-rounds	False	refused	refused	pass	missing	4.798e-06	0.002491002		113.097336		131.946891	not written in this runner: its source needs a fillet or is not written
-offset/slant-cut-cylinder-grown	False	refused	refused	pass	missing	0.150179684	0.008253329		607.91056		397.767392	BRep::offset declined: BRep offset join cannot meet sampled surface tolerance
-offset/slant-cut-cylinder-grown-by-a-half	False	refused	refused	pass	missing	0.142196907	0.008379643		427.700505		324.120023	BRep::offset declined: BRep offset join cannot meet sampled surface tolerance
-offset/slant-cut-cylinder-grown-by-four	False	refused	refused	pass	missing	0.146335741	0.008492621		2605.41073		971.598498	BRep::offset declined: BRep offset join cannot meet sampled surface tolerance
-offset/slant-cut-cylinder-grown-by-one-and-a-half	False	refused	refused	pass	missing	0.141097217	0.008257336		826.515095		477.697947	BRep::offset declined: BRep offset join cannot meet sampled surface tolerance
-offset/slant-cut-cylinder-grown-by-two	False	refused	refused	pass	missing	0.148181624	0.008263718		1086.6557		563.911686	BRep::offset declined: BRep offset join cannot meet sampled surface tolerance
-offset/slant-cut-cylinder-grown-past-its-ellipse-curvature	False	refused	refused	pass	missing	0.147167475	0.008371983		1391.47398		656.408611	BRep::offset declined: BRep offset join cannot meet sampled surface tolerance
-offset/square-pocketed-block-grown	False	refused	refused	pass	missing	0.008439206	0.017859168		3715.16813		1643.85838	BRep::offset declined: BRep offset concave, tangent-transition or mixed sharp joins require intersection cleanup
-offset/star-prism-grown	False	refused	refused	pass	missing	0.01059904	0.028170695		535.27864		539.816006	BRep::offset declined: BRep offset concave, tangent-transition or mixed sharp joins require intersection cleanup
-offset/tetrahedron-grown	False	pass	pass	pass	missing	0.043359654	0.007564092	249.53323	249.53323	234.547592	234.547592	
-offset/torus-grown-past-its-hole	False	refused	refused	wrong	missing	0.000740423	0.002580669		1984.28744		816.334443	BRep::offset declined: BRep torus offset collapses or self-intersects
-offset/torus-grown-to-its-hole	False	refused	refused	pass	missing	0.001399479	0.0025619		1263.30936		631.654682	BRep::offset declined: BRep torus offset collapses or self-intersects
-offset/torus-shrunk	False	pass	pass	pass	missing	0.002336898	0.002833779	444.132198	444.132198	592.176264	592.176264	
-offset/turned-post-shrunk-past-its-round	False	refused	refused	pass	missing	1.944e-06	0.014507558		211.075756		187.317462	not written in this runner: its source needs a fillet or is not written
-offset/turned-post-shrunk-twice-past-its-round	False	refused	refused	pass	missing	2.545e-06	0.018537798		130.550628		136.135682	not written in this runner: its source needs a fillet or is not written
-offset/u-shaped-plate-grown	False	refused	refused	pass	missing	0.005164918	0.017356004		432.43952		394.495559	BRep::offset declined: BRep offset concave, tangent-transition or mixed sharp joins require intersection cleanup
-offset/wide-hole-plate-grown-by-its-hole	False	refused	refused	refused	missing	0.006362497	0.056036394		362114.348		29124.709	BRep::offset declined: BRep offset reaches or crosses a focal collapse; topology reconstruction is required
-offset/windowed-plate-grown-past-its-corners	False	refused	refused	pass	missing	2.618e-06	0.029546246		14575.5273		4580.55213	not written in this runner: its source needs a fillet or is not written
-parts/flange	True	pass	pass	pass	missing	0.021392031	0.019333915	22135.6618	22135.6618	9324.247	9324.247	
-parts/pin-lug	True	pass	pass	pass	missing	0.001388654	0.005123109	29989.3807	29989.3807	8900.53096	8900.53096	
-parts/pocketed-tray	True	pass	pass	pass	missing	0.022535896	0.018339078	21371.1503	21371.1503	14967.4335	14967.4335	
-parts/shelf-bracket	False	pass	pass	pass	missing	0.000744963	0.004028166	40137.3452	40137.3452	12393.1327	12393.1327	
-parts/star-handle	False	pass	pass	pass	missing	0.00475152	0.007986439	19179.0409	19179.0409	6148.76005	6148.76005	
-parts/turned-shaft	False	pass	pass	pass	missing	0.000749356	0.003301933	120915.323	120915.323	17470.5913	17470.5913	
-parts/v-belt-pulley	True	pass	pass	pass	missing	0.00651994	0.007256948	41490.5654	41490.5654	10484.5696	10484.5696	
-primitives/box	False	pass	pass	pass	pass	0.000235875	0.002776177	6000	6000	2200	2200	
-primitives/cone-frustum	False	pass	pass	pass	pass	0.000190292	0.002380278	245.044227	245.044227	238.627296	238.627296	
-primitives/cylinder	False	pass	pass	pass	pass	0.000189798	0.002429324	785.398163	785.398163	471.238898	471.238898	
-primitives/extruded-l	False	pass	pass	pass	pass	0.00114992	0.003440136	1200	1200	860	860	
-primitives/revolved-sector	False	pass	pass	pass	pass	0.00056009	0.003384844	201.06193	201.06193	233.06193	233.06193	
-primitives/revolved-washer	False	pass	pass	pass	pass	0.000483253	0.002974468	804.247719	804.247719	804.247719	804.247719	
-primitives/sphere	False	pass	pass	pass	pass	9.1306e-05	0.002161319	523.598776	523.598776	314.159265	314.159265	
-primitives/torus	False	pass	pass	pass	pass	0.000111002	0.002187641	789.568352	789.568352	789.568352	789.568352	
-scale/ball-screwed-round-a-tight-helix-ten-times-larger	False	refused	refused	refused	missing	0.000167904	2.147e-06		253449.374		22031.4739	the constructor declined: A ball screwed along a helix tighter than itself folds
-scale/balls-united-a-million-from-the-origin	True	pass	pass	pass	missing	0.008343285	0.010385662	765.950209	765.950209	459.570125	459.570125	
-scale/balls-united-tens-of-metres-across	True	pass	pass	pass	missing	0.021084036	0.01330849	7.65950209e+14	7.65950209e+14	4.59570125e+10	4.59570125e+10	
-scale/box-screwed-inside-a-rod-a-hundred-times-larger	True	pass	pass	pass	missing	10.3279767	14.3254888	1.52231622e+09	1.52231622e+09	9611374.88	9611374.88	
-scale/cone-spun-about-a-line-through-it-ten-times-larger	False	refused	refused	refused	missing	2.157e-06	1.04751863		288495.057		26700.8824	brep_sweep::slide, turn and screw do not build non-planar contacts
-scale/cylinders-crossed-a-million-from-the-origin	True	pass	pass	pass	missing	0.007453091	0.010067822	144	144	144	144	
-scale/drilled-plate-grown-by-its-hole-ten-times-larger	False	refused	refused	refused	missing	2.714e-06	0.005103976		6300904.01		207048.467	not written in this runner: offset cases not implemented here
-scale/micro-cylinder-rim-rounded-unequally	False	pass	pass	pass	missing	0.022126987	0.002968592	0.000766075973	0.000766075973	0.0448137747	0.0448137747	
-scale/micron-balls-united	True	pass	pass	pass	missing	0.003746632	0.00709811	7.65950209e-07	7.65950209e-07	0.000459570125	0.000459570125	
-scale/micron-cylinders-crossed	True	pass	pass	pass	missing	0.00380123	0.006445254	1.44e-07	1.44e-07	0.000144	0.000144	
-scale/spline-bar-screwed-through-rod-ten-times-larger	True	refused	refused	refused	missing	2.547e-06	3.128e-06		1335319.59		81056.8232	brep_sweep::slide, turn and screw do not build non-planar contacts
-scale/villarceau-half-torus-ten-thousand-times-larger	True	pass	pass	pass	missing	0.018147096	0.078528098	4.44132198e+14	4.44132198e+14	4.08438243e+10	4.08438243e+10	
-scale/viviani-common-a-thousand-times-larger	True	pass	pass	pass	missing	0.016268861	0.056264226	1.20550621e+12	1.20550621e+12	628318531	628318531	
-scale/viviani-cut-a-thousand-times-larger	True	pass	pass	pass	missing	0.015386837	0.057142076	2.98328399e+12	2.98328399e+12	1.42831853e+09	1.42831853e+09	
-scale/viviani-union-a-thousand-times-larger	True	pass	pass	pass	missing	0.018648628	0.058578332	4.86823958e+12	4.86823958e+12	1.5393804e+09	1.5393804e+09	
-shell/ball-tipped-cone-hollowed-past-its-tip	False	refused	refused	pass	missing	0.080491882	0.008915003		356.143967		493.628071	BRep::offset declined: Surface offset refinement cannot meet sampled tolerance; completed=5, u_parameters=513, v_parameters=129, maximum_error/tolerance=6871.595933
-shell/ball-tipped-cone-shelled-open-past-its-tip	False	refused	refused	pass	missing	0.098155681	0.009626041		282.474358		436.413294	BRep::hollow declined: Surface offset refinement cannot meet sampled tolerance; completed=5, u_parameters=513, v_parameters=129, maximum_error/tolerance=6871.595933
-shell/bored-frustum-sealed-below-its-opening	False	refused	refused	pass	missing	0.01591196	0.011158047		206.646983		435.634181	BRep::hollow declined: Native hollow openings currently require one outer wire
-shell/bored-frustum-sealed-below-its-opening-at-three-point-one-times-the-size	False	refused	refused	pass	missing	0.012081613	0.011837479		6156.22028		4186.44448	BRep::hollow declined: Native hollow openings currently require one outer wire
-shell/box-five-faces-open	False	refused	refused	pass	missing	0.003048953	0.004235163		80		196	BRep::hollow declined: Native hollowing adjacent openings require a combined rim arrangement
-shell/box-hairline-cavity	False	pass	pass	pass	missing	0.036525377	0.006419501	479.918796	479.918796	384.2008	384.2008	
-shell/box-hollowed	False	pass	pass	pass	missing	0.006581336	0.00690093	288	288	584	584	
-shell/box-open-top	False	pass	pass	pass	missing	0.038662809	0.006453094	240	240	516	516	
-shell/box-open-top-and-bottom	False	pass	pass	pass	missing	0.045010173	0.006268768	192	192	448	448	
-shell/box-open-top-and-front	False	refused	refused	pass	missing	0.002905568	0.006164262		200		446	BRep::hollow declined: Native hollowing adjacent openings require a combined rim arrangement
-shell/box-open-top-outward	False	refused	refused	pass	missing	0.001877045	0.008437909		345.218285		731.672558	BRep::hollow declined: Native hollowing outward arc joins at openings are not implemented
-shell/box-open-top-outward-sharp	False	refused	refused	pass	missing	0.003021733	0.00580717		360		764	BRep::hollow declined: Native hollowing outward arc joins at openings are not implemented
-shell/box-paper-thin	False	pass	pass	pass	missing	0.043541167	0.006499223	0.295940004	0.295940004	591.916008	591.916008	
-shell/box-walls-meeting	False	refused	refused	wrong	missing	0.019464149	0.00642162		480		376	BRep::hollow declined: Inward section collapses between triple vertices; inward stage synchronized section trimming; source edge 0; source vertex -1
-shell/capsule-open-at-its-dome	False	refused	refused	pass	missing	0.010425959	0.006272128		389.557489		838.805239	BRep::hollow declined: Native hollowing adjacent openings require a combined rim arrangement
-shell/capsule-open-base	False	refused	refused	pass	missing	0.011291277	0.005334007		410.50144		851.371609	BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles; inward stage input topology; source edge -1; source vertex -1
-shell/cone-open-base	False	refused	refused	pass	missing	0.027605452	0.004319177		151.952728		348.847684	BRep::hollow declined: Surface offset has an undefined normal; a unique pole limit is required
-shell/cylinder-open-top	False	refused	refused	pass	missing	0.006463811	0.0040167		333.008821		697.433569	BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles; inward stage input topology; source edge -1; source vertex -1
-shell/cylinder-side-open	False	refused	refused	refused	missing	0.002795959	0.000486047		157.079633		376.991118	BRep::hollow declined: Native hollowing adjacent openings require a combined rim arrangement
-shell/drilled-block-open-at-its-bore	False	refused	refused	pass	missing	0.014352938	0.009761671		1351.45133		2748.60178	BRep::hollow declined: Native hollowing adjacent openings require a combined rim arrangement
-shell/drilled-block-open-top	False	refused	refused	pass	missing	0.017660678	0.009580577		1253.646		2606.14156	BRep::hollow declined: Native hollow openings currently require one outer wire
-shell/dumbbell-neck-filled	False	refused	refused	pass	missing	0.106814694	0.020078864		804.839291		1173.70265	BRep::hollow declined: Inward adjacent faces require exactly one transverse section branch; inward stage adjacent displaced supports; source edge 41; source vertex -1
-shell/frustum-bottom-rounded-shelled-open-past-its-round	False	refused	refused	wrong	missing	2.561e-06	0.005853861		308.813414		335.52745	not written in this runner: its source needs a fillet or is not written
-shell/frustum-open-at-both-ends-closing-below-its-top	False	refused	refused	refused	missing	0.089414813	0.002416543		238.638323		297.17503	BRep::hollow declined: Surface offset refinement cannot meet sampled tolerance; completed=5, u_parameters=513, v_parameters=129, maximum_error/tolerance=5671.419793
-shell/frustum-sealed-below-its-opening	False	refused	refused	wrong	missing	0.084270565	0.003796897		263.59219		285.759268	BRep::hollow declined: Surface offset refinement cannot meet sampled tolerance; completed=5, u_parameters=513, v_parameters=129, maximum_error/tolerance=5671.419793
-shell/frustum-too-thick-to-hollow	False	refused	refused	pass	missing	0.084736469	0.003262058		263.893783		282.743339	BRep::hollow declined: Surface offset refinement cannot meet sampled tolerance; completed=5, u_parameters=513, v_parameters=129, maximum_error/tolerance=4723.289697
-shell/half-torus-open-ends	False	refused	refused	pass	missing	0.029684031	0.005050516		103.630846		425.518959	BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles; inward stage input topology; source edge -1; source vertex -1
-shell/hemisphere-open	False	refused	refused	pass	missing	0.010624885	0.004329284		127.758101		285.884931	BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles; inward stage input topology; source edge -1; source vertex -1
-shell/hemisphere-shelled-outward-open-at-its-dome	False	refused	refused	pass	missing	0.008325297	0.005095819		77.4926188		185.353967	BRep::hollow declined: Native hollowing outward arc joins at openings are not implemented
-shell/hemisphere-shelled-outward-open-at-its-dome-by-a-half	False	refused	refused	pass	missing	0.008456729	0.004754161		39.1390085		172.002198	BRep::hollow declined: Native hollowing outward arc joins at openings are not implemented
-shell/hemisphere-shelled-outward-open-at-its-dome-by-two	False	refused	refused	pass	missing	0.006381856	0.004818447		148.702052		207.345115	BRep::hollow declined: Native hollowing outward arc joins at openings are not implemented
-shell/hole-skin-merging-wall	False	refused	refused	pass	missing	0.014610273	0.010630294		1241.87358		2534.89876	BRep::hollow declined: Native hollow openings currently require one outer wire
-shell/l-block-open-at-its-step-outward-sharp	False	refused	refused	wrong	missing	0.005293438	0.008434957		1868		3814	BRep::hollow declined: Native hollowing outward arc joins at openings are not implemented
-shell/l-block-open-at-its-step-sharp	False	refused	refused	wrong	missing	0.039409132	0.008024879		1448		2970	BRep::hollow declined: Inward arrangement has no single section-only region with the original edge ancestry; inward stage face arrangements; source edge -1; source vertex -1
-shell/l-block-open-top	False	refused	refused	pass	missing	0.041888021	0.010128278		610.497787		1290.99557	BRep::hollow declined: Inward adjacent faces require exactly one transverse section branch; inward stage adjacent displaced supports; source edge 20; source vertex -1
-shell/l-block-open-top-sharp	False	refused	refused	pass	missing	0.035437728	0.010685077		612		1294	BRep::hollow declined: Inward adjacent faces require exactly one transverse section branch; inward stage adjacent displaced supports; source edge 20; source vertex -1
-shell/oblate-spheroid-hollowed	False	refused	refused	wrong	missing	0.034642827	0.008986661		251.941262		508.071313	BRep::offset declined: Surface offset has an undefined normal; a unique pole limit is required
-shell/prolate-spheroid-hollowed	False	refused	refused	wrong	missing	0.021242824	0.009113599		145.463412		295.115614	BRep::offset declined: Surface offset has an undefined normal; a unique pole limit is required
-shell/puck-bottom-rounded-shelled-open-past-its-round	False	refused	refused	wrong	missing	2.586e-06	0.004655124		903.101308		700.992181	not written in this runner: its source needs a fillet or is not written
-shell/round-consumed	False	refused	refused	pass	missing	2.617e-06	0.013403742		1981.66371		1506.79645	not written in this runner: its source needs a fillet or is not written
-shell/round-shrunk-to-an-edge	False	refused	refused	crashed	missing	1.231e-06	0.095551982		1485.66371		1614.79645	not written in this runner: its source needs a fillet or is not written
-shell/rounded-frustum-hollowed-past-its-rounds	False	refused	refused	wrong	missing	2.621e-06	0.006669942		316.739273		325.366803	not written in this runner: its source needs a fillet or is not written
-shell/rounded-hemisphere-hollowed-past-its-round	False	refused	refused	crashed	missing	2.653e-06	0.098653005		244.192733		251.71882	not written in this runner: its source needs a fillet or is not written
-shell/rounded-puck-hollowed-past-its-rounds	False	refused	refused	wrong	missing	2.772e-06	0.005214911		957.9726		666.85168	not written in this runner: its source needs a fillet or is not written
-shell/rounded-tray	False	refused	refused	pass	missing	2.232e-06	0.0141795		829.389372		1723.34512	not written in this runner: its source needs a fillet or is not written
-shell/sphere-hollowed	False	pass	pass	pass	missing	0.011183022	0.00235361	255.516202	255.516202	515.221195	515.221195	
-shell/sphere-open-at-a-cap	False	refused	refused	pass	missing	0.011920005	0.004435122		212.581103		455.530935	BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles; inward stage input topology; source edge -1; source vertex -1
-shell/sphere-opening-sealed	False	refused	refused	wrong	missing	0.017028855	0.004335478		251.720111		514.435797	BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles; inward stage input topology; source edge -1; source vertex -1
-shell/sphere-pinhole-opening	False	refused	refused	pass	missing	0.024368767	0.004871065		240.852609		512.073948	BRep::hollow declined: Inward joins require distinct two-face edges without seams or poles; inward stage input topology; source edge -1; source vertex -1
-shell/tall-frustum-sealed-below-its-opening	False	refused	refused	wrong	missing	0.093585506	0.003767926		439.822972		483.805269	BRep::hollow declined: Surface offset refinement cannot meet sampled tolerance; completed=5, u_parameters=513, v_parameters=129, maximum_error/tolerance=7965.126120
-shell/torus-hollowed	False	pass	pass	pass	missing	0.090527626	0.002882879	207.261692	207.261692	829.04677	829.04677	
-singular/ball-cut-aslant-through-a-pole	True	pass	pass	pass	missing	0.001731311	0.005688721	493.199541	493.199541	307.421614	307.421614	
-singular/ball-dimpled-a-hair-from-its-cutters-pole	True	pass	pass	pass	missing	0.008821198	0.012249605	4188.4725	4188.4725	1257.08172	1257.08172	
-singular/ball-halved-through-its-poles	True	pass	pass	pass	missing	0.001436106	0.004145933	261.799388	261.799388	235.619449	235.619449	
-singular/balls-meeting-through-a-pole	True	pass	pass	pass	missing	0.004089722	0.00761864	938.289006	938.289006	502.654825	502.654825	
-singular/cone-cut-aslant-through-its-apex	True	pass	pass	pass	missing	0.002801638	0.004064891	210.617317	210.617317	224.899368	224.899368	
-singular/cone-halved-through-its-apex	True	pass	pass	pass	missing	0.002219941	0.004350274	130.899694	130.899694	177.080092	177.080092	
-singular/cylinder-hoof	True	pass	pass	pass	missing	0.002627115	0.006202604	48.1125224	48.1125224	113.482406	113.482406	
-singular/napkin-ring-poles-near-its-rims	True	pass	pass	pass	missing	0.01250336	0.014064999	268.082573	268.082573	402.12386	402.12386	
-singular/napkin-ring-poles-on-its-rims	True	pass	pass	pass	missing	0.003260419	0.0069625	268.082573	268.082573	402.12386	402.12386	
-singular/saddle-drum-cut-level-through-its-saddle	True	pass	pass	pass	missing	0.020980556	0.046262665	1882.6193	1882.6193	862.790081	862.790081	
-singular/sectors-sharing-an-apex	True	pass	pass	pass	missing	0.017750743	0.031242777	146.516406	146.516406	179.057094	179.057094	
-singular/sectors-sharing-an-apex-ten-times-larger	True	pass	pass	wrong	missing	0.015411914	0.030046623	146516.406	146516.406	17905.7094	17905.7094	
-spline/peanut-prism	False	pass	pass	pass	missing	0.000609433	0.002807682	2472.15278	2472.15278	1319.21654	1319.21654	
-spline/pipe-on-planar-cubic	False	pass	pass	pass	missing	0.023792136	0.004261121	65345.1272	65345.1272	9047.78684	9047.78684	
-spline/pipe-on-twisted-cubic	False	pass	pass	pass	missing	0.027373164	0.004644864	8042.47719	8042.47719	2412.74316	2412.74316	
-spline/rational-cap	False	pass	pass	pass	missing	0.000528531	0.002826629	3534.29174	3534.29174	1178.09725	1178.09725	
-spline/rational-spheroid	False	pass	pass	pass	missing	0.000351153	0.002870575	1507.96447	1507.96447	663.172248	663.172248	
-spline/revolved-cubic-dome	False	pass	pass	pass	missing	0.000361918	0.002811336	2464.71408	2464.71408	983.946819	983.946819	
-spline/square-on-planar-cubic	False	pass	pass	pass	missing	0.007614189	0.004815532	16000	16000	4000	4000	
-sweep/circle-along-a-nearly-full-arc	False	pass	pass	pass	missing	0.000911827	0.0031001	767.635898	767.635898	792.768639	792.768639	
-sweep/circle-along-arc	False	pass	pass	pass	pass	0.000906443	0.003063777	197.392088	197.392088	222.524829	222.524829	
-sweep/duct-elbow	False	pass	pass	pass	pass	0.001593271	0.004207131	6031.85789	6031.85789	6287.85789	6287.85789	
-sweep/helical-pipe	False	pass	pass	pass	wrong	0.068451424	0.00820942	594.048304	594.048305	1194.37979	1194.3798	
-sweep/helical-pipe-forty-turns	False	pass	pass	timeout	missing	0.920773332	0.243249162	7920.64406	7920.64407	15847.5713	15847.5713	
-sweep/helical-pipe-round-ends	False	pass	pass	pass	wrong	0.076207908	0.160461248	598.237095	598.237095	1200.66298	1200.66298	
-sweep/hollow-reducer	False	pass	pass	pass	pass	0.004084612	0.033027362	5120	5120	5433.27959	5433.27959	
-sweep/mitered-elbow	False	pass	pass	pass	pass	0.001637255	0.005616272	8000	8000	3400	3400	
-sweep/mitered-picture-frame	False	pass	pass	pass	pass	0.004287381	0.01608421	9864	9864	6544	6544	
-sweep/mitered-pipe-on-cube-edges	False	pass	pass	pass	pass	0.00339027	0.013983684	1130.97336	1130.97336	1156.1061	1156.1061	
-sweep/narrowing-bend	False	refused	refused	pass	pass	2.12e-06	0.055945714		4900.88454		5119.17284	brep_sweep::along carries one section unchanged; it has no section that narrows round a bend
-sweep/round-cornered-pipe	False	refused	refused	pass	wrong	2.151e-06	0.005948592		1688.73437		1179.79636	brep_sweep::along miters a corner of its path; it has no round joint
-sweep/square-along-a-nearly-full-arc	False	pass	pass	pass	missing	0.000974506	0.004105539	244.346095	244.346095	496.692191	496.692191	
-sweep/twisted-duct	False	pass	pass	pass	pass	0.003064022	0.003966425	12373.3333	12373.3333	3515.67071	3515.67071	
-swept/ball-along-spline-groove	True	refused	refused	pass	missing	2.541e-06	0.071878648		10173.8287		4026.63923	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/ball-end-mill-screwed-across-ring-sector	True	pass	pass	pass	missing	0.913518427	0.409896717	109.195626	109.195626	242.286539	242.286539	
-swept/ball-on-a-leaning-stem-swung-partway	True	refused	refused	refused	missing	2.628e-06	2.455e-06		71.0332486		164.172954	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/ball-screwed-round-a-tight-helix	False	refused	refused	refused	missing	0.000146058	2.817e-06		253.449374		220.314739	the constructor declined: A ball screwed along a helix tighter than itself folds
-swept/ball-screwed-round-a-tight-helix-on-a-tilted-axis	False	refused	refused	refused	missing	0.000153974	2.741e-06		253.449374		220.314739	the constructor declined: A ball screwed along a helix tighter than itself folds
-swept/ball-swung-across-its-own-center-line	False	pass	pass	pass	missing	0.785310816	0.065831282	59.3331943	59.3331944	75.5328705	75.5328705	
-swept/ball-swung-groove	True	pass	pass	pass	missing	0.021370513	0.02125797	4284.97201	4284.97201	2012.82988	2012.82988	
-swept/ball-thread-groove	True	pass	pass	pass	missing	0.313576191	0.578424266	1343.00889	1343.00889	880.554032	880.554032	
-swept/ball-turned-while-slid	False	refused	refused	refused	missing	2.468e-06	2.239e-06		61.325376		126.839542	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/bar-end-turned-into-a-floor	True	refused	refused	pass	missing	2.662e-06	0.76264125		53.5645534		131.121295	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/bar-plunged-aslant-into-plate	True	pass	pass	pass	missing	0.0055497	0.024911909	764.869608	764.869608	681.245049	681.245049	
-swept/bar-swung-partway-into-ring-sector	True	refused	refused	pass	missing	1.958e-06	0.042163369		76.4953761		168.186155	brep_sweep::turn builds it, but the unions of what the bar's faces sweep outlast the bench's minute
-swept/bar-turned-facing-the-axis	True	pass	pass	pass	missing	0.490887752	0.21821947	37.7453541	37.7453541	84.8810866	84.8810866	
-swept/box-screwed-inside-a-rod	True	pass	pass	pass	missing	2.17642309	10.552929	1522.31622	1522.31622	961.137488	961.137488	
-swept/box-screwed-inside-a-tilted-rod	True	pass	pass	pass	missing	6.5952913	10.5604329	1522.31622	1522.31622	961.137488	961.137488	
-swept/box-slid-along-its-face	False	pass	pass	pass	missing	0.002185411	0.011674097	632	632	519.471849	519.471849	
-swept/box-slid-aslant	False	pass	pass	pass	missing	0.003786027	0.015543966	812	812	542.618932	542.618932	
-swept/bull-nose-along-a-looping-spline	True	refused	refused	refused	missing	2.102e-06	2.601e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/bull-nose-along-line-arc-line	True	refused	refused	pass	missing	2.558e-06	0.448114594		24653.5167		7159.25541	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/bull-nose-carried-along-a-spline	True	refused	refused	refused	missing	2.42e-06	2.852e-06		10507.5864		3968.62573	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/bull-nose-pushed-in-at-a-lean	True	refused	refused	refused	missing	1.483e-06	2.562e-06		1986.59022		1075.28823	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/bull-nose-swung-partway-into-ring-sector	True	refused	refused	pass	missing	3.152e-06	0.034441547		71.991901		175.628531	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/coil-spring-pushed-aslant-through-plate	True	refused	refused	refused	missing	2.467e-06	2.588e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/coin-turned-about-a-line-through-its-rim	False	refused	refused	pass	missing	0.001875945	0.198311093		46.5470011		71.4550572	the constructor declined: A face of the solid leads its motion in part, along a contact that is no plane
-swept/cone-point-screwed-through-rod	True	refused	refused	refused	missing	3.524e-06	2.397e-06		1513.2456		878.883039	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/cone-spun-about-a-line-through-it	False	refused	refused	refused	missing	2.381e-06	0.9360113		288.495057		267.008824	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/core-drill-pushed-aslant-through-plate	True	pass	pass	pass	missing	0.038449915	0.015167562	1541.95842	1541.95842	1207.06237	1207.06237	
-swept/creased-bar-turned-through-ring-sector	True	refused	refused	pass	missing	2.582e-06	0.834021407		38.0283546		84.1782537	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/cube-spun-on-its-diagonal-inside-a-block	True	refused	refused	pass	missing	2.041e-06	1.22123483		201.489605		248.297617	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/domed-mill-swung-partway-into-ring-sector	True	refused	refused	pass	missing	3.162e-06	0.036781595		63.2129522		159.700968	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/drafted-slot-screwed-through-rod	True	refused	refused	refused	missing	1.135e-06	2.887e-06		1401.31396		896.760894	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/drill-pushed-through-plate	True	pass	pass	pass	missing	0.008746948	0.008542445	749.734518	749.734518	665.132741	665.132741	
-swept/drill-swung-partway-into-ring-sector	True	refused	refused	pass	missing	2.553e-06	0.046177044		65.8741334		156.99586	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/drum-end-screwed-through-rod	True	refused	refused	refused	missing	2.158e-06	3.046e-06		1339.5489		904.797493	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/drum-leaning-across-a-turn	True	refused	refused	refused	missing	2.636e-06	2.162e-06		798.142042		806.412078	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/drum-leaning-to-a-screw	True	refused	refused	refused	missing	2.091e-06	2.717e-06		50.2500187		143.614545	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/drum-plunged-aslant-into-plate	True	pass	pass	pass	missing	0.272672683	0.134904428	665.412934	665.412934	680.67772	680.67772	
-swept/drum-pushed-through-plate	True	pass	pass	pass	missing	0.018219296	0.019204296	672	672	672	672	
-swept/drum-screwed-across-ring-sector	True	built	built	pass	missing	0.616437853	2.07208495	62.5701505		200.453647		
-swept/drum-swung-partway-into-ring-sector	True	pass	pass	pass	missing	0.025303581	0.016247009	71.7330323	71.7330323	177.362818	177.362818	
-swept/ellipsoid-pushed-aslant-through-plate	True	refused	refused	pass	missing	2.09e-06	0.151760143		3522.26542		2307.9843	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/end-mill-slid-across-block	True	pass	pass	pass	missing	0.020971375	0.018366724	1760	1760	1096	1096	
-swept/end-mill-turned-about-a-line-through-its-end	True	pass	pass	pass	missing	0.039191771	0.019510586	1906.75134	1906.75134	1249.35629	1249.35629	
-swept/fine-thread-with-sharp-crests	True	pass	pass	pass	missing	16.7427687	12.3182437	1276.703	1276.703	916.120392	916.120396	
-swept/flat-ring-swung-partway-into-ring-sector	True	refused	refused	pass	missing	2.843e-06	0.094348486		70.5860825		181.759219	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/frustum-screwed-across-ring-sector	True	pass	pass	pass	missing	0.913127541	0.451114962	65.2000078	65.2000035	160.463745	160.463771	
-swept/half-drum-swung-partway-into-ring-sector	True	refused	refused	pass	missing	2.732e-06	0.02334732		73.3038286		173.079633	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/helicon-face-gear-hobbed-by-its-worm	False	refused	refused	refused	missing	2.579e-06	2.919e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/hypoid-gear-cut-by-its-pinion	True	refused	refused	refused	missing	2.52e-06	3.725e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/key-carried-along-a-spline	True	refused	refused	pass	missing	2.578e-06	1.00879675		10652.88		3996.72503	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/pin-swung-through-ring-sector	True	refused	refused	pass	missing	2.566e-06	0.215860627		53.8434074		198.492308	brep_sweep::turn sweeps the pin's faces, but their union comes out no closed solid, after half the bench's minute
-swept/plus-cut-wheel	True	refused	refused	refused	missing	1.996e-06	2.745e-06		17485.5244		8193.4216	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/rack-cut-tooth-space	True	refused	refused	refused	missing	2.184e-06	2.982e-06		9042.50279		3872.68353	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/ring-carried-along-a-spline	True	refused	refused	refused	missing	2.046e-06	2.366e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/ring-lying-flat-turned-whole	False	refused	refused	wrong	missing	2.866e-06	0.756324394		761.09946		919.01313	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/ring-pushed-in-at-a-lean	True	refused	refused	refused	missing	2.038e-06	3.154e-06		1880.89125		1186.34258	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/ring-pushed-in-past-its-fold	True	refused	refused	refused	missing	2.583e-06	2.271e-06		1907.00212		1164.56867	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/ring-slid-flat-past-its-hole	False	refused	refused	pass	missing	2.096e-06	0.237849161		1631.26573		1061.82622	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/ring-slid-flat-short-of-its-hole	False	refused	refused	pass	missing	2.662e-06	0.519844172		1031.87623		748.657818	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/rod-spun-about-a-line-through-it	False	refused	refused	refused	missing	0.018882846	0.209731739		41.6857062		111.350262	the constructor declined: A face of the solid still leads its motion in part after it is cut along its contact
-swept/rounded-block-slid-aslant	False	pass	pass	wrong	missing	0.168908903	0.022473223	694.654453	694.654453	474.114511	474.114511	
-swept/short-bar-screwed-through-rod	True	pass	pass	pass	missing	4.01735518	2.08509693	1326.86356	1326.86356	882.290971	882.290973	
-swept/spheroid-wheel-screwed-through-rod	True	refused	refused	refused	missing	3.251e-06	2.378e-06		1559.4641		794.460009	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/spiroid-face-gear-hobbed-by-its-worm	False	refused	refused	refused	missing	2.672e-06	2.792e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/spline-bar-screwed-through-rod	True	refused	refused	refused	missing	2.072e-06	2.478e-06		1335.31959		810.568232	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/square-bar-on-its-edge-swung	False	pass	pass	pass	missing	0.009928369	0.024524597	137.097336	137.097336	181.888017	181.888017	
-swept/square-bar-screwed-partway-up-rod	True	pass	pass	pass	missing	2.31830448	0.59268609	1431.58574	1431.58574	806.935176	806.935176	
-swept/square-bar-screwed-through-rod	True	pass	pass	pass	missing	3.14010856	1.31124291	1300.55021	1300.55021	821.167154	821.167156	
-swept/square-on-a-planet-carrier	False	refused	refused	refused	missing	2.813e-06	2.436e-06		155.336678		282.192712	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/square-thread-at-a-growing-lead	True	refused	refused	pass	missing	2.548e-06	1.16775648		1324.47827		808.437626	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/square-thread-with-a-run-out	True	refused	refused	pass	missing	2.687e-06	0.974370663		1364.02421		822.633577	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/straight-bevel-gear-cut-by-its-pinion	True	refused	refused	refused	missing	2.267e-06	2.796e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tetrahedron-screwed	False	pass	pass	pass	missing	0.495812818	2.23203266	153.463114	153.463114	324.905084	324.905084	
-swept/tilted-box-pushed-aslant-through-plate	True	pass	pass	pass	missing	0.005601645	0.020171036	3546.37037	3546.37037	2309.91723	2309.91723	
-swept/torus-screwed-through-a-tilted-rod	True	refused	refused	refused	missing	2.153e-06	2.912e-06		1460.63		791.563223	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/torus-screwed-through-rod	True	refused	refused	refused	missing	2.49e-06	2.92e-06		1460.63		791.563223	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/torus-slid-through-rod	True	refused	refused	pass	missing	2.627e-06	0.487725118		1493.75457		794.360899	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/torus-turned-across-block	True	refused	refused	refused	missing	1.798e-06	2.383e-06		57.5718997		115.836625	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tumbling-cube	False	refused	refused	refused	missing	2.541e-06	3.286e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tumbling-torus	False	refused	refused	refused	missing	1.991e-06	2.704e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tumbling-torus-crossed-difference	True	refused	refused	refused	missing	2.856e-06	2.906e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tumbling-torus-crossed-forward	False	refused	refused	refused	missing	2.021e-06	2.887e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tumbling-torus-crossed-intersection	True	refused	refused	refused	missing	2.608e-06	3.282e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tumbling-torus-crossed-reverse	False	refused	refused	refused	missing	2.343e-06	3.203e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tumbling-torus-crossed-union	True	refused	refused	refused	missing	1.265e-06	3.112e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tumbling-torus-full-turn	False	refused	refused	refused	missing	1.23e-06	2.534e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tumbling-torus-half-turn	False	refused	refused	refused	missing	3.173e-06	2.86e-06		12.2377155		79.6439923	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tumbling-torus-near-orthogonal	False	refused	refused	refused	missing	2.07e-06	2.787e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tumbling-torus-near-orthogonal-thick	False	refused	refused	refused	missing	1.942e-06	2.809e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/tumbling-torus-thin	False	refused	refused	refused	missing	2.503e-06	2.311e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/two-beads-slid-through-rod	True	refused	refused	pass	missing	2.545e-06	1.04606611		1486.44987		787.234904	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/v-bit-engraving-stopped	True	pass	pass	pass	missing	0.017449909	0.022062493	5931.62242	5931.62242	2230.05797	2230.05797	
-swept/v-wheel-screwed-through-rod	True	refused	refused	refused	missing	2.13e-06	2.088e-06		1554.38097		812.521505	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/v-wheel-slid-across-block	True	pass	pass	pass	missing	0.050507094	0.018090099	1953.81198	1953.81198	1041.56922	1041.56922	
-swept/v-wheel-turned-once-round-rod	True	refused	refused	refused	missing	2.564e-06	3.468e-06		1536.48105		805.674236	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-swept/worm-wheel-hobbed-by-its-worm	False	refused	refused	refused	missing	2.029e-06	3.201e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
-tangent/ball-in-a-paraboloid-cup	True	pass	pass	pass	pass	0.816902139	0.022189766	654.498469	654.498469	455.329476	455.329476	
-tangent/ball-in-band	True	pass	pass	pass	pass	0.00307676	0.005573397	580.147443	580.147443	370.707933	370.707933	
-tangent/bore-a-micron-from-the-wall	True	pass	pass	pass	wrong	0.002489457	0.004582955	282.743339	282.743339	622.035345	622.035345	
-tangent/coaxial-overlap	True	pass	pass	pass	pass	0.001941463	0.004888882	1256.63706	1256.63706	659.734457	659.734457	
-tangent/cone-hollowed-to-a-thousandth-wall	True	pass	pass	pass	missing	0.004174659	0.023721267	0.104709283	0.104709283	351.230002	351.230002	
-tangent/cone-tip-on-face	True	pass	pass	pass	pass	0.001582653	0.005125633	4276.3438	4276.3438	1781.61362	1781.61362	
-tangent/cube-turned-a-hair	True	pass	pass	pass	pass	0.004002653	0.011460645	1000.00873	1000.00873	600.005236	600.005236	
-tangent/cylinder-bored-to-a-ten-thousandth-wall	True	pass	pass	pass	missing	0.003784992	0.020237138	0.0314156124	0.0314156124	628.318531	628.318531	
-tangent/cylinder-bored-to-a-thirty-thousandth-wall	True	pass	pass	pass	missing	0.003773988	0.014671552	0.00942474969	0.00942474969	628.318531	628.318531	
-tangent/cylinder-bored-to-a-thousandth-wall	True	pass	pass	pass	missing	0.006677073	0.040135633	0.314127849	0.314127849	628.318524	628.318524	
-tangent/cylinder-inscribed-through-a-cube	True	pass	pass	pass	pass	0.008628638	0.009610099	1785.39816	1785.39816	914.159265	914.159265	
-tangent/grazing-cylinders	True	pass	pass	pass	wrong	0.003345793	0.010146142	0.00157001089	0.00157001088	0.628161414	0.628161411	
-tangent/hairline-slot	True	pass	pass	pass	wrong	0.001535929	0.006784651	999.99995	999.99995	699.99999	699.99999	
-tangent/half-balls-overlapping	True	pass	pass	pass	pass	0.003498957	0.00720539	392.699082	392.699082	314.159265	314.159265	
-tangent/half-tori-overlapping	True	pass	pass	pass	pass	0.012765728	0.013990108	1332.39659	1332.39659	1105.03429	1105.03429	
-tangent/ice-cream-cone	True	pass	pass	pass	pass	0.00238747	0.006182418	15079.6447	15079.6447	3015.92895	3015.92895	
-tangent/inscribed-ball-common	True	pass	pass	pass	pass	0.003382605	0.004245798	523.598776	523.598776	314.159265	314.159265	
-tangent/inscribed-ball-union	True	pass	pass	pass	pass	0.003560458	0.004995278	1000	1000	600	600	
-tangent/knife-edge-dish	True	pass	pass	pass	pass	0.003116662	0.004400734	523.598776	523.598776	549.778714	549.778714	
-tangent/midsphere-common	True	pass	pass	pass	pass	0.023953487	0.032826794	965.068858	965.068858	547.466718	547.466718	
-tangent/paraboloid-tip-a-ten-thousandth-high	True	pass	pass	pass	wrong	0.005208372	0.010277142	1.25663706e-07	1.25663706e-07	0.00502657966	0.00502657966	
-tangent/paraboloid-tip-on-face	True	pass	pass	pass	pass	0.014856594	0.020736448	4706.85835	4706.85835	1824.49516	1824.49516	
-tangent/pole-cap-a-ten-thousandth-high	True	pass	pass	pass	wrong	0.000581121	0.003638613	1.57078585e-07	1.57078585e-07	0.00628315389	0.00628315389	
-tangent/small-box-widened-a-hundredth-cut	True	pass	pass	pass	missing	0.001650044	0.005178103	6.78375e-11	6.78375e-11	1.818045e-05	1.818045e-05	
-tangent/small-cone-widened-a-hundredth-cut	True	pass	pass	pass	missing	0.004508442	0.006716645	1.7759816e-11	1.7759816e-11	7.9859646e-06	7.9859646e-06	
-tangent/small-cube-raised-a-hundredth-common	True	pass	pass	pass	missing	0.001700619	0.005344171	3.34125e-09	3.34125e-09	1.341e-05	1.341e-05	
-tangent/small-cube-raised-a-hundredth-cut	True	pass	pass	pass	missing	0.001660553	0.005310815	3.375e-11	3.375e-11	4.59e-06	4.59e-06	
-tangent/small-cube-raised-a-hundredth-united	True	pass	pass	pass	missing	0.00131496	0.006413708	3.40875e-09	3.40875e-09	1.359e-05	1.359e-05	
-tangent/small-cube-turned-about-its-edge-common	True	pass	pass	pass	missing	0.001753609	0.006168291	9.79272351e-10	9.79272351e-10	5.9170894e-06	5.9170894e-06	
-tangent/small-cylinder-raised-a-hundredth-common	True	pass	pass	pass	missing	0.001821313	0.003949671	2.62421161e-09	2.62421161e-09	1.05321894e-05	1.05321894e-05	
-tangent/small-cylinder-raised-a-hundredth-cut	True	pass	pass	pass	missing	0.001838949	0.00398337	2.6507188e-11	2.6507188e-11	3.60497757e-06	3.60497757e-06	
-tangent/small-cylinder-raised-a-hundredth-united	True	pass	pass	pass	missing	0.001630585	0.004365743	2.67722599e-09	2.67722599e-09	1.0673561e-05	1.0673561e-05	
-tangent/small-cylinder-slid-a-fiftieth-common	True	pass	pass	pass	missing	0.006615783	0.009142033	2.61696936e-09	2.61696936e-09	1.05128752e-05	1.05128752e-05	
-tangent/small-cylinder-slid-a-fiftieth-cut	True	pass	pass	pass	missing	0.010530419	0.009007019	3.37494375e-11	3.37494375e-11	7.11358272e-06	7.11358272e-06	
-tangent/small-cylinder-slid-a-fiftieth-united	True	pass	pass	pass	missing	0.007511531	0.009705868	2.68446824e-09	2.68446824e-09	1.06928752e-05	1.06928752e-05	
-tangent/small-cylinder-widened-a-hundredth-cut	True	pass	pass	pass	missing	0.009031592	0.005488255	5.32794479e-11	5.32794479e-11	1.4278892e-05	1.4278892e-05	
-tangent/tangent-tee-common	True	pass	pass	pass	wrong	0.014985423	0.024919672	239.746429	239.746429	214.855941	214.855941	
-tangent/tangent-tee-union	True	pass	pass	pass	refused	0.012858874	0.026159269	2964.67808	2964.67808	1506.73683	1506.73683	
-tangent/thin-lens	True	pass	pass	pass	wrong	0.003828979	0.004726653	7.85397962e-12	7.85398137e-12	3.14159265e-05	3.14159265e-05	
-tangent/torus-in-drum	True	pass	pass	pass	pass	0.050216302	0.019213055	2098.60998	2098.60998	1442.4814	1442.4814	
-tangent/torus-through-a-square-slab	True	pass	pass	pass	pass	0.058472017	0.01554609	2388.75167	2388.75167	1777.26026	1777.26026	
-tangent/villarceau-half-torus	True	pass	pass	pass	wrong	0.007996641	0.033158161	444.132198	444.132198	408.438243	408.438243	
-tangent/viviani-common	True	pass	pass	pass	wrong	0.015859158	0.030464765	1205.50621	1205.50621	628.31853	628.318531	
-tangent/viviani-cut	True	pass	pass	pass	wrong	0.012331741	0.03060365	2983.28399	2983.28399	1428.31853	1428.31853	
-tangent/viviani-union	True	pass	pass	pass	wrong	0.012912106	0.0322968	4868.23958	4868.23958	1539.3804	1539.3804	
-tangent/wedge-a-millionth-steep	True	pass	pass	pass	wrong	0.001100599	0.005020415	0.000125	0.000125	100.000075	100.000075	
-thicken/angle-bracket-inward	False	refused	refused	pass	missing	2.508e-06	0.004613896		152		358	brep_thicken::face thickens one face; this sheet has several
-thicken/angle-bracket-rounded	False	refused	refused	pass	missing	2.538e-06	0.00470043		166.283185		390.137167	brep_thicken::face thickens one face; this sheet has several
-thicken/angle-bracket-sharp	False	refused	refused	pass	missing	2.012e-06	0.004863185		168		394	brep_thicken::face thickens one face; this sheet has several
-thicken/bent-flange	False	refused	refused	pass	missing	3.354e-06	0.005021167		191.415927		446.685835	brep_thicken::face thickens one face; this sheet has several
-thicken/bent-flange-past-its-bend	False	refused	refused	wrong	missing	2.586e-06	0.005300093		497.132741		501.415927	brep_thicken::face thickens one face; this sheet has several
-thicken/cone-frustum	False	refused	refused	pass	missing	0.072911045	0.003052231		153.93804		369.451296	brep_thicken::face declined: Surface offset refinement cannot meet sampled tolerance; completed=5, u_parameters=513, v_parameters=129, maximum_error/tolerance=10056.521484
-thicken/cup-past-its-bend	False	refused	refused	pass	missing	1.364e-06	0.004218453		903.101308		700.992181	brep_thicken::face thickens one face; this sheet has several
-thicken/half-pipe-inward	False	pass	pass	pass	missing	0.015499004	0.00343346	251.327412	251.327412	341.592895	341.592895	
-thicken/half-pipe-outward	False	pass	pass	pass	missing	0.018443081	0.003463393	172.787596	172.787596	400.132711	400.132711	
-thicken/hemisphere-both-sides	False	pass	pass	pass	missing	0.215648108	0.00318151	318.348056	318.348056	389.557489	389.557489	
-thicken/hemisphere-to-its-center	False	refused	refused	wrong	missing	0.012148324	0.003708657		261.799388		235.619449	brep_thicken::face declined: BRep normal sweep reaches or crosses an analytic focal collapse
-thicken/narrow-cup-thickened-twice-its-bend	False	refused	refused	pass	missing	1.954e-06	0.004188156		741.99043		480.191042	brep_thicken::face thickens one face; this sheet has several
-thicken/open-box-inward	False	refused	refused	pass	missing	2.85e-06	0.006377219		424		888	brep_thicken::face thickens one face; this sheet has several
-thicken/open-box-outward-rounded	False	refused	refused	pass	missing	2.117e-06	0.008357993		564.926248		1175.08848	brep_thicken::face thickens one face; this sheet has several
-thicken/open-box-outward-sharp	False	refused	refused	pass	missing	2.669e-06	0.005774042		584		1216	brep_thicken::face thickens one face; this sheet has several
-thicken/pan-thickened-three-times-its-bend	False	refused	refused	pass	missing	1.29e-06	0.004128427		755.617902		605.409922	brep_thicken::face thickens one face; this sheet has several
-thicken/parabolic-trough	False	pass	pass	pass	missing	0.093377516	0.0040359	83.9695043	83.9695043	204.73291	204.73291	
-thicken/plate-with-holes	False	pass	pass	pass	missing	0.023962671	0.004109163	686.902664	686.902664	922.300888	922.300888	
-thicken/rectangle	False	pass	pass	pass	missing	0.006101281	0.003573388	160	160	232	232	
-thicken/sphere-skin	False	refused	refused	pass	missing	0.002014168	0.002804159		381.179909		766.548607	brep_thicken::face declined: Face thickening requires an open face with a nondegenerate free boundary
-thicken/spherical-cap	False	pass	pass	pass	missing	0.215907787	0.002697409	609.887854	609.887854	723.822947	723.822947	
-thicken/torus-inner-half	False	pass	pass	pass	missing	0.428963813	0.002964441	216.501118	216.501118	504.21167	504.21167	
-thicken/tube	False	pass	pass	pass	missing	0.018828411	0.00290485	345.575192	345.575192	760.265422	760.265422	
-thicken/v-bracket-sharp	False	refused	refused	pass	missing	2.655e-06	0.004696835		173.856406		407.176915	brep_thicken::face thickens one face; this sheet has several
+boolean/boss-on-a-lobe-of-the-same-radius	True	pass	pass	pass	missing	0.004701844	0.012678874	15870.8287	15870.8287	5076.10991	5076.10991	
+boolean/box-minus-through-cylinder	True	pass	pass	pass	pass	0.001648348	0.005048005	717.256661	717.256661	731.946891	731.946891	
+boolean/boxes-common	True	pass	pass	pass	pass	0.001031137	0.005551022	250	250	250	250	
+boolean/boxes-cut	True	pass	pass	pass	pass	0.001003896	0.005801417	750	750	550	550	
+boolean/boxes-sharing-a-face	True	pass	pass	pass	pass	0.00152804	0.005054202	2000	2000	1000	1000	
+boolean/boxes-sharing-part-of-a-face	True	pass	pass	pass	pass	0.001388821	0.005615525	2000	2000	1100	1100	
+boolean/boxes-union	True	pass	pass	pass	pass	0.001899872	0.006787488	1750	1750	950	950	
+boolean/chain-of-three-balls	True	pass	pass	pass	missing	0.00947048	0.014686957	859.779109	859.779109	529.941801	529.941801	
+boolean/chain-of-three-balls-halved	True	pass	pass	pass	missing	0.011128275	0.019620558	429.889555	429.889555	407.745557	407.745557	
+boolean/countersink-undercutting-a-counterbore	True	pass	pass	pass	missing	0.01790517	0.020698997	1029862.24	1029862.24	95877.5452	95877.5452	
+boolean/cross-drilled-cube	True	pass	pass	pass	pass	0.354240107	0.274909612	19755.2609	19755.2609	9970.34654	9970.34654	
+boolean/drilled-plate	True	pass	pass	pass	pass	0.011718025	0.024956337	18869.0266	18869.0266	7304.77868	7304.77868	
+boolean/elbow-tighter-than-its-tube	True	pass	pass	pass	missing	0.031704682	0.032420327	136053.439	136053.439	16109.1391	16109.1391	
+boolean/golf-ball	True	pass	pass	pass	pass	1.31409594	1.02901974	4124.02811	4124.02811	1314.85018	1314.85018	
+boolean/half-cylinder-boss-tangent	True	pass	pass	pass	pass	0.002611939	0.007117932	1392.69908	1392.69908	735.619449	735.619449	
+boolean/half-torus	True	pass	pass	pass	pass	0.003083002	0.004242223	394.784176	394.784176	419.916917	419.916917	
+boolean/hemisphere	True	pass	pass	pass	pass	0.00089625	0.003723742	261.799388	261.799388	235.619449	235.619449	
+boolean/indexed-pattern	True	pass	pass	pass	pass	0.012892608	0.015291166	5906.19419	5906.19419	3367.78732	3367.78732	
+boolean/linked-tori	True	pass	pass	pass	pass	0.032710744	0.007109012	29.6088132	29.6088132	118.435253	118.435253	
+boolean/napkin-ring	True	pass	pass	pass	pass	0.001584542	0.004406143	268.082573	268.082573	402.12386	402.12386	
+boolean/nested-shells	True	pass	pass	pass	wrong	0.010015934	0.005477119	2714.33605	2714.33605	2764.60154	2764.60154	
+boolean/offset-hole-sphere	True	pass	pass	pass	pass	0.013160941	0.023284743	29240.8444	29240.8444	6171.86195	6171.86195	
+boolean/reuleaux-tetrahedron	True	pass	pass	pass	pass	0.034348034	0.030548226	422.157734	422.157733	297.547172	297.547172	
+boolean/ring-of-balls	True	pass	pass	pass	pass	0.068129146	0.068959137	1320.56354	1320.56354	1170.86978	1170.86978	
+boolean/sphere-lens	True	pass	pass	pass	pass	0.007273144	0.008479221	108.908545	108.908545	125.663706	125.663706	
+boolean/sphere-pocket	True	pass	pass	pass	pass	0.001273688	0.004735705	3738.20061	3738.20061	1678.53982	1678.53982	
+boolean/spheres-union	True	pass	pass	pass	pass	0.007520826	0.009368494	938.289006	938.289006	502.654825	502.654825	
+boolean/steinmetz-common	True	pass	pass	pass	pass	0.004136684	0.008235763	666.666667	666.666667	400	400	
+boolean/steinmetz-union	True	pass	pass	pass	pass	0.007089297	0.009294605	4045.72231	4045.72231	1799.11486	1799.11486	
+boolean/stepped-shaft	True	pass	pass	pass	pass	0.003446056	0.00409837	1068.1415	1068.1415	659.734457	659.734457	
+boolean/tori-common	True	pass	pass	pass	pass	0.028672218	0.010720049	154.361489	154.361489	263.189451	263.189451	
+boolean/tube	True	pass	pass	pass	pass	0.00199762	0.00462837	502.654825	502.654825	603.185789	603.185789	
+boolean/tube-flush-ends	True	pass	pass	pass	pass	0.004006056	0.004418676	502.654825	502.654825	603.185789	603.185789	
+boolean/unequal-lens-aslant	True	pass	pass	pass	pass	0.006566073	0.012765438	42.2450113	42.2450113	69.3909885	69.3909885	
+chamfer/ball-in-conical-seat-distance-1-angle-45	False	pass	pass	pass	missing	0.026610566	0.012388323	2049.07394	2049.07394	974.919463	974.919463	
+chamfer/ball-in-conical-seat-distance-2-angle-30	False	pass	pass	pass	missing	0.025816548	0.012359196	2068.63287	2068.63287	969.224373	969.224373	
+chamfer/ball-in-conical-seat-distance-3-angle-15	False	pass	pass	pass	missing	0.025072234	0.01260443	2069.68482	2069.68482	969.934897	969.934897	
+chamfer/ball-on-plate-rim-distance-1-angle-50	False	pass	pass	pass	missing	0.015888701	0.009943953	1490.46527	1490.46527	766.242579	766.242579	
+chamfer/ball-on-plate-rim-distance-2-angle-40	False	pass	pass	pass	missing	0.012158688	0.010115459	1534.43342	1534.43342	758.185114	758.185114	
+chamfer/ball-on-plate-rim-distance-2-angle-45	False	pass	pass	pass	missing	0.016557607	0.010460662	1552.99397	1552.99397	759.225704	759.225704	
+chamfer/ball-on-post-two-distances	False	pass	pass	pass	missing	0.009987575	0.008529258	693.237119	693.237119	423.899369	423.899369	
+chamfer/ball-segment-rim-chamfered-to-its-center	False	pass	pass	pass	missing	0.007504633	0.006852329	438.1581	438.1581	289.675104	289.675104	
+chamfer/ball-segment-rim-two-distances	False	pass	pass	pass	missing	0.006974765	0.008341875	449.841642	449.841642	291.43283	291.43283	
+chamfer/block-ridge	False	pass	pass	refused	pass	0.002200403	0.001207826	200	200	216.568542	216.568542	
+chamfer/bored-ball-rim-chamfered-through-its-bore	False	pass	pass	pass	missing	0.007715701	0.008078151	345.340653	345.340653	406.001698	406.001698	
+chamfer/bored-ball-rim-two-distances	False	pass	pass	pass	missing	0.011084311	0.008874957	390.298894	390.298894	389.281389	389.281389	
+chamfer/box-top-asymmetric	False	pass	pass	pass	pass	0.005155589	0.005263864	1142.66667	1142.66667	709.219807	709.219807	
+chamfer/capped-frustum-rim-distance-1-angle-45	False	pass	pass	pass	missing	0.018837324	0.011899983	127.59072	127.59072	127.683242	127.683242	
+chamfer/capped-frustum-rim-distance-1-angle-60	False	pass	pass	pass	missing	0.011445873	0.011999015	116.515309	116.515309	120.896017	120.896017	
+chamfer/capped-frustum-rim-distance-2-angle-45	False	pass	pass	pass	missing	0.015415711	0.012297786	95.3457525	95.3457525	105.862881	105.862881	
+chamfer/cube-all-edges	False	pass	pass	pass	pass	0.021842054	0.009557382	802.666667	802.666667	447.359566	447.359566	
+chamfer/cube-all-edges-mitered	False	pass	pass	pass	pass	0.011422717	0.015585942	808	808	453.587878	453.587878	
+chamfer/cylinder-rim-to-point	False	pass	pass	pass	refused	0.007985121	0.003289026	523.598776	523.598776	346.691522	346.691522	
+chamfer/elliptic-cylinder-rim	False	pass	pass	pass	missing	0.184793534	0.007577502	1414.23406	1414.23406	720.40446	720.40446	
+chamfer/elliptic-hole-rim	False	pass	pass	pass	missing	0.21966819	0.035169256	2158.22546	2158.22546	1587.43925	1587.43925	
+chamfer/hemisphere-rim-chamfered-to-its-center	False	pass	pass	pass	missing	0.016153987	0.007147171	209.701967	209.701967	202.7902	202.7902	
+chamfer/hemisphere-rim-distance-1-angle-45	False	pass	pass	pass	missing	0.010839416	0.00735875	248.053682	248.053682	214.846973	214.846973	
+chamfer/hemisphere-rim-distance-2-angle-45	False	pass	pass	pass	missing	0.004605682	0.007622587	213.87539	213.87539	190.120403	190.120403	
+chamfer/hemisphere-rim-two-distances	False	pass	pass	pass	missing	0.010265838	0.008393674	234.396145	234.396145	207.325442	207.325442	
+chamfer/hole-through-post-at-plate-edge	True	pass	pass	pass	missing	0.111966813	0.010471208	213646.486	213646.486	31691.7309	31691.7309	
+chamfer/l-block-inside-consumed	False	pass	pass	refused	pass	0.003266361	0.004636672	755	755	509.994949	509.994949	
+chamfer/lens-rim-two-distances	False	pass	pass	pass	missing	0.011498701	0.008614588	85.1635951	85.1635951	101.475822	101.475822	
+chamfer/narrow-sector-rim-distance-2-angle-45	False	pass	pass	pass	missing	0.008763121	0.008831135	28.8296988	28.8296988	48.4501194	48.4501194	
+chamfer/octahedron-all-edges	False	pass	pass	refused	pass	0.025040042	0.009395668	917.333333	917.333333	478.380256	478.380256	
+chamfer/octahedron-all-edges-mitered	False	pass	pass	pass	pass	0.02614264	0.037103561	981.333333	981.333333	518.144758	518.144758	
+chamfer/spherical-sector-rim-distance-1-angle-45	False	pass	pass	pass	missing	0.016785644	0.008873005	94.2722263	94.2722263	108.404828	108.404828	
+chamfer/spherical-sector-rim-distance-2-angle-60	False	pass	pass	pass	missing	0.010573881	0.008839355	57.1519009	57.1519009	75.6039609	75.6039609	
+chamfer/spherical-sector-rim-distance-3-angle-30	False	pass	pass	pass	missing	0.00912676	0.008762173	61.2151312	61.2151312	82.1538408	82.1538408	
+chamfer/spherical-sector-rim-two-distances	False	pass	pass	pass	missing	0.016474796	0.009367553	84.0726472	84.0726472	100.890942	100.890942	
+chamfer/spline-boss-rim	False	pass	pass	pass	missing	0.305771699	0.008749026	1265.31065	1265.31065	736.40559	736.40559	
+chamfer/variable-distance-edge	False	pass	pass	pass	missing	0.005523527	0.015702054	980	980	584.681813	584.681813	
+chamfer/variable-distance-semicircular-rim	False	pass	pass	refused	missing	0.074508902	2.969e-06	219.256987	219.256987	215.00765	215.007651	
+chamfer/wide-sector-rim-distance-1-angle-45	False	pass	pass	pass	missing	0.012075948	0.008955162	148.770918	148.770918	149.577257	149.577257	
+chamfer/wide-sector-rim-distance-2-angle-30	False	pass	pass	pass	missing	0.013788801	0.009121651	134.420605	134.420605	139.497617	139.497617	
+chamfer/wide-sector-rim-distance-3-angle-20	False	pass	pass	pass	missing	0.013415557	0.008866618	125.658545	125.658545	136.62184	136.62184	
+cnc/ball-end-surface-raster	True	refused	refused	crashed	missing	2.121e-06	0.340193601		119999.944		21722.6912	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+cnc/bull-nose-profile	True	refused	refused	pass	missing	2.118e-06	11.8622202		208489.649		41667.5586	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+cnc/five-axis-dome	True	refused	refused	refused	missing	2.641e-06	7.78484513					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+cnc/flat-end-mill-profile	True	refused	refused	pass	missing	2.058e-06	2.90894254		147468.744		32743.752	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+cnc/pocket-with-an-island	True	refused	refused	pass	missing	2.56e-06	18.8164859		257360.112		52871.6363	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+draft/boss-on-plate	True	pass	pass	pass	missing	0.001475081	0.004949918	10168.5183	10168.5183	4532.98053	4532.98053	
+draft/box-about-its-middle	False	pass	pass	pass	missing	0.000689646	0.00402845	2402.55142	2402.55142	1123.97555	1123.97555	
+draft/box-cross-drilled	False	pass	pass	pass	missing	0.002750172	0.007016442	9508.99591	9508.99591	3564.81649	3564.81649	
+draft/box-four-sides	False	pass	pass	pass	missing	0.000667314	0.003944843	2130.24197	2130.24197	1034.38452	1034.38452	
+draft/box-one-side	False	pass	pass	pass	missing	0.000677384	0.003490224	2294.20381	2294.20381	1083.05926	1083.05926	
+draft/box-outward	False	pass	pass	pass	missing	0.000704977	0.003978069	2690.16941	2690.16941	1216.62829	1216.62829	
+draft/box-top-drafted-away	False	refused	refused	refused	missing	0.000381809	0.001158801		1154.70054		900	the constructor declined: A moved edge shrinks to nothing or reverses direction
+draft/cylinder-parted-both-ways	False	pass	pass	pass	missing	0.001889203	0.004624768	5959.64993	5959.64993	1789.57433	1789.57433	
+draft/hole-tapered	False	pass	pass	pass	missing	0.002436669	0.005864725	15319.8983	15319.8983	4751.80424	4751.80424	
+draft/l-block-sides	False	pass	pass	pass	missing	0.001178697	0.006200164	4593.02651	4593.02651	2034.02284	2034.02284	
+draft/l-block-sides-drafted-until-its-arms-close	False	refused	refused	pass	missing	0.000752388	0.033011779		306.717331		450	the constructor declined: A moved edge shrinks to nothing or reverses direction
+draft/pocket-walls	False	pass	pass	pass	missing	0.001491863	0.007678161	14297.3374	14297.3374	5228.47913	5228.47913	
+draft/rounded-box-sides	False	pass	pass	pass	missing	0.002813485	0.008741884	5463.2674	5463.2674	2000.7496	2000.7496	
+draft/rounded-pocket-walls	False	pass	pass	pass	missing	0.00743136	0.014847759	14466.9131	14466.9131	5158.67056	5158.67056	
+draft/t-block-sides-drafted-until-its-bar-and-stem-close	False	refused	refused	pass	missing	0.000620963	0.033911983		182		366.960461	the constructor declined: A moved edge shrinks to nothing or reverses direction
+edit/ball-flat-deleted	False	refused	refused	pass	missing	2.562e-06	0.004723528		523.598776		314.159265	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/ball-on-plate-root-bevel-deleted	False	refused	refused	pass	missing	2.077e-06	0.012209627		485.899664		552.920307	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/ball-on-plate-root-round-deleted	False	refused	refused	pass	missing	1.833e-06	0.014962347		485.899664		552.920307	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/blind-bore-floor-bevel-deleted	False	refused	refused	pass	missing	2.601e-06	0.00917238		3698.40711		1750.79645	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/blind-bore-floor-round-deleted	False	refused	refused	pass	missing	2.573e-06	0.00876265		3698.40711		1750.79645	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/block-bevel-deleted	False	refused	refused	pass	missing	2.583e-06	0.010759508		2000		1000	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/block-edge-round-deleted	False	refused	refused	pass	missing	2.222e-06	0.010782676		2000		1000	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/block-top-moved-up	False	pass	pass	wrong	missing	0.012495506	0.007562022	17943.3629	17943.3629	4985.57519	4985.57519	
+edit/block-two-rounds-deleted	False	refused	refused	pass	missing	2.533e-06	0.021989375		2000		1000	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/boss-deleted	False	refused	refused	pass	missing	2.093e-06	0.005165841		804.247719		603.185789	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/boss-root-round-deleted	False	refused	refused	pass	missing	2.532e-06	0.007928634		1030.44239		753.982237	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/box-every-round-deleted	False	refused	refused	pass	missing	2.563e-06	0.02320132		3840		1504	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/countersink-deleted	False	refused	refused	pass	missing	2.05e-06	0.012250088		1874.33629		1100.53096	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/cube-corner-rounds-deleted	False	refused	refused	pass	missing	2.558e-06	0.016535353		1000		600	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/cylinder-both-rims-rounds-deleted	False	refused	refused	pass	missing	2.246e-06	0.008642959		1130.97336		603.185789	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/cylinder-rim-bevel-deleted	False	refused	refused	pass	missing	2.109e-06	0.006592943		1130.97336		603.185789	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/cylinder-rim-round-deleted	False	refused	refused	pass	missing	2.7e-06	0.00592163		1130.97336		603.185789	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/domed-post-cap-turned-rounds-deleted	False	refused	refused	wrong	missing	2.602e-06	0.032020637		356.047167		263.893783	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/domed-post-round-deleted	False	refused	refused	wrong	missing	2.092e-06	0.016758788		356.047167		263.893783	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/double-frustum-ridge-round-deleted	False	refused	refused	pass	missing	2.696e-06	0.017056664		368.613538		263.193483	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/double-frustum-turned-rounds-deleted	False	refused	refused	pass	missing	2.062e-06	0.032344293		368.613538		263.193483	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/frustum-flat-deleted	False	refused	refused	pass	missing	2.571e-06	0.009045117		1319.46891		713.184684	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/frustum-rim-bevel-deleted	False	refused	refused	pass	missing	1.466e-06	0.007827029		395.840674		331.041667	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/frustum-rim-round-deleted	False	refused	refused	pass	missing	3.253e-06	0.006295313		395.840674		331.041667	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/frustum-ring-groove-deleted	False	refused	refused	pass	missing	1.983e-06	0.013365804		1319.46891		713.184684	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/half-torus-both-rims-rounds-deleted	False	refused	refused	pass	missing	3.24e-06	0.054516209		236.870506		387.666953	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/half-torus-outer-rim-round-deleted	False	refused	refused	pass	missing	2.009e-06	0.014932598		236.870506		387.666953	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/hemisphere-rim-round-deleted	False	refused	refused	wrong	missing	2.82e-06	0.012506151		261.799388		235.619449	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/hole-both-rim-rounds-deleted	False	refused	refused	pass	missing	2.075e-06	0.013565901		1874.33629		1100.53096	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/hole-deleted	False	refused	refused	pass	missing	2.79e-06	0.007330311		2000		1000	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/hole-rim-round-deleted	False	refused	refused	pass	missing	2.033e-06	0.009451505		1874.33629		1100.53096	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/hole-widened	False	pass	pass	wrong	missing	0.012805193	0.007388708	8368.49568	8368.49568	3563.9823	3563.9823	
+edit/holes-widened-until-merged	False	refused	refused	pass	missing	2.576e-06	0.012972537		7862.46752		3576.35105	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/hub-keyway-deleted	False	refused	refused	pass	missing	2.067e-06	0.016411259		5277.87566		2287.07945	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/l-block-inside-round-deleted	False	refused	refused	pass	missing	3.268e-06	0.016124722		1200		860	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/l-block-riser-moved	False	pass	pass	pass	missing	0.001847796	0.006023651	18000	18000	4600	4600	
+edit/l-block-step-deleted	False	refused	refused	pass	missing	2.559e-06	0.01129363		2400		1160	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/open-slot-deleted	False	refused	refused	pass	missing	2.59e-06	0.015825359		2000		1000	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/rounded-block-top-moved-up	False	refused	refused	wrong	missing	2.019e-06	0.013093607		19122.7433		4584.63273	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/rounded-box-top-rim-chain-deleted	False	refused	refused	pass	missing	2.091e-06	0.048071915		1858.19467		935.345115	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/rounded-frustum-rounds-deleted	False	refused	refused	pass	missing	2.037e-06	0.010072688		395.840674		331.041667	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/rounded-frustum-top-round-deleted	False	refused	refused	pass	missing	2.708e-06	0.007400942		352.101915		263.796044	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/shaft-flat-deleted	False	refused	refused	pass	missing	3.753e-06	0.011038758		1570.79633		785.398163	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/shaft-open-keyway-deleted	False	refused	refused	pass	missing	2.072e-06	0.009486562		1570.79633		785.398163	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/shaft-ring-groove-deleted	False	refused	refused	pass	missing	2.747e-06	0.009999189		1570.79633		785.398163	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/shaft-round-groove-deleted	False	refused	refused	pass	missing	1.958e-06	0.008055391		1570.79633		785.398163	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/shaft-two-flats-deleted	False	refused	refused	pass	missing	2.292e-06	0.025403733		1570.79633		785.398163	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/shaft-v-groove-deleted	False	refused	refused	pass	missing	2.57e-06	0.017574028		1570.79633		785.398163	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/side-notch-deleted	False	refused	refused	pass	missing	2.104e-06	0.012682982		2000		1000	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/tube-bore-ring-groove-deleted	False	refused	refused	pass	missing	2.216e-06	0.010367721		5277.87566		2287.07945	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/turned-post-cone-turned-rounds-deleted	False	refused	refused	pass	missing	1.3303e-05	0.030951035		634.601716		389.557489	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+edit/turned-post-round-deleted	False	refused	refused	pass	missing	2.558e-06	0.015853497		634.601716		389.557489	brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)
+feature/hole-through-the-upper-arm	False	pass	pass	pass	missing	0.003432281	0.00649487	11458.4071	11458.4071	5386.26548	5386.26548	
+feature/pad-down-to-cylinder	False	pass	pass	pass	missing	0.007506227	0.008420805	12751.846	12751.846	3268.38195	3268.38195	
+feature/post-up-to-dome	False	pass	pass	pass	missing	0.014576732	0.009715628	7559.30989	7559.30989	7352.66529	7352.66529	
+feature/rib-revolved-to-a-stop	False	pass	pass	pass	missing	0.016975662	0.01683587	5085.45311	5085.45311	2445.44598	2445.44598	
+fill/coons-patch-of-four-lines	False	refused	refused	pass	missing	2.017e-06	0.004492285		750		528.078928	laika_cpp has no surface fill of a boundary
+fill/coons-patch-of-four-parabolas	False	refused	refused	pass	missing	2.146e-06	0.004607648		1000		614.121005	laika_cpp has no surface fill of a boundary
+fillet/ball-and-post	False	pass	pass	pass	pass	0.028807735	0.010075859	4467.13671	4467.13671	1395.71908	1395.71908	
+fillet/bezier-dome-one-edge	False	refused	refused	wrong	pass	0.107878417	0.047758816					the constructor declined: A rounded solid: a blend ends where its faces go on, and no other takes it on with the same section
+fillet/boss-s-curve	False	pass	pass	refused	pass	0.058414792	0.001956988	6718.97823	6718.97823	3911.72838	3911.72838	
+fillet/box-all-edges	False	pass	pass	pass	pass	0.005801896	0.010373674	975.587014	975.587014	547.362818	547.362818	
+fillet/box-one-edge	False	pass	pass	pass	pass	0.004264541	0.004132803	991.415927	991.415927	589.699112	589.699112	
+fillet/conic-edge	False	pass	pass	pass	pass	0.016572502	0.019908814	1985	1985	985.696757	985.696757	
+fillet/cylinder-rim	False	pass	pass	pass	pass	0.000604923	0.003565061	778.957433	778.957433	457.310241	457.310241	
+fillet/cylinder-rim-to-dome	False	pass	pass	pass	pass	0.007670567	0.003133019	654.498469	654.498469	392.699082	392.699082	
+fillet/elliptic-boss-root	False	pass	pass	pass	missing	0.400402461	0.024634436	5977.20797	5977.20797	3224.27817	3224.27817	
+fillet/elliptic-cylinder-rim	False	pass	pass	pass	missing	0.390552218	0.009437564	1466.54883	1466.54883	739.818668	739.818668	
+fillet/elliptic-hole-rim	False	pass	pass	pass	missing	0.443984932	0.036825585	2167.26667	2167.26667	1591.13392	1591.13392	
+fillet/elliptic-section-cylinder-rim	False	pass	pass	pass	missing	0.026908078	0.002957416	766.075973	766.075973	448.137747	448.137747	
+fillet/eye-across-a-bar	False	pass	pass	pass	missing	0.035924195	0.016824213	18307.7406	18307.7406	5384.4204	5384.4204	
+fillet/frame-rim-lobe-into-reverse-arc	False	pass	pass	pass	missing	0.004327745	0.012086825	33002.5565	33002.5565	8912.96954	8912.96954	
+fillet/half-cylinder-every-edge-rounded	False	refused	refused	pass	missing	0.003764752	0.00730635		376.548703		301.055305	the constructor declined: Rounds that meet at a vertex are closed between planar faces
+fillet/hole-waist	False	pass	pass	refused	pass	0.064042061	0.002732993	734.758662	734.758662	925.8595	925.8595	
+fillet/knife-edge	False	pass	pass	pass	missing	0.003413936	0.005808394	24.9640029	24.9640029	108.147921	108.147921	
+fillet/l-block-end-mixed-corner	False	pass	pass	pass	pass	0.056384371	0.019786916	2024.68316	2024.68316	1176.56221	1176.56221	
+fillet/l-block-inside-consumed	False	pass	pass	refused	pass	0.006407786	0.004501651	615.1549	615.1549	492.986723	492.986723	
+fillet/l-pocket-floor-round-as-tight-as-its-corners	False	pass	pass	pass	missing	3.20083887	0.027032234	10655.2717	10655.2717	4902.6572	4902.6572	
+fillet/lobed-plate-rims	False	pass	pass	pass	missing	0.005399575	0.01730308	65332.0519	65332.0519	14285.3622	14285.3622	
+fillet/nearly-flat-ridge	False	pass	pass	crashed	missing	0.003968025	0.094440479	240.794714	240.794714	236.266254	236.266254	
+fillet/notched-cube-inside-corner	False	pass	pass	pass	pass	0.031959195	0.009155417	7053.42258	7053.42258	2365.89159	2365.89159	
+fillet/nurbs-cylinder-rim	False	pass	pass	pass	pass	0.001625292	0.02372413	778.957433	778.957433	457.310241	457.310241	
+fillet/octahedron-all-edges	False	pass	pass	pass	wrong	0.006416911	0.016307785	1270.76571	1270.76571	619.295047	619.295047	
+fillet/parabolic-cylinder-rim	False	pass	pass	pass	missing	0.020022549	0.003436481	766.129728	766.129728	446.199358	446.199358	
+fillet/plate-full-round	False	pass	pass	refused	missing	0.276500454	0.003080314	6649.0087	6649.0087	2838.37158	2838.37158	
+fillet/plate-rim-over-a-blended-lug	False	pass	pass	pass	missing	0.342962757	0.021143911	52471.1037	52471.1037	11133.591	11133.591	
+fillet/pocket-floor-round-as-tight-as-its-corners	False	pass	pass	pass	missing	0.021205036	0.014140418	62443.8704	62443.8704	15341.3096	15341.3096	
+fillet/rectangular-pyramid-all-edges	False	refused	refused	pass	wrong	0.021346846	0.013856526		848.690972		527.660727	the constructor declined: No ball of the radius touches every face at a rounded vertex
+fillet/round-swallowing-a-tiny-face	False	refused	refused	refused	missing	0.000746983	0.007228076		498.926991		397.424778	the constructor declined: A blend runs off a face of its edge
+fillet/rounded-block-top-rim	False	pass	pass	pass	pass	0.014135006	0.00874178	1149.04363	1149.04363	733.093175	733.093175	
+fillet/slab-half-round	False	pass	pass	refused	pass	0.00791229	0.001177487	222.831853	222.831853	227.398224	227.398224	
+fillet/sliver-strip	False	pass	pass	pass	pass	0.00835495	0.004764306	391.417643	391.417643	501.975334	501.975334	
+fillet/spline-boss-rim	False	pass	pass	pass	missing	0.502061361	0.010751501	1280.73904	1280.73904	746.136083	746.136083	
+fillet/square-boss-root-mixed-corners	False	pass	pass	pass	pass	0.814210285	0.011231422	8535.66971	8535.66971	3639.75797	3639.75797	
+fillet/tee-of-two-cylinders	False	pass	pass	wrong	pass	1.74850483	0.028405524	4786.20621	4786.20621	1906.16973	1906.16973	
+fillet/vane-on-a-spherical-crown	False	refused	refused	pass	missing	0.083731323	0.047610456					the constructor declined: A rounded solid: a blend ends where its faces go on, and no other takes it on with the same section
+fillet/variable-radius-concave-edge	False	pass	pass	wrong	missing	0.018641549	0.015012945	1289.29941	1289.29941	889.618508	889.618508	
+fillet/variable-radius-edge	False	pass	pass	wrong	pass	0.016557888	0.013377308	994.992624	994.992624	592.499552	592.499552	
+fillet/variable-radius-obtuse-edge	False	pass	pass	wrong	missing	0.019940922	0.014983216	931.544832	931.544832	543.475069	543.475069	
+fillet/variable-radius-semicircular-rim	False	pass	pass	wrong	missing	0.145259532	0.017105839	228.318604	228.318604	221.090309	221.090309	
+fillet/variable-radius-to-a-point	False	pass	pass	wrong	missing	0.014495496	0.01083455	997.138642	997.138642	594.877838	594.877838	
+geometry/ellipsoid	False	pass	pass	pass	missing	0.000311061	0.002899563	301.592895	301.592895	231.248215	231.248215	
+geometry/ellipsoid-half	True	pass	pass	pass	missing	0.009003737	0.028993277	150.796447	150.796447	191.022331	191.022331	
+geometry/elliptic-cylinder	False	pass	pass	pass	missing	0.000644681	0.00269779	471.238898	471.238898	349.517768	349.517768	
+geometry/elliptic-hole	True	pass	pass	pass	missing	0.012528059	0.02431699	2619.61066	2619.61066	1527.42542	1527.42542	
+geometry/high-degree-bezier-dome	False	pass	pass	pass	missing	0.009712922	0.064356056	2795.3125	2795.3125	1358.75046	1358.75046	
+geometry/horn-torus	False	pass	pass	pass	missing	0.000113455	0.002182417	2467.4011	2467.4011	986.96044	986.96044	
+geometry/hyperboloid	False	pass	pass	pass	missing	0.000749148	0.002869633	804.247719	804.247719	564.450888	564.450888	
+geometry/hyperboloid-of-two-sheets	False	pass	pass	pass	missing	0.000560955	0.002646878	201.06193	201.06193	322.747245	322.747245	
+geometry/hyperboloid-ruled	False	pass	pass	pass	missing	0.001212818	0.003420906	523.598776	523.598776	426.266522	426.266522	
+geometry/lemon	False	pass	pass	pass	missing	0.000526895	0.002440502	57.2996675	57.2996675	76.5363816	76.5363816	
+geometry/nurbs-cone	False	pass	pass	pass	missing	0.001148485	0.009287558	261.799388	261.799388	254.160185	254.160185	
+geometry/nurbs-sphere	False	pass	pass	pass	missing	0.001209269	0.002753572	523.598776	523.598776	314.159265	314.159265	
+geometry/oblate-spheroid	False	pass	pass	pass	missing	0.000364457	0.002504834	452.389342	452.389342	312.187777	312.187777	
+geometry/paraboloid	False	pass	pass	pass	missing	0.000524549	0.002717906	804.247719	804.247719	542.208394	542.208394	
+geometry/periodic-bspline-prism	False	pass	pass	pass	missing	0.000494486	0.002705304	3333.33333	3333.33333	1315.95676	1315.95676	
+geometry/periodic-bspline-ring	False	pass	pass	pass	missing	0.000519683	0.003011103	1884.95559	1884.95559	1223.883	1223.883	
+geometry/saddle-drum	True	pass	pass	pass	missing	0.007282982	0.033606039	2010.6193	2010.6193	948.801479	948.801479	
+geometry/saddle-drum-bored	True	pass	pass	pass	missing	0.017859365	0.054248183	1727.87596	1727.87596	1079.7765	1079.7765	
+geometry/spindle-torus	False	pass	pass	pass	missing	0.000559481	0.00247857	1537.74033	1537.74033	668.712646	668.712646	
+geometry/torus-nearly-horn	False	pass	pass	pass	missing	0.000121097	0.002194511	2457.54137	2457.54137	984.986519	984.986519	
+integration/benchy	True	refused	refused	wrong	missing	2.601e-06	1.13818122		15550.9999		9432.40365	not written in this runner
+integration/utah-teapot	True	refused	refused	pass	missing	1.95e-06	0.244778989		25.9956738		52.2260168	not written in this runner
+loft/slab-pinched-on-four-guides	False	pass	pass	pass	missing	0.005453322	0.073687047	2436.06857	2436.06857	2124	2124	
+loft/square-spire-on-four-guides	False	pass	pass	pass	missing	0.002786752	0.078098631	9423.77143	9423.77143	2397.6	2397.6	
+loft/square-to-octagon	False	pass	pass	pass	missing	0.001445953	0.005094158	33760	33760	6188.2547	6188.2547	
+loft/square-to-round	False	pass	pass	pass	missing	0.004020184	0.006228122	35068.5835	35068.5835	6241.37284	6241.37284	
+loft/square-to-round-three-times-larger	False	pass	pass	pass	missing	0.002802282	0.00632722	946851.754	946851.754	56172.3556	56172.3556	
+loft/twisted-tapering-square	False	refused	refused	pass	missing	1.93e-06	0.005412735		17333.3333		4643.7644	brep_sweep::loft and skin rule straight between sections or rails; they take no spiral guide
+loft/twisted-thin-blade	False	refused	refused	pass	missing	2.54e-06	0.006366693		960		7351.88447	brep_sweep::loft and skin rule straight between sections or rails; they take no spiral guide
+nurbs/bezier-dome	False	pass	pass	pass	missing	0.000255869	0.023788557	3150	3150	1309.32293	1309.32293	
+nurbs/bspline-dome	False	pass	pass	pass	missing	0.000365029	0.038996152	3081.00556	3081.00556	1285.3684	1285.3684	
+nurbs/cuspidal-patch-sliced-through-its-cusp	True	pass	pass	pass	missing	0.007667005	0.021497296	0.510312722	0.510312722	4.29494915	4.29494915	
+nurbs/drilled-dome	True	pass	pass	pass	missing	0.007705861	0.039685865	2872.94489	2872.94489	1431.79569	1431.79569	
+nurbs/drum-in-a-nurbs-sleeve	True	pass	pass	pass	missing	0.023787013	0.03848425	1237.78751	1237.78751	697.433569	697.433569	
+nurbs/flat-bspline-slabs-united	True	pass	pass	pass	missing	0.040393144	0.036528374	700	700	610	610	
+nurbs/folded-patch-notched-at-its-rim	True	pass	pass	wrong	missing	0.005771781	0.019821278	0.48658855	0.48658855	4.12673856	4.12673856	
+nurbs/groin-vault	True	pass	pass	wrong	missing	0.023210984	0.349754099	7632	7632	2256	2256	
+nurbs/lens-of-two-nurbs-balls	True	pass	pass	pass	missing	0.011741617	0.050696542	108.908545	108.908545	125.663706	125.663706	
+nurbs/patch-over-a-near-layer-pierced	True	pass	pass	pass	missing	0.007040456	0.024920999	0.543369076	0.543369076	5.07025332	5.07025332	
+nurbs/pinched-patch-sliced-beside-its-pinch	True	pass	pass	pass	missing	0.009552411	0.028654627	0.524490649	0.524490649	4.59193121	4.59193121	
+nurbs/sliced-dome	True	pass	pass	pass	missing	0.006506186	0.045936817	2854.4123	2854.4123	1276.25412	1276.25411	
+nurbs/vault-tangent-plane	True	pass	pass	pass	missing	0.008283406	0.025436474	8175.39418	8175.39418	2404.93541	2404.93541	
+offset/ball-tipped-cone-shrunk-past-its-tip	False	pass	pass	pass	missing	0.003919039	0.002430692	95.5298446	95.5298446	129.783998	129.783998	
+offset/ball-tipped-cone-shrunk-twice-its-tip	False	pass	pass	pass	missing	0.003092285	0.002311935	44.2222348	44.2222348	77.6644415	77.6644415	
+offset/barrel-shrunk	False	pass	pass	pass	missing	0.001919039	0.003792366	184.306769	184.306769	175.929189	175.929189	
+offset/blind-bored-block-grown-past-its-bore	False	pass	pass	refused	missing	0.010832359	0.004777867	13175.6984	13175.6984	3059.33105	3059.33105	
+offset/box-grown	False	pass	pass	pass	missing	0.078926993	0.008839796	935.587014	935.587014	539.362818	539.362818	
+offset/box-shrunk	False	pass	pass	pass	missing	0.00718938	0.006068892	192	192	208	208	
+offset/box-with-a-spheroidal-cavity-grown	False	pass	pass	refused	missing	0.124112852	0.003064246	10392.2363	10392.2363	2985.44103	2985.44103	
+offset/box-with-a-spheroidal-cavity-shrunk	False	pass	pass	refused	missing	0.040268784	0.003040089	4998.79878	4998.79878	2397.62476	2397.62476	
+offset/cone-grown	False	pass	pass	pass	missing	0.001028303	0.003088742	150.721758	150.721758	154.835859	154.835859	
+offset/cylinder-cut-at-thirty-degrees-grown	False	pass	pass	pass	missing	0.076456545	0.007888223	598.540836	598.540836	386.365503	386.365503	
+offset/cylinder-grown	False	pass	pass	pass	missing	0.00093132	0.003147468	1341.5898	1341.5898	645.333166	645.333166	
+offset/drilled-plate-grown	False	pass	pass	pass	missing	0.008257199	0.011630333	2781.02474	2781.02474	1449.39459	1449.39459	
+offset/drilled-plate-grown-by-its-hole	False	pass	pass	refused	missing	0.530633104	0.005322187	6300.90401	6300.90401	2070.48467	2070.48467	
+offset/drilled-plate-grown-past-its-hole	False	pass	pass	refused	missing	0.011570801	0.005645819	8548.44725	8548.44725	2430.16666	2430.16666	
+offset/dumbbell-split	False	pass	pass	pass	missing	0.084788005	0.023361546	295.440473	295.440473	366.095413	366.095413	
+offset/elliptic-cylinder-grown	False	pass	pass	pass	missing	0.07473367	0.006922819	896.459099	896.459099	505.111424	505.111424	
+offset/elliptic-cylinder-shrunk	False	pass	pass	pass	missing	0.009331676	0.028148251	197.907869	197.907869	203.427476	203.427476	
+offset/elliptic-cylinder-shrunk-past-its-curvature	False	built	built	timeout	missing	0.007049959	0.040420598	15.3133847		51.9320132		
+offset/filleted-ball-on-plate-grown-past-its-fillet	False	pass	pass	crashed	missing	0.040913415	0.112609187	1966.21068	1966.21068	944.145872	944.145872	
+offset/filleted-ball-on-plate-grown-twice-its-fillet	False	pass	pass	crashed	missing	0.038691711	0.109567589	3024.91811	3024.91811	1177.45777	1177.45777	
+offset/filleted-blind-bore-grown-past-its-fillet	False	pass	pass	pass	missing	0.005893731	0.00379185	7025.94946	7025.94946	2050.26447	2050.26447	
+offset/filleted-cone-boss-grown-by-its-fillet	False	pass	pass	refused	missing	0.050344833	0.004982579	1190.97649	1190.97648	756.875989	756.87599	
+offset/filleted-cone-boss-grown-past-its-fillet	False	pass	pass	pass	missing	0.05496798	0.008649946	2055.75809	2055.75809	976.654898	976.654898	
+offset/filleted-cone-boss-grown-twice-its-fillet	False	pass	pass	pass	missing	0.043384113	0.008571642	3152.22164	3152.22164	1220.23988	1220.23988	
+offset/filleted-post-grown-past-its-fillet	False	pass	pass	pass	missing	0.004724646	0.003712497	4390.70928	4390.70928	1514.47002	1514.47002	
+offset/flanged-drum-shrunk	False	pass	pass	pass	missing	0.003306797	0.01115202	624.366229	624.366229	496.60238	496.60238	
+offset/flat-elliptic-cylinder-grown	False	pass	pass	pass	missing	0.168416945	0.0084784	1275.79285	1275.79285	753.272824	753.272824	
+offset/frustum-top-rounded-shrunk-past-its-round	False	pass	pass	pass	missing	0.028059504	0.005749064	32.7273626	32.7273626	65.5819662	65.5819662	
+offset/grooved-drum-grown	False	pass	pass	wrong	missing	0.008726477	0.013206623	4519.35015	4519.35015	1545.42376	1545.42376	
+offset/l-block-grown	False	pass	pass	pass	missing	0.010929453	0.013517243	2197.27432	2197.27432	1138.4513	1138.4513	
+offset/l-block-grown-sharp	False	pass	pass	pass	missing	0.002137749	0.007542775	2240	2240	1228	1228	
+offset/l-block-rounded-inside-grown-past-its-round	False	pass	pass	refused	missing	1.92880382	0.009120192	9324.09951	9324.09951	2485.94717	2485.94717	
+offset/l-block-shrunk	False	pass	pass	pass	missing	0.007671026	0.010090984	505.287611	505.287611	537.853982	537.853982	
+offset/napkin-ring-grown	False	pass	pass	pass	missing	0.00273574	0.00537895	737.077697	737.077697	535.866389	535.866389	
+offset/nurbs-ball-grown	False	pass	pass	refused	missing	0.012431357	0.001401683	1436.75504	1436.75504	615.75216	615.75216	
+offset/oblate-spheroid-grown	False	pass	pass	wrong	missing	0.007722357	0.007041859	833.201216	833.201216	453.62476	453.62476	
+offset/plate-with-a-square-hole-grown	False	pass	pass	pass	missing	0.007643535	0.018558474	533.103236	533.103236	449.06193	449.06193	
+offset/plus-shaped-plate-grown	False	pass	pass	pass	missing	0.012096273	0.025178495	316.159285	316.159285	293.362818	293.362818	
+offset/plus-shaped-plate-shrunk	False	pass	pass	pass	missing	0.017963988	0.020858949	27.7168147	27.7168147	80.2831853	80.2831853	
+offset/pocketed-block-grown-past-its-corners	False	pass	pass	pass	missing	1.4988378	0.024645008	25008.1087	25008.1087	5633.35564	5633.35564	
+offset/recessed-plate-grown-past-its-recess	False	pass	pass	pass	missing	0.007034769	0.021349934	8554.1492	8554.1492	2428.38259	2428.38259	
+offset/rounded-frustum-shrunk-past-its-rounds	False	pass	pass	pass	missing	0.061974589	0.006101821	32.7273626	32.7273626	65.5819662	65.5819662	
+offset/rounded-frustum-shrunk-to-a-stub	False	pass	pass	pass	missing	0.060156537	0.006238222	9.19722796	9.19722796	30.6329675	30.6329675	
+offset/rounded-hemisphere-shrunk-past-its-round	False	pass	pass	pass	missing	0.041166648	0.011953358	35.6047167	35.6047167	75.3982237	75.3982237	
+offset/rounded-puck-shrunk-by-its-rounds	False	pass	pass	pass	missing	0.002083491	0.002407596	301.592895	301.592895	251.327412	251.327412	
+offset/rounded-puck-shrunk-past-its-rounds	False	pass	pass	pass	missing	0.002126113	0.002491002	113.097336	113.097336	131.946891	131.946891	
+offset/slant-cut-cylinder-grown	False	pass	pass	pass	missing	0.074067292	0.008253329	607.91056	607.91056	397.767392	397.767392	
+offset/slant-cut-cylinder-grown-by-a-half	False	pass	pass	pass	missing	0.070535978	0.008379643	427.700505	427.700505	324.120023	324.120023	
+offset/slant-cut-cylinder-grown-by-four	False	pass	pass	pass	missing	0.068274209	0.008492621	2605.41073	2605.41073	971.598498	971.598498	
+offset/slant-cut-cylinder-grown-by-one-and-a-half	False	pass	pass	pass	missing	0.070680984	0.008257336	826.515095	826.515095	477.697947	477.697947	
+offset/slant-cut-cylinder-grown-by-two	False	pass	pass	pass	missing	0.074794681	0.008263718	1086.6557	1086.6557	563.911686	563.911686	
+offset/slant-cut-cylinder-grown-past-its-ellipse-curvature	False	pass	pass	pass	missing	0.072315613	0.008371983	1391.47398	1391.47398	656.408611	656.408611	
+offset/square-pocketed-block-grown	False	pass	pass	pass	missing	1.18282774	0.017859168	3715.16813	3715.16813	1643.85838	1643.85838	
+offset/star-prism-grown	False	pass	pass	pass	missing	0.00872696	0.028170695	535.27864	535.27864	539.816006	539.816006	
+offset/tetrahedron-grown	False	pass	pass	pass	missing	0.00315801	0.007564092	249.53323	249.53323	234.547592	234.547592	
+offset/torus-grown-past-its-hole	False	pass	pass	wrong	missing	0.001188532	0.002580669	1984.28744	1984.28744	816.334443	816.334443	
+offset/torus-grown-to-its-hole	False	pass	pass	pass	missing	0.001654074	0.0025619	1263.30936	1263.30936	631.654682	631.654682	
+offset/torus-shrunk	False	pass	pass	pass	missing	0.000748888	0.002833779	444.132198	444.132198	592.176264	592.176264	
+offset/turned-post-shrunk-past-its-round	False	pass	pass	pass	missing	0.051055836	0.014507558	211.075756	211.075756	187.317462	187.317462	
+offset/turned-post-shrunk-twice-past-its-round	False	pass	pass	pass	missing	0.04817052	0.018537798	130.550628	130.550628	136.135682	136.135682	
+offset/u-shaped-plate-grown	False	pass	pass	pass	missing	0.009935813	0.017356004	432.43952	432.43952	394.495559	394.495559	
+offset/wide-hole-plate-grown-by-its-hole	False	pass	pass	refused	missing	1.53571501	0.056036394	362114.348	362114.348	29124.709	29124.709	
+offset/windowed-plate-grown-past-its-corners	False	pass	pass	pass	missing	0.948300052	0.029546246	14575.5273	14575.5273	4580.55213	4580.55213	
+parts/flange	True	pass	pass	pass	missing	0.026599977	0.019333915	22135.6618	22135.6618	9324.247	9324.247	
+parts/pin-lug	True	pass	pass	pass	missing	0.001608778	0.005123109	29989.3807	29989.3807	8900.53096	8900.53096	
+parts/pocketed-tray	True	pass	pass	pass	missing	0.020327252	0.018339078	21371.1503	21371.1503	14967.4335	14967.4335	
+parts/shelf-bracket	False	pass	pass	pass	missing	0.000730658	0.004028166	40137.3452	40137.3452	12393.1327	12393.1327	
+parts/star-handle	False	pass	pass	pass	missing	0.004874542	0.007986439	19179.0409	19179.0409	6148.76005	6148.76005	
+parts/turned-shaft	False	pass	pass	pass	missing	0.000728438	0.003301933	120915.323	120915.323	17470.5913	17470.5913	
+parts/v-belt-pulley	True	pass	pass	pass	missing	0.009259053	0.007256948	41490.5654	41490.5654	10484.5696	10484.5696	
+primitives/box	False	pass	pass	pass	pass	0.000229536	0.002776177	6000	6000	2200	2200	
+primitives/cone-frustum	False	pass	pass	pass	pass	0.000189986	0.002380278	245.044227	245.044227	238.627296	238.627296	
+primitives/cylinder	False	pass	pass	pass	pass	0.000139438	0.002429324	785.398163	785.398163	471.238898	471.238898	
+primitives/extruded-l	False	pass	pass	pass	pass	0.001136696	0.003440136	1200	1200	860	860	
+primitives/revolved-sector	False	pass	pass	pass	pass	0.000595393	0.003384844	201.06193	201.06193	233.06193	233.06193	
+primitives/revolved-washer	False	pass	pass	pass	pass	0.000461371	0.002974468	804.247719	804.247719	804.247719	804.247719	
+primitives/sphere	False	pass	pass	pass	pass	0.000112891	0.002161319	523.598776	523.598776	314.159265	314.159265	
+primitives/torus	False	pass	pass	pass	pass	0.000113057	0.002187641	789.568352	789.568352	789.568352	789.568352	
+scale/ball-screwed-round-a-tight-helix-ten-times-larger	False	refused	refused	refused	missing	0.000176097	2.147e-06		253449.374		22031.4739	the constructor declined: A ball screwed along a helix tighter than itself folds
+scale/balls-united-a-million-from-the-origin	True	pass	pass	pass	missing	0.008709512	0.010385662	765.950209	765.950209	459.570125	459.570125	
+scale/balls-united-tens-of-metres-across	True	pass	pass	pass	missing	0.01766307	0.01330849	7.65950209e+14	7.65950209e+14	4.59570125e+10	4.59570125e+10	
+scale/box-screwed-inside-a-rod-a-hundred-times-larger	True	pass	pass	pass	missing	10.3716493	14.3254888	1.52231622e+09	1.52231622e+09	9611374.88	9611374.88	
+scale/cone-spun-about-a-line-through-it-ten-times-larger	False	refused	refused	refused	missing	2.764e-06	1.04751863		288495.057		26700.8824	brep_sweep::slide, turn and screw do not build non-planar contacts
+scale/cylinders-crossed-a-million-from-the-origin	True	pass	pass	pass	missing	0.009174724	0.010067822	144	144	144	144	
+scale/drilled-plate-grown-by-its-hole-ten-times-larger	False	pass	pass	refused	missing	0.602220448	0.005103976	6300904.01	6300904.01	207048.467	207048.467	
+scale/micro-cylinder-rim-rounded-unequally	False	pass	pass	pass	missing	0.024005347	0.002968592	0.000766075973	0.000766075973	0.0448137747	0.0448137747	
+scale/micron-balls-united	True	pass	pass	pass	missing	0.005710937	0.00709811	7.65950209e-07	7.65950209e-07	0.000459570125	0.000459570125	
+scale/micron-cylinders-crossed	True	pass	pass	pass	missing	0.005171215	0.006445254	1.44e-07	1.44e-07	0.000144	0.000144	
+scale/spline-bar-screwed-through-rod-ten-times-larger	True	refused	refused	refused	missing	2.021e-06	3.128e-06		1335319.59		81056.8232	brep_sweep::slide, turn and screw do not build non-planar contacts
+scale/villarceau-half-torus-ten-thousand-times-larger	True	pass	pass	pass	missing	0.019923583	0.078528098	4.44132198e+14	4.44132198e+14	4.08438243e+10	4.08438243e+10	
+scale/viviani-common-a-thousand-times-larger	True	pass	pass	pass	missing	0.015934028	0.056264226	1.20550621e+12	1.20550621e+12	628318531	628318531	
+scale/viviani-cut-a-thousand-times-larger	True	pass	pass	pass	missing	0.019302909	0.057142076	2.98328399e+12	2.98328399e+12	1.42831853e+09	1.42831853e+09	
+scale/viviani-union-a-thousand-times-larger	True	pass	pass	pass	missing	0.020024867	0.058578332	4.86823958e+12	4.86823958e+12	1.5393804e+09	1.5393804e+09	
+shell/ball-tipped-cone-hollowed-past-its-tip	False	pass	pass	pass	missing	0.006254175	0.008915003	356.143967	356.143967	493.628071	493.628071	
+shell/ball-tipped-cone-shelled-open-past-its-tip	False	pass	pass	pass	missing	0.011762086	0.009626041	282.474358	282.474358	436.413294	436.413294	
+shell/bored-frustum-sealed-below-its-opening	False	pass	pass	pass	missing	0.030392657	0.011158047	206.646983	206.646983	435.634181	435.634181	
+shell/bored-frustum-sealed-below-its-opening-at-three-point-one-times-the-size	False	pass	pass	pass	missing	0.043509998	0.011837479	6156.22028	6156.22028	4186.44448	4186.44448	
+shell/box-five-faces-open	False	pass	pass	pass	missing	0.002718681	0.004235163	80	80	196	196	
+shell/box-hairline-cavity	False	pass	pass	pass	missing	0.002533985	0.006419501	479.918796	479.918796	384.2008	384.2008	
+shell/box-hollowed	False	pass	pass	pass	missing	0.010378668	0.00690093	288	288	584	584	
+shell/box-open-top	False	pass	pass	pass	missing	0.002566699	0.006453094	240	240	516	516	
+shell/box-open-top-and-bottom	False	pass	pass	pass	missing	0.003040728	0.006268768	192	192	448	448	
+shell/box-open-top-and-front	False	pass	pass	pass	missing	0.002742477	0.006164262	200	200	446	446	
+shell/box-open-top-outward	False	pass	pass	pass	missing	0.129066561	0.008437909	345.218285	345.218285	731.672558	731.672558	
+shell/box-open-top-outward-sharp	False	pass	pass	pass	missing	0.00165398	0.00580717	360	360	764	764	
+shell/box-paper-thin	False	pass	pass	pass	missing	0.002690284	0.006499223	0.295940004	0.295940004	591.916008	591.916008	
+shell/box-walls-meeting	False	pass	pass	wrong	missing	0.003650622	0.00642162	480	480	376	376	
+shell/capsule-open-at-its-dome	False	pass	pass	pass	missing	0.017585858	0.006272128	389.557489	389.557489	838.805239	838.805239	
+shell/capsule-open-base	False	pass	pass	pass	missing	0.012262795	0.005334007	410.50144	410.50144	851.371609	851.371609	
+shell/cone-open-base	False	pass	pass	pass	missing	0.006201269	0.004319177	151.952728	151.952728	348.847684	348.847684	
+shell/cylinder-open-top	False	pass	pass	pass	missing	0.007704707	0.0040167	333.008821	333.008821	697.433569	697.433569	
+shell/cylinder-side-open	False	pass	pass	refused	missing	0.004759548	0.000486047	157.079633	157.079633	376.991118	376.991118	
+shell/drilled-block-open-at-its-bore	False	pass	pass	pass	missing	0.014546682	0.009761671	1351.45133	1351.45133	2748.60178	2748.60178	
+shell/drilled-block-open-top	False	pass	pass	pass	missing	0.021276079	0.009580577	1253.646	1253.646	2606.14156	2606.14156	
+shell/dumbbell-neck-filled	False	pass	pass	pass	missing	0.101646565	0.020078864	804.839291	804.839291	1173.70265	1173.70265	
+shell/frustum-bottom-rounded-shelled-open-past-its-round	False	pass	pass	wrong	missing	0.071659512	0.005853861	308.813414	308.813414	335.52745	335.52745	
+shell/frustum-open-at-both-ends-closing-below-its-top	False	pass	pass	refused	missing	0.007140259	0.002416543	238.638323	238.638323	297.17503	297.17503	
+shell/frustum-sealed-below-its-opening	False	pass	pass	wrong	missing	0.011085765	0.003796897	263.59219	263.59219	285.759268	285.759268	
+shell/frustum-too-thick-to-hollow	False	pass	pass	pass	missing	0.005633021	0.003262058	263.893783	263.893783	282.743339	282.743339	
+shell/half-torus-open-ends	False	pass	pass	pass	missing	0.021129494	0.005050516	103.630846	103.630846	425.518959	425.518959	
+shell/hemisphere-open	False	pass	pass	pass	missing	0.008680119	0.004329284	127.758101	127.758101	285.884931	285.884931	
+shell/hemisphere-shelled-outward-open-at-its-dome	False	pass	pass	pass	missing	0.010810884	0.005095819	77.4926188	77.4926188	185.353967	185.353967	
+shell/hemisphere-shelled-outward-open-at-its-dome-by-a-half	False	pass	pass	pass	missing	0.007945075	0.004754161	39.1390085	39.1390085	172.002198	172.002198	
+shell/hemisphere-shelled-outward-open-at-its-dome-by-two	False	pass	pass	pass	missing	0.009280745	0.004818447	148.702052	148.702052	207.345115	207.345115	
+shell/hole-skin-merging-wall	False	pass	pass	pass	missing	0.02426664	0.010630294	1241.87358	1241.87358	2534.89876	2534.89876	
+shell/l-block-open-at-its-step-outward-sharp	False	pass	pass	wrong	missing	0.003049916	0.008434957	1868	1868	3814	3814	
+shell/l-block-open-at-its-step-sharp	False	pass	pass	wrong	missing	0.004711502	0.008024879	1448	1448	2970	2970	
+shell/l-block-open-top	False	pass	pass	pass	missing	0.042770926	0.010128278	610.497787	610.497787	1290.99557	1290.99557	
+shell/l-block-open-top-sharp	False	pass	pass	pass	missing	0.00469971	0.010685077	612	612	1294	1294	
+shell/oblate-spheroid-hollowed	False	pass	pass	wrong	missing	0.132875028	0.008986661	251.941262	251.941262	508.071313	508.071313	
+shell/prolate-spheroid-hollowed	False	pass	pass	wrong	missing	0.406411643	0.009113599	145.463412	145.463412	295.115614	295.115614	
+shell/puck-bottom-rounded-shelled-open-past-its-round	False	pass	pass	wrong	missing	0.013377365	0.004655124	903.101308	903.101308	700.992181	700.992181	
+shell/round-consumed	False	pass	pass	pass	missing	0.026319843	0.013403742	1981.66371	1981.66371	1506.79645	1506.79645	
+shell/round-shrunk-to-an-edge	False	pass	pass	crashed	missing	0.030688738	0.095551982	1485.66371	1485.66371	1614.79645	1614.79645	
+shell/rounded-frustum-hollowed-past-its-rounds	False	pass	pass	wrong	missing	0.068081605	0.006669942	316.739273	316.739273	325.366803	325.366803	
+shell/rounded-hemisphere-hollowed-past-its-round	False	pass	pass	crashed	missing	0.045597956	0.098653005	244.192733	244.192733	251.71882	251.71882	
+shell/rounded-puck-hollowed-past-its-rounds	False	pass	pass	wrong	missing	0.012236942	0.005214911	957.9726	957.9726	666.85168	666.85168	
+shell/rounded-tray	False	pass	pass	pass	missing	0.030160982	0.0141795	829.389372	829.389372	1723.34512	1723.34512	
+shell/sphere-hollowed	False	pass	pass	pass	missing	0.002551742	0.00235361	255.516202	255.516202	515.221195	515.221195	
+shell/sphere-open-at-a-cap	False	pass	pass	pass	missing	0.012311125	0.004435122	212.581103	212.581103	455.530935	455.530935	
+shell/sphere-opening-sealed	False	pass	pass	wrong	missing	0.016391938	0.004335478	251.720111	251.720111	514.435797	514.435797	
+shell/sphere-pinhole-opening	False	pass	pass	pass	missing	0.011319993	0.004871065	240.852609	240.852609	512.073948	512.073948	
+shell/tall-frustum-sealed-below-its-opening	False	pass	pass	wrong	missing	0.007672682	0.003767926	439.822972	439.822972	483.805269	483.805269	
+shell/torus-hollowed	False	pass	pass	pass	missing	0.085089894	0.002882879	207.261692	207.261692	829.04677	829.04677	
+singular/ball-cut-aslant-through-a-pole	True	pass	pass	pass	missing	0.001492039	0.005688721	493.199541	493.199541	307.421614	307.421614	
+singular/ball-dimpled-a-hair-from-its-cutters-pole	True	pass	pass	pass	missing	0.008264887	0.012249605	4188.4725	4188.4725	1257.08172	1257.08172	
+singular/ball-halved-through-its-poles	True	pass	pass	pass	missing	0.001579055	0.004145933	261.799388	261.799388	235.619449	235.619449	
+singular/balls-meeting-through-a-pole	True	pass	pass	pass	missing	0.00437493	0.00761864	938.289006	938.289006	502.654825	502.654825	
+singular/cone-cut-aslant-through-its-apex	True	pass	pass	pass	missing	0.002835602	0.004064891	210.617317	210.617317	224.899368	224.899368	
+singular/cone-halved-through-its-apex	True	pass	pass	pass	missing	0.002375981	0.004350274	130.899694	130.899694	177.080092	177.080092	
+singular/cylinder-hoof	True	pass	pass	pass	missing	0.002217801	0.006202604	48.1125224	48.1125224	113.482406	113.482406	
+singular/napkin-ring-poles-near-its-rims	True	pass	pass	pass	missing	0.01284999	0.014064999	268.082573	268.082573	402.12386	402.12386	
+singular/napkin-ring-poles-on-its-rims	True	pass	pass	pass	missing	0.003163812	0.0069625	268.082573	268.082573	402.12386	402.12386	
+singular/saddle-drum-cut-level-through-its-saddle	True	pass	pass	pass	missing	0.018555454	0.046262665	1882.6193	1882.6193	862.790081	862.790081	
+singular/sectors-sharing-an-apex	True	pass	pass	pass	missing	0.015321538	0.031242777	146.516406	146.516406	179.057094	179.057094	
+singular/sectors-sharing-an-apex-ten-times-larger	True	pass	pass	wrong	missing	0.020450129	0.030046623	146516.406	146516.406	17905.7094	17905.7094	
+spline/peanut-prism	False	pass	pass	pass	missing	0.000414969	0.002807682	2472.15278	2472.15278	1319.21654	1319.21654	
+spline/pipe-on-planar-cubic	False	pass	pass	pass	missing	0.024318355	0.004261121	65345.1272	65345.1272	9047.78684	9047.78684	
+spline/pipe-on-twisted-cubic	False	pass	pass	pass	missing	0.024643073	0.004644864	8042.47719	8042.47719	2412.74316	2412.74316	
+spline/rational-cap	False	pass	pass	pass	missing	0.000531839	0.002826629	3534.29174	3534.29174	1178.09725	1178.09725	
+spline/rational-spheroid	False	pass	pass	pass	missing	0.000476249	0.002870575	1507.96447	1507.96447	663.172248	663.172248	
+spline/revolved-cubic-dome	False	pass	pass	pass	missing	0.000554214	0.002811336	2464.71408	2464.71408	983.946819	983.946819	
+spline/square-on-planar-cubic	False	pass	pass	pass	missing	0.011478405	0.004815532	16000	16000	4000	4000	
+sweep/circle-along-a-nearly-full-arc	False	pass	pass	pass	missing	0.000926436	0.0031001	767.635898	767.635898	792.768639	792.768639	
+sweep/circle-along-arc	False	pass	pass	pass	pass	0.000881917	0.003063777	197.392088	197.392088	222.524829	222.524829	
+sweep/duct-elbow	False	pass	pass	pass	pass	0.00162285	0.004207131	6031.85789	6031.85789	6287.85789	6287.85789	
+sweep/helical-pipe	False	pass	pass	pass	wrong	0.071895158	0.00820942	594.048304	594.048305	1194.37979	1194.3798	
+sweep/helical-pipe-forty-turns	False	pass	pass	timeout	missing	0.93592565	0.243249162	7920.64406	7920.64407	15847.5713	15847.5713	
+sweep/helical-pipe-round-ends	False	pass	pass	pass	wrong	0.070046095	0.160461248	598.237095	598.237095	1200.66298	1200.66298	
+sweep/hollow-reducer	False	pass	pass	pass	pass	0.002677576	0.033027362	5120	5120	5433.27959	5433.27959	
+sweep/mitered-elbow	False	pass	pass	pass	pass	0.001619833	0.005616272	8000	8000	3400	3400	
+sweep/mitered-picture-frame	False	pass	pass	pass	pass	0.006783698	0.01608421	9864	9864	6544	6544	
+sweep/mitered-pipe-on-cube-edges	False	pass	pass	pass	pass	0.003417951	0.013983684	1130.97336	1130.97336	1156.1061	1156.1061	
+sweep/narrowing-bend	False	refused	refused	pass	pass	1.278e-06	0.055945714		4900.88454		5119.17284	brep_sweep::along carries one section unchanged; it has no section that narrows round a bend
+sweep/round-cornered-pipe	False	refused	refused	pass	wrong	2.569e-06	0.005948592		1688.73437		1179.79636	brep_sweep::along miters a corner of its path; it has no round joint
+sweep/square-along-a-nearly-full-arc	False	pass	pass	pass	missing	0.000975191	0.004105539	244.346095	244.346095	496.692191	496.692191	
+sweep/twisted-duct	False	pass	pass	pass	pass	0.003079591	0.003966425	12373.3333	12373.3333	3515.67071	3515.67071	
+swept/ball-along-spline-groove	True	refused	refused	pass	missing	2.669e-06	0.071878648		10173.8287		4026.63923	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/ball-end-mill-screwed-across-ring-sector	True	pass	pass	pass	missing	0.914260101	0.409896717	109.195626	109.195626	242.286539	242.286539	
+swept/ball-on-a-leaning-stem-swung-partway	True	refused	refused	refused	missing	2.58e-06	2.455e-06		71.0332486		164.172954	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/ball-screwed-round-a-tight-helix	False	refused	refused	refused	missing	0.000189216	2.817e-06		253.449374		220.314739	the constructor declined: A ball screwed along a helix tighter than itself folds
+swept/ball-screwed-round-a-tight-helix-on-a-tilted-axis	False	refused	refused	refused	missing	0.000215071	2.741e-06		253.449374		220.314739	the constructor declined: A ball screwed along a helix tighter than itself folds
+swept/ball-swung-across-its-own-center-line	False	pass	pass	pass	missing	0.780627829	0.065831282	59.3331943	59.3331944	75.5328705	75.5328705	
+swept/ball-swung-groove	True	pass	pass	pass	missing	0.02577429	0.02125797	4284.97201	4284.97201	2012.82988	2012.82988	
+swept/ball-thread-groove	True	pass	pass	pass	missing	0.316489383	0.578424266	1343.00889	1343.00889	880.554032	880.554032	
+swept/ball-turned-while-slid	False	refused	refused	refused	missing	1.771e-06	2.239e-06		61.325376		126.839542	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/bar-end-turned-into-a-floor	True	refused	refused	pass	missing	2.889e-06	0.76264125		53.5645534		131.121295	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/bar-plunged-aslant-into-plate	True	pass	pass	pass	missing	0.005618339	0.024911909	764.869608	764.869608	681.245049	681.245049	
+swept/bar-swung-partway-into-ring-sector	True	refused	refused	pass	missing	2.142e-06	0.042163369		76.4953761		168.186155	brep_sweep::turn builds it, but the unions of what the bar's faces sweep outlast the bench's minute
+swept/bar-turned-facing-the-axis	True	pass	pass	pass	missing	0.481452962	0.21821947	37.7453541	37.7453541	84.8810866	84.8810866	
+swept/box-screwed-inside-a-rod	True	pass	pass	pass	missing	2.16718062	10.552929	1522.31622	1522.31622	961.137488	961.137488	
+swept/box-screwed-inside-a-tilted-rod	True	pass	pass	pass	missing	6.58125051	10.5604329	1522.31622	1522.31622	961.137488	961.137488	
+swept/box-slid-along-its-face	False	pass	pass	pass	missing	0.002247277	0.011674097	632	632	519.471849	519.471849	
+swept/box-slid-aslant	False	pass	pass	pass	missing	0.00379609	0.015543966	812	812	542.618932	542.618932	
+swept/bull-nose-along-a-looping-spline	True	refused	refused	refused	missing	2.058e-06	2.601e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/bull-nose-along-line-arc-line	True	refused	refused	pass	missing	1.8e-06	0.448114594		24653.5167		7159.25541	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/bull-nose-carried-along-a-spline	True	refused	refused	refused	missing	2.13e-06	2.852e-06		10507.5864		3968.62573	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/bull-nose-pushed-in-at-a-lean	True	refused	refused	refused	missing	2.915e-06	2.562e-06		1986.59022		1075.28823	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/bull-nose-swung-partway-into-ring-sector	True	refused	refused	pass	missing	2.563e-06	0.034441547		71.991901		175.628531	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/coil-spring-pushed-aslant-through-plate	True	refused	refused	refused	missing	2.09e-06	2.588e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/coin-turned-about-a-line-through-its-rim	False	refused	refused	pass	missing	0.001738363	0.198311093		46.5470011		71.4550572	the constructor declined: A face of the solid leads its motion in part, along a contact that is no plane
+swept/cone-point-screwed-through-rod	True	refused	refused	refused	missing	2.567e-06	2.397e-06		1513.2456		878.883039	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/cone-spun-about-a-line-through-it	False	refused	refused	refused	missing	2.104e-06	0.9360113		288.495057		267.008824	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/core-drill-pushed-aslant-through-plate	True	pass	pass	pass	missing	0.063053545	0.015167562	1541.95842	1541.95842	1207.06237	1207.06237	
+swept/creased-bar-turned-through-ring-sector	True	refused	refused	pass	missing	2.624e-06	0.834021407		38.0283546		84.1782537	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/cube-spun-on-its-diagonal-inside-a-block	True	refused	refused	pass	missing	2.14e-06	1.22123483		201.489605		248.297617	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/domed-mill-swung-partway-into-ring-sector	True	refused	refused	pass	missing	1.266e-06	0.036781595		63.2129522		159.700968	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/drafted-slot-screwed-through-rod	True	refused	refused	refused	missing	2.543e-06	2.887e-06		1401.31396		896.760894	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/drill-pushed-through-plate	True	pass	pass	pass	missing	0.009984172	0.008542445	749.734518	749.734518	665.132741	665.132741	
+swept/drill-swung-partway-into-ring-sector	True	refused	refused	pass	missing	2.046e-06	0.046177044		65.8741334		156.99586	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/drum-end-screwed-through-rod	True	refused	refused	refused	missing	2.653e-06	3.046e-06		1339.5489		904.797493	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/drum-leaning-across-a-turn	True	refused	refused	refused	missing	2.583e-06	2.162e-06		798.142042		806.412078	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/drum-leaning-to-a-screw	True	refused	refused	refused	missing	2.632e-06	2.717e-06		50.2500187		143.614545	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/drum-plunged-aslant-into-plate	True	pass	pass	pass	missing	0.269379612	0.134904428	665.412934	665.412934	680.67772	680.67772	
+swept/drum-pushed-through-plate	True	pass	pass	pass	missing	0.019359094	0.019204296	672	672	672	672	
+swept/drum-screwed-across-ring-sector	True	built	built	pass	missing	0.621248171	2.07208495	62.5701505		200.453647		
+swept/drum-swung-partway-into-ring-sector	True	pass	pass	pass	missing	0.021175469	0.016247009	71.7330323	71.7330323	177.362818	177.362818	
+swept/ellipsoid-pushed-aslant-through-plate	True	refused	refused	pass	missing	2.208e-06	0.151760143		3522.26542		2307.9843	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/end-mill-slid-across-block	True	pass	pass	pass	missing	0.020489539	0.018366724	1760	1760	1096	1096	
+swept/end-mill-turned-about-a-line-through-its-end	True	pass	pass	pass	missing	0.043267876	0.019510586	1906.75134	1906.75134	1249.35629	1249.35629	
+swept/fine-thread-with-sharp-crests	True	pass	pass	pass	missing	16.8351836	12.3182437	1276.703	1276.703	916.120392	916.120396	
+swept/flat-ring-swung-partway-into-ring-sector	True	refused	refused	pass	missing	1.898e-06	0.094348486		70.5860825		181.759219	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/frustum-screwed-across-ring-sector	True	pass	pass	pass	missing	0.947428797	0.451114962	65.2000078	65.2000035	160.463745	160.463771	
+swept/half-drum-swung-partway-into-ring-sector	True	refused	refused	pass	missing	3.114e-06	0.02334732		73.3038286		173.079633	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/helicon-face-gear-hobbed-by-its-worm	False	refused	refused	refused	missing	1.345e-06	2.919e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/hypoid-gear-cut-by-its-pinion	True	refused	refused	refused	missing	2.785e-06	3.725e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/key-carried-along-a-spline	True	refused	refused	pass	missing	2.009e-06	1.00879675		10652.88		3996.72503	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/pin-swung-through-ring-sector	True	refused	refused	pass	missing	2.535e-06	0.215860627		53.8434074		198.492308	brep_sweep::turn sweeps the pin's faces, but their union comes out no closed solid, after half the bench's minute
+swept/plus-cut-wheel	True	refused	refused	refused	missing	2.017e-06	2.745e-06		17485.5244		8193.4216	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/rack-cut-tooth-space	True	refused	refused	refused	missing	3.43e-06	2.982e-06		9042.50279		3872.68353	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/ring-carried-along-a-spline	True	refused	refused	refused	missing	5.592e-06	2.366e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/ring-lying-flat-turned-whole	False	refused	refused	wrong	missing	2.039e-06	0.756324394		761.09946		919.01313	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/ring-pushed-in-at-a-lean	True	refused	refused	refused	missing	2.731e-06	3.154e-06		1880.89125		1186.34258	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/ring-pushed-in-past-its-fold	True	refused	refused	refused	missing	2.189e-06	2.271e-06		1907.00212		1164.56867	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/ring-slid-flat-past-its-hole	False	refused	refused	pass	missing	2.6e-06	0.237849161		1631.26573		1061.82622	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/ring-slid-flat-short-of-its-hole	False	refused	refused	pass	missing	2.583e-06	0.519844172		1031.87623		748.657818	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/rod-spun-about-a-line-through-it	False	refused	refused	refused	missing	0.019598749	0.209731739		41.6857062		111.350262	the constructor declined: A face of the solid still leads its motion in part after it is cut along its contact
+swept/rounded-block-slid-aslant	False	pass	pass	wrong	missing	0.00851006	0.022473223	694.654453	694.654453	474.114511	474.114511	
+swept/short-bar-screwed-through-rod	True	pass	pass	pass	missing	4.071152	2.08509693	1326.86356	1326.86356	882.290971	882.290973	
+swept/spheroid-wheel-screwed-through-rod	True	refused	refused	refused	missing	3.51e-06	2.378e-06		1559.4641		794.460009	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/spiroid-face-gear-hobbed-by-its-worm	False	refused	refused	refused	missing	2.512e-06	2.792e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/spline-bar-screwed-through-rod	True	refused	refused	refused	missing	2.736e-06	2.478e-06		1335.31959		810.568232	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/square-bar-on-its-edge-swung	False	pass	pass	pass	missing	0.010145585	0.024524597	137.097336	137.097336	181.888017	181.888017	
+swept/square-bar-screwed-partway-up-rod	True	pass	pass	pass	missing	2.31797417	0.59268609	1431.58574	1431.58574	806.935176	806.935176	
+swept/square-bar-screwed-through-rod	True	pass	pass	pass	missing	3.1209893	1.31124291	1300.55021	1300.55021	821.167154	821.167156	
+swept/square-on-a-planet-carrier	False	refused	refused	refused	missing	2.646e-06	2.436e-06		155.336678		282.192712	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/square-thread-at-a-growing-lead	True	refused	refused	pass	missing	2.064e-06	1.16775648		1324.47827		808.437626	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/square-thread-with-a-run-out	True	refused	refused	pass	missing	2.567e-06	0.974370663		1364.02421		822.633577	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/straight-bevel-gear-cut-by-its-pinion	True	refused	refused	refused	missing	2.22e-06	2.796e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tetrahedron-screwed	False	pass	pass	pass	missing	0.501627197	2.23203266	153.463114	153.463114	324.905084	324.905084	
+swept/tilted-box-pushed-aslant-through-plate	True	pass	pass	pass	missing	0.005760006	0.020171036	3546.37037	3546.37037	2309.91723	2309.91723	
+swept/torus-screwed-through-a-tilted-rod	True	refused	refused	refused	missing	3.065e-06	2.912e-06		1460.63		791.563223	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/torus-screwed-through-rod	True	refused	refused	refused	missing	2.658e-06	2.92e-06		1460.63		791.563223	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/torus-slid-through-rod	True	refused	refused	pass	missing	5.877e-06	0.487725118		1493.75457		794.360899	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/torus-turned-across-block	True	refused	refused	refused	missing	1.997e-06	2.383e-06		57.5718997		115.836625	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tumbling-cube	False	refused	refused	refused	missing	4.917e-06	3.286e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tumbling-torus	False	refused	refused	refused	missing	1.605e-06	2.704e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tumbling-torus-crossed-difference	True	refused	refused	refused	missing	2.685e-06	2.906e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tumbling-torus-crossed-forward	False	refused	refused	refused	missing	2.853e-06	2.887e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tumbling-torus-crossed-intersection	True	refused	refused	refused	missing	2.515e-06	3.282e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tumbling-torus-crossed-reverse	False	refused	refused	refused	missing	2.593e-06	3.203e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tumbling-torus-crossed-union	True	refused	refused	refused	missing	2.049e-06	3.112e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tumbling-torus-full-turn	False	refused	refused	refused	missing	2.886e-06	2.534e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tumbling-torus-half-turn	False	refused	refused	refused	missing	1.224e-06	2.86e-06		12.2377155		79.6439923	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tumbling-torus-near-orthogonal	False	refused	refused	refused	missing	1.229e-06	2.787e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tumbling-torus-near-orthogonal-thick	False	refused	refused	refused	missing	2.522e-06	2.809e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/tumbling-torus-thin	False	refused	refused	refused	missing	2.053e-06	2.311e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/two-beads-slid-through-rod	True	refused	refused	pass	missing	2.623e-06	1.04606611		1486.44987		787.234904	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/v-bit-engraving-stopped	True	pass	pass	pass	missing	0.018338183	0.022062493	5931.62242	5931.62242	2230.05797	2230.05797	
+swept/v-wheel-screwed-through-rod	True	refused	refused	refused	missing	2.668e-06	2.088e-06		1554.38097		812.521505	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/v-wheel-slid-across-block	True	pass	pass	pass	missing	0.054872833	0.018090099	1953.81198	1953.81198	1041.56922	1041.56922	
+swept/v-wheel-turned-once-round-rod	True	refused	refused	refused	missing	2.629e-06	3.468e-06		1536.48105		805.674236	not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+swept/worm-wheel-hobbed-by-its-worm	False	refused	refused	refused	missing	2.55e-06	3.201e-06					not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once
+tangent/ball-in-a-paraboloid-cup	True	pass	pass	pass	pass	0.802439178	0.022189766	654.498469	654.498469	455.329476	455.329476	
+tangent/ball-in-band	True	pass	pass	pass	pass	0.00200028	0.005573397	580.147443	580.147443	370.707933	370.707933	
+tangent/bore-a-micron-from-the-wall	True	pass	pass	pass	wrong	0.002454378	0.004582955	282.743339	282.743339	622.035345	622.035345	
+tangent/coaxial-overlap	True	pass	pass	pass	pass	0.001948371	0.004888882	1256.63706	1256.63706	659.734457	659.734457	
+tangent/cone-hollowed-to-a-thousandth-wall	True	pass	pass	pass	missing	0.004215966	0.023721267	0.104709283	0.104709283	351.230002	351.230002	
+tangent/cone-tip-on-face	True	pass	pass	pass	pass	0.001603916	0.005125633	4276.3438	4276.3438	1781.61362	1781.61362	
+tangent/cube-turned-a-hair	True	pass	pass	pass	pass	0.004019305	0.011460645	1000.00873	1000.00873	600.005236	600.005236	
+tangent/cylinder-bored-to-a-ten-thousandth-wall	True	pass	pass	pass	missing	0.004778943	0.020237138	0.0314156124	0.0314156124	628.318531	628.318531	
+tangent/cylinder-bored-to-a-thirty-thousandth-wall	True	pass	pass	pass	missing	0.005745682	0.014671552	0.00942474969	0.00942474969	628.318531	628.318531	
+tangent/cylinder-bored-to-a-thousandth-wall	True	pass	pass	pass	missing	0.005945233	0.040135633	0.314127849	0.314127849	628.318524	628.318524	
+tangent/cylinder-inscribed-through-a-cube	True	pass	pass	pass	pass	0.006609687	0.009610099	1785.39816	1785.39816	914.159265	914.159265	
+tangent/grazing-cylinders	True	pass	pass	pass	wrong	0.004034205	0.010146142	0.00157001089	0.00157001088	0.628161414	0.628161411	
+tangent/hairline-slot	True	pass	pass	pass	wrong	0.001388666	0.006784651	999.99995	999.99995	699.99999	699.99999	
+tangent/half-balls-overlapping	True	pass	pass	pass	pass	0.004663018	0.00720539	392.699082	392.699082	314.159265	314.159265	
+tangent/half-tori-overlapping	True	pass	pass	pass	pass	0.013671576	0.013990108	1332.39659	1332.39659	1105.03429	1105.03429	
+tangent/ice-cream-cone	True	pass	pass	pass	pass	0.00243458	0.006182418	15079.6447	15079.6447	3015.92895	3015.92895	
+tangent/inscribed-ball-common	True	pass	pass	pass	pass	0.001906469	0.004245798	523.598776	523.598776	314.159265	314.159265	
+tangent/inscribed-ball-union	True	pass	pass	pass	pass	0.002953725	0.004995278	1000	1000	600	600	
+tangent/knife-edge-dish	True	pass	pass	pass	pass	0.00267885	0.004400734	523.598776	523.598776	549.778714	549.778714	
+tangent/midsphere-common	True	pass	pass	pass	pass	0.024159004	0.032826794	965.068858	965.068858	547.466718	547.466718	
+tangent/paraboloid-tip-a-ten-thousandth-high	True	pass	pass	pass	wrong	0.004236637	0.010277142	1.25663706e-07	1.25663706e-07	0.00502657966	0.00502657966	
+tangent/paraboloid-tip-on-face	True	pass	pass	pass	pass	0.010181167	0.020736448	4706.85835	4706.85835	1824.49516	1824.49516	
+tangent/pole-cap-a-ten-thousandth-high	True	pass	pass	pass	wrong	0.000890309	0.003638613	1.57078585e-07	1.57078585e-07	0.00628315389	0.00628315389	
+tangent/small-box-widened-a-hundredth-cut	True	pass	pass	pass	missing	0.001679123	0.005178103	6.78375e-11	6.78375e-11	1.818045e-05	1.818045e-05	
+tangent/small-cone-widened-a-hundredth-cut	True	pass	pass	pass	missing	0.005341702	0.006716645	1.7759816e-11	1.7759816e-11	7.9859646e-06	7.9859646e-06	
+tangent/small-cube-raised-a-hundredth-common	True	pass	pass	pass	missing	0.001508891	0.005344171	3.34125e-09	3.34125e-09	1.341e-05	1.341e-05	
+tangent/small-cube-raised-a-hundredth-cut	True	pass	pass	pass	missing	0.00174903	0.005310815	3.375e-11	3.375e-11	4.59e-06	4.59e-06	
+tangent/small-cube-raised-a-hundredth-united	True	pass	pass	pass	missing	0.001971617	0.006413708	3.40875e-09	3.40875e-09	1.359e-05	1.359e-05	
+tangent/small-cube-turned-about-its-edge-common	True	pass	pass	pass	missing	0.001780113	0.006168291	9.79272351e-10	9.79272351e-10	5.9170894e-06	5.9170894e-06	
+tangent/small-cylinder-raised-a-hundredth-common	True	pass	pass	pass	missing	0.001830071	0.003949671	2.62421161e-09	2.62421161e-09	1.05321894e-05	1.05321894e-05	
+tangent/small-cylinder-raised-a-hundredth-cut	True	pass	pass	pass	missing	0.001061687	0.00398337	2.6507188e-11	2.6507188e-11	3.60497757e-06	3.60497757e-06	
+tangent/small-cylinder-raised-a-hundredth-united	True	pass	pass	pass	missing	0.001406426	0.004365743	2.67722599e-09	2.67722599e-09	1.0673561e-05	1.0673561e-05	
+tangent/small-cylinder-slid-a-fiftieth-common	True	pass	pass	pass	missing	0.01034922	0.009142033	2.61696936e-09	2.61696936e-09	1.05128752e-05	1.05128752e-05	
+tangent/small-cylinder-slid-a-fiftieth-cut	True	pass	pass	pass	missing	0.007837309	0.009007019	3.37494375e-11	3.37494375e-11	7.11358272e-06	7.11358272e-06	
+tangent/small-cylinder-slid-a-fiftieth-united	True	pass	pass	pass	missing	0.006761939	0.009705868	2.68446824e-09	2.68446824e-09	1.06928752e-05	1.06928752e-05	
+tangent/small-cylinder-widened-a-hundredth-cut	True	pass	pass	pass	missing	0.00889792	0.005488255	5.32794479e-11	5.32794479e-11	1.4278892e-05	1.4278892e-05	
+tangent/tangent-tee-common	True	pass	pass	pass	wrong	0.016760127	0.024919672	239.746429	239.746429	214.855941	214.855941	
+tangent/tangent-tee-union	True	pass	pass	pass	refused	0.01722948	0.026159269	2964.67808	2964.67808	1506.73683	1506.73683	
+tangent/thin-lens	True	pass	pass	pass	wrong	0.00489996	0.004726653	7.85397962e-12	7.85398137e-12	3.14159265e-05	3.14159265e-05	
+tangent/torus-in-drum	True	pass	pass	pass	pass	0.047091546	0.019213055	2098.60998	2098.60998	1442.4814	1442.4814	
+tangent/torus-through-a-square-slab	True	pass	pass	pass	pass	0.060252136	0.01554609	2388.75167	2388.75167	1777.26026	1777.26026	
+tangent/villarceau-half-torus	True	pass	pass	pass	wrong	0.008037275	0.033158161	444.132198	444.132198	408.438243	408.438243	
+tangent/viviani-common	True	pass	pass	pass	wrong	0.01233339	0.030464765	1205.50621	1205.50621	628.31853	628.318531	
+tangent/viviani-cut	True	pass	pass	pass	wrong	0.011352455	0.03060365	2983.28399	2983.28399	1428.31853	1428.31853	
+tangent/viviani-union	True	pass	pass	pass	wrong	0.01241434	0.0322968	4868.23958	4868.23958	1539.3804	1539.3804	
+tangent/wedge-a-millionth-steep	True	pass	pass	pass	wrong	0.001048238	0.005020415	0.000125	0.000125	100.000075	100.000075	
+thicken/angle-bracket-inward	False	pass	pass	pass	missing	0.003410867	0.004613896	152	152	358	358	
+thicken/angle-bracket-rounded	False	pass	pass	pass	missing	0.005936645	0.00470043	166.283185	166.283185	390.137167	390.137167	
+thicken/angle-bracket-sharp	False	pass	pass	pass	missing	0.007363442	0.004863185	168	168	394	394	
+thicken/bent-flange	False	pass	pass	pass	missing	0.009122421	0.005021167	191.415927	191.415927	446.685835	446.685835	
+thicken/bent-flange-past-its-bend	False	pass	pass	wrong	missing	0.014976987	0.005300093	497.132741	497.132741	501.415927	501.415927	
+thicken/cone-frustum	False	pass	pass	pass	missing	0.002268057	0.003052231	153.93804	153.93804	369.451296	369.451296	
+thicken/cup-past-its-bend	False	pass	pass	pass	missing	0.050468892	0.004218453	903.101308	903.101308	700.992181	700.992181	
+thicken/half-pipe-inward	False	pass	pass	pass	missing	0.007191764	0.00343346	251.327412	251.327412	341.592895	341.592895	
+thicken/half-pipe-outward	False	pass	pass	pass	missing	0.005006927	0.003463393	172.787596	172.787596	400.132711	400.132711	
+thicken/hemisphere-both-sides	False	pass	pass	pass	missing	0.010068887	0.00318151	318.348056	318.348056	389.557489	389.557489	
+thicken/hemisphere-to-its-center	False	pass	pass	wrong	missing	0.00621664	0.003708657	261.799388	261.799388	235.619449	235.619449	
+thicken/narrow-cup-thickened-twice-its-bend	False	pass	pass	pass	missing	0.033399224	0.004188156	741.99043	741.99043	480.191042	480.191042	
+thicken/open-box-inward	False	pass	pass	pass	missing	0.01267378	0.006377219	424	424	888	888	
+thicken/open-box-outward-rounded	False	pass	pass	pass	missing	0.33510956	0.008357993	564.926248	564.926248	1175.08848	1175.08848	
+thicken/open-box-outward-sharp	False	pass	pass	pass	missing	0.019157388	0.005774042	584	584	1216	1216	
+thicken/pan-thickened-three-times-its-bend	False	pass	pass	pass	missing	0.054774691	0.004128427	755.617902	755.617902	605.409922	605.409922	
+thicken/parabolic-trough	False	pass	pass	pass	missing	0.094012117	0.0040359	83.9695043	83.9695043	204.73291	204.73291	
+thicken/plate-with-holes	False	pass	pass	pass	missing	0.013789928	0.004109163	686.902664	686.902664	922.300888	922.300888	
+thicken/rectangle	False	pass	pass	pass	missing	0.000955894	0.003573388	160	160	232	232	
+thicken/sphere-skin	False	pass	pass	pass	missing	0.004946141	0.002804159	381.179909	381.179909	766.548607	766.548607	
+thicken/spherical-cap	False	pass	pass	pass	missing	0.007401786	0.002697409	609.887854	609.887854	723.822947	723.822947	
+thicken/torus-inner-half	False	pass	pass	pass	missing	0.017873772	0.002964441	216.501118	216.501118	504.21167	504.21167	
+thicken/tube	False	pass	pass	pass	missing	0.00174635	0.00290485	345.575192	345.575192	760.265422	760.265422	
+thicken/v-bracket-sharp	False	pass	pass	pass	missing	0.005578587	0.004696835	173.856406	173.856406	407.176915	407.176915	

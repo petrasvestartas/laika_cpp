@@ -62,6 +62,9 @@ set(UNITY_BUILD_EXCLUDE
     src/brep_offset.cpp
     src/brep_offset_inward.cpp
     src/brep_offset_join.cpp
+    src/brep_near.cpp
+    src/brep_thicken.cpp
+    src/brep_tweak.cpp
     src/intersection.cpp
     src/graph.cpp
     src/tree.cpp

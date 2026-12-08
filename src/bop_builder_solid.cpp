@@ -193,10 +193,9 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
         boxes.push_back(box);
     }
     const auto size = [](const Box& b) { return (b.hi[0] - b.lo[0]) * (b.hi[1] - b.lo[1]) * (b.hi[2] - b.lo[2]); };
-    // A cavity may touch the shell around it: its box reaches as far, to rounding.
-    const auto inside = [](const Box& in, const Box& out) {
+    const auto has_point = [](const Box& out, const Point& p, double pad = 1e-4) {
         for (int d = 0; d < 3; ++d)
-            if (in.lo[d] < out.lo[d] - 1e-7 || in.hi[d] > out.hi[d] + 1e-7)
+            if (p[d] < out.lo[d] - pad || p[d] > out.hi[d] + pad)
                 return false;
         return true;
     };
@@ -212,18 +211,17 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
         closed.push_back(std::all_of(count.begin(), count.end(), [](const auto& c) { return c.second == 2; }));
     }
     // PerformAreas (IsHole): only a shell with negative signed volume bounds a cavity; an outer shell is a solid of its own.
+    std::vector<double> vol(list.size(), 0.0);
     std::vector<bool> hole(list.size(), false);
-    for (size_t h = 0; h < list.size() && list.size() > 1; ++h) {
-        if (!closed[h])
-            continue;
-        bool contained = false;
-        for (size_t o = 0; o < list.size() && !contained; ++o)
-            contained = o != h && closed[o] && inside(boxes[h], boxes[o]) && size(boxes[o]) >= (1.0 - 1e-9) * size(boxes[h]);
-        if (!contained)
-            continue;
-        try {
-            hole[h] = brep_measure::solid_volume_closure(subset(result, list[h]), 0, 1e-2).value < 0.0;
-        } catch (const std::exception&) {
+    if (list.size() > 1) {
+        for (size_t k = 0; k < list.size(); ++k) {
+            if (!closed[k])
+                continue;
+            try {
+                vol[k] = brep_measure::solid_volume_closure(subset(result, list[k]), 0, 1e-2).value;
+                hole[k] = std::isfinite(vol[k]) && vol[k] < 0.0;
+            } catch (const std::exception&) {
+            }
         }
     }
     std::vector<int> around(list.size(), -1);
@@ -245,8 +243,13 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
                 if (const Point q(region.lo[0] + u * (region.hi[0] - region.lo[0]), region.lo[1] + v * (region.hi[1] - region.lo[1]), 0); samples.size() < 4 && list[h].size() < 4 && region.state(q) == 1)
                     samples.push_back(s.point_at(q[0], q[1]));
         }
+        const auto enclose_metric = [&](size_t o) { return (std::isfinite(vol[o]) && vol[o] > 0.0) ? vol[o] : size(boxes[o]); };
         for (size_t o = 0; o < list.size() && !samples.empty(); ++o) {
-            if (o == h || !closed[o] || hole[o] || !inside(boxes[h], boxes[o]) || size(boxes[o]) < (1.0 - 1e-9) * size(boxes[h]) || (around[h] >= 0 && size(boxes[o]) >= size(boxes[around[h]])))
+            if (o == h || !closed[o] || hole[o] || !has_point(boxes[o], samples[0]))
+                continue;
+            if (std::isfinite(vol[o]) && std::isfinite(vol[h]) && vol[o] < (1.0 - 1e-6) * std::abs(vol[h]))
+                continue;
+            if (around[h] >= 0 && enclose_metric(o) >= enclose_metric(static_cast<size_t>(around[h])))
                 continue;
             // The point classifier reads NURBS: a shell is converted once, however many shells are asked against it.
             if (!parts[o])
