@@ -21,54 +21,80 @@ std::vector<double> span_knots(double a0, double a1, bool angular) {
 
 /// A cubic curve through the values of h at nodes with its one-sided slopes there, each piece between breaks halved until it is within `slack` of h as `apart` measures two parameter points: a break may sit where the slope of h turns.
 NurbsCurve cubic(const std::function<Uv(double)>& h, const std::vector<double>& breaks, double slack, const std::function<double(const Uv&, const Uv&)>& apart) {
-    const auto slope = [&](double t, double reach) {
-        Uv f[5], d;
-        for (int k = 0; k < 5; ++k)
-            f[k] = h(t + 1e-3 * k * reach);
+    struct Node {
+        double t;
+        Uv f, d_in, d_out;
+    };
+    const auto one_sided = [&](double t, const Uv& f0, double reach) {
+        Uv f[4], d;
+        for (int k = 1; k <= 4; ++k)
+            f[k - 1] = h(t + 1e-3 * k * reach);
         for (int c = 0; c < 2; ++c)
-            d[c] = (-25.0 * f[0][c] + 48.0 * f[1][c] - 36.0 * f[2][c] + 16.0 * f[3][c] - 3.0 * f[4][c]) / 12e-3;
+            d[c] = (-25.0 * f0[c] + 48.0 * f[0][c] - 36.0 * f[1][c] + 16.0 * f[2][c] - 3.0 * f[3][c]) / (12e-3 * reach);
         return d;
     };
-    std::vector<double> nodes = {breaks[0]};
-    const std::function<void(double, double, int)> refine = [&](double lo, double hi, int depth) {
-        const Uv f0 = h(lo), f1 = h(hi), s0 = slope(lo, hi - lo), s1 = slope(hi, lo - hi);
-        double error = 0.0;
-        // At three uneven places: a wave that returns at the middle is not mistaken for the cubic.
-        for (double x : {0.2, 0.5, 0.85}) {
-            Uv fit;
-            for (int c = 0; c < 2; ++c)
-                fit[c] = (2 * x * x * x - 3 * x * x + 1) * f0[c] + (x * x * x - 2 * x * x + x) * s0[c] + (3 * x * x - 2 * x * x * x) * f1[c] - (x * x * x - x * x) * s1[c];
-            error = std::max(error, apart(fit, h(lo + x * (hi - lo))));
-        }
-        if (error > slack && depth < 10) {
-            refine(lo, 0.5 * (lo + hi), depth + 1);
-            refine(0.5 * (lo + hi), hi, depth + 1);
-        } else
-            nodes.push_back(hi);
+    const auto central = [&](double t, double step) {
+        const Uv fm2 = h(t - 2.0 * step), fm1 = h(t - step), fp1 = h(t + step), fp2 = h(t + 2.0 * step);
+        Uv d;
+        for (int c = 0; c < 2; ++c)
+            d[c] = (fm2[c] - 8.0 * fm1[c] + 8.0 * fp1[c] - fp2[c]) / (12.0 * step);
+        return d;
     };
-    for (size_t i = 0; i + 1 < breaks.size(); ++i)
-        refine(breaks[i], breaks[i + 1], 0);
+    const Uv f_start = h(breaks[0]);
+    std::vector<Node> nodes = {{breaks[0], f_start, {}, one_sided(breaks[0], f_start, breaks[1] - breaks[0])}};
+    const std::function<void(double, const Uv&, const Uv&, double, const Uv&, const Uv&, int)> refine =
+        [&](double lo, const Uv& f0, const Uv& d0, double hi, const Uv& f1, const Uv& d1, int depth) {
+            const double dt = hi - lo, mid = 0.5 * (lo + hi);
+            const Uv s0 = {d0[0] * dt, d0[1] * dt}, s1 = {d1[0] * dt, d1[1] * dt};
+            const auto eval_fit = [&](double x) {
+                Uv fit;
+                for (int c = 0; c < 2; ++c)
+                    fit[c] = (2 * x * x * x - 3 * x * x + 1) * f0[c] + (x * x * x - 2 * x * x + x) * s0[c]
+                        + (3 * x * x - 2 * x * x * x) * f1[c] + (x * x * x - x * x) * s1[c];
+                return fit;
+            };
+            const Uv fm = h(mid);
+            double error = apart(eval_fit(0.5), fm);
+            if (error <= slack)
+                for (double x : {0.2, 0.85}) {
+                    error = std::max(error, apart(eval_fit(x), h(lo + x * dt)));
+                    if (error > slack)
+                        break;
+                }
+            if (error > slack && depth < 10) {
+                const Uv dm = central(mid, 1e-4 * dt);
+                refine(lo, f0, d0, mid, fm, dm, depth + 1);
+                refine(mid, fm, dm, hi, f1, d1, depth + 1);
+            } else
+                nodes.push_back({hi, f1, d1, d1});
+        };
+    for (size_t i = 0; i + 1 < breaks.size(); ++i) {
+        if (i > 0)
+            nodes.back().d_out = one_sided(breaks[i], nodes.back().f, breaks[i + 1] - breaks[i]);
+        const Uv f1 = h(breaks[i + 1]), d1 = one_sided(breaks[i + 1], f1, breaks[i] - breaks[i + 1]);
+        refine(breaks[i], nodes.back().f, nodes.back().d_out, breaks[i + 1], f1, d1, 0);
+    }
     NurbsCurve c(3, false, 4, 3 * static_cast<int>(nodes.size()) - 2);
     for (size_t i = 0; i < nodes.size(); ++i)
         for (int k = 0; k < 3; ++k)
-            c.set_nurbsknot(static_cast<int>(3 * i) + k, nodes[i]);
+            c.set_nurbsknot(static_cast<int>(3 * i) + k, nodes[i].t);
     for (size_t i = 0; i < nodes.size(); ++i) {
-        const Uv f = h(nodes[i]);
+        const Uv& f = nodes[i].f;
         c.set_cv(static_cast<int>(3 * i), Point(f[0], f[1], 0.0));
         if (i > 0) {
-            const Uv s = slope(nodes[i], nodes[i - 1] - nodes[i]);
-            c.set_cv(static_cast<int>(3 * i) - 1, Point(f[0] + s[0] / 3.0, f[1] + s[1] / 3.0, 0.0));
+            const double dt = nodes[i].t - nodes[i - 1].t;
+            c.set_cv(static_cast<int>(3 * i) - 1, Point(f[0] - nodes[i].d_in[0] * dt / 3.0, f[1] - nodes[i].d_in[1] * dt / 3.0, 0.0));
         }
         if (i + 1 < nodes.size()) {
-            const Uv s = slope(nodes[i], nodes[i + 1] - nodes[i]);
-            c.set_cv(static_cast<int>(3 * i) + 1, Point(f[0] + s[0] / 3.0, f[1] + s[1] / 3.0, 0.0));
+            const double dt = nodes[i + 1].t - nodes[i].t;
+            c.set_cv(static_cast<int>(3 * i) + 1, Point(f[0] + nodes[i].d_out[0] * dt / 3.0, f[1] + nodes[i].d_out[1] * dt / 3.0, 0.0));
         }
     }
     return c;
 }
 
 /// A pcurve given in a surface's true parameters, in the parameter of the surface's nurbs() and over the parameter of the edge's own NURBS: what a consumer of NURBS reads. Exact where the image is a line with a rational-linear parameter (a circle or a ruling of the surface, a line on a plane), else a cubic through values and slopes refined to `slack`; `deviation` is the distance in 3D left between the two.
-NurbsCurve nurbs_pcurve(const Surface& surface, const Curve* world, const Curve2d& pcurve, double slack, double& deviation) {
+NurbsCurve nurbs_pcurve(const Surface& surface, const NurbsSurface& support, const Curve* world, const Curve2d& pcurve, double slack, double& deviation) {
     const auto [p0, p1] = pcurve.domain();
     const double a = world ? world->domain().first : p0, b = world ? world->domain().second : p1;
     const bool round = world && world->period() > 0.0;
@@ -121,14 +147,14 @@ NurbsCurve nurbs_pcurve(const Surface& surface, const Curve* world, const Curve2
         ends.push_back(last);
         weights.push_back(weights.back() * ratio);
     }
-    const NurbsSurface& support = surface.nurbs();
+    const NurbsCurve wn = world ? world->nurbs() : NurbsCurve();
     const auto gap = [&](const NurbsCurve& c) {
         double worst = 0.0;
         for (size_t i = 0; world && i + 1 < breaks.size(); ++i)
             for (double f : {0.0, 0.31, 0.5, 0.73, 1.0}) {
                 const double t = breaks[i] + f * (breaks[i + 1] - breaks[i]);
                 const Point uv = c.point_at(t);
-                worst = std::max(worst, support.point_at(uv[0], uv[1]).distance(world->nurbs().point_at(t)));
+                worst = std::max(worst, support.point_at(uv[0], uv[1]).distance(wn.point_at(t)));
             }
         return worst;
     };
@@ -300,6 +326,15 @@ BRep BRep::as_nurbs(bool unit_lengths) const {
         const bool angular = s.period(d) > 0.0 || (d == 1 && s.kind() == Surface::Kind::Sphere);
         return angular || unit_lengths ? -s.domain(d).first : 0.0;
     };
+    std::vector<NurbsSurface> supports(source.m_surfaces.size());
+    std::vector<bool> has_support(source.m_surfaces.size(), false);
+    const auto get_support = [&](int idx) -> const NurbsSurface& {
+        if (!has_support[idx]) {
+            supports[idx] = source.m_surfaces[idx].nurbs();
+            has_support[idx] = true;
+        }
+        return supports[idx];
+    };
     for (BRepEdge& e : b.m_edges) {
         const Curve* world = e.curve_3d_index >= 0 ? &source.m_curves_3d[e.curve_3d_index] : nullptr;
         for (BRepCurveOnSurface& use : e.pcurves)
@@ -311,7 +346,7 @@ BRep BRep::as_nurbs(bool unit_lengths) const {
                 if (s.kind() == Surface::Kind::Nurbs && pc.kind() == Curve::Kind::Nurbs && (!world || world->kind() == Curve::Kind::Nurbs))
                     continue;
                 double deviation = 0.0;
-                NurbsCurve c = nurbs_pcurve(s, world, pc, 2e-9 + 1e-10 * s.radius(), deviation);
+                NurbsCurve c = nurbs_pcurve(s, get_support(use.surface_index), world, pc, 2e-9 + 1e-10 * s.radius(), deviation);
                 if (s.kind() != Surface::Kind::Nurbs)
                     c.transform(Xform::scale_xyz(stretch(s, 0), stretch(s, 1), 1.0) * Xform::translation(shift(s, 0), shift(s, 1), 0.0));
                 if (world && world->period() > 0.0) {
@@ -324,9 +359,10 @@ BRep BRep::as_nurbs(bool unit_lengths) const {
                     e.tolerance = std::max(e.tolerance, deviation);
             }
     }
-    for (Surface& s : b.m_surfaces)
+    for (size_t si = 0; si < b.m_surfaces.size(); ++si) {
+        Surface& s = b.m_surfaces[si];
         if (s.kind() != Surface::Kind::Nurbs) {
-            NurbsSurface n = s.nurbs();
+            NurbsSurface n = si < source.m_surfaces.size() ? get_support(static_cast<int>(si)) : s.nurbs();
             for (int d = 0; d < 2; ++d)
                 if (s.profile().is_valid() && s.profile().kind() == Curve::Kind::Nurbs && d == (s.kind() == Surface::Kind::Extrusion ? 0 : 1))
                     // Along a freeform profile the knots are the profile's own, of any spacing: moved as the pcurves were.
@@ -338,6 +374,7 @@ BRep BRep::as_nurbs(bool unit_lengths) const {
                     n.m_nurbsknot[d] = {s.domain(d).first * stretch(s, d), s.domain(d).second * stretch(s, d)};
             s = Surface(n);
         }
+    }
     for (Curve& c : b.m_curves_3d)
         if (c.kind() != Curve::Kind::Nurbs) {
             NurbsCurve n = c.nurbs();

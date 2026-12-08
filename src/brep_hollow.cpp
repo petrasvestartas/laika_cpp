@@ -1,6 +1,7 @@
 #include "brep_hollow.h"
 #include "brep_hollow_affine.h"
 #include "brep_hollow_source_extension.h"
+#include "brep_near.h"
 #include "brep_offset_inward.h"
 #include "brep_offset.h"
 #include "brep_assemble.h"
@@ -170,10 +171,12 @@ Rim opening_rim(const BRep& source, int opening, const BRep& inner, int image, d
 }
 }
 
-BRep shape(const BRep& source, const std::vector<int>& openings, double thickness, double tolerance) {
+BRep shape(const BRep& source, const std::vector<int>& openings, double thickness, double tolerance, bool sharp) {
+    if (sharp || thickness > 0.0)
+        return brep_near::hollow_solid(source, openings, thickness, tolerance, sharp);
     const std::set<int> removed = validate(source, openings, thickness, tolerance);
     if (removed.empty())
-        return brep_offset::shape(source, thickness, tolerance);
+        return source.offset(thickness, tolerance, false);
     std::set<int> context_edges;
     for (int face : removed)
         for (const BRepRef& edge : source.wire_edges(source.m_faces[face].wires[0]))
@@ -245,11 +248,23 @@ BRep shape(const BRep& source, const std::vector<int>& openings, double thicknes
 }
 
 namespace laika_cpp {
-BRep BRep::hollow(const std::vector<int>& openings, double thickness, double tolerance) const {
-
-    if (!is_nurbs())
-        return as_nurbs().hollow(openings, thickness, tolerance);
-
-    return brep_hollow::shape(*this, openings, thickness, tolerance);
+BRep BRep::hollow(const std::vector<int>& openings, double thickness, double tolerance, bool sharp) const {
+    if (!std::isfinite(tolerance) || tolerance <= 0 || !std::isfinite(thickness) || thickness == 0
+        || !is_valid() || !is_solid())
+        throw std::invalid_argument("Hollowing requires a valid solid, finite nonzero thickness and positive tolerance");
+    for (int face : openings)
+        if (face < 0 || face >= face_count())
+            throw std::out_of_range("Hollowing face index is out of range");
+    if (!sharp && thickness < 0.0) {
+        try {
+            return brep_hollow::shape(is_nurbs() ? *this : as_nurbs(), openings, thickness, tolerance, false);
+        } catch (const std::invalid_argument&) {
+            throw;
+        } catch (const std::out_of_range&) {
+            throw;
+        } catch (const std::exception&) {
+        }
+    }
+    return brep_near::hollow_solid(*this, openings, thickness, tolerance, sharp);
 }
 }

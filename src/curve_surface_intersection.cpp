@@ -1,6 +1,7 @@
 #include "curve_surface_intersection.h"
 #include "closest.h"
 #include "curve_intersection.h"
+#include "flat_bvh.h"
 #include "intersection.h"
 #include "nurbs_interval.h"
 #include "nurbs_coincidence.h"
@@ -92,24 +93,39 @@ bool grow(Bounds& box, const Point& point, double weight) {
 
 bool bounds(const NurbsCurve& curve, Bounds& box) {
     box.lo = box.hi = curve.get_cv(0);
-    for (int i = 0; i < curve.cv_count(); ++i)
-        if (!grow(box, curve.get_cv(i), curve.weight(i)))
+    box.width = {};
+    for (int i = 0; i < curve.cv_count(); ++i) {
+        const Point point = curve.get_cv(i);
+        if (!grow(box, point, curve.weight(i)))
             return false;
+        if (i > 0)
+            box.width[0] += point.distance(curve.get_cv(i - 1));
+    }
     return true;
 }
 
 bool bounds(const NurbsSurface& surface, Bounds& box) {
     box.lo = box.hi = surface.get_cv(0, 0);
-    for (int i = 0; i < surface.cv_count(0); ++i)
-        for (int j = 0; j < surface.cv_count(1); ++j) {
+    box.width = {};
+    const int nu = surface.cv_count(0), nv = surface.cv_count(1);
+    nurbsknot::Scratch<double, 64> col_len(nv);
+    for (int j = 0; j < nv; ++j)
+        col_len.data[j] = 0.0;
+    for (int i = 0; i < nu; ++i) {
+        double row_len = 0.0;
+        for (int j = 0; j < nv; ++j) {
             const Point point = surface.get_cv(i, j);
             if (!grow(box, point, surface.weight(i, j)))
                 return false;
             if (i > 0)
-                box.width[0] = std::max(box.width[0], point.distance(surface.get_cv(i - 1, j)));
+                col_len.data[j] += point.distance(surface.get_cv(i - 1, j));
             if (j > 0)
-                box.width[1] = std::max(box.width[1], point.distance(surface.get_cv(i, j - 1)));
+                row_len += point.distance(surface.get_cv(i, j - 1));
         }
+        box.width[1] = std::max(box.width[1], row_len);
+    }
+    for (int j = 0; j < nv; ++j)
+        box.width[0] = std::max(box.width[0], col_len.data[j]);
     return true;
 }
 
@@ -1496,8 +1512,80 @@ void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurfa
         return;
     }
     const double precision = std::min(tolerance, (original_curve.roundoff + original_surface.roundoff) * 32.0);
-    std::vector<Part> work = {{curve, surface, 0}};
-    for (size_t iteration = 0; !work.empty() && iteration < 200000; ++iteration) {
+    std::vector<Part> work;
+    const std::vector<double> cs = curve.get_span_vector(), us = surface.get_span_vector(0), vs = surface.get_span_vector(1);
+    if (cs.size() >= 2 && us.size() >= 2 && vs.size() >= 2 && (cs.size() - 1) * (us.size() - 1) * (vs.size() - 1) > 4) {
+        std::vector<NurbsCurve> c_pieces;
+        std::vector<Bounds> c_boxes;
+        bool ok = true;
+        for (size_t i = 1; i < cs.size() && ok; ++i) {
+            if (!(cs[i] > cs[i - 1]))
+                continue;
+            NurbsCurve pc = curve;
+            Bounds cb;
+            if (!pc.trim(cs[i - 1], cs[i]) || !bounds(pc, cb)) {
+                ok = false;
+                break;
+            }
+            if (separated(cb, original_surface))
+                continue;
+            c_pieces.push_back(std::move(pc));
+            c_boxes.push_back(cb);
+        }
+        std::vector<NurbsSurface> s_pieces;
+        std::vector<Bounds> s_boxes;
+        std::vector<FlatBvh::Item> items;
+        double max_s_roundoff = 0.0;
+        for (size_t iu = 1; iu < us.size() && ok && !c_pieces.empty(); ++iu) {
+            if (!(us[iu] > us[iu - 1]))
+                continue;
+            NurbsSurface su = surface;
+            if (us.size() > 2 && !su.trim(0, {us[iu - 1], us[iu]})) {
+                ok = false;
+                break;
+            }
+            for (size_t iv = 1; iv < vs.size() && ok; ++iv) {
+                if (!(vs[iv] > vs[iv - 1]))
+                    continue;
+                NurbsSurface sv = su;
+                Bounds sb;
+                if ((vs.size() > 2 && !sv.trim(1, {vs[iv - 1], vs[iv]})) || !bounds(sv, sb)) {
+                    ok = false;
+                    break;
+                }
+                if (separated(original_curve, sb))
+                    continue;
+                const int idx = static_cast<int>(s_pieces.size());
+                max_s_roundoff = std::max(max_s_roundoff, sb.roundoff);
+                items.push_back({{sb.lo[0], sb.lo[1], sb.lo[2]}, {sb.hi[0], sb.hi[1], sb.hi[2]}, idx});
+                s_pieces.push_back(std::move(sv));
+                s_boxes.push_back(sb);
+            }
+        }
+        if (ok) {
+            FlatBvh bvh;
+            bvh.build(std::move(items));
+            std::vector<int> hits;
+            for (size_t ci = c_pieces.size(); ci-- > 0;) {
+                const Bounds& cb = c_boxes[ci];
+                hits.clear();
+                bvh.query_box({cb.lo[0], cb.lo[1], cb.lo[2]}, {cb.hi[0], cb.hi[1], cb.hi[2]}, cb.roundoff + max_s_roundoff,
+                              [&](int si) { hits.push_back(si); });
+                std::sort(hits.rbegin(), hits.rend());
+                for (int si : hits)
+                    if (!separated(cb, s_boxes[si]))
+                        work.push_back({c_pieces[ci], s_pieces[si], 0});
+            }
+            if (c_pieces.empty() || s_pieces.empty())
+                return;
+        } else {
+            work = {{curve, surface, 0}};
+        }
+    } else {
+        work = {{curve, surface, 0}};
+    }
+    const size_t work_limit = std::min<size_t>(1500000, std::max<size_t>(200000, 32000 * work.size()));
+    for (size_t iteration = 0; !work.empty() && iteration < work_limit; ++iteration) {
         Part part = std::move(work.back());
         work.pop_back();
         Bounds a;
@@ -1545,7 +1633,7 @@ void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurfa
             fail(result, "Curve/surface subdivision depth exceeded");
             return;
         }
-        const int direction = ca > sb ? 0 : (b.width[0] >= b.width[1] ? 1 : 2);
+        const int direction = std::max(ca, a.width[0]) > std::max({sb, b.width[0], b.width[1]}) ? 0 : (b.width[0] >= b.width[1] ? 1 : 2);
         if (!subdivide(part, direction, work)) {
             fail(result, "Curve/surface subdivision failed");
             return;

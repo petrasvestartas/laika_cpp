@@ -1,4 +1,6 @@
 #include "brep_thicken.h"
+#include "brep_check.h"
+#include "brep_sew.h"
 #include "brep_offset.h"
 #include "nurbs_offset.h"
 #include "nurbs_normal_sweep.h"
@@ -582,4 +584,29 @@ MINI_TEST("BRepThicken", "Original Trim Excludes Full Support Focal Zone") {
                 1e-5, fraction == .5 ? brep_classify::State::Inside : brep_classify::State::Outside, name);
     }
     finish_checks(name);
+}
+
+MINI_TEST("BRepThicken", "Multi-Face Sharp Rounded And Closed Sphere Sheet") {
+    constexpr double pi = 3.14159265358979323846;
+    const BRep sp = BRep::create_sphere(3.0);
+    const BRep sp_sheet = brep_sew::faces(sp, {0});
+    const BRep skin = brep_thicken::sheet(sp_sheet, 1.0, 0.5, true, 1e-7);
+    MINI_CHECK(skin.is_solid() && brep_check::check(skin).valid());
+    MINI_CHECK(std::abs(skin.volume_exact() - (4.0 * pi / 3.0) * (64.0 - 15.625)) <= 1e-4);
+
+    const BRep bx = BRep::create_box(10.0, 8.0, 10.0);
+    std::vector<int> legs;
+    for (int f = 0; f < bx.face_count(); ++f) {
+        const Point p = bx.m_surfaces[bx.m_faces[f].surface_index].point_at(0.5, 0.5);
+        if (p[0] < -4.9 || p[2] < -4.9)
+            legs.push_back(f);
+    }
+    MINI_CHECK(legs.size() == 2);
+    const BRep bracket = brep_sew::faces(bx, legs);
+    const BRep sharp_br = brep_thicken::sheet(bracket, 1.0, 0.0, true, 1e-7);
+    const BRep round_br = brep_thicken::sheet(bracket, 1.0, 0.0, false, 1e-7);
+    MINI_CHECK(sharp_br.is_solid() && brep_check::check(sharp_br).valid());
+    MINI_CHECK(round_br.is_solid() && brep_check::check(round_br).valid());
+    MINI_CHECK(std::abs(sharp_br.volume_exact() - 168.0) <= 1e-5);
+    MINI_CHECK(std::abs(round_br.volume_exact() - 8.0 * (20.0 + 0.25 * pi)) <= 1e-4);
 }

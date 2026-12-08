@@ -16,7 +16,9 @@
 #include "brep_draft.h"
 #include "brep_edge_frame.h"
 #include "brep_fillet.h"
+#include "brep_classify.h"
 #include "brep_measure.h"
+#include "brep_near.h"
 #include "brep_sew.h"
 #include "brep_sweep.h"
 #include "brep_thicken.h"
@@ -448,8 +450,24 @@ static double distance_to_triangle(const Point& p, const Point& a, const Point& 
     return std::sqrt(dot(r, r));
 }
 
-// The face of b through p (the nearest by its tessellation).
+// The face of b through p.
 static int face_through(const BRep& b, V3 p) {
+    const Point q(p.x, p.y, p.z);
+    const brep_classify::Solid cls(b, false);
+    int exact = -1;
+    double best_d = 1e-4;
+    for (int i = 0; i < b.face_count(); ++i) {
+        const Surface& s = b.m_surfaces[b.m_faces[i].surface_index];
+        const auto [u0, v0] = s.closest_parameters(q);
+        const double d = s.point_at(u0, v0).distance(q);
+        if (d >= best_d) continue;
+        const double p0 = s.period(0), p1 = s.period(1);
+        for (int k : (p0 > 0.0 ? std::vector<int>{0, -1, 1} : std::vector<int>{0}))
+            for (int j : (p1 > 0.0 ? std::vector<int>{0, -1, 1} : std::vector<int>{0}))
+                if (brep_classify::face_uv(cls, i, Point(u0 + k * p0, v0 + j * p1, 0.0), 1e-5) != brep_classify::State::Outside)
+                    best_d = d, exact = i;
+    }
+    if (exact >= 0) return exact;
     int best = -1;
     double nearest = 1e300;
     auto meshes = b.face_meshes();
@@ -457,38 +475,41 @@ static int face_through(const BRep& b, V3 p) {
         auto [pts, tris] = meshes[i].to_vertices_and_faces();
         for (const auto& t : tris)
             for (size_t k = 2; k < t.size(); ++k) {
-                double d = distance_to_triangle(Point(p.x, p.y, p.z), pts[t[0]], pts[t[k - 1]], pts[t[k]]);
+                double d = distance_to_triangle(q, pts[t[0]], pts[t[k - 1]], pts[t[k]]);
                 if (d < nearest) nearest = d, best = int(i);
             }
     }
     return best;
 }
 
-static BRep grown(const BRep& s, double d) {
-    return attempt("BRep::offset", s, [&] { return s.offset(d); });
+static BRep grown(const BRep& s, double d, bool sharp = false) {
+    return attempt("BRep::offset", s, [&] { return s.offset(d, 1e-7, sharp); });
 }
 
 // Shelled to a wall t thick (inward, or outward), open at the faces through the given points; none: a closed cavity,
 // the solid less itself shrunk.
-static BRep shelled(const BRep& s, const std::vector<V3>& open, double t, bool outward = false) {
+static BRep shelled(const BRep& s, const std::vector<V3>& open, double t, bool outward = false, bool sharp = true) {
     if (open.empty()) return D(s, grown(s, -t)); // hollow() without openings gives the inner body alone
     return attempt("BRep::hollow", s, [&] {
         std::vector<int> faces;
         for (V3 p : open) faces.push_back(face_through(s, p));
-        return s.hollow(faces, outward ? t : -t);
+        return s.hollow(faces, outward ? t : -t, 1e-7, sharp);
     });
 }
 
 // The face of the solid s through p, alone, as a sheet (its normal the solid's outward one), thickened by t along it.
 static BRep thickened(BRep s, V3 p, double t) {
-    return attempt("brep_thicken::face", s, [&] {
+    return attempt("brep_thicken::sheet", s, [&] {
         int f = face_through(s, p);
-        BRepOrientation o = s.face_orientation(f);
-        s.m_faces = {s.m_faces[f]};
-        s.m_shells.clear();
-        s.m_solids.clear();
-        s.add_shell({{0, o}});
-        return brep_thicken::face(s, t);
+        return brep_thicken::sheet(brep_sew::faces(s, {f}), t > 0 ? t : 0.0, t < 0 ? -t : 0.0, true);
+    });
+}
+
+static BRep thickened_sheet(const BRep& s, const std::vector<V3>& pts, double front, double back = 0.0, bool sharp = true) {
+    return attempt("brep_thicken::sheet", s, [&] {
+        std::vector<int> faces;
+        for (V3 p : pts) faces.push_back(face_through(s, p));
+        return brep_thicken::sheet(brep_sew::faces(s, faces), front, back, sharp);
     });
 }
 
@@ -569,7 +590,10 @@ static void cases_offset_shell_thicken() {
     CASES["offset/torus-grown-to-its-hole"] = [] { return grown(torus(4, 2), 2); };
     CASES["offset/torus-grown-past-its-hole"] = [] { return grown(torus(4, 2), 3); };
     CASES["offset/torus-shrunk"] = [] { return grown(torus(10, 3), -1.5); };
-    REFUSE["offset/l-block-grown-sharp"] = "BRep::offset has no choice of join: sharp edges only through offset_convex, and this solid is not convex";
+    CASES["offset/l-block-grown-sharp"] = [=] { return grown(prism(L, 0, 8), 1, true); };
+    CASES["scale/drilled-plate-grown-by-its-hole-ten-times-larger"] = [] {
+        return grown(D(box(-100, -100, 0, 100, 100, 40), cylz(30, 0, 0, -10, 50)), 30);
+    };
 
     auto bx = [] { return box(0, 0, 0, 10, 8, 6); };
     const V3 top{5, 4, 6};
@@ -581,8 +605,8 @@ static void cases_offset_shell_thicken() {
     CASES["shell/box-hairline-cavity"] = [=] { return shelled(bx(), {top}, 3.99); };
     CASES["shell/box-paper-thin"] = [=] { return shelled(bx(), {top}, 0.001); };
     CASES["shell/box-walls-meeting"] = [=] { return shelled(bx(), {top}, 4); };
-    CASES["shell/box-open-top-outward"] = [=] { return shelled(bx(), {top}, 1, true); };
-    CASES["shell/box-open-top-outward-sharp"] = [=] { return shelled(bx(), {top}, 1, true); };
+    CASES["shell/box-open-top-outward"] = [=] { return shelled(bx(), {top}, 1, true, false); };
+    CASES["shell/box-open-top-outward-sharp"] = [=] { return shelled(bx(), {top}, 1, true, true); };
     auto capsule = [] { return U(cylz(5, 0, 0, 0, 10), ball(5, {0, 0, 10})); };
     CASES["shell/capsule-open-at-its-dome"] = [=] { return shelled(capsule(), {{0, 0, 15}}, 1); };
     CASES["shell/capsule-open-base"] = [=] { return shelled(capsule(), {{0, 0, 0}}, 1); };
@@ -615,8 +639,8 @@ static void cases_offset_shell_thicken() {
     const Outline step{{0, 0}, {20, 0}, {20, 20}, {15, 20}, {15, 5}, {0, 5}};
     CASES["shell/l-block-open-at-its-step-sharp"] = [=] { return shelled(prism(step, 0, 20), {{7.5, 5, 10}}, 1); };
     CASES["shell/l-block-open-at-its-step-outward-sharp"] = [=] { return shelled(prism(step, 0, 20), {{7.5, 5, 10}}, 1, true); };
-    CASES["shell/l-block-open-top"] = [=] { return shelled(prism(L, 0, 8), {{2, 2, 8}}, 1); };
-    CASES["shell/l-block-open-top-sharp"] = [=] { return shelled(prism(L, 0, 8), {{2, 2, 8}}, 1); };
+    CASES["shell/l-block-open-top"] = [=] { return shelled(prism(L, 0, 8), {{2, 2, 8}}, 1, false, false); };
+    CASES["shell/l-block-open-top-sharp"] = [=] { return shelled(prism(L, 0, 8), {{2, 2, 8}}, 1, false, true); };
     CASES["shell/sphere-hollowed"] = [] { return shelled(ball(5, {0, 0, 0}), {}, 1); };
     auto ball_below = [](double h) { return shelled(D(ball(5, {0, 0, 0}), box(-6, -6, h, 6, 6, 6)), {{0, 0, h}}, 1); };
     CASES["shell/sphere-open-at-a-cap"] = [=] { return ball_below(3); };
@@ -641,11 +665,6 @@ static void cases_offset_shell_thicken() {
     CASES["thicken/sphere-skin"] = [] { return thickened(ball(5, {0, 0, 0}), {3, 0, 4}, 1); };
     CASES["thicken/spherical-cap"] = [] { return thickened(D(ball(10, {0, 0, 0}), box(-11, -11, -11, 11, 11, 6)), {0, 0, 10}, 2); };
     CASES["thicken/torus-inner-half"] = [] { return thickened(I(torus(6, 2), cylz(6, 0, 0, -3, 3)), {4, 0, 0}, 1); };
-    for (const char* c : {"thicken/angle-bracket-inward", "thicken/angle-bracket-rounded", "thicken/angle-bracket-sharp", "thicken/bent-flange",
-                          "thicken/bent-flange-past-its-bend", "thicken/cup-past-its-bend", "thicken/narrow-cup-thickened-twice-its-bend",
-                          "thicken/open-box-inward", "thicken/open-box-outward-rounded", "thicken/open-box-outward-sharp",
-                          "thicken/pan-thickened-three-times-its-bend", "thicken/v-bracket-sharp"})
-        REFUSE[c] = "brep_thicken::face thickens one face; this sheet has several";
 
     auto spheroid = [] { return scaled(ball(1, {0, 0, 0}), 6, 6, 3); };
     auto elliptic = [](double a, double b) { return scaled(cylz(1, 0, 0, 0, 10), a, b, 1); };
@@ -1061,13 +1080,173 @@ static void cases_constructed() {
     };
     CASES["loft/slab-pinched-on-four-guides"] = [=] { return on_guides({{12, 3.2, 0}, {18, -2.8, 8}, {15, 0.2, 19}, {3, 12.2, 24}}); };
     CASES["loft/square-spire-on-four-guides"] = [=] { return on_guides({{9, 9, 0}, {15, 15, 8}, {12, 12, 19}, {0, 0, 24}}); };
-    for (const char* c : {"sweep/helical-pipe", "sweep/helical-pipe-forty-turns", "sweep/helical-pipe-round-ends", "spline/pipe-on-planar-cubic", "spline/pipe-on-twisted-cubic",
-                          "spline/square-on-planar-cubic"})
-        REFUSE[c] = "brep_sweep::along runs along lines and arcs of circles only: no helix and no spline for a path";
-    REFUSE["sweep/round-cornered-pipe"] = "brep_sweep::along miters a corner of its path; it has no round joint";
-    REFUSE["sweep/narrowing-bend"] = "brep_sweep::along carries one section unchanged; it has no section that narrows round a bend";
-    for (const char* c : {"loft/twisted-tapering-square", "loft/twisted-thin-blade"})
-        REFUSE[c] = "brep_sweep::loft and skin rule straight between sections or rails; they take no spiral guide";
+    auto helical_pipe = [=](double turns, bool round) {
+        const Vector t0 = Vector(0, 10, 5.0 / (2 * PI)).normalized();
+        const BRep disk = brep_sweep::face({Curve::circle(Point(10, 0, 0), X3, t0.cross(X3), 1)});
+        return brep_sweep::along(disk, {brep_sweep::spiral(O3, Z3, 5, 2 * PI * turns, Point(10, 0, 0))}, 1e-7, round);
+    };
+    CASES["sweep/helical-pipe"] = [=] { return helical_pipe(3, false); };
+    CASES["sweep/helical-pipe-forty-turns"] = [=] { return helical_pipe(40, false); };
+    CASES["sweep/helical-pipe-round-ends"] = [=] { return helical_pipe(3, true); };
+    CASES["spline/pipe-on-planar-cubic"] = [=] {
+        const Vector t0 = Vector(3, -4, 0).normalized();
+        return brep_sweep::along(brep_sweep::face({Curve::circle(O3, Z3, t0.cross(Z3), 20)}),
+                                 {Curve(NurbsCurve::create(false, 3, {O3, Point(12, -16, 0), Point(32, -16, 0), Point(44, 0, 0)}))});
+    };
+    CASES["spline/pipe-on-twisted-cubic"] = [=] {
+        const Vector t0 = Vector(3, 4, 0).normalized();
+        return brep_sweep::along(brep_sweep::face({Curve::circle(O3, Z3, t0.cross(Z3), 8)}),
+                                 {Curve(NurbsCurve::create(false, 3, {O3, Point(12, 16, 0), Point(26, 8, 0), Point(24, 0, 16)}))});
+    };
+    CASES["spline/square-on-planar-cubic"] = [=] {
+        const Vector u(-0.6, 0.8, 0);
+        const BRep sq = brep_sweep::face(brep_sweep::polygon({O3 - u * 10 - Z3 * 10, O3 + u * 10 - Z3 * 10, O3 + u * 10 + Z3 * 10, O3 - u * 10 + Z3 * 10}));
+        return brep_sweep::along(sq, {Curve(NurbsCurve::create(false, 3, {O3, Point(16, 12, 0), Point(18, 26, 0), Point(12, 34, 0)}))});
+    };
+    CASES["sweep/round-cornered-pipe"] = [=] {
+        const BRep disk = brep_sweep::face({Curve::circle(Point(-30, 0, 0), Y3, Z3, 3)});
+        return brep_sweep::along(disk, polyline({Point(-30, 0, 0), O3, Point(0, 30, 0)}), 1e-7, false, true);
+    };
+    CASES["sweep/narrowing-bend"] = [=] {
+        auto ring_rails = [=](double h0) {
+            std::vector<Curve> r;
+            for (auto [sr, sz] : std::vector<std::pair<double, double>>{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}})
+                r.push_back(brep_sweep::spiral(O3, Z3, -12.0 * sz, PI / 2, Point(30 + sr * h0, 0, sz * h0), -12.0 * sr));
+            return r;
+        };
+        return brep_sweep::skin(ring_rails(9), {ring_rails(7)});
+    };
+    CASES["loft/twisted-thin-blade"] = [=] {
+        std::vector<Curve> rails;
+        for (const Point& p : {Point(20, -0.2, 0), Point(20, 0.2, 0), Point(-20, 0.2, 0), Point(-20, -0.2, 0)})
+            rails.push_back(brep_sweep::spiral(O3, Z3, 60, 2 * PI, p));
+        return brep_sweep::skin(rails);
+    };
+    CASES["loft/twisted-tapering-square"] = [=] {
+        std::vector<Curve> rails;
+        for (const Point& p : {Point(15, -15, 0), Point(15, 15, 0), Point(-15, 15, 0), Point(-15, -15, 0)})
+            rails.push_back(brep_sweep::spiral(O3, Z3, 80, PI, p, -20 * std::sqrt(2.0)));
+        return brep_sweep::skin(rails);
+    };
+    auto coons_block = [](const std::array<Curve, 4>& sides) {
+        std::array<Point, 4> top, low;
+        for (int i = 0; i < 4; ++i) {
+            top[i] = sides[i].point_at(sides[i].domain().first);
+            low[i] = Point(top[i][0], top[i][1], 0);
+        }
+        std::vector<BRep> sheets{brep_sweep::fill({sides[0], sides[1], sides[2], sides[3]}),
+                                 brep_sweep::face(brep_sweep::polygon({low[0], low[3], low[2], low[1]}))};
+        for (int i = 0; i < 4; ++i) {
+            int j = (i + 1) % 4;
+            NurbsCurve rev = sides[i].nurbs();
+            rev.reverse();
+            sheets.push_back(brep_sweep::face({seg(low[i], low[j]), seg(low[j], top[j]), Curve(rev), seg(top[i], low[i])}));
+        }
+        return brep_sew::solid(sheets);
+    };
+    CASES["fill/coons-patch-of-four-lines"] = [=] {
+        const std::vector<Curve> c = brep_sweep::polygon({Point(0, 0, 5), Point(10, 0, 5), Point(10, 10, 15), Point(0, 10, 5)});
+        return coons_block({c[0], c[1], c[2], c[3]});
+    };
+    CASES["fill/coons-patch-of-four-parabolas"] = [=] {
+        auto quad = [](Point a, Point b, Point c) { return Curve(NurbsCurve::create(false, 2, {a, b, c})); };
+        return coons_block({quad(Point(0, 0, 10), Point(5, 0, 14), Point(10, 0, 10)),
+                            quad(Point(10, 0, 10), Point(10, 5, 6), Point(10, 10, 10)),
+                            quad(Point(10, 10, 10), Point(5, 10, 6), Point(0, 10, 10)),
+                            quad(Point(0, 10, 10), Point(0, 5, 14), Point(0, 0, 10))});
+    };
+    CASES["integration/utah-teapot"] = [] {
+        auto ring_patches = [](const std::array<std::array<double, 2>, 4>& rz, std::vector<BRep>& out, bool knob = false) {
+            std::vector<Point> flat;
+            for (int i = 0; i < 4; ++i) {
+                const double r = rz[i][0], z = rz[i][1], c = (knob && i == 1) ? 0.45 : 0.56 * r;
+                flat.push_back(Point(r, 0, z));
+                flat.push_back(Point(r, -c, z));
+                flat.push_back(Point(c, -r, z));
+                flat.push_back(Point(0, -r, z));
+            }
+            NurbsSurface base = NurbsSurface::create(false, false, 3, 3, 4, 4, flat);
+            base.set_domain(0, 0, 1), base.set_domain(1, 0, 1);
+            for (int q = 0; q < 4; ++q) {
+                NurbsSurface s = base;
+                if (q > 0) s.transform(Xform::rotation_z(q * PI / 2));
+                out.push_back(brep_sew::face(s));
+            }
+        };
+        auto ring_cap = [](double r, double z) {
+            NurbsCurve q0 = NurbsCurve::create(false, 3, {Point(r, 0, z), Point(r, -0.56 * r, z), Point(0.56 * r, -r, z), Point(0, -r, z)});
+            std::vector<Curve> loop;
+            for (int q : {0, 3, 2, 1}) {
+                NurbsCurve cq = q0;
+                if (q > 0) cq.transform(Xform::rotation_z(q * PI / 2));
+                loop.push_back(Curve(cq));
+            }
+            return brep_sweep::face(loop);
+        };
+        auto sym_tube = [](const std::array<std::array<std::array<double, 3>, 4>, 4>& p0,
+                           const std::array<std::array<std::array<double, 3>, 4>, 4>& p1) {
+            std::vector<BRep> sheets;
+            for (const auto* net : {&p0, &p1}) {
+                for (double sy : {1.0, -1.0}) {
+                    std::vector<Point> flat;
+                    for (int i = 0; i < 4; ++i)
+                        for (int j = 0; j < 4; ++j) {
+                            const auto& c = (*net)[i][sy > 0 ? j : 3 - j];
+                            flat.push_back(Point(c[0], sy * c[1], c[2]));
+                        }
+                    NurbsSurface s = NurbsSurface::create(false, false, 3, 3, 4, 4, flat);
+                    s.set_domain(0, 0, 1), s.set_domain(1, 0, 1);
+                    sheets.push_back(brep_sew::face(s));
+                }
+            }
+            auto end_cap = [](const std::array<std::array<double, 3>, 4>& row) {
+                auto pt = [](const std::array<double, 3>& c, double sy) { return Point(c[0], sy * c[1], c[2]); };
+                NurbsCurve a = NurbsCurve::create(false, 3, {pt(row[0], 1), pt(row[1], 1), pt(row[2], 1), pt(row[3], 1)});
+                NurbsCurve b = NurbsCurve::create(false, 3, {pt(row[3], -1), pt(row[2], -1), pt(row[1], -1), pt(row[0], -1)});
+                return brep_sweep::face({Curve(a), Curve(b)});
+            };
+            sheets.push_back(end_cap(p0[0]));
+            sheets.push_back(end_cap(p1[3]));
+            return brep_sew::solid(sheets);
+        };
+
+        std::vector<BRep> body_s;
+        ring_patches({{{1.4, 2.4}, {1.3375, 2.53125}, {1.4375, 2.53125}, {1.5, 2.4}}}, body_s);
+        ring_patches({{{1.5, 2.4}, {1.75, 1.875}, {2.0, 1.35}, {2.0, 0.9}}}, body_s);
+        ring_patches({{{2.0, 0.9}, {2.0, 0.45}, {1.5, 0.225}, {1.5, 0.15}}}, body_s);
+        ring_patches({{{1.5, 0.15}, {1.5, 0.075}, {1.425, 0.0}, {0.0, 0.0}}}, body_s);
+        body_s.push_back(ring_cap(1.4, 2.4));
+        const BRep body = brep_sew::solid(body_s);
+
+        std::vector<BRep> lid_s;
+        ring_patches({{{0.0, 3.15}, {0.8, 3.15}, {0.0, 2.85}, {0.2, 2.7}}}, lid_s, true);
+        ring_patches({{{0.2, 2.7}, {0.4, 2.55}, {1.3, 2.55}, {1.3, 2.4}}}, lid_s);
+        lid_s.push_back(ring_cap(1.3, 2.4));
+        const BRep lid = brep_sew::solid(lid_s);
+
+        const BRep spout = sym_tube(
+            {{{{{1.7, 0, 1.425}, {1.7, -0.66, 1.425}, {1.7, -0.66, 0.6}, {1.7, 0, 0.6}}},
+              {{{2.6, 0, 1.425}, {2.6, -0.66, 1.425}, {3.1, -0.66, 0.825}, {3.1, 0, 0.825}}},
+              {{{2.3, 0, 2.1}, {2.3, -0.25, 2.1}, {2.4, -0.25, 2.025}, {2.4, 0, 2.025}}},
+              {{{2.7, 0, 2.4}, {2.7, -0.25, 2.4}, {3.3, -0.25, 2.4}, {3.3, 0, 2.4}}}}},
+            {{{{{2.7, 0, 2.4}, {2.7, -0.25, 2.4}, {3.3, -0.25, 2.4}, {3.3, 0, 2.4}}},
+              {{{2.8, 0, 2.475}, {2.8, -0.25, 2.475}, {3.525, -0.25, 2.49375}, {3.525, 0, 2.49375}}},
+              {{{2.9, 0, 2.475}, {2.9, -0.15, 2.475}, {3.45, -0.15, 2.5125}, {3.45, 0, 2.5125}}},
+              {{{2.8, 0, 2.4}, {2.8, -0.15, 2.4}, {3.2, -0.15, 2.4}, {3.2, 0, 2.4}}}}});
+
+        const BRep handle = sym_tube(
+            {{{{{-1.6, 0, 2.025}, {-1.6, -0.3, 2.025}, {-1.5, -0.3, 2.25}, {-1.5, 0, 2.25}}},
+              {{{-2.3, 0, 2.025}, {-2.3, -0.3, 2.025}, {-2.5, -0.3, 2.25}, {-2.5, 0, 2.25}}},
+              {{{-2.7, 0, 2.025}, {-2.7, -0.3, 2.025}, {-3.0, -0.3, 2.25}, {-3.0, 0, 2.25}}},
+              {{{-2.7, 0, 1.8}, {-2.7, -0.3, 1.8}, {-3.0, -0.3, 1.8}, {-3.0, 0, 1.8}}}}},
+            {{{{{-2.7, 0, 1.8}, {-2.7, -0.3, 1.8}, {-3.0, -0.3, 1.8}, {-3.0, 0, 1.8}}},
+              {{{-2.7, 0, 1.575}, {-2.7, -0.3, 1.575}, {-3.0, -0.3, 1.35}, {-3.0, 0, 1.35}}},
+              {{{-2.5, 0, 1.125}, {-2.5, -0.3, 1.125}, {-2.65, -0.3, 0.9375}, {-2.65, 0, 0.9375}}},
+              {{{-2.0, 0, 0.9}, {-2.0, -0.3, 0.9}, {-1.9, -0.3, 0.6}, {-1.9, 0, 0.6}}}}});
+
+        return U(U(U(body, lid), spout), handle);
+    };
+    REFUSE["integration/benchy"] = "not reconstructed: reference CAD model of 1385 faces";
 
     // a solid slid: the kernel's own sweep of a solid, cut from the stock where the case cuts
     CASES["swept/box-slid-aslant"] = [] { return brep_sweep::slide(box(0, 0, 0, 10, 6, 4), Vector(8, 5, 3)); };
@@ -1125,6 +1304,54 @@ static void cases_constructed() {
     CASES["swept/ball-swung-groove"] = [=] { return D(box(-6, -6, -8, 18, 18, 0), swung(ball(3, {12, 0, 0}, {0, 1, 0}), 0, 90)); };
     CASES["swept/square-bar-on-its-edge-swung"] = [=] { return swung(prism({{4, 0}, {6, 2}, {8, 0}, {6, -2}}, 0, 3), 0, 90); };
 
+    // a solid screwed about an axis
+    auto screwed = [](const BRep& tool, const Point& origin, const Vector& axis, double pitch, double start, double stop) {
+        const Vector w = axis.normalized();
+        const double a0 = start * PI / 180;
+        const Xform place = Xform::translation(w[0] * pitch * start / 360, w[1] * pitch * start / 360, w[2] * pitch * start / 360)
+            * (Xform::translation(origin[0], origin[1], origin[2]) * (Xform::rotation(w, a0) * Xform::translation(-origin[0], -origin[1], -origin[2])));
+        return brep_sweep::screw(moved(tool, place), origin, w, pitch, (stop - start) * PI / 180);
+    };
+    CASES["swept/tetrahedron-screwed"] = [=] {
+        const Point a(5, 1, 1), b(5, -1, -1), c(3, 1, -1), d(3, -1, 1);
+        const BRep tet = brep_sew::solid({brep_sweep::face(brep_sweep::polygon({a, b, c})), brep_sweep::face(brep_sweep::polygon({a, d, b})),
+                                          brep_sweep::face(brep_sweep::polygon({a, c, d})), brep_sweep::face(brep_sweep::polygon({b, d, c}))});
+        return screwed(tet, O3, Z3, 5, 0, 540);
+    };
+    CASES["swept/box-screwed-inside-a-rod"] = [=] { return D(cylz(5, 0, 0, 0, 20), screwed(box(2.5, -0.5, 2, 3.5, 0.5, 3), O3, Z3, 4, 0, 720)); };
+    CASES["swept/box-screwed-inside-a-tilted-rod"] = [=] {
+        const Vector u(2.0 / 3, -2.0 / 3, 1.0 / 3), v(2.0 / 3, 1.0 / 3, -2.0 / 3), w(1.0 / 3, 2.0 / 3, 2.0 / 3);
+        const Xform frame = Xform::from_axes(u, v, w);
+        const BRep rod = cyl(5, {0, 0, 0}, {20 * w[0], 20 * w[1], 20 * w[2]});
+        const BRep tool = moved(box(2.5, -0.5, 2, 3.5, 0.5, 3), frame);
+        return D(rod, screwed(tool, O3, w, 4, 0, 720));
+    };
+    CASES["scale/box-screwed-inside-a-rod-a-hundred-times-larger"] = [=] {
+        return D(cylz(500, 0, 0, 0, 2000), screwed(box(250, -50, 200, 350, 50, 300), O3, Z3, 400, 0, 720));
+    };
+    CASES["swept/ball-thread-groove"] = [] { return D(cylz(5, 0, 0, 0, 20), brep_sweep::screw(ball(1, {5, 0, -2}), O3, Z3, 4, 12 * PI)); };
+    CASES["swept/square-bar-screwed-partway-up-rod"] = [=] { return D(cylz(5, 0, 0, 0, 20), screwed(box(4, -8, -1, 12, 8, 1), O3, Z3, 6, -120, 600)); };
+    CASES["swept/square-bar-screwed-through-rod"] = [=] { return D(cylz(5, 0, 0, 0, 20), screwed(box(4, -8, -1, 12, 8, 1), O3, Z3, 6, -90, 1350)); };
+    CASES["swept/short-bar-screwed-through-rod"] = [=] { return D(cylz(5, 0, 0, 0, 20), screwed(box(4, -1.5, -1, 12, 1.5, 1), O3, Z3, 6, -90, 1350)); };
+    CASES["swept/fine-thread-with-sharp-crests"] = [=] { return D(cylz(5, 0, 0, 0, 20), screwed(box(4.5, -8, -0.45, 12, 8, 0.45), O3, Z3, 1, -180, 7380)); };
+    CASES["swept/ball-end-mill-screwed-across-ring-sector"] = [=] {
+        const double s = std::sqrt(0.5);
+        const BRep mill = brep_sweep::revolve(brep_sweep::face({brep_sweep::arc(xz(10, -1), xz(10 + s, -s), xz(11, 0)), seg(xz(11, 0), xz(11, 3)),
+                                                                seg(xz(11, 3), xz(10, 3)), seg(xz(10, 3), xz(10, -1))}),
+                                              Point(10, 0, 0), Z3);
+        return D(moved(ring_sector(8, 12, -2, 2, 60), Xform::rotation_z(-PI / 6)), screwed(mill, O3, Z3, 3, -60, 60));
+    };
+    CASES["swept/drum-screwed-across-ring-sector"] = [=] { return D(ring_sector(8, 12, -1, 1, 60), screwed(cylz(1, 10, 0, -0.5, 0.5), O3, Z3, 0.5, -140, 140)); };
+    CASES["swept/frustum-screwed-across-ring-sector"] = [=] {
+        return D(ring_sector(8, 12, -1, 1, 60), screwed(frustum(0.4, 1, {10, 0, -0.6}, {0, 0, 2}), O3, Z3, 2, -140, 140));
+    };
+    CASES["swept/ball-screwed-round-a-tight-helix"] = [] { return brep_sweep::screw(ball(2, {1.5, 0, 0}), O3, Z3, 3, 4 * PI); };
+    CASES["swept/ball-screwed-round-a-tight-helix-on-a-tilted-axis"] = [] {
+        const Vector w(1.0 / 3, 2.0 / 3, 2.0 / 3);
+        return brep_sweep::screw(ball(2, {1, -1, 0.5}), O3, w, 3, 4 * PI);
+    };
+    CASES["scale/ball-screwed-round-a-tight-helix-ten-times-larger"] = [] { return brep_sweep::screw(ball(20, {15, 0, 0}), O3, Z3, 30, 4 * PI); };
+
     CASES["parts/turned-shaft"] = [] {
         double h = 4 / std::sqrt(2.0);
         return turned({seg(xz(0, 0), xz(20, 0)), seg(xz(20, 0), xz(20, 60)), seg(xz(20, 60), xz(16, 60)), brep_sweep::arc(xz(16, 60), xz(16 - h, 64 - h), xz(12, 64)),
@@ -1152,23 +1379,28 @@ static void cases_constructed() {
         return U(U(turn, cyl(20, {-40, 0, 18}, {40, 0, 0})), cyl(20, {18, 0, -40}, {0, 0, 40}));
     };
 
-    // extrude and revolve up to a face: the kernel has no such feature; the boss is run on into the body it lands on and united
+    // extrude and revolve up to a face
     CASES["feature/pad-down-to-cylinder"] = [] {
-        BRep pad = brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon({Point(-3, -3, 15), Point(3, -3, 15), Point(3, 3, 15), Point(-3, 3, 15)})), Vector(0, 0, -15));
-        return U(cyl(10, {-20, 0, 0}, {40, 0, 0}), pad);
+        BRep body = cyl(10, {-20, 0, 0}, {40, 0, 0});
+        BRep sq = brep_sweep::face(brep_sweep::polygon({Point(-3, -3, 15), Point(3, -3, 15), Point(3, 3, 15), Point(-3, 3, 15)}));
+        return U(body, brep_sweep::extrude_to(sq, Vector(0, 0, -1), body));
     };
     CASES["feature/post-up-to-dome"] = [] {
         BRep shell = D(I(ball(20, {0, 0, 0}), box(-21, -21, 0, 21, 21, 21)), ball(18, {0, 0, 0}));
         BRep dome = U(cylz(20, 0, 0, -2, 0), shell);
-        return U(dome, brep_sweep::extrude(brep_sweep::face({ring(3, 0)}), Vector(0, 0, 19)));
+        return U(dome, brep_sweep::extrude_to(brep_sweep::face({ring(3, 0)}), Vector(0, 0, 1), dome));
     };
     CASES["feature/rib-revolved-to-a-stop"] = [] {
         BRep stop = moved(turned(xz_polygon({{0, 0}, {25, 0}, {25, 10}, {0, 10}}), PI / 12), Xform::rotation_z(2 * PI / 3));
         BRep base = U(cylz(10, 0, 0, 0, 10), stop);
-        return U(base, turned(xz_polygon({{5, 0}, {20, 0}, {20, 4}, {5, 4}}), 127.5 * PI / 180));
+        return U(base, brep_sweep::revolve_to(brep_sweep::face(xz_polygon({{5, 0}, {20, 0}, {20, 4}, {5, 4}})), O3, Z3, base));
     };
-    for (const char* c : {"feature/pad-down-to-cylinder", "feature/post-up-to-dome", "feature/rib-revolved-to-a-stop"})
-        WORKAROUND[c] = "no extrude or revolve up to a face: the boss is run on into the body it lands on and united";
+    CASES["feature/hole-through-the-upper-arm"] = [] {
+        BRep bracket = moved(brep_sweep::extrude(brep_sweep::face(xz_polygon({{0, 0}, {40, 0}, {40, 6}, {6, 6}, {6, 24}, {40, 24}, {40, 30}, {0, 30}})), Vector(0, 20, 0)),
+                             Xform::translation(0, -10, 0));
+        BRep hole = brep_sweep::face({Curve::circle(Point(28, 0, 30), Vector(1, 0, 0), Vector(0, 1, 0), 4)});
+        return D(bracket, brep_sweep::extrude_to(hole, Vector(0, 0, -1), bracket));
+    };
 }
 
 // ─────────────────────────────── chamfer ───────────────────────────────
@@ -1733,22 +1965,435 @@ static void cases_fillet() {
         return rounded_variably(b, {5 * std::cos(0.3), 5 * std::sin(0.3), 6}, 1, 1, 2);
     };
     CASES["fillet/variable-radius-to-a-point"] = [=] { return rounded_variably(cube(), {10, 10, 5}, 2, 2, 0); };
+
+    // Multi-face thicken and filleted-source offset/shell cases
+    auto angle_box = [] { return box(0, 0, 0, 10, 8, 10); };
+    CASES["thicken/angle-bracket-inward"] = [=] { return thickened_sheet(angle_box(), {{5, 4, 0}, {0, 4, 5}}, 0, 1, true); };
+    CASES["thicken/angle-bracket-rounded"] = [=] { return thickened_sheet(angle_box(), {{5, 4, 0}, {0, 4, 5}}, 1, 0, false); };
+    CASES["thicken/angle-bracket-sharp"] = [=] { return thickened_sheet(angle_box(), {{5, 4, 0}, {0, 4, 5}}, 1, 0, true); };
+    CASES["thicken/v-bracket-sharp"] = [] {
+        double h = 5 * std::sqrt(3.0);
+        BRep tri = brep_sweep::extrude(brep_sweep::face(xz_polygon({{0, 0}, {10, 0}, {5, h}})), Vector(0, 8, 0));
+        return thickened_sheet(tri, {{5, 4, 0}, {2.5, 4, 0.5 * h}}, 1, 0, true);
+    };
+    auto tray_box = [] { return box(0, 0, 0, 10, 10, 10); };
+    const std::vector<V3> tray_pts{{5, 5, 0}, {0, 5, 5}, {10, 5, 5}, {5, 0, 5}, {5, 10, 5}};
+    CASES["thicken/open-box-inward"] = [=] { return thickened_sheet(tray_box(), tray_pts, 0, 1, true); };
+    CASES["thicken/open-box-outward-rounded"] = [=] { return thickened_sheet(tray_box(), tray_pts, 1, 0, false); };
+    CASES["thicken/open-box-outward-sharp"] = [=] { return thickened_sheet(tray_box(), tray_pts, 1, 0, true); };
+    auto flange_solid = [] {
+        double s = std::sqrt(2.0);
+        return brep_sweep::extrude(
+            brep_sweep::face({seg(xz(-10, 0), xz(0, 0)), brep_sweep::arc(xz(0, 0), xz(s, 2 - s), xz(2, 2)),
+                              seg(xz(2, 2), xz(2, 12)), seg(xz(2, 12), xz(-10, 12)), seg(xz(-10, 12), xz(-10, 0))}),
+            Vector(0, 8, 0));
+    };
+    const std::vector<V3> flange_pts{{-5, 4, 0}, {std::sqrt(2.0), 4, 2 - std::sqrt(2.0)}, {2, 4, 7}};
+    CASES["thicken/bent-flange"] = [=] { return thickened_sheet(flange_solid(), flange_pts, 1, 0, true); };
+    CASES["thicken/bent-flange-past-its-bend"] = [=] { return thickened_sheet(flange_solid(), flange_pts, 0, 3, true); };
+    auto cup_solid = [](double c, double r, double H) {
+        BRep s = cylz(c + r, 0, 0, 0, H);
+        return rounded(s, circles(s, c + r, [](const Curve& cv) { return std::abs(cv.origin()[2]) < 1e-7; }), r);
+    };
+    auto cup_thickened = [=](double c, double r, double H, double t) {
+        double s = r / std::sqrt(2.0);
+        return thickened_sheet(cup_solid(c, r, H), {{0, 0, 0}, {c + s, 0, r - s}, {c + r, 0, 0.5 * (r + H)}}, 0, t, true);
+    };
+    CASES["thicken/cup-past-its-bend"] = [=] { return cup_thickened(4, 2, 10, 3); };
+    CASES["thicken/narrow-cup-thickened-twice-its-bend"] = [=] { return cup_thickened(3, 2, 10, 4); };
+    CASES["thicken/pan-thickened-three-times-its-bend"] = [=] { return cup_thickened(5, 1, 8, 3); };
+
+    auto ball_on_plate = [](double rf) {
+        BRep b = U(cylz(8, 0, 0, -2, 0), ball(3, {0, 0, 1}));
+        return rounded(b, circles(b, std::sqrt(8.0)), rf);
+    };
+    CASES["offset/filleted-ball-on-plate-grown-past-its-fillet"] = [=] { return grown(ball_on_plate(1.0), 2.0); };
+    CASES["offset/filleted-ball-on-plate-grown-twice-its-fillet"] = [=] { return grown(ball_on_plate(1.5), 3.0); };
+    CASES["offset/filleted-blind-bore-grown-past-its-fillet"] = [] {
+        BRep b = D(cylz(10, 0, 0, 0, 8), cylz(5, 0, 0, 2, 9));
+        b = rounded(b, circles(b, 5.0, [](const Curve& c) { return std::abs(c.origin()[2] - 2.0) < 1e-7; }), 2.0);
+        return grown(b, 3.0);
+    };
+    auto cone_boss = [](double rf) {
+        BRep b = U(cylz(8, 0, 0, -2, 0), frustum(4, 1, {0, 0, 0}, {0, 0, 6}));
+        return rounded(b, circles(b, 4.0, [](const Curve& c) { return std::abs(c.origin()[2]) < 1e-7; }), rf);
+    };
+    CASES["offset/filleted-cone-boss-grown-by-its-fillet"] = [=] { return grown(cone_boss(1.0), 1.0); };
+    CASES["offset/filleted-cone-boss-grown-past-its-fillet"] = [=] { return grown(cone_boss(1.0), 2.0); };
+    CASES["offset/filleted-cone-boss-grown-twice-its-fillet"] = [=] { return grown(cone_boss(1.5), 3.0); };
+    CASES["offset/filleted-post-grown-past-its-fillet"] = [] {
+        BRep b = U(cylz(8, 0, 0, -4, 0), cylz(3, 0, 0, 0, 8));
+        b = rounded(b, circles(b, 3.0, [](const Curve& c) { return std::abs(c.origin()[2]) < 1e-7; }), 2.0);
+        return grown(b, 3.0);
+    };
+    CASES["offset/frustum-top-rounded-shrunk-past-its-round"] = [] {
+        BRep b = frustum(6, 3, {0, 0, 0}, {0, 0, 6});
+        b = rounded(b, circles(b, 3.0), 1.5);
+        return grown(b, -2.0);
+    };
+    auto rounded_frustum_solid = [] {
+        BRep b = frustum(6, 3, {0, 0, 0}, {0, 0, 6});
+        std::vector<int> rims = circles(b, 6.0);
+        for (int e : circles(b, 3.0)) rims.push_back(e);
+        return rounded(b, rims, 1.5);
+    };
+    CASES["offset/rounded-frustum-shrunk-past-its-rounds"] = [=] { return grown(rounded_frustum_solid(), -2.0); };
+    CASES["offset/rounded-frustum-shrunk-to-a-stub"] = [=] { return grown(rounded_frustum_solid(), -2.5); };
+    auto rounded_hemi_solid = [] {
+        BRep b = D(ball(5, {0, 0, 0}), box(-6, -6, -6, 6, 6, 0));
+        return rounded(b, circles(b, 5.0, [](const Curve& c) { return std::abs(c.z()[2]) > 0.9; }), 1.0);
+    };
+    CASES["offset/rounded-hemisphere-shrunk-past-its-round"] = [=] { return grown(rounded_hemi_solid(), -1.5); };
+    auto rounded_puck_solid = [] {
+        BRep b = cylz(6, 0, 0, 0, 10);
+        return rounded(b, circles(b, 6.0), 2.0);
+    };
+    CASES["offset/rounded-puck-shrunk-by-its-rounds"] = [=] { return grown(rounded_puck_solid(), -2.0); };
+    CASES["offset/rounded-puck-shrunk-past-its-rounds"] = [=] { return grown(rounded_puck_solid(), -3.0); };
+    auto turned_post_solid = [] {
+        BRep b = U(cylz(5, 0, 0, 0, 6), frustum(5, 2, {0, 0, 6}, {0, 0, 4}));
+        return rounded(b, circles(b, 5.0, [](const Curve& c) { return std::abs(c.origin()[2] - 6.0) < 1e-7; }), 1.0);
+    };
+    CASES["offset/turned-post-shrunk-past-its-round"] = [=] { return grown(turned_post_solid(), -1.5); };
+    CASES["offset/turned-post-shrunk-twice-past-its-round"] = [=] { return grown(turned_post_solid(), -2.0); };
+    CASES["offset/l-block-rounded-inside-grown-past-its-round"] = [] {
+        BRep b = xy_prism({{0, 0}, {20, 0}, {20, 5}, {5, 5}, {5, 15}, {0, 15}}, 8);
+        b = rounded(b, uprights(b, {{5, 5}}), 4.0);
+        return grown(b, 5.0);
+    };
+    CASES["offset/pocketed-block-grown-past-its-corners"] = [] {
+        BRep pocket = at(brep_sweep::extrude(brep_sweep::face(rounded_rectangle(-10, -7, 10, 7, 2)), Vector(0, 0, 7)), {0, 0, 4});
+        return grown(D(box(-20, -15, 0, 20, 15, 10), pocket), 3.0);
+    };
+    CASES["offset/windowed-plate-grown-past-its-corners"] = [] {
+        BRep window = at(brep_sweep::extrude(brep_sweep::face(rounded_rectangle(-10, -7, 10, 7, 2)), Vector(0, 0, 6)), {0, 0, -1});
+        return grown(D(box(-20, -15, 0, 20, 15, 4), window), 3.0);
+    };
+
+    CASES["shell/frustum-bottom-rounded-shelled-open-past-its-round"] = [] {
+        BRep b = frustum(6, 3, {0, 0, 0}, {0, 0, 6});
+        b = rounded(b, circles(b, 6.0), 1.5);
+        return shelled(b, {{0, 0, 6}}, 2.0);
+    };
+    CASES["shell/puck-bottom-rounded-shelled-open-past-its-round"] = [] {
+        BRep b = cylz(6, 0, 0, 0, 10);
+        b = rounded(b, circles(b, 6.0, [](const Curve& c) { return std::abs(c.origin()[2]) < 1e-7; }), 2.0);
+        return shelled(b, {{0, 0, 10}}, 3.0);
+    };
+    auto rounded_plate_box = [] {
+        BRep b = box(0, 0, 0, 20, 14, 10);
+        return rounded(b, uprights(b, {{0, 0}, {20, 0}, {20, 14}, {0, 14}}), 2.0);
+    };
+    CASES["shell/round-consumed"] = [=] { return shelled(rounded_plate_box(), {{10, 7, 10}}, 3.0); };
+    CASES["shell/round-shrunk-to-an-edge"] = [=] { return shelled(rounded_plate_box(), {{10, 7, 10}}, 2.0); };
+    CASES["shell/rounded-tray"] = [=] { return shelled(rounded_plate_box(), {{10, 7, 10}}, 1.0); };
+    CASES["shell/rounded-frustum-hollowed-past-its-rounds"] = [=] { return shelled(rounded_frustum_solid(), {}, 2.0); };
+    CASES["shell/rounded-hemisphere-hollowed-past-its-round"] = [=] { return shelled(rounded_hemi_solid(), {}, 2.0); };
+    CASES["shell/rounded-puck-hollowed-past-its-rounds"] = [=] { return shelled(rounded_puck_solid(), {}, 3.0); };
 }
 
 // ─────────────────────────────── edit ───────────────────────────────
 
+// Every face of `after` whose surface does not lie on any face of `before`: the faces a boolean, fillet or chamfer added.
+static std::vector<int> new_faces(const BRep& before, const BRep& after) {
+    std::vector<Surface> base;
+    for (int f = 0; f < before.face_count(); ++f) {
+        const Surface& raw = before.m_surfaces[before.m_faces[f].surface_index];
+        Surface s = raw.kind() == Surface::Kind::Nurbs ? Surface::recognized(raw.nurbs(), 1e-8) : raw;
+        if (s.kind() == Surface::Kind::Plane) s.set_domain(0, -1e5, 1e5), s.set_domain(1, -1e5, 1e5);
+        else if (s.kind() == Surface::Kind::Cylinder) s.set_domain(0, 0, 2 * PI), s.set_domain(1, -1e5, 1e5);
+        else if (s.kind() == Surface::Kind::Sphere) s.set_domain(0, 0, 2 * PI), s.set_domain(1, -0.5 * PI, 0.5 * PI);
+        else if (s.kind() == Surface::Kind::Torus) s.set_domain(0, 0, 2 * PI), s.set_domain(1, 0, 2 * PI);
+        else if (s.kind() == Surface::Kind::Cone && std::abs(std::sin(s.minor())) > 1e-9) {
+            const double va = -s.radius() / std::sin(s.minor());
+            s.set_domain(0, 0, 2 * PI);
+            if (std::sin(s.minor()) > 0) s.set_domain(1, va, va + 1e5);
+            else s.set_domain(1, va - 1e5, va);
+        }
+        base.push_back(std::move(s));
+    }
+    std::vector<int> added;
+    for (int f = 0; f < after.face_count(); ++f) {
+        Point p_in;
+        Vector n_in;
+        if (!brep_near::face_interior_sample(after, f, p_in, n_in)) continue;
+        n_in = n_in.normalized();
+        std::vector<Point> pts = {p_in};
+        for (const BRepRef& wr : after.m_faces[f].wires)
+            for (const BRepRef& r : after.m_wires[wr.index].edges) {
+                if (after.m_edges[r.index].degenerated || after.m_edges[r.index].curve_3d_index < 0) continue;
+                Curve ec = after.edge_curve(r.index);
+                pts.push_back(ec.point_at(0.5 * (ec.domain().first + ec.domain().second)));
+            }
+        bool on_before = false;
+        for (const Surface& sb : base) {
+            const auto [u, v] = sb.closest_parameters(p_in);
+            if (sb.point_at(u, v).distance(p_in) > 1e-4) continue;
+            const Vector nb = sb.normal_at(u, v);
+            if (nb.magnitude() > 0.5 && std::abs(nb.normalized().dot(n_in)) < 1.0 - 1e-3) continue;
+            bool all_on = true;
+            for (const Point& q : pts)
+                if (sb.distance(q) > 2e-4) { all_on = false; break; }
+            if (all_on) { on_before = true; break; }
+        }
+        if (!on_before) added.push_back(f);
+    }
+    return added;
+}
+
+static std::vector<int> circle_edges(const BRep& b, double radius, double z_at = 1e300, bool horizontal = false) {
+    std::vector<int> found;
+    for (int e = 0; e < b.edge_count(); ++e) {
+        if (b.m_edges[e].curve_3d_index < 0 || b.m_edges[e].degenerated) continue;
+        Curve raw = b.edge_curve(e);
+        Curve c = raw.kind() == Curve::Kind::Nurbs ? Curve::recognized(raw.nurbs(), 1e-8) : raw;
+        if (c.kind() == Curve::Kind::Circle && std::abs(c.radius() - radius) < 1e-5
+            && (z_at > 1e200 || std::abs(c.origin()[2] - z_at) < 1e-5)
+            && (!horizontal || std::abs(c.z()[2]) > 0.9))
+            found.push_back(e);
+    }
+    return found;
+}
+
+static BRep deleted(const BRep& s, const std::vector<int>& faces) {
+    return attempt("brep_tweak::delete_faces", s, [&] { return brep_tweak::delete_faces(s, faces); });
+}
+
+static BRep deleted_feature(const BRep& before, const BRep& after) {
+    return deleted(after, new_faces(before, after));
+}
+
 static void cases_edit() {
+    auto shaft = [] { return cylz(5, 0, 0, 0, 20); };
+
+    CASES["edit/ball-flat-deleted"] = [] {
+        BRep b = ball(5, {0, 0, 0});
+        return deleted_feature(b, D(b, box(-6, -6, 3, 6, 6, 6)));
+    };
+    CASES["edit/ball-on-plate-root-bevel-deleted"] = [] {
+        BRep base = U(cylz(8, 0, 0, -2, 0), ball(3, {0, 0, 1}));
+        return deleted_feature(base, U(base, frustum(4, 3, {0, 0, 0}, {0, 0, 1})));
+    };
+    CASES["edit/ball-on-plate-root-round-deleted"] = [] {
+        BRep base = U(cylz(8, 0, 0, -2, 0), ball(3, {0, 0, 1}));
+        return deleted_feature(base, rounded(base, circle_edges(base, std::sqrt(8.0), 0.0), 1.0));
+    };
+    CASES["edit/blind-bore-floor-bevel-deleted"] = [] {
+        BRep b = box(-10, -10, 0, 10, 10, 10);
+        BRep sharp = D(b, cylz(4, 0, 0, 4, 11));
+        BRep part = D(b, U(cylz(4, 0, 0, 5, 11), frustum(3, 4, {0, 0, 4}, {0, 0, 1})));
+        return deleted_feature(sharp, part);
+    };
+    CASES["edit/blind-bore-floor-round-deleted"] = [] {
+        BRep sharp = D(box(-10, -10, 0, 10, 10, 10), cylz(4, 0, 0, 4, 11));
+        return deleted_feature(sharp, rounded(sharp, circle_edges(sharp, 4.0, 4.0), 1.0));
+    };
+    CASES["edit/block-bevel-deleted"] = [] {
+        BRep b = box(0, 0, 0, 20, 10, 10);
+        return deleted_feature(b, brep_chamfer::chamfer(b, {{edge_at(b, {20, 5, 10}), 3, 3}}));
+    };
+    CASES["edit/block-edge-round-deleted"] = [] {
+        BRep b = box(0, 0, 0, 20, 10, 10);
+        return deleted_feature(b, rounded(b, std::vector<V3>{{20, 5, 10}}, 2.0));
+    };
     CASES["edit/block-top-moved-up"] = [] {
         BRep b = D(box(0, 0, 0, 40, 30, 10), cylz(5, 20, 15, -1, 11));
         return brep_tweak::move(b, {{face_through(b, {5, 5, 10}), 6}});
+    };
+    CASES["edit/block-two-rounds-deleted"] = [] {
+        BRep b = box(0, 0, 0, 20, 10, 10);
+        return deleted_feature(b, rounded(b, std::vector<V3>{{10, 0, 10}, {10, 10, 10}}, 2.0));
+    };
+    CASES["edit/boss-deleted"] = [] {
+        BRep plate = cylz(8, 0, 0, -4, 0);
+        return deleted_feature(plate, U(plate, cylz(3, 0, 0, 0, 8)));
+    };
+    CASES["edit/boss-root-round-deleted"] = [] {
+        BRep base = U(cylz(8, 0, 0, -4, 0), cylz(3, 0, 0, 0, 8));
+        return deleted_feature(base, rounded(base, circle_edges(base, 3.0, 0.0), 1.0));
+    };
+    CASES["edit/box-every-round-deleted"] = [] {
+        BRep b = box(0, 0, 0, 20, 16, 12);
+        return deleted_feature(b, rounded_all(b, 2.0));
+    };
+    CASES["edit/countersink-deleted"] = [] {
+        BRep drilled = D(box(0, 0, 0, 20, 10, 10), cylz(2, 10, 5, -1, 11));
+        return deleted_feature(drilled, D(drilled, frustum(2, 5, {10, 5, 8}, {0, 0, 3})));
+    };
+    CASES["edit/cube-corner-rounds-deleted"] = [] {
+        BRep b = box(0, 0, 0, 10, 10, 10);
+        return deleted_feature(b, rounded(b, std::vector<V3>{{10, 5, 10}, {5, 10, 10}, {10, 10, 5}}, 2.0));
+    };
+    CASES["edit/cylinder-both-rims-rounds-deleted"] = [] {
+        BRep b = cylz(6, 0, 0, 0, 10);
+        return deleted_feature(b, rounded(b, circle_edges(b, 6.0), 2.0));
+    };
+    CASES["edit/cylinder-rim-bevel-deleted"] = [] {
+        BRep b = cylz(6, 0, 0, 0, 10);
+        return deleted_feature(b, brep_chamfer::chamfer(b, {{edge_at(b, {0, 6, 10}), 2, 2}}));
+    };
+    CASES["edit/cylinder-rim-round-deleted"] = [] {
+        BRep b = cylz(6, 0, 0, 0, 10);
+        return deleted_feature(b, rounded(b, circle_edges(b, 6.0, 10.0), 2.0));
+    };
+    CASES["edit/domed-post-cap-turned-rounds-deleted"] = [] {
+        BRep dome = moved(D(ball(5, {0, 0, 3}), box(-6, -6, -3, 6, 6, 6)), Xform::rotation_z(1.5));
+        BRep base = U(cylz(4, 0, 0, 0, 6), dome);
+        return deleted_feature(base, rounded(base, circle_edges(base, 4.0, 6.0), 1.0));
+    };
+    CASES["edit/domed-post-round-deleted"] = [] {
+        BRep dome = D(ball(5, {0, 0, 3}), box(-6, -6, -3, 6, 6, 6));
+        BRep base = U(cylz(4, 0, 0, 0, 6), dome);
+        return deleted_feature(base, rounded(base, circle_edges(base, 4.0, 6.0), 1.0));
+    };
+    CASES["edit/double-frustum-ridge-round-deleted"] = [] {
+        BRep base = U(frustum(3, 5, {0, 0, 0}, {0, 0, 4}), frustum(5, 2, {0, 0, 4}, {0, 0, 4}));
+        return deleted_feature(base, rounded(base, circle_edges(base, 5.0, 4.0), 1.0));
+    };
+    CASES["edit/double-frustum-turned-rounds-deleted"] = [] {
+        BRep base = U(frustum(3, 5, {0, 0, 0}, {0, 0, 4}), moved(frustum(5, 2, {0, 0, 4}, {0, 0, 4}), Xform::rotation_z(2.0)));
+        return deleted_feature(base, rounded(base, circle_edges(base, 5.0, 4.0), 1.0));
+    };
+    CASES["edit/frustum-flat-deleted"] = [] {
+        BRep fr = frustum(6, 3, {0, 0, 0}, {0, 0, 20});
+        return deleted_feature(fr, D(fr, box(-7, -7, -1, 7, -4, 21)));
+    };
+    CASES["edit/frustum-rim-bevel-deleted"] = [] {
+        BRep part = U(frustum(6, 3.5, {0, 0, 0}, {0, 0, 5}), frustum(3.5, 2, {0, 0, 5}, {0, 0, 1}));
+        return deleted(part, {face_through(part, {2.75, 0, 5.5})});
+    };
+    CASES["edit/frustum-rim-round-deleted"] = [] {
+        BRep fr = frustum(6, 3, {0, 0, 0}, {0, 0, 6});
+        return deleted_feature(fr, rounded(fr, circle_edges(fr, 3.0, 6.0), 1.0));
+    };
+    CASES["edit/frustum-ring-groove-deleted"] = [] {
+        BRep fr = frustum(6, 3, {0, 0, 0}, {0, 0, 20});
+        BRep tool = D(cylz(10, 0, 0, 8, 12), cylz(4, 0, 0, 7, 13));
+        return deleted_feature(fr, D(fr, tool));
+    };
+    CASES["edit/half-torus-both-rims-rounds-deleted"] = [] {
+        BRep half = D(torus(6, 2), box(-10, -10, -3, 10, 10, 0));
+        return deleted_feature(half, rounded(half, edges_at_height(half, 0.0), 0.5));
+    };
+    CASES["edit/half-torus-outer-rim-round-deleted"] = [] {
+        BRep half = D(torus(6, 2), box(-10, -10, -3, 10, 10, 0));
+        return deleted_feature(half, rounded(half, circle_edges(half, 8.0, 0.0, true), 0.5));
+    };
+    CASES["edit/hemisphere-rim-round-deleted"] = [] {
+        BRep half = D(ball(5, {0, 0, 0}), box(-6, -6, -6, 6, 6, 0));
+        return deleted_feature(half, rounded(half, circle_edges(half, 5.0, 0.0, true), 1.0));
+    };
+    CASES["edit/hole-both-rim-rounds-deleted"] = [] {
+        BRep drilled = D(box(0, 0, 0, 20, 10, 10), cylz(2, 10, 5, -1, 11));
+        return deleted_feature(drilled, rounded(drilled, circle_edges(drilled, 2.0), 1.0));
+    };
+    CASES["edit/hole-deleted"] = [] {
+        BRep b = box(0, 0, 0, 20, 10, 10);
+        return deleted_feature(b, D(b, cylz(3, 10, 5, -1, 11)));
+    };
+    CASES["edit/hole-rim-round-deleted"] = [] {
+        BRep drilled = D(box(0, 0, 0, 20, 10, 10), cylz(2, 10, 5, -1, 11));
+        return deleted_feature(drilled, rounded(drilled, circle_edges(drilled, 2.0, 10.0), 1.0));
     };
     CASES["edit/hole-widened"] = [] {
         BRep b = D(box(0, 0, 0, 40, 30, 8), cylz(5, 20, 15, -1, 9));
         return brep_tweak::move(b, {{face_through(b, {25, 15, 4}), -2}});
     };
+    CASES["edit/holes-widened-until-merged"] = [] {
+        BRep b = D(D(box(0, 0, 0, 40, 30, 8), cylz(3, 15, 15, -1, 9)), cylz(3, 25, 15, -1, 9));
+        return attempt("brep_tweak::move", b, [&] {
+            return brep_tweak::move(b, {{face_through(b, {18, 15, 4}), -3.0}, {face_through(b, {28, 15, 4}), -3.0}});
+        });
+    };
+    CASES["edit/hub-keyway-deleted"] = [] {
+        BRep hub = D(cylz(10, 0, 0, 0, 20), cylz(4, 0, 0, -1, 21));
+        return deleted_feature(hub, D(hub, box(-1, -5, -1, 1, 0, 21)));
+    };
+    CASES["edit/l-block-inside-round-deleted"] = [] {
+        BRep l = xy_prism({{0, 0}, {20, 0}, {20, 5}, {5, 5}, {5, 15}, {0, 15}}, 8);
+        return deleted_feature(l, rounded(l, uprights(l, {{5, 5}}), 2.0));
+    };
     CASES["edit/l-block-riser-moved"] = [] {
         BRep b = brep_sweep::extrude(brep_sweep::face(xz_polygon({{0, 0}, {40, 0}, {40, 10}, {15, 10}, {15, 30}, {0, 30}})), Vector(0, 20, 0));
         return brep_tweak::move(b, {{face_through(b, {15, 10, 20}), 10}});
+    };
+    CASES["edit/l-block-step-deleted"] = [] {
+        BRep l = xy_prism({{0, 0}, {20, 0}, {20, 5}, {5, 5}, {5, 15}, {0, 15}}, 8);
+        return deleted(l, {face_through(l, {12, 5, 4}), face_through(l, {5, 10, 4})});
+    };
+    CASES["edit/open-slot-deleted"] = [] {
+        BRep b = box(0, 0, 0, 20, 10, 10);
+        BRep cutter = at(brep_sweep::extrude(brep_sweep::face({seg(Point(8, -1, 0), Point(12, -1, 0)), seg(Point(12, -1, 0), Point(12, 5, 0)),
+                                                               arc_xy(10, 5, 2, 0, 180), seg(Point(8, 5, 0), Point(8, -1, 0))}),
+                                             Vector(0, 0, 12)),
+                         {0, 0, -1});
+        return deleted_feature(b, D(b, cutter));
+    };
+    CASES["edit/rounded-block-top-moved-up"] = [] {
+        BRep b = box(0, 0, 0, 40, 30, 10);
+        BRep r = rounded(b, std::vector<V3>{{20, 30, 10}}, 3.0);
+        return attempt("brep_tweak::transform", r, [&] {
+            std::vector<int> fs = new_faces(b, r);
+            fs.push_back(face_through(r, {20, 15, 10}));
+            return brep_tweak::transform(r, fs, Xform::translation(0, 0, 6));
+        });
+    };
+    CASES["edit/rounded-box-top-rim-chain-deleted"] = [] {
+        BRep b = box(0, 0, 0, 20, 12, 8);
+        BRep c = rounded(b, uprights(b, {{0, 0}, {20, 0}, {20, 12}, {0, 12}}), 3.0);
+        return deleted_feature(c, rounded(c, edges_at_height(c, 8.0), 1.0));
+    };
+    CASES["edit/rounded-frustum-rounds-deleted"] = [] {
+        BRep fr = frustum(6, 3, {0, 0, 0}, {0, 0, 6});
+        std::vector<int> rims = circle_edges(fr, 6.0);
+        for (int e : circle_edges(fr, 3.0)) rims.push_back(e);
+        return deleted_feature(fr, rounded(fr, rims, 1.5));
+    };
+    CASES["edit/rounded-frustum-top-round-deleted"] = [] {
+        BRep fr = frustum(6, 3, {0, 0, 0}, {0, 0, 6});
+        BRep bot = rounded(fr, circle_edges(fr, 6.0, 0.0), 1.5);
+        return deleted_feature(bot, rounded(bot, circle_edges(bot, 3.0, 6.0), 1.5));
+    };
+    CASES["edit/shaft-flat-deleted"] = [=] {
+        BRep s = shaft();
+        return deleted_feature(s, D(s, box(-6, -6, -1, 6, -4, 21)));
+    };
+    CASES["edit/shaft-open-keyway-deleted"] = [=] {
+        BRep s = shaft();
+        return deleted_feature(s, D(s, box(-1, -6, 8, 1, -3, 21)));
+    };
+    CASES["edit/shaft-ring-groove-deleted"] = [=] {
+        BRep s = shaft();
+        return deleted_feature(s, D(s, D(cylz(6, 0, 0, 8, 12), cylz(4, 0, 0, 7, 13))));
+    };
+    CASES["edit/shaft-round-groove-deleted"] = [=] {
+        BRep s = shaft();
+        return deleted_feature(s, D(s, torus(5, 1.5, {0, 0, 10})));
+    };
+    CASES["edit/shaft-two-flats-deleted"] = [=] {
+        BRep s = shaft();
+        return deleted_feature(s, D(D(s, box(4, -6, -1, 7, 6, 21)), box(-7, -6, -1, -4, 6, 21)));
+    };
+    CASES["edit/shaft-v-groove-deleted"] = [=] {
+        BRep s = shaft();
+        BRep tool = brep_sweep::revolve(brep_sweep::face(xz_polygon({{3, 10}, {7, 6}, {7, 14}})), Point(0, 0, 0), Vector(0, 0, 1), 2 * PI);
+        return deleted_feature(s, D(s, tool));
+    };
+    CASES["edit/side-notch-deleted"] = [] {
+        BRep b = box(0, 0, 0, 20, 10, 10);
+        return deleted_feature(b, D(b, cylz(3, 10, 0, -1, 11)));
+    };
+    CASES["edit/tube-bore-ring-groove-deleted"] = [] {
+        BRep tubed = D(cylz(10, 0, 0, 0, 20), cylz(4, 0, 0, -1, 21));
+        return deleted_feature(tubed, D(tubed, cylz(6, 0, 0, 8, 12)));
+    };
+    CASES["edit/turned-post-cone-turned-rounds-deleted"] = [] {
+        BRep base = U(cylz(5, 0, 0, 0, 6), moved(frustum(5, 2, {0, 0, 6}, {0, 0, 4}), Xform::rotation_z(1.0)));
+        return deleted_feature(base, rounded(base, circle_edges(base, 5.0, 6.0), 1.0));
+    };
+    CASES["edit/turned-post-round-deleted"] = [] {
+        BRep base = U(cylz(5, 0, 0, 0, 6), frustum(5, 2, {0, 0, 6}, {0, 0, 4}));
+        return deleted_feature(base, rounded(base, circle_edges(base, 5.0, 6.0), 1.0));
     };
 }
 
@@ -1758,24 +2403,10 @@ static std::string refusal(const std::string& id) {
     if (r != REFUSE.end()) return r->second;
     std::string cat = id.substr(0, id.find('/'));
     if (cat == "swept" || cat == "cnc")
-        return "not built: brep_sweep::slide and turn sweep a solid along a line or about an axis where its faces meet the motion along planes; no screw, no spline path, no torus, no two motions at once";
-    if (cat == "sweep") return "brep_sweep::along does not build this sweep";
-    if (cat == "loft") return "brep_sweep::loft and skin do not build this loft";
-    if (cat == "edit") return "brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)";
-    if (cat == "fill") return "laika_cpp has no surface fill of a boundary";
-    if (cat == "offset" || cat == "shell" || cat == "thicken")
-        return "not written in this runner: its source needs a fillet or is not written";
-    if (cat == "nurbs" || cat == "spline" || cat == "integration")
-        return "not written in this runner";
-    if (cat == "geometry") return "not written in this runner";
-    if (cat == "parts") return "laika_cpp has no fillet and no draft";
-    if (cat == "feature") return "laika_cpp has no extrude or revolve up to a face";
-    if (cat == "scale") {
-        if (id.find("screwed") != std::string::npos || id.find("spun") != std::string::npos) return "brep_sweep::slide and turn do not build this sweep of a solid";
-        if (id.find("grown") != std::string::npos) return "not written in this runner: offset cases not implemented here";
-        if (id.find("rounded") != std::string::npos) return "laika_cpp has no fillet";
-    }
-    return "";
+        return "not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once";
+    if (cat == "scale" && (id.find("screwed") != std::string::npos || id.find("spun") != std::string::npos))
+        return "brep_sweep::slide, turn and screw do not build non-planar contacts";
+    return "not written in this runner";
 }
 
 // ─────────────────────────────── runner ───────────────────────────────

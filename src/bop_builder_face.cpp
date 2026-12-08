@@ -170,6 +170,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             in[twin[i]] = angle + Tolerance::PI;
         out[i] = angle;
     }
+    const double small = 1e-12 * diag * diag;
     std::vector<bool> used(n, false);
     std::vector<std::vector<int>> loops;
     for (size_t s = 0; s < n; ++s) {
@@ -179,21 +180,43 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
         used[s] = true;
         int cur = static_cast<int>(s);
         bool closed = false;
-        for (size_t step = 0; step <= n; ++step) {
+        for (size_t step = 0; step <= 2 * n; ++step) {
+            bool popped = false;
+            for (size_t i = loop.size(); i-- > 0;) {
+                if (uses[loop[i]].start != uses[cur].end || apart(p0[loop[i]], p1[cur], uses[cur].gap, nullptr, false) > near)
+                    continue;
+                if (i + 1 == loop.size() && std::abs(area(loop_polygon(uses, {cur}))) <= small)
+                    continue;
+                std::vector<int> sub(loop.begin() + static_cast<std::ptrdiff_t>(i), loop.end());
+                loop.resize(i);
+                if (!(sub.size() == 2 && twin[sub[0]] == sub[1]))
+                    loops.push_back(std::move(sub));
+                if (loop.empty())
+                    closed = true;
+                else
+                    cur = loop.back();
+                popped = true;
+                break;
+            }
+            if (closed)
+                break;
+            if (popped)
+                continue;
+            const int head = loop.front();
             // The next use leaves from where this one arrives; where only its own return does, the surface is periodic there and the others leave a whole period away.
             double onward = 1e300, nearest = 1e300;
             for (size_t k = 0; k < n; ++k)
-                if (alive[k] && (!used[k] || k == s) && uses[k].start == uses[cur].end && static_cast<int>(k) != twin[cur])
+                if (alive[k] && (!used[k] || static_cast<int>(k) == head) && uses[k].start == uses[cur].end && static_cast<int>(k) != twin[cur])
                     onward = std::min(onward, apart(p0[k], p1[cur], uses[cur].gap, nullptr, false));
             const bool wrapped = onward > node;
             const auto distance = [&](size_t k) { return apart(p0[k], p1[cur], uses[k].gap, &uses[cur].gap, wrapped); };
             for (size_t k = 0; k < n; ++k)
-                if (alive[k] && (!used[k] || k == s) && uses[k].start == uses[cur].end)
+                if (alive[k] && (!used[k] || static_cast<int>(k) == head) && uses[k].start == uses[cur].end)
                     nearest = std::min(nearest, distance(k));
             int best = -1;
             double best_angle = 1e300;
             for (size_t k = 0; k < n; ++k) {
-                if (!alive[k] || (used[k] && k != s) || uses[k].start != uses[cur].end || distance(k) > nearest + near)
+                if (!alive[k] || (used[k] && static_cast<int>(k) != head) || uses[k].start != uses[cur].end || distance(k) > nearest + near)
                     continue;
                 double angle = clockwise(in[cur], out[k]);
                 if (static_cast<int>(k) == twin[cur])
@@ -205,7 +228,8 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             }
             if (best < 0)
                 break;
-            if (best == static_cast<int>(s)) {
+            if (best == head) {
+                loops.push_back(std::move(loop));
                 closed = true;
                 break;
             }
@@ -213,9 +237,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             loop.push_back(best);
             cur = best;
         }
-        if (closed)
-            loops.push_back(std::move(loop));
-        else
+        if (!closed)
             log.push_back("face split: open loop");
     }
     std::vector<std::vector<Point>> polygons;
@@ -228,7 +250,6 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             ends[i] = p1[loops[i].back()];
         areas.push_back(area(polygons.back()));
     }
-    const double small = 1e-12 * diag * diag;
     const auto images = [&](const std::vector<int>& loop) {
         std::vector<int> result;
         for (int k : loop)
@@ -277,6 +298,18 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             outer_of.push_back(static_cast<int>(i));
             faces.push_back({loops[i]});
         }
+    std::vector<Region> outer_regions(outer_of.size());
+    std::vector<std::vector<int>> outer_images(outer_of.size());
+    for (size_t f = 0; f < outer_of.size(); ++f)
+        if (outer_of[f] >= 0) {
+            outer_images[f] = images(loops[outer_of[f]]);
+            outer_regions[f].eps = near;
+            outer_regions[f].whole = region.whole;
+            if (region.whole)
+                outer_regions[f].period = region.period;
+            outer_regions[f].add_loop(polygons[outer_of[f]]);
+        } else
+            outer_regions[f] = bands[-outer_of[f] - 1];
     for (size_t i = 0; i < loops.size(); ++i) {
         if (winds[i] >= 0 || areas[i] >= -small)
             continue;
@@ -284,20 +317,19 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
         const std::vector<int> own = images(loops[i]);
         for (size_t f = 0; f < outer_of.size(); ++f) {
             // The same edges walked the other way bound the face on the other side, not a hole of it.
-            if (outer_of[f] >= 0 && images(loops[outer_of[f]]) == own)
+            if (outer_of[f] >= 0 && outer_images[f] == own)
                 continue;
-            Region r;
-            if (outer_of[f] >= 0) {
-                r.eps = near;
-                r.whole = region.whole;
-                if (region.whole)
-                    r.period = region.period;
-                r.add_loop(polygons[outer_of[f]]);
-            } else
-                r = bands[-outer_of[f] - 1];
+            const Region& r = outer_regions[f];
             int inside = 0;
-            for (const Point& p : polygons[i])
-                inside += r.state(p);
+            const auto& poly = polygons[i];
+            if (poly.size() > 6) {
+                const int s0 = r.state(poly[0]), s1 = r.state(poly[poly.size() / 3]), s2 = r.state(poly[2 * poly.size() / 3]);
+                if (s0 == s1 && s1 == s2 && s0 != 0)
+                    inside = s0;
+            }
+            if (inside == 0)
+                for (const Point& p : poly)
+                    inside += r.state(p);
             // A band holds a hole only when no closed loop inside it does.
             if (inside > 0 && (best < 0 || outer_of[best] < 0 || (outer_of[f] >= 0 && areas[outer_of[f]] < areas[outer_of[best]])))
                 best = static_cast<int>(f);

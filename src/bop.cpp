@@ -252,6 +252,11 @@ struct Builder {
                 if (a.face == fa && a.twin < 0)
                     for (size_t k = 0; k < pieces.size(); ++k)
                         if (pieces[k].face == fb && pieces[k].twin < 0 && pieces[k].images == a.images) {
+                            if (sample(a)) {
+                                const auto [u, v] = ds.surface_of(ds.faces[fb]).closest_parameters(a.point);
+                                if (region_of(pieces[k]).state(Point(u, v, 0)) < 0)
+                                    continue;
+                            }
                             a.twin = static_cast<int>(k);
                             pieces[k].twin = static_cast<int>(&a - pieces.data());
                             a.state = pieces[k].state = 0;
@@ -277,7 +282,7 @@ struct Builder {
                         double held = 0.0;
                         for (int image : a.images)
                             held = std::max(held, ds.block_tolerance(ds.blocks[image]));
-                        if (sb.point_at(u, v).distance(a.point) > std::max(fa.tolerance, held) + std::max(fb.tolerance, held) + std::max(ds.fuzzy, 1e-7) || fb.region.state(Point(u, v, 0)) < 0)
+                        if (sb.point_at(u, v).distance(a.point) > std::max(fa.tolerance, held) + std::max(fb.tolerance, held) + std::max(ds.fuzzy, 1e-7) || region_of(b).state(Point(u, v, 0)) < 0)
                             continue;
                     }
                     a.twin = list[j];
@@ -287,7 +292,7 @@ struct Builder {
     }
 
     /// BOPTools_AlgoTools::IsInternalFace: at an edge shared with the other operand, a piece is inside it when it leaves the edge below the nearest of that operand's faces there; per piece the count of edges that say inside and outside
-    std::vector<std::array<int, 2>> edge_states(std::map<int, int>& operands) const {
+    std::vector<std::array<int, 2>> edge_states(std::map<int, int>& operands, std::vector<std::pair<int, std::vector<int>>>& lone_sections) const {
         struct Side {
             int piece;
             Vector inward, outward;
@@ -323,8 +328,8 @@ struct Builder {
         }
         // A piece that leaves a shared edge almost along the other operand's face there is told by the edges it leaves steeply, where it has any; shallow edges that disagree tell nothing.
         std::vector<std::array<int, 2>> votes(pieces.size(), {0, 0}), faint = votes;
-        bool lone = false;
-        for (const auto& [image, sides] : around)
+        for (const auto& [image, sides] : around) {
+            std::vector<int> lone_pieces;
             for (const Side& p : sides) {
                 if (pieces[p.piece].twin >= 0)
                     continue;
@@ -333,16 +338,17 @@ struct Builder {
                     if (ds.faces[pieces[q.piece].face].operand != ds.faces[pieces[p.piece].face].operand && (!nearest || p.inward.dot(q.inward) > p.inward.dot(nearest->inward)))
                         nearest = &q;
                 const double height = nearest ? p.inward.dot(nearest->outward) : 0.0;
-                lone = lone || (!nearest && ds.blocks[image].edge < 0);
+                if (!nearest && ds.blocks[image].edge < 0)
+                    lone_pieces.push_back(p.piece);
                 if (std::abs(height) > 1e-3)
                     ++(std::abs(height) > 0.1 ? votes : faint)[p.piece][height < 0.0 ? 0 : 1];
             }
+            if (!lone_pieces.empty())
+                lone_sections.push_back({image, std::move(lone_pieces)});
+        }
         for (size_t k = 0; k < votes.size(); ++k)
             if (votes[k][0] + votes[k][1] == 0 && (faint[k][0] == 0 || faint[k][1] == 0))
                 votes[k] = faint[k];
-        // A section bounds pieces of both operands: where one of them was not split along it, its pieces lie on both sides.
-        if (lone)
-            report.log.push_back("classification undecided: a section splits the faces of one operand only");
         return votes;
     }
 
@@ -378,20 +384,32 @@ struct Builder {
         for (size_t k = 0; k < pieces.size(); ++k)
             if (pieces[k].twin < 0)
                 groups[root(static_cast<int>(k))].push_back(static_cast<int>(k));
-        const std::vector<std::array<int, 2>> votes = edge_states(operands);
+        std::vector<std::pair<int, std::vector<int>>> lone_sections;
+        const std::vector<std::array<int, 2>> votes = edge_states(operands, lone_sections);
+        std::array<Box, 2> op_box;
+        for (const Face& f : ds.faces)
+            for (int d = 0; d < 3; ++d) {
+                op_box[f.operand].lo[d] = std::min(op_box[f.operand].lo[d], f.box.lo[d]);
+                op_box[f.operand].hi[d] = std::max(op_box[f.operand].hi[d], f.box.hi[d]);
+            }
         std::array<std::unique_ptr<brep_classify::Solid>, 2> solids;
+        std::array<bool, 2> tried_solid{};
         std::array<std::unique_ptr<Mesh>, 2> meshes;
         std::array<bool, 2> meshed{};
-        // The point classifier reads NURBS.
         std::array<BRep, 2> plain;
-        for (int o = 0; o < 2; ++o)
-            try {
-                if (!ds.brep(o).is_nurbs())
-                    plain[o] = ds.brep(o).as_nurbs();
-                solids[o] = std::make_unique<brep_classify::Solid>(ds.brep(o).is_nurbs() ? ds.brep(o) : plain[o]);
-            } catch (const std::exception& error) {
-                report.log.push_back(std::string("classifier: ") + error.what());
+        const auto get_solid = [&](int o) -> const brep_classify::Solid* {
+            if (!tried_solid[o]) {
+                tried_solid[o] = true;
+                try {
+                    if (!ds.brep(o).is_nurbs())
+                        plain[o] = ds.brep(o).as_nurbs();
+                    solids[o] = std::make_unique<brep_classify::Solid>(ds.brep(o).is_nurbs() ? ds.brep(o) : plain[o], false);
+                } catch (const std::exception& error) {
+                    report.log.push_back(std::string("classifier: ") + error.what());
+                }
             }
+            return solids[o].get();
+        };
         for (const auto& [unused, group] : groups) {
             const int other = 1 - ds.faces[pieces[group[0]].face].operand;
             int state = 2, first = -1, in = 0, out = 0;
@@ -409,14 +427,21 @@ struct Builder {
                     continue;
                 if (first < 0)
                     first = group[i];
-                if (!solids[other])
+                const double tolerance = std::max(ds.faces[piece.face].tolerance, 1e-7) + ds.fuzzy;
+                Box probe;
+                probe.add(piece.point);
+                if (!op_box[other].overlaps(probe, tolerance)) {
+                    state = -1;
+                    break;
+                }
+                const brep_classify::Solid* classifier = get_solid(other);
+                if (!classifier)
                     break;
                 try {
-                    const double tolerance = std::max(ds.faces[piece.face].tolerance, 1e-7) + ds.fuzzy;
                     // A point on the other operand tells nothing: a piece that touches it where it was sampled, as a ball does a face, is asked at other places.
                     std::vector<Point> points{piece.point};
                     for (size_t k = 0; k < points.size() && state == 2; ++k) {
-                        const brep_classify::State s = brep_classify::point(*solids[other], points[k], tolerance);
+                        const brep_classify::State s = brep_classify::point(*classifier, points[k], tolerance);
                         state = s == brep_classify::State::Inside ? 1 : s == brep_classify::State::Outside ? -1 : 2;
                         on = on || s == brep_classify::State::Boundary;
                         if (k > 0 || state != 2)
@@ -458,6 +483,27 @@ struct Builder {
             for (int k : group)
                 pieces[k].state = in > 0 && out > 0 && votes[k][0] != votes[k][1] ? (votes[k][0] > votes[k][1] ? 1 : -1) : state == 1 ? 1 : -1;
         }
+        bool lone = false;
+        for (const auto& [img, lp] : lone_sections) {
+            bool tangent_slit = lp.size() == 2 && lp[0] != lp[1]
+                && std::abs(pieces[lp[0]].state) == 1 && pieces[lp[0]].state == pieces[lp[1]].state
+                && ds.blocks[img].curve >= 0;
+            if (tangent_slit) {
+                const Section& sc = ds.curves[ds.blocks[img].curve];
+                const Point mid = ds.block_point(ds.blocks[img], 0.5);
+                const Surface &sa = ds.surface_of(ds.faces[sc.face_a]), &sb = ds.surface_of(ds.faces[sc.face_b]);
+                const auto [ua, va] = sa.closest_parameters(mid);
+                const auto [ub, vb] = sb.closest_parameters(mid);
+                Vector na = sa.normal_at(ua, va), nb = sb.normal_at(ub, vb);
+                na.normalize_self();
+                nb.normalize_self();
+                tangent_slit = std::abs(na.dot(nb)) > 1.0 - 1e-4;
+            }
+            if (!tangent_slit)
+                lone = true;
+        }
+        if (lone)
+            report.log.push_back("classification undecided: a section splits the faces of one operand only");
     }
 
     int emit_vertex(int v) {
@@ -641,12 +687,29 @@ void cover_crossings(BRep& b) {
     };
     for (const BRepFace& f : b.m_faces) {
         const Surface& s = b.m_surfaces[f.surface_index];
+        std::map<int, int> degree;
+        bool any_curved = false;
+        for (const BRepRef& wire : f.wires)
+            for (const BRepRef& use : b.m_wires[wire.index].edges) {
+                const BRepEdge& e = b.m_edges[use.index];
+                const auto pc = std::find_if(e.pcurves.begin(), e.pcurves.end(), [&](const BRepCurveOnSurface& c) { return c.surface_index == f.surface_index; });
+                if (e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex || pc == e.pcurves.end())
+                    continue;
+                ++degree[e.start_vertex];
+                ++degree[e.end_vertex];
+                const bool second = use.orientation == BRepOrientation::Reversed && pc->curve_2d_index_2 >= 0;
+                any_curved = any_curved || b.m_curves_2d[second ? pc->curve_2d_index_2 : pc->curve_2d_index].kind() != Curve::Kind::Line;
+            }
+        if (!any_curved)
+            continue;
         std::vector<End> ends;
         for (const BRepRef& wire : f.wires)
             for (const BRepRef& use : b.m_wires[wire.index].edges) {
                 const BRepEdge& e = b.m_edges[use.index];
                 const auto pc = std::find_if(e.pcurves.begin(), e.pcurves.end(), [&](const BRepCurveOnSurface& c) { return c.surface_index == f.surface_index; });
                 if (e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex || pc == e.pcurves.end())
+                    continue;
+                if (degree[e.start_vertex] < 2 && degree[e.end_vertex] < 2)
                     continue;
                 const bool second = use.orientation == BRepOrientation::Reversed && pc->curve_2d_index_2 >= 0;
                 const auto [t0, t1] = b.pcurve_range(*pc, second);
@@ -657,7 +720,10 @@ void cover_crossings(BRep& b) {
                     length += c.at(k / 8.0).distance(c.at((k + 1) / 8.0));
                 // Half of the pcurve from each end, sampled closer towards the vertex.
                 for (bool last : {false, true}) {
-                    ends.push_back({last ? e.end_vertex : e.start_vertex, use.index, length, &p, {}, {}});
+                    const int vtx = last ? e.end_vertex : e.start_vertex;
+                    if (degree[vtx] < 2)
+                        continue;
+                    ends.push_back({vtx, use.index, length, &p, {}, {}});
                     for (int k = 0; k <= 32; ++k) {
                         ends.back().t.push_back(last ? t1 - (t1 - t0) * k * k / 2048.0 : t0 + (t1 - t0) * k * k / 2048.0);
                         ends.back().uv.push_back(p.point_at(ends.back().t.back()));

@@ -4,6 +4,7 @@
 #include "brep.pb.h"
 #include "brep_boolean.h"
 #include "brep_measure.h"
+#include "brep_near.h"
 #include "brep_offset.h"
 #include "closest.h"
 #include "fmt/core.h"
@@ -1874,18 +1875,82 @@ bool trim_loops(
 ) {
 
     const BRepFace& face = b.m_faces[fi];
+    const NurbsSurface& srf = b.m_surfaces[face.surface_index].nurbs();
 
     for (size_t wi = 0; wi < face.wires.size(); ++wi) {
+        const std::vector<BRepRef> wire = b.wire_edges(face.wires[wi]);
+        std::vector<std::vector<std::tuple<double, Point, Point>>> edge_samples(wire.size());
+
+        for (size_t ei = 0; ei < wire.size(); ++ei)
+            if (!edge_use_samples(b, fi, wire[ei], boundary, scale, angle, chord, edge_samples[ei]))
+                return false;
+
+        // Where two consecutive edges cross in UV inside their shared vertex's tolerance ball (CorrectWires), trim both UV polylines to that crossing while keeping sample counts and 3D positions unchanged.
+        if (wire.size() >= 2) {
+            const auto resample_uv = [](std::vector<std::tuple<double, Point, Point>>& samples, double from, double to) {
+                const size_t n = samples.size();
+                if (n < 2)
+                    return;
+                std::vector<Point> orig(n);
+                for (size_t k = 0; k < n; ++k)
+                    orig[k] = std::get<1>(samples[k]);
+                for (size_t k = 0; k < n; ++k) {
+                    const double pos = from + (to - from) * static_cast<double>(k) / static_cast<double>(n - 1);
+                    const size_t seg = std::min(static_cast<size_t>(std::max(0.0, std::floor(pos))), n - 2);
+                    const double frac = std::clamp(pos - static_cast<double>(seg), 0.0, 1.0);
+                    std::get<1>(samples[k]) = orig[seg] + (orig[seg + 1] - orig[seg]) * frac;
+                }
+            };
+            for (size_t ei = 0; ei < wire.size(); ++ei) {
+                const size_t next = (ei + 1) % wire.size();
+                if (b.m_edges[wire[ei].index].degenerated || b.m_edges[wire[next].index].degenerated)
+                    continue;
+                auto &sa = edge_samples[ei], &sb = edge_samples[next];
+                if (sa.size() < 2 || sb.size() < 2)
+                    continue;
+                const BRepEdge& ea = b.m_edges[wire[ei].index];
+                const int v_shared = wire[ei].orientation == BRepOrientation::Forward ? ea.end_vertex : ea.start_vertex;
+                const Point& vp = b.m_vertices[v_shared].point;
+                const double allowed = 2.0 * b.m_vertices[v_shared].tolerance + 2.0 * face.tolerance + 1e-6;
+                bool found = false;
+                double cut_a = static_cast<double>(sa.size() - 1), cut_b = 0.0;
+                for (size_t ka = sa.size() - 1; ka-- > 0 && !found;) {
+                    const Point &a0 = std::get<1>(sa[ka]), &a1 = std::get<1>(sa[ka + 1]);
+                    const double dax = a1[0] - a0[0], day = a1[1] - a0[1];
+                    for (size_t kb = 0; kb + 1 < sb.size() && !found; ++kb) {
+                        const Point &b0 = std::get<1>(sb[kb]), &b1 = std::get<1>(sb[kb + 1]);
+                        const double dbx = b1[0] - b0[0], dby = b1[1] - b0[1];
+                        const double det = dax * (-dby) - day * (-dbx);
+                        if (std::abs(det) <= 1e-24)
+                            continue;
+                        const double rx = b0[0] - a0[0], ry = b0[1] - a0[1];
+                        const double ta = (rx * (-dby) - ry * (-dbx)) / det;
+                        const double tb = (dax * ry - day * rx) / det;
+                        if (ta < -1e-9 || ta > 1.0 + 1e-9 || tb < -1e-9 || tb > 1.0 + 1e-9)
+                            continue;
+                        if (ka + 2 == sa.size() && kb == 0 && ta > 1.0 - 1e-7 && tb < 1e-7)
+                            continue;
+                        const Point uv_hit(a0[0] + std::clamp(ta, 0.0, 1.0) * dax, a0[1] + std::clamp(ta, 0.0, 1.0) * day, 0.0);
+                        if (srf.point_at(uv_hit[0], uv_hit[1]).distance(vp) <= allowed) {
+                            cut_a = static_cast<double>(ka) + std::clamp(ta, 0.0, 1.0);
+                            cut_b = static_cast<double>(kb) + std::clamp(tb, 0.0, 1.0);
+                            found = true;
+                        }
+                    }
+                }
+                if (found) {
+                    resample_uv(sa, 0.0, cut_a);
+                    resample_uv(sb, cut_b, static_cast<double>(sb.size() - 1));
+                }
+            }
+        }
+
         std::vector<Point> uv;
         std::vector<Point> xyz;
 
-        for (const BRepRef& er : b.wire_edges(face.wires[wi])) {
-            std::vector<std::tuple<double, Point, Point>> samples;
-
-            if (!edge_use_samples(b, fi, er, boundary, scale, angle, chord, samples))
-                return false;
-
-            uses.push_back({er.index, wi, uv.size(), samples.size()});
+        for (size_t ei = 0; ei < wire.size(); ++ei) {
+            const auto& samples = edge_samples[ei];
+            uses.push_back({wire[ei].index, wi, uv.size(), samples.size()});
 
             for (size_t k = 0; k + 1 < samples.size(); ++k) {
                 uv.push_back(std::get<1>(samples[k]));
@@ -2152,53 +2217,84 @@ Mesh planar_loops_mesh(const NurbsSurface& srf, const TrimLoops& loops) {
     for (const std::vector<Point>& loop : loops.xyz)
         all_pts.insert(all_pts.end(), loop.begin(), loop.end());
 
-    Point origin;
-    Vector xaxis;
-    Vector yaxis;
-    Vector zaxis;
-    Polyline(all_pts).get_average_plane(origin, xaxis, yaxis, zaxis);
-    std::vector<Point> border = loops.xyz[0];
-    std::vector<Point> border_uv;
-    if (mesh_parametric_metadata::capture_depth)
-        border_uv = loops.uv[0];
-    std::vector<std::pair<double, double>> border_2d = plane_coordinates(border, origin, xaxis, yaxis);
-
-    if (ring_signed_area(border_2d) < 0.0) {
-        std::reverse(border.begin(), border.end());
-        std::reverse(border_2d.begin(), border_2d.end());
-        std::reverse(border_uv.begin(), border_uv.end());
-    }
-
-    std::vector<std::vector<Point>> holes;
-    std::vector<std::vector<Point>> holes_uv;
-    std::vector<std::vector<std::pair<double, double>>> holes_2d;
-
-    for (size_t li = 1; li < loops.xyz.size(); ++li) {
-        if (loops.xyz[li].size() < 3)
-            continue;
-
-        std::vector<Point> hole = loops.xyz[li];
-        std::vector<Point> hole_uv;
-        if (mesh_parametric_metadata::capture_depth)
-            hole_uv = loops.uv[li];
-        std::vector<std::pair<double, double>> hole_2d = plane_coordinates(hole, origin, xaxis, yaxis);
-
-        if (ring_signed_area(hole_2d) > 0.0) {
-            std::reverse(hole.begin(), hole.end());
-            std::reverse(hole_2d.begin(), hole_2d.end());
-            std::reverse(hole_uv.begin(), hole_uv.end());
-        }
-
-        holes.push_back(hole);
-        holes_uv.push_back(hole_uv);
-        holes_2d.push_back(hole_2d);
-    }
-
-    add_ring_faces(mesh, border, holes, border_2d, holes_2d, border_uv, holes_uv);
-
     const std::pair<double, double> du = srf.domain(0);
     const std::pair<double, double> dv = srf.domain(1);
     const Vector normal = srf.normal_at(0.5 * (du.first + du.second), 0.5 * (dv.first + dv.second));
+    Point origin = all_pts.front();
+    Vector xaxis;
+    Vector yaxis;
+    Vector zaxis = normal;
+
+    if (zaxis.normalize_self()) {
+        xaxis = srf.point_at(du.second, dv.first) - srf.point_at(du.first, dv.first);
+        xaxis = xaxis - zaxis * xaxis.dot(zaxis);
+        if (!xaxis.normalize_self())
+            xaxis = (std::abs(zaxis[0]) < 0.9 ? Vector(1, 0, 0) : Vector(0, 1, 0)).cross(zaxis).normalized();
+        yaxis = zaxis.cross(xaxis);
+    } else {
+        Polyline(all_pts).get_average_plane(origin, xaxis, yaxis, zaxis);
+    }
+
+    const auto build_rings = [&](bool use_uv_lift) {
+        mesh = Mesh();
+        const auto lift_ring = [&](const std::vector<Point>& xyz, const std::vector<Point>& uv) {
+            if (!use_uv_lift)
+                return plane_coordinates(xyz, origin, xaxis, yaxis);
+            std::vector<Point> on_plane;
+            on_plane.reserve(uv.size());
+            for (const Point& q : uv)
+                on_plane.push_back(srf.point_at(q[0], q[1]));
+            return plane_coordinates(on_plane, origin, xaxis, yaxis);
+        };
+        std::vector<Point> border = loops.xyz[0];
+        std::vector<Point> border_uv;
+        if (mesh_parametric_metadata::capture_depth)
+            border_uv = loops.uv[0];
+        std::vector<std::pair<double, double>> border_2d = lift_ring(border, loops.uv[0]);
+
+        if (ring_signed_area(border_2d) < 0.0) {
+            std::reverse(border.begin(), border.end());
+            std::reverse(border_2d.begin(), border_2d.end());
+            std::reverse(border_uv.begin(), border_uv.end());
+        }
+
+        std::vector<std::vector<Point>> holes;
+        std::vector<std::vector<Point>> holes_uv;
+        std::vector<std::vector<std::pair<double, double>>> holes_2d;
+
+        for (size_t li = 1; li < loops.xyz.size(); ++li) {
+            if (loops.xyz[li].size() < 3)
+                continue;
+
+            std::vector<Point> hole = loops.xyz[li];
+            std::vector<Point> hole_uv;
+            if (mesh_parametric_metadata::capture_depth)
+                hole_uv = loops.uv[li];
+            std::vector<std::pair<double, double>> hole_2d = lift_ring(hole, loops.uv[li]);
+
+            if (ring_signed_area(hole_2d) > 0.0) {
+                std::reverse(hole.begin(), hole.end());
+                std::reverse(hole_2d.begin(), hole_2d.end());
+                std::reverse(hole_uv.begin(), hole_uv.end());
+            }
+
+            holes.push_back(hole);
+            holes_uv.push_back(hole_uv);
+            holes_2d.push_back(hole_2d);
+        }
+
+        add_ring_faces(mesh, border, holes, border_2d, holes_2d, border_uv, holes_uv);
+    };
+
+    build_rings(false);
+    if (mesh.face.empty() && loops.uv.size() == loops.xyz.size()) {
+        bool same_counts = true;
+        for (size_t li = 0; li < loops.xyz.size(); ++li)
+            same_counts = same_counts && loops.uv[li].size() == loops.xyz[li].size();
+        if (same_counts)
+            build_rings(true);
+    }
+
     wind_to_normal(mesh, normal);
     tag_loop_vertices(mesh, loops, normal);
 
@@ -4544,12 +4640,38 @@ BRep BRep::boolean_xor(const BRep& other, double tolerance) const {
     return brep_boolean::apply(*this, other, brep_boolean::Operation::Xor, tolerance);
 }
 
-BRep BRep::offset(double distance, double tolerance) const {
+BRep BRep::offset(double distance, double tolerance, bool sharp) const {
 
-    if (!is_nurbs())
-        return as_nurbs().offset(distance, tolerance);
+    if (m_solids.empty()) {
+        if (!is_nurbs())
+            return as_nurbs().offset(distance, tolerance, sharp);
+        return brep_offset::shape(*this, distance, tolerance);
+    }
 
-    return brep_offset::shape(*this, distance, tolerance);
+    const bool box_like = !sharp && solid_count() == 1 && m_solids[0].shells.size() == 1 && face_count() == 6
+        && std::all_of(m_faces.begin(), m_faces.end(), [&](const BRepFace& f) {
+            const Surface& s = m_surfaces[f.surface_index];
+            return s.kind() == Surface::Kind::Plane || Surface::recognized(s.nurbs(), 1e-10).kind() == Surface::Kind::Plane;
+        });
+
+    if (box_like) {
+        try {
+            return brep_offset::shape(is_nurbs() ? *this : as_nurbs(), distance, tolerance);
+        } catch (const std::invalid_argument&) {
+            throw;
+        } catch (const std::exception&) {
+        }
+    }
+
+    try {
+        return brep_near::offset_solid(*this, distance, tolerance, sharp);
+    } catch (const std::invalid_argument&) {
+        throw;
+    } catch (const std::exception&) {
+        if (sharp || box_like || solid_count() != 1 || m_solids[0].shells.size() != 1)
+            throw;
+        return brep_offset::shape(is_nurbs() ? *this : as_nurbs(), distance, tolerance);
+    }
 }
 
 /// A box on the side of the plane its normal points away from, past everything the surfaces of the shape reach.

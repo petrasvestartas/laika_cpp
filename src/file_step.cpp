@@ -2697,6 +2697,21 @@ static bool remove_loop(NurbsCurve& c, const Proj& proj, const Point& vs, const 
     return cut.is_valid();
 }
 
+/// ShapeAnalysis_Edge::CheckSameParameter: how far a pcurve lifted to its surface runs from the curve at 23 equal parameters, enlarged as BRepLib_ValidateEdge::UpdateTolerance does; the tolerance ShapeFix_Edge::FixSameParameter leaves the edge.
+template <typename World, typename Pcurve, typename Lift>
+static double control_deviation(const World& world, const Pcurve& pc, const Lift& lift) {
+
+    const std::pair<double, double> t = world.domain(), s = pc.domain();
+    double worst = 0.0;
+
+    for (int k = 0; k <= 22; k++) {
+        const Point q = pc.point_at(s.first + (s.second - s.first) * k / 22.0);
+        worst = std::max(worst, Point(lift(q[0], q[1])).distance(world.point_at(t.first + (t.second - t.first) * k / 22.0)));
+    }
+
+    return 1.00001 * worst;
+}
+
 /// Pcurve of a world curve on a surface in the world's own parameter, its ends at the preimages of first and last: rational linear pieces where the preimage keeps one coordinate (an iso line or circle, exact), else quintic Hermite pieces of the preimage and its jets; both split at the world's knots and at the surface knot lines crossed, the quintic ones halved until within tolerance / 64 of the preimage, or a quarter of the curve's distance from the surface where that is larger (ShapeFix_Edge::FixSameParameter: the tolerance carries the rest). Seeds are uv guesses at equal world parameter steps; error is the deviation from the world curve reached, its distance from the surface included. Invalid, without fitting, when that distance at the breaks already reaches budget.
 static NurbsCurve fit_pcurve(const NurbsCurve& world, const NurbsSurface& srf, const Preimage& pre, const std::vector<Point>& seeds,
                              const Point& first, const Point& last, double tol, double& error, double budget = INFINITY) {
@@ -3526,7 +3541,7 @@ public:
         return emap[ec_id] = brep.add_edge(brep.add_curve_3d(crv3d), sv, ev);
     }
 
-    /// Pcurve of an edge use on srf, fitted from uv seeds in the edge direction (its ends at the vertices where the curve reaches them within tolerance), or the file's pcurve with deviation file_error where that is closer; returned in the traversal direction, the edge tolerance carrying the deviation.
+    /// Pcurve of an edge use on srf, fitted from uv seeds in the edge direction (its ends at the vertices where the curve reaches them within tolerance), or the file's pcurve with deviation file_error where that is closer; returned in the traversal direction, the edge tolerance carrying the deviation at the control points.
     NurbsCurve use_pcurve(int edge, bool reversed, const NurbsSurface& srf, const Preimage& pre, const std::vector<Point>& seeds,
                           const NurbsCurve& file = NurbsCurve(), double file_error = INFINITY) {
 
@@ -3538,13 +3553,19 @@ public:
         const NurbsCurve& world = brep.m_curves_3d[be.curve_3d_index].nurbs();
         const Point& vs = brep.m_vertices[be.start_vertex].point;
         const Point& ve = brep.m_vertices[be.end_vertex].point;
+        const auto lift = [&](const Point& q) { return Point(srf.point(q[0], q[1])); };
         double error = 0.0;
         NurbsCurve pc = fit_pcurve(world, srf, pre, seeds, world.point_at_start().distance(vs) <= tolerance ? vs : world.point_at_start(),
                                    world.point_at_end().distance(ve) <= tolerance ? ve : world.point_at_end(), tolerance, error, file_error);
+        const bool moved_ends = file.is_valid() && pc.is_valid() && error > 0.9 * file_error &&
+            (lift(pc.point_at_start()).distance(lift(file.point_at_start())) > tolerance ||
+             lift(pc.point_at_end()).distance(lift(file.point_at_end())) > tolerance);
 
-        if (!pc.is_valid() || file_error < error) {
+        if (!pc.is_valid() || moved_ends || file_error < error) {
             pc = file;
             error = file_error;
+        } else {
+            error = control_deviation(world, pc, [&](double u, double v) { return srf.point(u, v); });
         }
 
         if (!pc.is_valid() || (reversed && !pc.reverse()))
@@ -4175,14 +4196,7 @@ public:
         const NurbsCurve& world = brep.m_curves_3d[brep.m_edges[edge].curve_3d_index].nurbs();
         const StepEntity* source = r.get(surface_id);
         if (!support.is_valid() || !source || !surface_params(*source)) return std::nullopt;
-        const auto deviation = [&](const NurbsCurve& pc) {
-            double d = 0.0;
-            for (int k = 0; k <= 16; ++k) {
-                const Point q = pc.point_at(pc.domain_start() + (pc.domain_end() - pc.domain_start()) * k / 16.0);
-                d = std::max(d, Point(support.point(q[0], q[1])).distance(world.point_at(world.domain_start() + (world.domain_end() - world.domain_start()) * k / 16.0)));
-            }
-            return d;
-        };
+        const auto deviation = [&](const NurbsCurve& pc) { return control_deviation(world, pc, [&](double u, double v) { return support.point(u, v); }); };
         std::vector<NurbsCurve> accepted, loose;
         const std::pair<double, double> periods = surface_periods(support);
         for (NurbsCurve pc : r.original_pcurves(geometry_id, surface_id, world)) {
@@ -4333,12 +4347,13 @@ public:
             const std::array<double, 2> bound = partial_bounds(support);
             const double inverse = std::max(bound[0] > 0 ? 1.0 / bound[0] : 0.0, bound[1] > 0 ? 1.0 / bound[1] : 0.0);
             const auto known = vertex_reach.find(vertex);
-            if (a.distance(b) < 2.0 * std::max(allowed, known == vertex_reach.end() ? 0.0 : known->second) * inverse)
+            const double held = std::max(allowed, known == vertex_reach.end() ? 0.0 : known->second);
+            const bool on_border = std::min(std::abs(0.5 * (a[0] + b[0]) - support.domain(0).first), std::abs(0.5 * (a[0] + b[0]) - support.domain(0).second)) <= 1e-4 * (support.domain(0).second - support.domain(0).first) ||
+                std::min(std::abs(0.5 * (a[1] + b[1]) - support.domain(1).first), std::abs(0.5 * (a[1] + b[1]) - support.domain(1).second)) <= 1e-4 * (support.domain(1).second - support.domain(1).first);
+            if (a.distance(b) < 2.0 * (on_border ? held : std::max(held, r.uncertainty())) * inverse)
                 continue;
-            bool collapsed = true;
-            for (int k = 1; k < 8 && collapsed; ++k)
-                collapsed = Point(support.point(a[0] + (b[0] - a[0]) * k / 8, a[1] + (b[1] - a[1]) * k / 8)).distance(point) <= allowed;
-            if (collapsed && std::hypot((b[0] - a[0]) * bound[0], (b[1] - a[1]) * bound[1]) > 10.0 * std::max({pa.distance(pb), pm.distance(pa), pm.distance(pb)})) {
+            const double span = std::max({pa.distance(pb), pm.distance(pa), pm.distance(pb)});
+            if (span <= 2.0 * held && std::hypot((b[0] - a[0]) * bound[0], (b[1] - a[1]) * bound[1]) > 10.0 * span) {
                 result.push_back({brep.add_edge(-1, vertex, vertex), false, polyline_nurbs({a, b}, 2)});
                 lacking.push_back({vertex, a.distance(b) / (2.0 * inverse)});
             }
@@ -4598,7 +4613,7 @@ public:
                         return truth(chart.point_at(chart.domain_start() + (at - t.first) / (t.second - t.first) * (chart.domain_end() - chart.domain_start())));
                     }, deviation);
                     *index = brep.add_curve_2d(pc);
-                    e.tolerance = std::max(e.tolerance, deviation > 1e-9 ? deviation : e.tolerance);
+                    e.tolerance = std::max(e.tolerance, deviation > 1e-9 ? control_deviation(*world, pc, [&](double u, double v) { return s.point_at(u, v); }) : e.tolerance);
                 }
             }
         }

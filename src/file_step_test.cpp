@@ -1091,13 +1091,13 @@ MINI_TEST("FileStep", "BRep Read Hole Across The Seam Joins The Loop") {
     MINI_CHECK(wire == std::vector<int>({-64, -64, -53, -53, -16, -16, 0, 0, 0, 0, 8, 58, 69}));
 }
 MINI_TEST("FileStep", "BRep Read Loose Circle On Cone Carries Its Distance") {
-    // a circle 1e-4 wider than the cone is 1e-4 cos(semi-angle) from it along the normal
+    // a circle 1e-4 wider than the cone is 1e-4 cos(semi-angle) from it along the normal, enlarged by BRepLib_ValidateEdge::UpdateTolerance
     const auto shapes = step_read_text(step_fixture("loose_cone.step"), "loose_cone.step");
     MINI_CHECK(shapes.size() == 1 && shapes[0].is_solid());
     double edge = 0.0;
     for (const auto& e : shapes[0].m_edges)
         edge = std::max(edge, e.tolerance);
-    MINI_CHECK(std::abs(edge - 1e-4 * std::cos(std::atan(0.5))) < 1e-12);
+    MINI_CHECK(std::abs(edge - 1.00001 * 1e-4 * std::cos(std::atan(0.5))) < 1e-12);
 }
 MINI_TEST("FileStep", "BRep Read Entity Ids And Counts") {
     const std::string path = serialization_path("ids_cube.step");
@@ -1370,5 +1370,35 @@ MINI_TEST("FileStep", "BRep Read Loop Of A Plane Edge Cut Out") {
         MINI_CHECK(n.point_at(0.5).distance(Point(2, 9 * t1 * (1 - t1), 0)) < 1e-9 && n.point_at(0.1).distance(Point(1.408, 0.81, 0)) < 1e-9);
     }
     MINI_CHECK(cubics == 1);
+}
+MINI_TEST("FileStep", "BRep Read Edge Tolerance At Twenty Three Control Points") {
+    NurbsSurface srf(3, false, 2, 2, 45, 2);
+    srf.m_nurbsknot[1] = {0.0, 1.0};
+    for (int j = 0; j <= 44; ++j) {
+        const double u = j / 44.0;
+        srf.m_nurbsknot[0][j] = u;
+        srf.set_cv(j, 0, Point(u, 0.0, (j % 2) * 0.02));
+        srf.set_cv(j, 1, Point(u, 1.0, 0.1 * u));
+    }
+    BRep b;
+    const auto F = BRepOrientation::Forward;
+    const int v0 = b.add_vertex(Point(0, 0, 0)), v1 = b.add_vertex(Point(1, 0, 0)), v2 = b.add_vertex(Point(1, 1, 0.1)), v3 = b.add_vertex(Point(0, 1, 0));
+    const int e0 = b.add_edge(b.add_curve_3d(Curve::line(Point(0, 0, 0), Vector(1, 0, 0), 0.0, 1.0)), v0, v1);
+    const int e1 = b.add_edge(b.add_curve_3d(Curve::line(Point(1, 0, 0), Vector(0, 1, 0.1), 0.0, 1.0)), v1, v2);
+    const int e2 = b.add_edge(b.add_curve_3d(Curve::line(Point(1, 1, 0.1), Vector(-1, 0, -0.1), 0.0, 1.0)), v2, v3);
+    const int e3 = b.add_edge(b.add_curve_3d(Curve::line(Point(0, 1, 0), Vector(0, -1, 0), 0.0, 1.0)), v3, v0);
+    const int si = b.add_surface(Surface(srf));
+    b.add_pcurve(e0, si, b.add_curve_2d(Curve2d::line(0, 0, 1, 0)));
+    b.add_pcurve(e1, si, b.add_curve_2d(Curve2d::line(1, 0, 1, 1)));
+    b.add_pcurve(e2, si, b.add_curve_2d(Curve2d::line(1, 1, 0, 1)));
+    b.add_pcurve(e3, si, b.add_curve_2d(Curve2d::line(0, 1, 0, 0)));
+    b.add_shell({{b.add_face(si, {{b.add_wire({{e0, F}, {e1, F}, {e2, F}, {e3, F}}), F}}), F}});
+    const std::string path = serialization_path("control_23_fold.step");
+    MINI_CHECK(file_step::write_file_step_brep(b, path));
+    const std::vector<BRep> read = file_step::read_file_step_breps(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 1 && read[0].edge_count() == 4);
+    for (const BRepEdge& e : read[0].m_edges)
+        MINI_CHECK(e.tolerance < 1e-6);
 }
 }

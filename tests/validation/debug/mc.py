@@ -1,6 +1,6 @@
 # mc.py <case> [n]: Monte Carlo volumes of A∩B, A−B, B−A from OCCT's point classifier on the operands alone (no boolean)
 import sys, os, random
-sys.path.insert(0, '/home/user/laika_cpp/tests/validation/score')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../score'))
 import occt_ref as R
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.TopAbs import TopAbs_IN, TopAbs_ON

@@ -1,5 +1,7 @@
+#include "bop.h"
 #include "brep_area.h"
 #include "brep_check.h"
+#include "brep_sew.h"
 #include "brep_sweep.h"
 #include "mini_test.h"
 #include "xform.h"
@@ -155,9 +157,9 @@ MINI_TEST("BRep Sweep", "Revolve") {
     MINI_CHECK(brep_check::check(hyperboloid).valid() && std::abs(hyperboloid.volume_exact(1e-9) - 256 * pi) < 256e-8 * pi);
     MINI_CHECK(std::abs(brep_area::area(hyperboloid) - 564.4508882371365) < 1e-6);
 
-    // A half disk square to its way, thin and far from the axis: the angle times its moment about its diameter, where brep_check's sampled volume comes out negative.
+    // A half disk square to its way, thin and far from the axis: the angle times its moment about its diameter.
     const BRep far = brep_sweep::revolve(brep_sweep::face({brep_sweep::arc(Point(20, 0, -0.5), Point(20, 0.5, 0), Point(20, 0, 0.5)), Curve::line(Point(20, 0, 0.5), Point(20, 0, -0.5))}), O, Z, 7 * pi / 9);
-    MINI_CHECK(far.is_solid() && std::abs(far.volume_exact(1e-9) - 7 * pi / 108) < 1e-8);
+    MINI_CHECK(brep_check::check(far).valid() && far.is_solid() && std::abs(far.volume_exact(1e-9) - 7 * pi / 108) < 1e-8);
 
     MINI_CHECK(throws([] { brep_sweep::revolve(brep_sweep::face(xz({{-1, 0}, {3, 0}, {3, 4}})), O, Z); }));
     MINI_CHECK(throws([] { brep_sweep::revolve(brep_sweep::face({circle_xy(5, 0, 1)}), O, Z); }));
@@ -249,6 +251,163 @@ MINI_TEST("BRep Sweep", "Solid Slid And Turned") {
     ball.transform(Xform::translation(5, 0, 0));
     const BRep sausage = brep_sweep::turn(ball, Point(0, 0, 0), Vector(0, 0, 1), pi / 2);
     MINI_CHECK(measures(sausage, 4 * pi / 3 + 2.5 * pi * pi, 4 * pi + 5 * pi * pi));
+    BRep drum = BRep::create_cylinder(1, 2);
+    drum.transform(Xform::translation(5, 0, -1));
+    const BRep slot = brep_sweep::turn(drum, O, Z, pi / 2);
+    MINI_CHECK(measures(slot, 12 * pi, 26 * pi) && count(slot, Surface::Kind::Revolution) == 0);
     MINI_CHECK(throws([&] { brep_sweep::slide(BRep::create_torus(5, 1), Vector(1, 0, 0)); }));
 }
+
+MINI_TEST("BRep Sweep", "Helix And Spline Paths") {
+    const Curve helix = brep_sweep::spiral(O, Z, 5, 6 * pi, Point(10, 0, 0));
+    const Vector t0 = Vector(0, 10, 5.0 / (2 * pi)).normalized();
+    const Vector e1(1, 0, 0), e2 = t0.cross(e1);
+    const BRep disk = brep_sweep::face({Curve::circle(Point(10, 0, 0), e1, e2, 1)});
+    const double L = std::sqrt(3600 * pi * pi + 225);
+    const BRep coil = brep_sweep::along(disk, {helix});
+    MINI_CHECK(measures(coil, pi * L, 2 * pi * (L + 1)));
+    const BRep rounded = brep_sweep::along(disk, {helix}, 1e-7, true);
+    MINI_CHECK(measures(rounded, pi * (L + 4.0 / 3.0), 2 * pi * (L + 2)));
+
+    // Pythagorean-hodograph cubics: exact arc lengths 52, 40, and 40.
+    const Curve planar(NurbsCurve::create(false, 3, {O, Point(12, -16, 0), Point(32, -16, 0), Point(44, 0, 0)}));
+    const Vector tp = Vector(3, -4, 0).normalized(), ep1(0, 0, 1), ep2 = tp.cross(ep1);
+    const BRep planar_pipe = brep_sweep::along(brep_sweep::face({Curve::circle(O, ep1, ep2, 20)}), {planar});
+    MINI_CHECK(measures(planar_pipe, 20800 * pi, 2880 * pi));
+    MINI_CHECK(throws([&] { brep_sweep::along(brep_sweep::face({Curve::circle(O, ep1, ep2, 30)}), {planar}); }));
+
+    const Curve twisted(NurbsCurve::create(false, 3, {O, Point(12, 16, 0), Point(26, 8, 0), Point(24, 0, 16)}));
+    const Vector tt = Vector(3, 4, 0).normalized(), et1(0, 0, 1), et2 = tt.cross(et1);
+    const BRep twisted_pipe = brep_sweep::along(brep_sweep::face({Curve::circle(O, et1, et2, 8)}), {twisted});
+    MINI_CHECK(measures(twisted_pipe, 2560 * pi, 768 * pi));
+
+    const Curve rail(NurbsCurve::create(false, 3, {O, Point(16, 12, 0), Point(18, 26, 0), Point(12, 34, 0)}));
+    const Vector u(-0.6, 0.8, 0), v(0, 0, 1);
+    const BRep sq = brep_sweep::face(brep_sweep::polygon({O - u * 10 - v * 10, O + u * 10 - v * 10, O + u * 10 + v * 10, O - u * 10 + v * 10}));
+    const BRep bar = brep_sweep::along(sq, {rail});
+    MINI_CHECK(measures(bar, 16000, 4000) && count(bar, Surface::Kind::Plane) == 4);
+}
+
+MINI_TEST("BRep Sweep", "Solid Screwed") {
+    BRep ball = BRep::create_sphere(1);
+    ball.transform(Xform::translation(5, 0, 0));
+    const BRep worm = brep_sweep::screw(ball, O, Z, 4, 2 * pi);
+    const double L = std::sqrt(100 * pi * pi + 16);
+    MINI_CHECK(measures(worm, pi * (L + 4.0 / 3.0), 2 * pi * (L + 2)));
+
+    BRep big_ball = BRep::create_sphere(2);
+    big_ball.transform(Xform::translation(1.5, 0, 0));
+    MINI_CHECK(throws([&] { brep_sweep::screw(big_ball, O, Z, 1, 2 * pi); }));
+
+    BRep tool = BRep::create_box(1, 1, 1);
+    tool.transform(Xform::translation(3, 0, 2.5));
+    const BRep rod = BRep::create_cylinder(5, 20);
+    bop::Report report;
+    const BRep cavity = bop::apply(rod, brep_sweep::screw(tool, O, Z, 4, 4 * pi), bop::Operation::Difference, 0.0, &report);
+    MINI_CHECK(report.failure.empty() && brep_check::check(cavity).valid() && cavity.shell_count() == 2);
+    MINI_CHECK(std::abs(cavity.volume_exact(1e-7) - 1522.316218895) < 1e-6 * 1522.316218895);
+    MINI_CHECK(std::abs(brep_area::area(cavity) - 961.1374881545) < 1e-6 * 961.1374881545);
+}
+
+MINI_TEST("BRep Sweep", "Extrude And Revolve Up To Face") {
+    // Orthogonal planar arm chosen ahead of a farther arm below it.
+    BRep bracket = brep_sweep::extrude(brep_sweep::face(xz({{0, 0}, {40, 0}, {40, 6}, {6, 6}, {6, 24}, {40, 24}, {40, 30}, {0, 30}})), Vector(0, 20, 0));
+    bracket.transform(Xform::translation(0, -10, 0));
+    const BRep hole_profile = brep_sweep::face({Curve::circle(Point(28, 0, 30), Vector(1, 0, 0), Vector(0, 1, 0), 4)});
+    const BRep plug = brep_sweep::extrude_to(hole_profile, Vector(0, 0, -1), bracket);
+    MINI_CHECK(measures(plug, 96 * pi, 80 * pi));
+
+    // Square extruded down onto a horizontal cylinder of radius 10 along X.
+    BRep cyl = BRep::create_cylinder(10, 40);
+    cyl.transform(Xform::translation(-20, 0, 0) * Xform::rotation_y(pi / 2));
+    const BRep sq = brep_sweep::face(brep_sweep::polygon({Point(-3, -3, 15), Point(3, -3, 15), Point(3, 3, 15), Point(-3, 3, 15)}));
+    const BRep pad = brep_sweep::extrude_to(sq, Vector(0, 0, -1), cyl);
+    const double pad_v = 6 * (90 - (3 * std::sqrt(91.0) + 100 * std::asin(0.3)));
+    MINI_CHECK(brep_check::check(pad).valid() && pad.is_solid() && std::abs(pad.volume_exact(1e-8) - pad_v) <= 1e-7 * pad_v);
+
+    // Circular disk extruded up to the inner sphere (R = 18) of a dome.
+    BRep outer = BRep::create_sphere(20), inner = BRep::create_sphere(18), half = BRep::create_box(60, 60, 30);
+    half.transform(Xform::translation(0, 0, -15));
+    const BRep dome = bop::apply(bop::apply(outer, inner, bop::Operation::Difference), half, bop::Operation::Difference);
+    const BRep post = brep_sweep::extrude_to(brep_sweep::face({circle_xy(0, 0, 3)}), Z, dome);
+    const double z1 = std::sqrt(315.0), h = 18 - z1;
+    MINI_CHECK(measures(post, 9 * pi * z1 + pi * h * h * (54 - h) / 3, 9 * pi + 6 * pi * z1 + 36 * pi * h));
+
+    // Rib revolved up to an axial stop at 120 degrees, and up to an offset wall y = 4.
+    BRep stop = brep_sweep::revolve(brep_sweep::face(xz({{0, 0}, {25, 0}, {25, 10}, {0, 10}})), O, Z, pi / 12);
+    stop.transform(Xform::rotation_z(2 * pi / 3));
+    const BRep rib = brep_sweep::revolve_to(brep_sweep::face(xz({{5, 0}, {20, 0}, {20, 4}, {5, 4}})), O, Z, stop);
+    MINI_CHECK(measures(rib, 500 * pi, 120 + 950 * pi / 3));
+
+    BRep wall = BRep::create_box(30, 4, 10);
+    wall.transform(Xform::translation(0, 6, 5));
+    const BRep fin = brep_sweep::revolve_to(brep_sweep::face(xz({{5, 0}, {8, 0}, {8, 2}, {5, 2}})), O, Z, wall);
+    const double fin_v = 64 * (pi / 6) + 4 * std::sqrt(48.0) - 25 * std::asin(0.8) - 12;
+    MINI_CHECK(brep_check::check(fin).valid() && fin.is_solid() && std::abs(fin.volume_exact(1e-8) - fin_v) <= 1e-7 * fin_v);
+}
+
+MINI_TEST("BRep Sweep", "Swung Drum Planar Slot") {
+    const BRep ring = brep_sweep::revolve(brep_sweep::face(xz({{8, -1}, {12, -1}, {12, 1}, {8, 1}})), O, Z, pi / 3);
+    BRep drum = BRep::create_cylinder(1, 1);
+    drum.transform(Xform::rotation_z(-140 * pi / 180) * Xform::translation(10, 0, -0.5));
+    bop::Report report;
+    const BRep slotted = bop::apply(ring, brep_sweep::turn(drum, O, Z, 170 * pi / 180), bop::Operation::Difference, 0.0, &report);
+    MINI_CHECK(report.failure.empty() && slotted.face_count() == 11 && count(slotted, Surface::Kind::Plane) == 6 && count(slotted, Surface::Kind::Cylinder) == 5);
+    MINI_CHECK(measures(slotted, 137 * pi / 6, 52 * pi + 14));
+}
+
+MINI_TEST("BRep Sweep", "Turn Enclosing Axis And Scaled Screw") {
+    BRep ball = BRep::create_sphere(2);
+    ball.transform(Xform::translation(1, 0, 0));
+    const BRep swung_ball = brep_sweep::turn(ball, O, Z, 2 * pi / 3);
+    MINI_CHECK(brep_check::check(swung_ball).valid() && swung_ball.is_solid());
+    MINI_CHECK(std::abs(swung_ball.volume_exact(1e-7) - 59.3331943493) < 1e-4);
+    MINI_CHECK(std::abs(brep_area::area(swung_ball) - 75.5328704563) < 1e-4);
+
+    BRep tool100 = BRep::create_box(100, 100, 100);
+    tool100.transform(Xform::translation(300, 0, 250));
+    const BRep screwed100 = brep_sweep::screw(tool100, O, Z, 400, 2 * pi / 3);
+    MINI_CHECK(brep_check::check(screwed100).valid() && screwed100.is_solid());
+}
+
+MINI_TEST("BRep Sweep", "Coons Fill Conical Spiral Hollow Skin And Round Corner Pipe") {
+    // Bilinear Coons fill of four straight edges z = 5 + x y / 10 over [0, 10]^2.
+    const std::array<Point, 4> top{Point(0, 0, 5), Point(10, 0, 5), Point(10, 10, 15), Point(0, 10, 5)};
+    const std::array<Point, 4> low{Point(0, 0, 0), Point(10, 0, 0), Point(10, 10, 0), Point(0, 10, 0)};
+    const std::vector<Curve> rim = brep_sweep::polygon({top[0], top[1], top[2], top[3]});
+    std::vector<BRep> coons_sheets{brep_sweep::fill(rim), brep_sweep::face(brep_sweep::polygon({low[0], low[3], low[2], low[1]}))};
+    for (int i = 0; i < 4; ++i) {
+        const int j = (i + 1) % 4;
+        NurbsCurve rev = rim[i].nurbs();
+        rev.reverse();
+        coons_sheets.push_back(brep_sweep::face({Curve::line(low[i], low[j]), Curve::line(low[j], top[j]), Curve(rev), Curve::line(top[i], low[i])}));
+    }
+    const BRep coons_solid = brep_sew::solid(coons_sheets);
+    const double coons_I = std::sqrt(3.0) / 3.0 + (2.0 / 3.0) * std::log(2.0 + std::sqrt(3.0)) - pi / 18.0;
+    MINI_CHECK(measures(coons_solid, 750.0, 400.0 + 100.0 * coons_I));
+
+    // Tapering square column on four conical spirals (side 30 -> 10 over z = 0..40, half turn).
+    std::vector<Curve> taper_rails;
+    for (const Point& p : {Point(15, -15, 0), Point(15, 15, 0), Point(-15, 15, 0), Point(-15, -15, 0)})
+        taper_rails.push_back(brep_sweep::spiral(O, Z, 80.0, pi, p, -20.0 * std::sqrt(2.0)));
+    const BRep tapered = brep_sweep::skin(taper_rails);
+    MINI_CHECK(brep_check::check(tapered).valid() && tapered.is_solid() && std::abs(tapered.volume_exact(1e-7) - 52000.0 / 3.0) < 1e-3);
+
+    // Hollow narrowing bend: quarter turn of radius 30, outer half-width 9 -> 6, wall 2.
+    const auto bend_ring = [&](double h0) {
+        std::vector<Curve> r;
+        for (const auto& [sr, sz] : std::vector<std::pair<double, double>>{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}})
+            r.push_back(brep_sweep::spiral(O, Z, -12.0 * sz, pi / 2.0, Point(30.0 + sr * h0, 0.0, sz * h0), -12.0 * sr));
+        return r;
+    };
+    const BRep duct = brep_sweep::skin(bend_ring(9.0), {bend_ring(7.0)});
+    MINI_CHECK(brep_check::check(duct).valid() && duct.is_solid() && std::abs(duct.volume_exact(1e-7) - 1560.0 * pi) < 1e-2);
+
+    // Round-cornered circular pipe of radius 3 from (-30, 0, 0) -> (0, 0, 0) -> (0, 30, 0).
+    const BRep disk = brep_sweep::face({Curve::circle(Point(-30, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1), 3.0)});
+    const BRep pipe = brep_sweep::along(disk, {Curve::line(Point(-30, 0, 0), O), Curve::line(O, Point(0, 30, 0))}, 1e-7, false, true);
+    MINI_CHECK(measures(pipe, 549.0 * pi - 36.0, 387.0 * pi - 36.0));
+}
+
+
 

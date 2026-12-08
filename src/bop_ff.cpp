@@ -110,20 +110,83 @@ std::pair<double, double> extent(const NurbsCurve& c, int d) {
 
 // BRepTools::UVBounds: the box of the face's pcurves, the whole domain where they leave it (a face across a seam). Not grown as
 // CorrectSurfaceBoundaries grows it: a section then ends on the edge it meets, not a tolerance past it.
+std::pair<double, double> span_extent(const bop::Span& p, int d, double cur_lo, double cur_hi) {
+    const laika_cpp::Curve& c = *p.curve;
+    if (c.kind() == laika_cpp::Curve::Kind::Line) {
+        const double a = p.at(0.0)[d], b = p.at(1.0)[d];
+        return {std::min(a, b), std::max(a, b)};
+    }
+    if (c.kind() == laika_cpp::Curve::Kind::Circle || c.kind() == laika_cpp::Curve::Kind::Ellipse) {
+        constexpr double two_pi = 6.28318530717958647692;
+        const double lo_t = std::min(p.t0, p.t1), hi_t = std::max(p.t0, p.t1);
+        const double a0 = c.point_at(lo_t)[d] + p.shift[d], a1 = c.point_at(hi_t)[d] + p.shift[d];
+        std::pair<double, double> r{std::min(a0, a1), std::max(a0, a1)};
+        const double rx = c.radius() * c.x()[d], ry = (c.kind() == laika_cpp::Curve::Kind::Ellipse ? c.minor() : c.radius()) * c.y()[d];
+        if (std::hypot(rx, ry) > 1e-15) {
+            const double ang = std::atan2(ry, rx);
+            for (double cand : {ang, ang + 0.5 * two_pi}) {
+                const double t = lo_t + std::fmod(std::fmod(cand - lo_t, two_pi) + two_pi, two_pi);
+                if (t <= hi_t) {
+                    const double v = c.point_at(t)[d] + p.shift[d];
+                    r = {std::min(r.first, v), std::max(r.second, v)};
+                }
+            }
+        }
+        return r;
+    }
+    const NurbsCurve& nc = c.nurbs();
+    double h_lo = infinity, h_hi = -infinity;
+    for (int i = 0; i < nc.cv_count(); ++i) {
+        const double v = nc.get_cv(i)[d] + p.shift[d];
+        h_lo = std::min(h_lo, v), h_hi = std::max(h_hi, v);
+    }
+    if (h_lo >= cur_lo && h_hi <= cur_hi)
+        return {h_lo, h_hi};
+    const double lo_t = std::min(p.t0, p.t1), hi_t = std::max(p.t0, p.t1);
+    if (std::abs(lo_t - nc.domain_start()) + std::abs(hi_t - nc.domain_end()) <= 1e-12 * std::max(1.0, nc.domain_end() - nc.domain_start())) {
+        const auto r = extent(nc, d);
+        return {r.first + p.shift[d], r.second + p.shift[d]};
+    }
+    return extent(p.copy().nurbs(), d);
+}
+
+nurbs_implicit::Implicit analytic_implicit(const Surface& s) {
+    const P3 o = s.origin();
+    const Vector z = s.z().normalized();
+    switch (s.kind()) {
+    case Surface::Kind::Plane: return {1, {o[0], o[1], o[2]}, {z[0], z[1], z[2]}, 0.0, 0.0};
+    case Surface::Kind::Sphere: return {2, {o[0], o[1], o[2]}, {z[0], z[1], z[2]}, s.radius(), 0.0};
+    case Surface::Kind::Cylinder: return {3, {o[0], o[1], o[2]}, {z[0], z[1], z[2]}, s.radius(), 0.0};
+    case Surface::Kind::Cone: {
+        const P3 apex = o - z * (s.radius() / std::tan(s.minor()));
+        return {4, {apex[0], apex[1], apex[2]}, {z[0], z[1], z[2]}, std::abs(s.minor()), 0.0};
+    }
+    case Surface::Kind::Torus:
+        return s.radius() >= s.minor() ? nurbs_implicit::Implicit{5, {o[0], o[1], o[2]}, {z[0], z[1], z[2]}, s.radius(), s.minor()} : nurbs_implicit::Implicit{};
+    default: return {};
+    }
+}
+
 std::array<double, 4> uv_box(const BRep& brep, int face) {
     const BRepFace& f = brep.m_faces[face];
     if (const Surface& form = brep.m_surfaces[f.surface_index]; form.kind() != Surface::Kind::Nurbs) {
         // An analytic surface is whole: the box of the pcurves over their ranges, wherever it lies; an angle over no more than its turn.
         std::array<double, 4> box = {infinity, -infinity, infinity, -infinity};
         for (const BRepRef& w : f.wires)
-            for (const BRepRef& e : brep.m_wires[w.index].edges)
-                for (BRepOrientation o : {BRepOrientation::Forward, BRepOrientation::Reversed}) {
-                    const bop::Span p = bop::pcurve_span(brep, e.index, face, o);
-                    for (int d = 0; d < 2 && p.curve; ++d) {
-                        const std::pair<double, double> range = extent(p.copy().nurbs(), d);
+            for (const BRepRef& e : brep.m_wires[w.index].edges) {
+                const bop::Span pf = bop::pcurve_span(brep, e.index, face, BRepOrientation::Forward);
+                const bop::Span pr = bop::pcurve_span(brep, e.index, face, BRepOrientation::Reversed);
+                const bool same = pf.curve && pr.curve && pf.curve.get() == pr.curve.get() && pf.shift == pr.shift
+                    && std::minmax(pf.t0, pf.t1) == std::minmax(pr.t0, pr.t1);
+                for (const bop::Span* p : {&pf, &pr}) {
+                    if (!p->curve || (same && p == &pr))
+                        continue;
+                    for (int d = 0; d < 2; ++d) {
+                        const std::pair<double, double> range = span_extent(*p, d, box[2 * d], box[2 * d + 1]);
                         box[2 * d] = std::min(box[2 * d], range.first), box[2 * d + 1] = std::max(box[2 * d + 1], range.second);
                     }
                 }
+            }
         for (int d = 0; d < 2; ++d) {
             if (!(box[2 * d + 1] - box[2 * d] > 1e-12))
                 box[2 * d] = form.domain(d).first, box[2 * d + 1] = form.domain(d).second;
@@ -160,7 +223,6 @@ Side make_side(const BRep& brep, int face, double tol) {
     Side side;
     const Surface& form = brep.m_surfaces[brep.m_faces[face].surface_index];
     side.full = &form.nurbs();
-    side.surface = *side.full;
     const std::array<double, 4> box = uv_box(brep, face);
     side.analytic = form.kind() != Surface::Kind::Nurbs;
     if (side.analytic) {
@@ -171,18 +233,22 @@ Side make_side(const BRep& brep, int face, double tol) {
         }
         side.surface = side.form.nurbs();
         side.box = box;
+        side.implicit = analytic_implicit(form);
+    } else {
+        side.surface = *side.full;
+        for (int d = 0; d < 2; ++d) {
+            const std::pair<double, double> domain = side.full->domain(d);
+            const bool whole = box[2 * d] <= domain.first && box[2 * d + 1] >= domain.second;
+            NurbsSurface trimmed = side.surface;
+            if (!whole && trimmed.trim(d, {box[2 * d], box[2 * d + 1]}))
+                side.surface = trimmed;
+            side.box[2 * d] = side.surface.domain(d).first;
+            side.box[2 * d + 1] = side.surface.domain(d).second;
+            side.closed[d] = whole && side.full->is_closed(d);
+        }
     }
-    for (int d = 0; d < 2 && !side.analytic; ++d) {
-        const std::pair<double, double> domain = side.full->domain(d);
-        const bool whole = box[2 * d] <= domain.first && box[2 * d + 1] >= domain.second;
-        NurbsSurface trimmed = side.surface;
-        if (!whole && trimmed.trim(d, {box[2 * d], box[2 * d + 1]}))
-            side.surface = trimmed;
-        side.box[2 * d] = side.surface.domain(d).first;
-        side.box[2 * d + 1] = side.surface.domain(d).second;
-        side.closed[d] = whole && side.full->is_closed(d);
-    }
-    side.implicit = nurbs_implicit::recognize(side.surface, tol);
+    if (!side.implicit.kind)
+        side.implicit = nurbs_implicit::recognize(side.surface, tol);
     side.size = diagonal(side.surface);
     return side;
 }
@@ -197,7 +263,7 @@ double implicit_gap(const nurbs_implicit::Implicit& f, const xyz& p) {
     case 2: return std::abs(d.length() - f.radius);
     case 3: return std::abs(rho - f.radius);
     case 4: return d.length() * std::abs(std::sin(std::min(std::atan2(rho, std::abs(z)) - f.radius, Tolerance::PI / 2)));
-    default: return std::abs(std::hypot(rho - f.radius, z) - f.minor);
+    default: return std::min(std::abs(std::hypot(rho - f.radius, z) - f.minor), std::abs(std::hypot(rho + f.radius, z) - f.minor));
     }
 }
 
@@ -228,12 +294,18 @@ int covered(const Side& a, const std::array<double, 4>& box, const Side& b, doub
 
 // IntPatch TangentFaces: one surface within tol of the other wherever the faces' boxes lie over each other.
 bool same_domain(const Side& a, const Side& b, double tol) {
+    if (a.implicit.kind && b.implicit.kind) {
+        if (a.implicit.kind != b.implicit.kind)
+            return false;
+        if (a.analytic && b.analytic)
+            return covered(a, a.box, b, tol) > 0;
+    }
     nurbs_coincidence::ParameterMap mapping;
     if (nurbs_coincidence::same_parameters(*a.full, *b.full, tol) || nurbs_coincidence::parameter_mapping(*a.full, *b.full, tol, mapping)
         || nurbs_coincidence::common_basis_agreement(*a.full, *b.full, tol) || nurbs_coincidence::coplanar(*a.full, *b.full, tol))
         return true;
     if (a.implicit.kind && b.implicit.kind)
-        return a.implicit.kind == b.implicit.kind && covered(a, a.box, b, tol) > 0;
+        return covered(a, a.box, b, tol) > 0;
     const int ab = covered(a, a.box, b, tol), ba = ab < 0 ? -1 : covered(b, b.box, a, tol);
     return ab >= 0 && ba >= 0 && std::max(ab, ba) >= 9;
 }
@@ -754,7 +826,10 @@ double deviation(const laika_cpp::Curve& c3d, const Curve2d& on, const Side& sid
     const auto [p0, p1] = on.domain();
     const auto gap = [&](double t) { return c3d.point_at(t).distance(side.at(on.point_at(p0 + (t - t0) / (t1 - t0) * (p1 - p0)))); };
     // Under an analytic curve the pcurve may be the one with the pieces.
-    const int n = std::clamp(16 * (c3d.kind() == laika_cpp::Curve::Kind::Nurbs ? c3d.nurbs().cv_count() : std::max(c3d.nurbs().cv_count(), on.nurbs().cv_count())), 64, 2048);
+    const auto cvs = [](const laika_cpp::Curve& cv) {
+        return cv.kind() == laika_cpp::Curve::Kind::Line ? 2 : cv.kind() != laika_cpp::Curve::Kind::Nurbs ? 9 : cv.nurbs().cv_count();
+    };
+    const int n = std::clamp(16 * (c3d.kind() == laika_cpp::Curve::Kind::Nurbs ? cvs(c3d) : std::max(cvs(c3d), cvs(on))), 64, 2048);
     double worst = -1.0, at = t0;
     for (int i = 0; i <= n; ++i) {
         const double t = t0 + (t1 - t0) * i / n, d = gap(t);
@@ -776,7 +851,7 @@ double deviation(const laika_cpp::Curve& c3d, const Curve2d& on, const Side& sid
 // IntTools_FaceFace::ComputeTolReached3d with IntTools_Tools::ComputeTolerance: the curve's tolerance grows to the largest
 // deviation from either surface along its pcurve, with OCCT's margin of 1e-5 for later trimming.
 Curve make_curve(const Context& c, laika_cpp::Curve c3d, Curve2d on_a, Curve2d on_b) {
-    Curve curve{std::move(c3d), std::move(on_a), std::move(on_b), 0.0, false};
+    Curve curve{std::move(c3d), std::move(on_a), std::move(on_b), c.eps, false};
     for (const auto& [on, side] : {std::pair{&curve.pcurve_a, &c.a}, std::pair{&curve.pcurve_b, &c.b}})
         curve.tolerance = std::max(curve.tolerance, (1.0 + 1e-5) * deviation(curve.curve, *on, *side));
     curve.closed = curve.curve.point_at(curve.curve.domain().first).distance(curve.curve.point_at(curve.curve.domain().second)) <= std::max(curve.tolerance, 1e-7);
@@ -912,9 +987,9 @@ bool line_curve(const Context& c, const std::vector<Node>& nodes, Curve& out) {
     const double target = std::min(0.1 * c.tol, 1e-7 * std::max(1.0, c.size));
     NurbsCurve c3d, on_a, on_b;
     std::vector<double> t;
+    if (!interpolate(c, kept, t, c3d, on_a, on_b))
+        return false;
     for (int round = 0; round < 8; ++round) {
-        if (!interpolate(c, kept, t, c3d, on_a, on_b))
-            return false;
         std::vector<Node> more = {kept.front()};
         for (size_t i = 1; i < kept.size(); ++i) {
             const double m = 0.5 * (t[i - 1] + t[i]);
@@ -933,7 +1008,45 @@ bool line_curve(const Context& c, const std::vector<Node>& nodes, Curve& out) {
         if (!interpolate(c, kept, t, c3d, on_a, on_b))
             return false;
     }
-    out = make_curve(c, std::move(c3d), std::move(on_a), std::move(on_b));
+    out = make_curve(c, c3d, on_a, on_b);
+    for (int round = 0; round < 12 && (c.a.implicit.kind == 1 || c.b.implicit.kind == 1) && out.tolerance > std::max(10.0 * c.tol, 1e-5); ++round) {
+        std::vector<std::pair<double, size_t>> bad;
+        for (size_t i = 1; i < kept.size(); ++i) {
+            const double apart = std::max(half_gap(c, kept[i - 1].x), half_gap(c, kept[i].x));
+            double worst = 0.0;
+            for (double f : {0.25, 0.5, 0.75}) {
+                const double m = t[i - 1] + f * (t[i] - t[i - 1]);
+                const P3 p = c3d.point_at(m);
+                worst = std::max({worst, p.distance(c.a.at(on_a.point_at(m))), p.distance(c.b.at(on_b.point_at(m)))});
+            }
+            if (worst > std::max(target + apart, 0.2 * out.tolerance))
+                bad.push_back({worst, i});
+        }
+        if (bad.empty())
+            break;
+        if (bad.size() > 8) {
+            std::partial_sort(bad.begin(), bad.begin() + 8, bad.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            bad.resize(8);
+        }
+        std::vector<bool> chosen(kept.size(), false);
+        for (const auto& [w, idx] : bad)
+            chosen[idx] = true;
+        std::vector<Node> more = {kept.front()};
+        for (size_t i = 1; i < kept.size(); ++i) {
+            bool on = false;
+            if (chosen[i] && kept.size() + more.size() < 8000)
+                if (const Node mid = midpoint(c, kept[i - 1], kept[i], &on);
+                    on && (mid.p - kept[i - 1].p).length() > 1e-11 * c.size && (kept[i].p - mid.p).length() > 1e-11 * c.size)
+                    more.push_back(mid);
+            more.push_back(kept[i]);
+        }
+        if (more.size() == kept.size() || !interpolate(c, more, t, c3d, on_a, on_b))
+            break;
+        kept = std::move(more);
+        Curve cand = make_curve(c, c3d, on_a, on_b);
+        if (cand.tolerance < out.tolerance)
+            out = std::move(cand);
+    }
     return true;
 }
 
@@ -1234,15 +1347,27 @@ bool exact_curve(const Context& c, const laika_cpp::Curve& c3d, const std::array
             if (given[s])
                 continue;
             const Side& side = s ? c.b : c.a;
+            const double limit = std::max(c.tol, 1e-6 * c.size) + 2.0 * fit;
             std::vector<P3> uv(n);
-            const P3 first = uv_at(side, c3d.point_at(t[mid]), nullptr, c.tol);
+            const P3 p_mid = c3d.point_at(t[mid]);
+            const P3 first = uv_at(side, p_mid, nullptr, c.tol);
+            if (!side.analytic && p_mid.distance(side.at(first)) > limit)
+                return false;
             std::array<double, 2> last = {first[0], first[1]};
             const std::array<double, 2> middle = last;
-            for (size_t i = mid; i < n; ++i)
-                uv[i] = uv_at(side, c3d.point_at(t[i]), &last, c.tol);
+            for (size_t i = mid; i < n; ++i) {
+                const P3 p = c3d.point_at(t[i]);
+                uv[i] = uv_at(side, p, &last, c.tol);
+                if (!side.analytic && p.distance(side.at(uv[i])) > limit)
+                    return false;
+            }
             last = middle;
-            for (size_t i = mid; i-- > 0;)
-                uv[i] = uv_at(side, c3d.point_at(t[i]), &last, c.tol);
+            for (size_t i = mid; i-- > 0;) {
+                const P3 p = c3d.point_at(t[i]);
+                uv[i] = uv_at(side, p, &last, c.tol);
+                if (!side.analytic && p.distance(side.at(uv[i])) > limit)
+                    return false;
+            }
             const NurbsCurve fitted = NurbsCurve::create_interpolated(uv, t);
             if (!fitted.is_valid())
                 return false;
@@ -1276,6 +1401,62 @@ bool origin_cut(const Side& side, Surface::Kind other, int s, int d) {
     const Surface::Kind own = side.form.kind();
     return side.closed[d] || (d == 0 && ((own == Surface::Kind::Cylinder && (other == Surface::Kind::Cylinder || other == Surface::Kind::Cone || other == Surface::Kind::Sphere))
         || (own == Surface::Kind::Cone && ((other == Surface::Kind::Cone && s == 0) || other == Surface::Kind::Sphere))));
+}
+
+std::vector<P3> conic_hits(const laika_cpp::Curve& a, const laika_cpp::Curve& b, double tol) {
+    const auto ka = a.kind(), kb = b.kind();
+    const auto is_conic = [](laika_cpp::Curve::Kind k) { return k == laika_cpp::Curve::Kind::Circle || k == laika_cpp::Curve::Kind::Ellipse; };
+    std::vector<P3> out;
+    if (ka == laika_cpp::Curve::Kind::Line && kb == laika_cpp::Curve::Kind::Line) {
+        const Vector da = a.x(), db = b.x(), w = a.origin() - b.origin();
+        const double ab = da.dot(db), denom = 1.0 - ab * ab;
+        if (denom > 1e-12) {
+            const P3 pa = a.origin() + da * ((ab * w.dot(db) - w.dot(da)) / denom);
+            const P3 pb = b.origin() + db * ((w.dot(db) - ab * w.dot(da)) / denom);
+            if (pa.distance(pb) <= tol)
+                out.push_back(pa + (pb - pa) * 0.5);
+        }
+        return out;
+    }
+    if ((ka == laika_cpp::Curve::Kind::Line && is_conic(kb)) || (is_conic(ka) && kb == laika_cpp::Curve::Kind::Line)) {
+        const laika_cpp::Curve &ln = ka == laika_cpp::Curve::Kind::Line ? a : b, &ci = is_conic(ka) ? a : b;
+        const double R = ci.radius(), rm = ci.kind() == laika_cpp::Curve::Kind::Ellipse ? ci.minor() : R;
+        const Vector d = ln.x(), v = ln.origin() - ci.origin(), ux = ci.x(), uy = ci.y(), nz = ci.z();
+        const double dx = d.dot(ux) / R, dy = d.dot(uy) / rm, vx = v.dot(ux) / R, vy = v.dot(uy) / rm;
+        const double aq = dx * dx + dy * dy, bq = vx * dx + vy * dy, cq = vx * vx + vy * vy - 1.0, disc = bq * bq - aq * cq;
+        if (aq > 1e-12 && disc >= -aq * (2.0 * tol / std::max(std::min(R, rm), 1e-30))) {
+            const double root = std::sqrt(std::max(0.0, disc));
+            for (double s : {(-bq - root) / aq, (-bq + root) / aq}) {
+                const P3 p = ln.origin() + d * s;
+                if (std::abs((p - ci.origin()).dot(nz)) <= tol && (out.empty() || out.back().distance(p) > tol))
+                    out.push_back(p);
+            }
+        }
+        return out;
+    }
+    if (is_conic(ka) && is_conic(kb)) {
+        const Vector na = a.z(), nb = b.z(), between = b.origin() - a.origin();
+        const double height = between.dot(na), cross_mag = na.cross(nb).magnitude();
+        if (cross_mag > 1e-6) {
+            const double rb = kb == laika_cpp::Curve::Kind::Ellipse ? b.minor() : b.radius();
+            const double A = b.radius() * b.x().dot(na), B = rb * b.y().dot(na), R = std::hypot(A, B);
+            if (std::abs(height) <= R + tol && R > 1e-15) {
+                const double ratio = std::clamp(-height / R, -1.0, 1.0);
+                for (double sign : {-1.0, 1.0}) {
+                    const P3 p = b.point_at(std::atan2(B, A) + sign * std::acos(ratio));
+                    const double ta = bop::parameter(a, p, 0.0, 6.28318530717958647692);
+                    if (a.point_at(ta).distance(p) <= tol && (out.empty() || out.back().distance(p) > tol))
+                        out.push_back(p);
+                }
+            }
+            return out;
+        }
+        if (cross_mag <= 1e-9 && std::abs(height) > tol)
+            return out;
+    }
+    for (const curve_intersection::Hit& hit : curve_intersection::intersect(a.nurbs(), b.nurbs(), tol).points)
+        out.push_back(hit.point);
+    return out;
 }
 
 // IntPatch_ImpImpIntersection with GeomInt_LineConstructor: the closed-form sections of two recognised surfaces, each kept where it
@@ -1359,7 +1540,7 @@ bool closed_form(const Context& c, Result& result) {
             if ((m[k] >= 0) != (m[k + 1] >= 0))
                 leave(m[k] >= 0 ? at(k) : at(k + 1), m[k] >= 0 ? at(k + 1) : at(k));
             // A piece shorter than the sampling: the margin peaks between two samples outside.
-            if (k > 0 && m[k] < 0 && m[k] >= m[k - 1] && m[k] >= m[k + 1]) {
+            if (k > 0 && m[k] < 0 && m[k] >= m[k - 1] && m[k] >= m[k + 1] && (m[k] > m[k - 1] || m[k] > m[k + 1])) {
                 double lo = at(k - 1), hi = at(k + 1);
                 const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
                 for (int it = 0; it < 60; ++it) {
@@ -1393,9 +1574,9 @@ bool closed_form(const Context& c, Result& result) {
         for (size_t j = 0; j < i; ++j)
             try {
                 const intersection_analytic::Section& o = exact.curves[j];
-                for (const curve_intersection::Hit& hit : curve_intersection::intersect(s.curve.nurbs(), o.curve.nurbs(), c.tol).points) {
-                    cuts[i].push_back(laika_cpp::Curve::wrapped(s.curve.closest_parameter(hit.point), t0, s.curve.period()));
-                    cuts[j].push_back(laika_cpp::Curve::wrapped(o.curve.closest_parameter(hit.point), o.curve.domain().first, o.curve.period()));
+                for (const P3& hit_pt : conic_hits(s.curve, o.curve, c.tol)) {
+                    cuts[i].push_back(laika_cpp::Curve::wrapped(s.curve.closest_parameter(hit_pt), t0, s.curve.period()));
+                    cuts[j].push_back(laika_cpp::Curve::wrapped(o.curve.closest_parameter(hit_pt), o.curve.domain().first, o.curve.period()));
                 }
             } catch (const std::exception&) {
             }
@@ -1496,7 +1677,8 @@ bool closed_form(const Context& c, Result& result) {
             for (int k = 0; k < 2; ++k)
                 if (sides[k]->analytic && pcurve_piece(k ? s.on_b : s.on_a, *sides[k], a, b, on[k]))
                     given[k] = &on[k];
-            if (exact_curve(c, piece, given, s.fit, curve)) {
+            const double rec_fit = (c.a.analytic ? 0.0 : 1e-10 * c.a.size) + (c.b.analytic ? 0.0 : 1e-10 * c.b.size);
+            if (exact_curve(c, piece, given, s.fit + rec_fit, curve)) {
                 // A piece its pcurves cannot follow is not of these patches: the form's extent is not the face's.
                 if (curve.tolerance > std::max(c.tol, 1e-6 * c.size))
                     return false;
@@ -1518,12 +1700,27 @@ void cut_crossings(std::vector<Curve>& curves) {
     const int n = 64;
     std::vector<std::vector<double>> cuts(curves.size());
     std::vector<std::vector<xyz>> samples(curves.size());
-    for (size_t i = 0; i < curves.size(); ++i)
-        for (int k = 0; k <= n; ++k)
-            samples[i].push_back(xyz(curves[i].curve.point_at(curves[i].curve.domain().first + (curves[i].curve.domain().second - curves[i].curve.domain().first) * k / n)));
+    std::vector<xyz> box_lo(curves.size(), {infinity, infinity, infinity}), box_hi(curves.size(), {-infinity, -infinity, -infinity});
+    std::vector<double> max_len(curves.size(), 0.0);
+    for (size_t i = 0; i < curves.size(); ++i) {
+        samples[i].reserve(n + 1);
+        const auto [t0, t1] = curves[i].curve.domain();
+        for (int k = 0; k <= n; ++k) {
+            const xyz p(curves[i].curve.point_at(t0 + (t1 - t0) * k / n));
+            samples[i].push_back(p);
+            for (int a = 0; a < 3; ++a)
+                box_lo[i][a] = std::min(box_lo[i][a], p[a]), box_hi[i][a] = std::max(box_hi[i][a], p[a]);
+        }
+        for (int k = 1; k < n; ++k)
+            max_len[i] = std::max(max_len[i], 0.5 * (samples[i][k + 1] - samples[i][k - 1]).length());
+    }
     for (size_t i = 0; i < curves.size(); ++i)
         for (size_t j = 0; j < curves.size(); ++j) {
             if (i == j)
+                continue;
+            if (box_lo[i][0] - box_hi[j][0] > max_len[i] || box_lo[j][0] - box_hi[i][0] > max_len[i]
+                || box_lo[i][1] - box_hi[j][1] > max_len[i] || box_lo[j][1] - box_hi[i][1] > max_len[i]
+                || box_lo[i][2] - box_hi[j][2] > max_len[i] || box_lo[j][2] - box_hi[i][2] > max_len[i])
                 continue;
             // Where the samples of one come nearest to the polyline of the other, the two curves are brought together.
             std::vector<double> d(n + 1, infinity);
@@ -1539,9 +1736,12 @@ void cut_crossings(std::vector<Curve>& curves) {
                     continue;
                 double t = a.domain_start() + k * step, s = 0.0, gap = infinity;
                 for (int it = 0; it < 30 && gap > 0.1 * tol; ++it) {
+                    const double prev = gap;
                     s = b.closest_parameter(a.point_at(t));
                     t = std::clamp(a.closest_parameter(b.point_at(s)), t - step, t + step);
                     gap = a.point_at(t).distance(b.point_at(s));
+                    if (std::abs(prev - gap) <= 1e-11 * (1.0 + gap))
+                        break;
                 }
                 Vector ta = a.tangent_at(t), tb = b.tangent_at(s);
                 ta.normalize_self();
@@ -1618,6 +1818,32 @@ void cut_origins(const Context& c, std::vector<Curve>& curves) {
     curves = std::move(result);
 }
 
+bool exact_algebraic(const Side& sa, const Side& sb, double tol) {
+    if (!sa.analytic || !sb.analytic)
+        return false;
+    const Surface &a = sa.form, &b = sb.form;
+    const auto ka = a.kind(), kb = b.kind();
+    if (ka > Surface::Kind::Sphere || kb > Surface::Kind::Sphere)
+        return false;
+    if (ka == Surface::Kind::Plane || kb == Surface::Kind::Plane)
+        return true;
+    if (ka == Surface::Kind::Sphere && kb == Surface::Kind::Sphere)
+        return true;
+    const Vector d = b.origin() - a.origin();
+    if (ka == Surface::Kind::Sphere || kb == Surface::Kind::Sphere) {
+        const Vector axis = (ka == Surface::Kind::Sphere ? b : a).z().normalized();
+        return (d - axis * d.dot(axis)).magnitude() <= 1e-9 * (1.0 + d.magnitude());
+    }
+    const Vector za = a.z().normalized(), zb = b.z().normalized(), cr = za.cross(zb);
+    if (cr.magnitude() <= 1e-9) {
+        if (ka == Surface::Kind::Cylinder && kb == Surface::Kind::Cylinder)
+            return true;
+        return (d - za * d.dot(za)).magnitude() <= 1e-9 * (1.0 + d.magnitude());
+    }
+    return ka == Surface::Kind::Cylinder && kb == Surface::Kind::Cylinder
+        && std::abs(a.radius() - b.radius()) <= 0.5 * tol && std::abs(d.dot(cr.normalized())) <= 0.5 * tol;
+}
+
 }
 
 // IntTools_FaceFace::Perform: face tolerances grown by half the fuzzy value (at least Precision::Confusion), planes by
@@ -1640,6 +1866,26 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
         }
         const double small = std::max(1e-300, std::min(sa.size, sb.size)), size = std::max(sa.size, sb.size);
         const Context c{sa, sb, tol, size, 1e-14 * std::max(1.0, size), 0.02 * small, 1e-9 * small, 0.1 * small, 1e-6, std::vector<xyz>(through.begin(), through.end())};
+        if (exact_algebraic(sa, sb, tol)) {
+            try {
+                bool whole = closed_form(c, result);
+                const double reach = std::max(100 * c.tol, 1e-6 * c.size);
+                for (const laika_cpp::Point& p : through) {
+                    if (!whole)
+                        break;
+                    bool on = false;
+                    for (const Curve& cv : result.curves)
+                        on = on || cv.curve.point_at(bop::parameter(cv.curve, p, cv.curve.domain().first, cv.curve.domain().second)).distance(p) <= reach;
+                    for (const Point& pt : result.points)
+                        on = on || pt.point.distance(p) <= reach;
+                    whole = on;
+                }
+                if (whole)
+                    return result;
+            } catch (const std::exception&) {
+            }
+            result = {};
+        }
         std::vector<std::pair<Node, double>> found = seeds(c);
         for (const laika_cpp::Point& p : through) {
             const std::pair<double, double> on_a = sa.surface.closest_parameters(p), on_b = sb.surface.closest_parameters(p);

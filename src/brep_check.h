@@ -41,6 +41,7 @@ struct Issue {
 
 struct Options {
     int samples = 16; // Segments per edge and pcurve.
+    int control = 22; // Segments between the points where an edge is held against its pcurves (BRepCheck_Edge: 23 control points).
     double min_tolerance = 1e-7; // Added to every tolerance (Precision::Confusion).
     double size_fraction = 0.5; // A tolerance above this fraction of its entity's size...
     double median_factor = 1000.0; // ...and above this multiple of the BRep's median tolerance is out of proportion.
@@ -64,13 +65,16 @@ struct Report {
 /// Name of a status, as in the summary.
 std::string name(Status status);
 
-/// BRepLib_ValidateEdge: the largest distance between an edge's 3D curve and its pcurves lifted onto their surfaces at the same parameter, sampled as check samples it; 0 for a degenerated edge
-double deviation(const BRep& brep, int edge, int samples = Options{}.samples);
+/// BRepLib_ValidateEdge: the largest distance between an edge's 3D curve and its pcurves lifted onto their surfaces at the same parameter, at its 23 control points as check samples it; 0 for a degenerated edge
+double deviation(const BRep& brep, int edge, int samples = Options{}.control);
 
 /// Whether two pcurve pieces cross, and where: their chords, sixteen each, and under two that cross sixteen again, eight times over; a crossing still where 256 such looks did not settle it. Curves that only run close have chords that cross
 bool crossing(const Curve2d& p, double p0, double p1, const Curve2d& q, double q0, double q1, Point& at);
 
 /// BRepCheck_Analyzer: every vertex, edge, wire, face, shell and solid measured natively on its Surface, Curve and Curve2d, without meshing
 Report check(const BRep& brep, const Options& options = {});
+
+/// Fast Green's-theorem solid volume over face pcurves, or NaN where a face is doubly periodic or lacks complete pcurves
+double solid_volume(const BRep& brep);
 
 }

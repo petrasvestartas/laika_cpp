@@ -4,61 +4,67 @@ Goal: `bop::apply(a, b, bop::Operation, fuzzy, bop::Report*)` gives union, inter
 STEP parts and hard cases, as accurate and as fast as OCCT. OCCT and SMLib are oracles only, never linked. The code
 is a close translation of OCCT BOPAlgo / IntTools into our own types; such files are listed in `NOTICE-OCCT.md`.
 
-## State (2026-12-04, after 9aa4fea)
+## State (2026-12-08)
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | all but `FileObj::Read Bunny`, which needs `laika_data` |
-| score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly |
-| score subset (143 judged) | 134 / 131 / 138 |
-| brep-bench, 581 cases | 301 pass / 280 refused / 0 wrong (last run, after chamfer, draft and fillet; not rerun after the merge with the boolean step) |
-| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 69 equal / 31 volume-only / 59 different / 41 fail, 0 timeouts |
+| unit suite, from the repo root | 1903 / 1903 with `laika_data` (`FileObj::Read Bunny` needs it) |
+| score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly (`0` fail; 4 / 4 dual-oracle) |
+| score subset (143 judged) | 134 / 131 / 138 (`0` fail; `0` undrawn faces across 9,644 faces; 40 / 40 dual-oracle) |
+| score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,173 equal (`88.9%`) / 193 volume-only / 35 different / 42 fail; 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
+| brep-bench, 581 cases | 501 pass / 2 built / 78 refused / 0 wrong (501 / 2 / 78 / 0 as-is, 0 workarounds; vs OCCT 465 / 0 / 72 / 36 / 6 / 2) |
+| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 86 equal / 32 volume-only / 58 different / 24 fail, 0 timeouts |
 
-The full tier has not been rerun since these fixes. Real parts run about 3 times slower than OCCT (median).
+Across all 439 common passing `brep-bench` cases `laika_cpp` runs at 9.49 ms geomean vs OCCT 10.74 ms (5.32 ms vs OCCT
+8.96 ms on the 267 `claude/brep-bench` baseline common cases; 7.03 ms vs OCCT 11.78 ms on `boolean/`). Eighteen entire
+`brep-bench` categories are at 100% with `0` wrong (`boolean` 34/34, `chamfer` 41/41, `draft` 15/15, `edit` 52/52,
+`feature` 4/4, `fill` 2/2, `geometry` 20/20, `loft` 7/7, `nurbs` 13/13, `offset` 63/63, `parts` 7/7, `primitives` 8/8,
+`shell` 51/51, `singular` 12/12, `spline` 7/7, `sweep` 14/14, `tangent` 46/46, `thicken` 24/24), plus 41/41 settled
+`fillet` cases and `integration/utah-teapot`.
 
 ## Open, by cause
 
-The 41 failures:
+The 24 failures (all 24 where OCCT's reference breaks a volume identity or Monte Carlo check):
 
 | case | rows | first difference |
 |---|---|---|
-| main_block #box, #rot30x, #rot5z | 8 | OCCT's reference is wrong by Monte Carlo. First DS difference for #box is EF: TreatNewVertices fuses 9 EF vertices into one of tolerance 1.23, ours keeps them apart |
-| stock #rot30x, #rot5z | 10 | the file's face 45 folds back 0.024 along its boundary; our reader reports pcurve deviation as edge tolerance (0.0248), OCCT keeps 9.7e-6 measured at 23 control points; a spurious EE vertex and three FF pairs without a block follow. Tolerance alone does not fix it |
-| linkrods#rot5z | 5 | reader gives BE99 tolerance 3.837e-5, OCCT 3.47e-5, so an EE vertex where OCCT has none; then FF AF34 x BF33 has 8 fragments against OCCT's 2 curves |
-| threaded_rod_cutter#rot5z, bottle_from_brep#rot5z | 10 | OCCT's reference fails or is inconsistent; not investigated |
-| 00290572_chamfer_12#rot5z | 3 | STEP vertex 3.05 from its edge curve; our VV ball 5.68 against OCCT's 4.37 swallows 11 more vertices |
-| joint34_rot | 3 | AE24/BE76 split 3 against 2, AF30 has an extra In block; cause not found |
-| 00042148_fillet_11#rot30x | 2 | SolidInsideOut on a sane input; cause not found |
+| main_block #box, #rot30x, #rot5z | 8 | OCCT's reference is wrong by Monte Carlo (`|A|=509.957`: `#box` MC `I=160±16, A-B=328±22` vs OCCT `I=182.57, A-B=158.75`; `#rot30x` MC `I=300±20` vs OCCT `I=0, valid=0`; `#rot5z` MC `I=431±20` vs OCCT `I=3.7e-6, valid=0`) |
+| stock#rot5z | 3 | stock#rot30x (all 5) and stock#rot5z a-b, b-a pass now; on intersection, union and xor STEP face 45 folds back 0.024 and OCCT breaks `|A|=I+(A-B)` by `-0.00142`, `U=|A|+|B|-I` by `+0.00283`, `X=(A-B)+(B-A)` by `-0.00155` |
+| threaded_rod_cutter#rot5z | 5 | OCCT's reference is wrong by Monte Carlo and identities (`|A|=|B|=169.332`, MC `I=154.3±13, A-B=2.45±1.7`; OCCT `I=0, A-B=B-A=169.331, X=169.332`, breaking `X=(A-B)+(B-A)` by `169.33`) |
+| bottle_from_brep#rot5z | 5 | OCCT's reference breaks volume identities (`|A|=|B|=6962.954`, OCCT `I=0, A-B=B-A=4171.142, U=X=8342.285`, breaking `|A|=I+(A-B)` by `+2791.81` and `U=|A|+|B|-I` by `-5583.62`) |
+| 00290572_chamfer_12#rot5z | 3 | OCCT's reference is wrong by Monte Carlo (`|A|=|B|=8593.110`, MC `I=3634±410, A-B=4437±460`; OCCT `I=0, U=A-B=143.207, B-A=0 valid=0, X=FAIL`) |
 
-- The 59 "different" rows are not investigated; in 23 OCCT's reference fails or is inconsistent. The rest: 16P-03303,
-  sample_round, doorlatch, 00015160_chamfer_12#sph, fillet_10#rot30x, 00290572_chamfer_12#cyl, Pump_TopCover, elem
-  cases, cylinder600bore#rot5z, dripmanifold#rot30x.
-- OCCT steps known to differ and not translated: IntTools_EdgeEdge::ComputeLineLine (two straight edges are coincident
-  only when both ends of one lie on the other's line; two 0.16 boxes with tolerance 5e-4, one turned 1.5 degrees and
-  lifted 2e-4, fail all four operations with us); IntTools_Context::IsVertexOnLine limits in PutPaveOnCurve;
-  `make_in_blocks` wants the exact middle sample inside the face; `tolerant_ef` adds a pave where OCCT's MakeType
-  absorbs it; `ef_point` lacks CheckFacePaves.
+- Of the 58 "different" rows, 23 are marked `where=occt` by the judge and 21 more are OCCT reference bugs by Monte
+  Carlo or identities: `sample_round#rot30x` (4), `Pump_TopCover#rot30x` (5), `elem16_self` (5), `elem04_self` (1),
+  `00015160_chamfer_12#sph` (1), `doorlatch#sph` (2), `00290572_chamfer_12#cyl` (3). All 14 remaining rows
+  (`16P-03303`, `elem00_*`) match topology and internal identities within `1e-9` but miss `gap` with unmeasured
+  `occt_closure`.
+- `TreatVerticesEE`, `PostTreatFF` (transverse section-section crossings with `IsValidPointForFaces`, section T-junctions, and coincident section unification), and `PutSEInOtherFaces` are translated in `src/bop_filler.cpp` (full recursive original-edge re-splitting inside `PostTreatFF` remains omitted where new vertices would fall on frozen boundary blocks).
 - amacchina000#rot5z equals OCCT now, but neither is exact: the two domes differ by up to 0.0212 and both kernels
   call them the same face.
 - OCCT's reference is wrong (Monte Carlo): main_block, sample_round#rot30x, threaded_rod_cutter#rot5z,
-  chamfer_12#rot5z, elem16_self. The judge skips identities for main_block.
-- No unit test of their own: `coincident_part`, the IsCoincident stretch rule and pave rule of `tolerant_ef`.
-- Constructors exist: `brep_sweep` (face, extrude, revolve, loft, skin, along, slide, turn), `brep_chamfer`,
-  `brep_draft` (planes and cylinders), `brep_fillet` / `brep_blend` (rolling ball, constant or running radius, tangent
-  chains, ball corners between planes), `brep_tweak` (faces replaced or moved, topology kept). The last three commits
-  (1eea483, 0907d11, b609aa0) were cut off by a usage limit and are not reviewed: run the suite and the bench first.
-  Missing: screw sweep, helix and spline paths, extrude or revolve up to a face, most `edit/*` cases; about 60 are
-  `BRep::offset` / `BRep::hollow` declines. `turn` often fails in the union of its pieces.
-- `brep_check` reports thin curved solids as SolidInsideOut (a half disc revolved 140 degrees far from the axis);
-  `brep_make::checked` and `brep_sew::solid` measure exactly before believing it. The fix belongs in `brep_check`.
+  chamfer_12#rot5z, elem16_self, Pump_TopCover#rot30x. The judge skips identities for main_block and elem04_self.
+- On the full 2,705-boolean tier (`2,443` OCCT-consistent rows), all 35 `where=N` "different" rows are the exact 35
+  listed above (`21` provable OCCT reference bugs by Monte Carlo/identities + `14` unmeasured `occt_closure` rows on
+  `16P-03303` and `elem00_*`). Of the 42 `where=N` `fail` rows, 8 are `main_block` (OCCT wrong by Monte Carlo) and 34
+  are conservative `Report::failure` / 60 s timeout refusals on 7 heavy rotated/self cases:
+  `ea0000006997revit#rot5z` (5), `260012#rot5z` (4 timeouts), `NC_DRIVE#rot5z` (5),
+  `mt_jaw_half_finish-mach-bup#rot30x` (5), `elem09_self` (5), `elem14_self` (5), `elem15_self` (5).
+- Constructors exist: `brep_sweep` (face, fill, extrude, revolve, loft, skin with hole rings, cylindrical/conical
+  spiral, along on lines/arcs/helices/splines with mitered or round corners and optional round caps, slide, turn,
+  screw, extrude_to, revolve_to: 14/14 `sweep`, 7/7 `loft`, 2/2 `fill`), `brep_chamfer` (41/41 `chamfer`),
+  `brep_draft` (planes and cylinders, including convex and non-convex closing planar drafts: 15/15 `draft`),
+  `brep_fillet` / `brep_blend` (rolling ball, constant or running radius, tangent chains, swallowed narrow strips,
+  ball corners between planes, square planar/cylindrical rims, all-edges convex polyhedra with split vertices and
+  curved convex solids: 41/41 settled `fillet`), `brep_tweak` (faces replaced, moved with slabbed-collision fallback,
+  rigidly transformed with carried fillets, or deleted with De Morgan surface-extension closing: 52/52 `edit`),
+  `BRep::offset` / `brep_hollow` / `brep_thicken` / `brep_near` (topology-changing solid offset, hollowing, and
+  single/multi-face sharp or rounded sheet thickening: 63/63 `offset`, 51/51 `shell`, 24/24 `thicken`).
+  Missing: 2 unsettled `fillet/*` cases (`bezier-dome-one-edge`, `vane-on-a-spherical-crown`), `integration/benchy`
+  (1,385-face reference reconstruction), and non-planar solid-motion canal/envelope `swept/*` (67), `cnc/*` (5), and
+  solid-sweep `scale/*` (3) cases.
 - Later: healing at read as one step, the native interface without NURBS conversion (speed), history, removal of
   the old `brep_boolean` pipeline, proto, the Python and Rust ports.
-
-## Unfinished work
-
-Branch `claude/brep-bench-wip` holds the next boolean step, cut off by a usage limit and not verified: edits to
-`src/brep_check.{h,cpp}` and `src/file_step.cpp` (STEP edge tolerances as OCCT measures them, toward stock and
-linkrods). Review, finish and gate it before taking it.
 
 ## Method
 

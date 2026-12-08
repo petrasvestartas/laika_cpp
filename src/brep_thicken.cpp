@@ -1,5 +1,6 @@
 #include "brep_thicken.h"
 #include "brep_assemble.h"
+#include "brep_near.h"
 #include "brep_offset.h"
 #include "curve_surface_intersection.h"
 #include "split.h"
@@ -251,6 +252,10 @@ BRep face(const BRep& source, double thickness, double tolerance) {
     result.is_locked = source.is_locked;
     result.width = source.width;
     return result;
+}
+
+BRep sheet(const BRep& source, double front, double back, bool sharp, double tolerance) {
+    return brep_near::thicken_sheet(source, front, back, sharp, tolerance);
 }
 
 }

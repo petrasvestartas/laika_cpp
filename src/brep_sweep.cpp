@@ -1,6 +1,9 @@
 #include "brep_sweep.h"
+#include "bop.h"
+#include "bop_ds.h"
 #include "brep_make.h"
 #include "brep_sew.h"
+#include "nurbs_hermite.h"
 #include "primitives.h"
 #include <algorithm>
 #include <array>
@@ -114,6 +117,25 @@ Swept swept(const Curve& c, const Motion& m, double tolerance) {
         if (major > c.radius() + tolerance)
             return along(Surface::torus(on_axis(c.origin()), m.axis, x, major, c.radius()), 1, c);
     }
+    if (!m.whole && !c.is_closed()) {
+        const Point p0 = c.point_at(t0), p1 = c.point_at(t1);
+        const double r0 = m.off(p0).magnitude(), r1 = m.off(p1).magnitude();
+        const NurbsCurve& net = c.nurbs();
+        bool level = std::abs(r1 - r0) > tolerance;
+        for (int i = 0; i < net.cv_count() && level; ++i)
+            level = std::abs((net.get_cv(i) - p0).dot(m.axis)) < 1e-10;
+        if (level) {
+            const double sign = r1 > r0 ? 1.0 : -1.0;
+            for (int i = 0; i <= 32 && level; ++i) {
+                const double t = t0 + (t1 - t0) * i / 32;
+                const Vector q = m.off(c.point_at(t)), dq = c.tangent_at(t);
+                const double bound = (i == 0 || i == 32 ? -1e-12 : 1e-6) * q.magnitude() * dq.magnitude();
+                level = sign * q.dot(dq) >= bound;
+            }
+            if (level)
+                return {Surface::plane(on_axis(p0), m.axis, x), true};
+        }
+    }
     return {Surface::revolution(m.origin, m.axis, c, 0.0, m.amount), false, t0, 1.0, t0};
 }
 
@@ -174,9 +196,10 @@ BRep sweep(const BRep& sheet, const Motion& m, double tolerance) {
             }
         }
     }
+    const double slack = std::max(tolerance, 1e-5 * (most - least));
     require(most > tolerance || least < -tolerance, "The profile lies along its own motion");
-    require(!(most > tolerance && least < -tolerance), m.turn ? "The profile crosses the axis it is turned about" : "The profile's faces look both ways along the direction");
-    const bool ahead = most > tolerance;
+    require(!(most > slack && least < -slack), m.turn ? "The profile crosses the axis it is turned about" : "The profile's faces look both ways along the direction");
+    const bool ahead = most > -least;
 
     BRep b;
     b.name = m.turn ? "revolution" : "extrusion";
@@ -480,7 +503,14 @@ BRep loft(const std::vector<Curve>& lower, const std::vector<Curve>& upper, doub
     return brep_sew::solid(sheets, tolerance);
 }
 
-BRep skin(const std::vector<Curve>& rails, double tolerance) {
+BRep fill(const std::vector<Curve>& sides, double tolerance) {
+    require(sides.size() == 4, "A Coons fill takes four boundary curves");
+    const NurbsSurface s = Primitives::create_edge(sides[0].nurbs(), sides[1].nurbs(), sides[2].nurbs(), sides[3].nurbs());
+    require(s.is_valid(), "The four curves do not close a Coons patch");
+    return brep_sew::face(s, tolerance);
+}
+
+BRep skin(const std::vector<Curve>& rails, const std::vector<std::vector<Curve>>& holes, double tolerance) {
     require(rails.size() >= 3, "A skin needs three rails or more");
     std::vector<BRep> sheets;
     std::array<std::vector<Point>, 2> ends;
@@ -489,15 +519,374 @@ BRep skin(const std::vector<Curve>& rails, double tolerance) {
         ends[0].push_back(rails[i].point_at(rails[i].domain().first));
         ends[1].push_back(rails[i].point_at(rails[i].domain().second));
     }
-    for (const std::vector<Point>& end : ends)
-        if (std::any_of(end.begin(), end.end(), [&](const Point& p) { return p.distance(end[0]) > tolerance; }))
-            sheets.push_back(face(polygon(end), {}, tolerance));
+    std::array<std::vector<std::vector<Curve>>, 2> hole_ends;
+    for (const std::vector<Curve>& hole : holes) {
+        require(hole.size() >= 3, "A skin's hole needs three rails or more");
+        std::array<std::vector<Point>, 2> hend;
+        for (size_t i = 0; i < hole.size(); ++i) {
+            sheets.push_back(ruled(hole[i], hole[(i + 1) % hole.size()], tolerance));
+            hend[0].push_back(hole[i].point_at(hole[i].domain().first));
+            hend[1].push_back(hole[i].point_at(hole[i].domain().second));
+        }
+        for (int e = 0; e < 2; ++e)
+            if (std::any_of(hend[e].begin(), hend[e].end(), [&](const Point& p) { return p.distance(hend[e][0]) > tolerance; }))
+                hole_ends[e].push_back(polygon(hend[e]));
+    }
+    for (int e = 0; e < 2; ++e)
+        if (std::any_of(ends[e].begin(), ends[e].end(), [&](const Point& p) { return p.distance(ends[e][0]) > tolerance; }))
+            sheets.push_back(face(polygon(ends[e]), hole_ends[e], tolerance));
     return brep_sew::solid(sheets, tolerance);
 }
 
-BRep along(const BRep& profile, const std::vector<Curve>& path, double tolerance) {
+BRep skin(const std::vector<Curve>& rails, double tolerance) {
+    return skin(rails, {}, tolerance);
+}
+
+Curve spiral(const Point& origin, const Vector& axis, double pitch, double angle, const Point& start, double radial) {
+    require(axis.magnitude() > 0.0 && std::abs(angle) > 1e-12, "A spiral needs an axis and an angle");
+    const double total = std::abs(angle), lead = pitch / (2.0 * PI), grow = radial / (2.0 * PI);
+    const Vector w = axis.normalized() * (angle < 0.0 ? -1.0 : 1.0);
+    const Point base = origin + w * (start - origin).dot(w);
+    const Vector rx = start - base, ry = w.cross(rx);
+    const double r0 = rx.magnitude();
+    const bool tapered = std::abs(grow) > 1e-15 && r0 > 1e-12;
+    const Vector ux = tapered ? rx * (1.0 / r0) : Vector(0, 0, 0), uy = tapered ? w.cross(ux) : Vector(0, 0, 0);
+    const int m = std::max(4, int(std::ceil(total / (PI / 16.0) - 1e-9)));
+    const double h = total / m;
+    std::vector<nurbs_hermite::QuinticSpan> spans(m);
+    Point kp;
+    Vector dp, ddp;
+    double kt = 0.0;
+    for (int k = 0; k <= m; ++k) {
+        const double nt = k * h, c = std::cos(nt), s = std::sin(nt);
+        Point np;
+        Vector ndp, nddp;
+        if (!tapered) {
+            np = k == 0 ? start : base + rx * c + ry * s + w * (lead * nt);
+            ndp = rx * (-s) + ry * c + w * lead;
+            nddp = rx * (-c) + ry * (-s);
+        } else {
+            const double r = r0 + grow * nt;
+            require(r >= -1e-12, "A spiral crosses its own axis");
+            const Vector er = ux * c + uy * s, et = ux * (-s) + uy * c;
+            np = k == 0 ? start : base + er * r + w * (lead * nt);
+            ndp = er * grow + et * r + w * lead;
+            nddp = et * (2.0 * grow) - er * r;
+        }
+        if (k > 0)
+            spans[k - 1] = {kt, nt, kp, np, dp, ndp, ddp, nddp};
+        kt = nt, kp = np, dp = ndp, ddp = nddp;
+    }
+    return Curve(nurbs_hermite::quintic(spans));
+}
+
+namespace {
+
+BRep along_rmf(const BRep& profile, const std::vector<Curve>& path, double tolerance, bool round) {
+    require(profile.face_count() == 1 && profile.solid_count() == 0, "A freeform sweep takes a profile of one planar face");
+    const Surface& ps = profile.m_surfaces[profile.m_faces[0].surface_index];
+    require(ps.kind() == Surface::Kind::Plane, "A freeform sweep takes a planar profile");
+
+    std::vector<Curve> segs;
+    for (const Curve& c : path) {
+        require(c.is_valid(), "A curve of the sweep's path is not valid");
+        if (c.kind() == Curve::Kind::Nurbs) {
+            NurbsCurve nc = c.nurbs();
+            if (!nc.is_clamped())
+                nc.clamp_end(2);
+            const std::vector<double> sv = nc.get_span_vector();
+            std::vector<double> cuts{sv.front()};
+            for (size_t i = 1; i + 1 < sv.size(); ++i) {
+                int mult = 0;
+                for (int k = 0; k < nc.nurbsknot_count(); ++k)
+                    mult += std::abs(nc.nurbsknot(k) - sv[i]) <= 1e-12 * (sv.back() - sv.front());
+                if (mult > std::max(0, nc.degree() - 2) || int(i) % 32 == 0)
+                    cuts.push_back(sv[i]);
+            }
+            cuts.push_back(sv.back());
+            for (size_t i = 0; i + 1 < cuts.size(); ++i) {
+                NurbsCurve piece = nc;
+                require(piece.trim(cuts[i], cuts[i + 1]), "A span of the sweep's path could not be trimmed");
+                segs.push_back(Curve(piece));
+            }
+        } else
+            segs.push_back(c);
+    }
+    const int ns = int(segs.size());
+    const auto end_pt = [&](int k, bool last) { return segs[k].point_at(last ? segs[k].domain().second : segs[k].domain().first); };
+    const auto end_tan = [&](int k, bool last) {
+        const Vector v = segs[k].tangent_at(last ? segs[k].domain().second : segs[k].domain().first);
+        require(v.magnitude() > 1e-12, "The sweep's path has a stationary point");
+        return v.normalized();
+    };
+    for (int k = 0; k + 1 < ns; ++k) {
+        require(end_pt(k, true).distance(end_pt(k + 1, false)) <= tolerance, "The curves of a sweep's path join end to start");
+        const Vector a = end_tan(k, true), b = end_tan(k + 1, false);
+        require(a.cross(b).magnitude() <= 1e-5 && a.dot(b) > 0.0, "A freeform sweep's path has a corner");
+    }
+    const Point p_start = end_pt(0, false), p_end = end_pt(ns - 1, true);
+    const Vector t_start = end_tan(0, false), t_end = end_tan(ns - 1, true);
+    const bool closed = p_end.distance(p_start) <= tolerance;
+    if (closed) {
+        require(!round, "A closed sweep has no ends to round");
+        require(t_end.cross(t_start).magnitude() <= 1e-5 && t_end.dot(t_start) > 0.0, "A closed freeform sweep's path has a corner");
+    }
+    require(ps.z().cross(t_start).magnitude() <= 1e-5 && std::abs((p_start - ps.origin()).dot(ps.z())) <= tolerance, "The profile is not square to the start of the path");
+    const Vector r1_start = (ps.x() - t_start * ps.x().dot(t_start)).normalized(), r2_start = t_start.cross(r1_start).normalized();
+
+    std::vector<std::vector<NurbsCurve>> loops2d;
+    std::vector<std::array<double, 2>> rim_samples;
+    double r_max = 0.0;
+    for (const std::vector<Curve>& loop : rim(profile)) {
+        loops2d.emplace_back();
+        for (const Curve& c : loop) {
+            NurbsCurve nc = c.nurbs();
+            if (!nc.is_clamped())
+                nc.clamp_end(2);
+            for (int i = 0; i < nc.cv_count(); ++i) {
+                const Vector d = nc.get_cv(i) - p_start;
+                const double x = d.dot(r1_start), y = d.dot(r2_start), w = nc.weight(i);
+                if (nc.is_rational())
+                    nc.set_cv_4d(i, x * w, y * w, 0.0, w);
+                else
+                    nc.set_cv(i, Point(x, y, 0.0));
+            }
+            const auto [u0, u1] = nc.domain();
+            for (int k = 0; k < 16; ++k) {
+                const Point q = nc.point_at(u0 + (u1 - u0) * k / 16);
+                rim_samples.push_back({q[0], q[1]});
+                r_max = std::max(r_max, std::hypot(q[0], q[1]));
+            }
+            loops2d.back().push_back(std::move(nc));
+        }
+    }
+    double area0 = 0.0;
+    for (const NurbsCurve& nc : loops2d[0]) {
+        const auto [u0, u1] = nc.domain();
+        for (int k = 0; k < 16; ++k) {
+            const Point a = nc.point_at(u0 + (u1 - u0) * k / 16), b = nc.point_at(u0 + (u1 - u0) * (k + 1) / 16);
+            area0 += 0.5 * (a[0] * b[1] - b[0] * a[1]);
+        }
+    }
+    if (area0 < 0.0)
+        for (std::vector<NurbsCurve>& loop : loops2d) {
+            std::reverse(loop.begin(), loop.end());
+            for (NurbsCurve& nc : loop)
+                nc.reverse();
+        }
+
+    double round_r = 0.0;
+    if (round) {
+        require(loops2d.size() == 1 && loops2d[0].size() == 1, "Rounded ends take a single circular disk profile");
+        const Curve recognized = Curve::recognized(loops2d[0][0]);
+        require(recognized.kind() == Curve::Kind::Circle && recognized.origin().distance(Point(0, 0, 0)) <= tolerance, "Rounded ends take a circular disk centered on the path");
+        round_r = recognized.radius();
+    }
+
+    bop::Region reg2d;
+    for (const std::vector<NurbsCurve>& loop : loops2d) {
+        std::vector<Point> poly;
+        for (const NurbsCurve& nc : loop) {
+            const auto [u0, u1] = nc.domain();
+            for (int k = 0; k < 16; ++k)
+                poly.push_back(nc.point_at(u0 + (u1 - u0) * k / 16));
+        }
+        poly.push_back(poly.front());
+        reg2d.add_loop(std::move(poly));
+    }
+
+    struct Station {
+        Point p;
+        Vector t, r1, r2;
+        double arc;
+    };
+    std::vector<Station> stations;
+    double arc_total = 0.0;
+    Point prev_p = p_start;
+    Vector prev_t = t_start, r1 = r1_start, r2 = r2_start;
+
+    std::vector<BRep> sheets;
+    for (int si = 0; si < ns; ++si) {
+        const Curve& seg = segs[si];
+        const auto [a, b] = seg.domain();
+        const int m = seg.kind() == Curve::Kind::Nurbs ? (seg.nurbs().degree() >= 5 ? std::max(8, seg.nurbs().span_count()) : std::clamp(8 * seg.nurbs().span_count(), 32, 64)) : 32;
+        const double h = (b - a) / m;
+        std::vector<nurbs_hermite::QuinticSpan> sp(m), sr1(m), sr2(m);
+        Point kp, kr1, kr2;
+        Vector dp, ddp, dr1, ddr1, dr2, ddr2;
+        const auto advance_rmf = [&](const Point& p, const Vector& tan) {
+            const Vector v1 = p - prev_p;
+            const double c1 = v1.dot(v1);
+            if (c1 > 1e-24) {
+                const Vector r1_l = r1 - v1 * (2.0 * v1.dot(r1) / c1);
+                const Vector t_l = prev_t - v1 * (2.0 * v1.dot(prev_t) / c1);
+                const Vector v2 = tan - t_l;
+                const double c2 = v2.dot(v2);
+                r1 = c2 > 1e-24 ? r1_l - v2 * (2.0 * v2.dot(r1_l) / c2) : r1_l;
+            }
+            r1 = (r1 - tan * r1.dot(tan)).normalized();
+            r2 = tan.cross(r1).normalized();
+            arc_total += p.distance(prev_p);
+            prev_p = p;
+            prev_t = tan;
+        };
+        for (int k = 0; k <= m; ++k) {
+            if (k > 0)
+                for (int s = 1; s < 4; ++s) {
+                    const double ts = a + (k - 1 + 0.25 * s) * h;
+                    const Vector tv = seg.tangent_at(ts);
+                    if (tv.magnitude() > 1e-12)
+                        advance_rmf(seg.point_at(ts), tv.normalized());
+                }
+            const double t = k == m ? b : a + k * h;
+            const std::vector<Vector> d = seg.evaluate(t, 3);
+            const Point p(d[0][0], d[0][1], d[0][2]);
+            const double speed = d[1].magnitude();
+            require(speed > 1e-12, "The sweep's path has a stationary point");
+            const Vector tan = d[1] * (1.0 / speed);
+            if (si > 0 || k > 0)
+                advance_rmf(p, tan);
+            if (si == 0 || k > 0)
+                stations.push_back({p, tan, r1, r2, arc_total});
+            const double sa = tan.dot(d[2]);
+            const Vector dt = (d[2] - tan * sa) * (1.0 / speed);
+            const Vector ddt = (d[3] - tan * tan.dot(d[3]) - dt * (2.0 * sa)) * (1.0 / speed) - tan * dt.dot(dt);
+            for (const auto& [px, py] : rim_samples)
+                require(1.0 - (r1 * px + r2 * py).dot(dt) / speed > 1e-4, "A sweep folds over itself at a tight bend");
+            const Point np = p, nr1(r1[0], r1[1], r1[2]), nr2(r2[0], r2[1], r2[2]);
+            const Vector ndp = d[1], nddp = d[2];
+            const Vector ndr1 = tan * (-r1.dot(dt)), nddr1 = tan * (-r1.dot(ddt)) - dt * r1.dot(dt);
+            const Vector ndr2 = tan * (-r2.dot(dt)), nddr2 = tan * (-r2.dot(ddt)) - dt * r2.dot(dt);
+            if (k > 0) {
+                sp[k - 1] = {a + (k - 1) * h, a + k * h, kp, np, dp, ndp, ddp, nddp};
+                sr1[k - 1] = {a + (k - 1) * h, a + k * h, kr1, nr1, dr1, ndr1, ddr1, nddr1};
+                sr2[k - 1] = {a + (k - 1) * h, a + k * h, kr2, nr2, dr2, ndr2, ddr2, nddr2};
+            }
+            kp = np, dp = ndp, ddp = nddp;
+            kr1 = nr1, dr1 = ndr1, ddr1 = nddr1;
+            kr2 = nr2, dr2 = ndr2, ddr2 = nddr2;
+        }
+        const NurbsCurve cp = nurbs_hermite::quintic(sp), cr1 = nurbs_hermite::quintic(sr1), cr2 = nurbs_hermite::quintic(sr2);
+        for (const std::vector<NurbsCurve>& loop : loops2d)
+            for (const NurbsCurve& uc : loop) {
+                NurbsSurface surf;
+                surf.create_raw(3, uc.is_rational(), uc.order(), cp.order(), uc.cv_count(), cp.cv_count());
+                for (int k = 0; k < uc.nurbsknot_count(); ++k)
+                    surf.set_nurbsknot(0, k, uc.nurbsknot(k));
+                for (int k = 0; k < cp.nurbsknot_count(); ++k)
+                    surf.set_nurbsknot(1, k, cp.nurbsknot(k));
+                std::vector<Point> net;
+                for (int i = 0; i < uc.cv_count(); ++i) {
+                    const Point q = uc.get_cv(i);
+                    const double wi = uc.weight(i);
+                    for (int j = 0; j < cp.cv_count(); ++j) {
+                        const Point pr1 = cr1.get_cv(j), pr2 = cr2.get_cv(j);
+                        const Point cv = cp.get_cv(j) + Vector(pr1[0], pr1[1], pr1[2]) * q[0] + Vector(pr2[0], pr2[1], pr2[2]) * q[1];
+                        surf.set_cv_4d(i, j, cv[0] * wi, cv[1] * wi, cv[2] * wi, wi);
+                        net.push_back(cv);
+                    }
+                }
+                Vector n(0, 0, 0);
+                for (const Point& p : net)
+                    for (const Point& q : net)
+                        if ((p - net[0]).cross(q - net[0]).magnitude() > n.magnitude())
+                            n = (p - net[0]).cross(q - net[0]);
+                bool flat = !uc.is_closed() && n.magnitude() > tolerance * tolerance;
+                for (const Point& p : net)
+                    flat = flat && std::abs((p - net[0]).dot(n.normalized())) < 1e-9;
+                if (flat) {
+                    std::array<NurbsCurve, 4> sides{surf.iso_curve(0, surf.domain(1).first), surf.iso_curve(1, surf.domain(0).second), surf.iso_curve(0, surf.domain(1).second), surf.iso_curve(1, surf.domain(0).first)};
+                    sides[2].reverse();
+                    sides[3].reverse();
+                    std::vector<Curve> outline;
+                    for (const NurbsCurve& side : sides)
+                        if (!is_point(Curve(side), tolerance))
+                            outline.push_back(Curve::recognized(side));
+                    sheets.push_back(face(outline, {}, tolerance));
+                } else
+                    sheets.push_back(brep_sew::face(surf, tolerance));
+            }
+    }
+    if (closed)
+        require((r1 - r1_start).magnitude() <= 1e-4, "A closed space path twists the profile's frame");
+
+    for (size_t i = 0; i < stations.size(); ++i)
+        for (size_t j = i + 2; j < stations.size(); ++j) {
+            if (stations[j].arc - stations[i].arc <= PI * r_max)
+                continue;
+            if (closed && arc_total - (stations[j].arc - stations[i].arc) <= PI * r_max)
+                continue;
+            if (stations[i].p.distance(stations[j].p) >= 2.0 * r_max)
+                continue;
+            const double slab = 0.5 * std::max(stations[j].arc - stations[j - 1].arc, tolerance);
+            for (const auto& [px, py] : rim_samples) {
+                const Point wp = stations[i].p + stations[i].r1 * px + stations[i].r2 * py;
+                const Vector d = wp - stations[j].p;
+                if (std::abs(d.dot(stations[j].t)) <= slab)
+                    require(reg2d.state(Point(d.dot(stations[j].r1), d.dot(stations[j].r2), 0.0)) < 0, "The swept profile crosses another part of its path");
+            }
+        }
+
+    if (!closed) {
+        if (round) {
+            const auto dome = [&](const Point& c, const Vector& out, const Vector& e1, const Vector& e2) {
+                const NurbsCurve& uc = loops2d[0][0];
+                NurbsSurface surf;
+                surf.create_raw(3, true, uc.order(), 3, uc.cv_count(), 3);
+                for (int k = 0; k < uc.nurbsknot_count(); ++k)
+                    surf.set_nurbsknot(0, k, uc.nurbsknot(k));
+                const double kv[4] = {0.0, 0.0, 1.0, 1.0};
+                for (int k = 0; k < 4; ++k)
+                    surf.set_nurbsknot(1, k, kv[k]);
+                const double wv[3] = {1.0, std::sqrt(0.5), 1.0};
+                for (int i = 0; i < uc.cv_count(); ++i) {
+                    const Point q = uc.get_cv(i);
+                    const double wi = uc.weight(i);
+                    const Point eq = c + e1 * q[0] + e2 * q[1], pole = c + out * round_r;
+                    const Point cvs[3] = {eq, eq + out * round_r, pole};
+                    for (int j = 0; j < 3; ++j) {
+                        const double w = wi * wv[j];
+                        surf.set_cv_4d(i, j, cvs[j][0] * w, cvs[j][1] * w, cvs[j][2] * w, w);
+                    }
+                }
+                return brep_sew::face(surf, tolerance);
+            };
+            sheets.push_back(dome(p_start, t_start * -1.0, r1_start, r2_start));
+            sheets.push_back(dome(p_end, t_end, r1, r2));
+        } else {
+            const auto cap_at = [&](const Point& c, const Vector& e1, const Vector& e2) {
+                std::vector<std::vector<Curve>> cap_loops;
+                for (const std::vector<NurbsCurve>& loop : loops2d) {
+                    cap_loops.emplace_back();
+                    for (const NurbsCurve& uc : loop) {
+                        NurbsCurve mapped = uc;
+                        for (int i = 0; i < mapped.cv_count(); ++i) {
+                            const Point q = mapped.get_cv(i), m = c + e1 * q[0] + e2 * q[1];
+                            const double w = mapped.weight(i);
+                            if (mapped.is_rational())
+                                mapped.set_cv_4d(i, m[0] * w, m[1] * w, m[2] * w, w);
+                            else
+                                mapped.set_cv(i, m);
+                        }
+                        cap_loops.back().push_back(Curve::recognized(mapped));
+                    }
+                }
+                return face(cap_loops[0], {cap_loops.begin() + 1, cap_loops.end()}, tolerance);
+            };
+            sheets.push_back(cap_at(p_start, r1_start, r2_start));
+            sheets.push_back(cap_at(p_end, r1, r2));
+        }
+    }
+    return brep_sew::solid(sheets, tolerance);
+}
+
+}
+
+BRep along(const BRep& profile, const std::vector<Curve>& path, double tolerance, bool round, bool round_corners) {
     const int n = int(path.size()), nf = profile.face_count();
     require(n > 0, "A sweep needs a path");
+    if (round || std::any_of(path.begin(), path.end(), [](const Curve& c) { return c.kind() != Curve::Kind::Line && c.kind() != Curve::Kind::Circle; }))
+        return along_rmf(profile, path, tolerance, round);
     struct Span {
         Point from, to;
         Vector in, out;
@@ -518,6 +907,94 @@ BRep along(const BRep& profile, const std::vector<Curve>& path, double tolerance
         require(spans[k].to.distance(spans[k + 1].from) <= tolerance, "The curves of a sweep's path join end to start");
     const bool closed = spans[n - 1].to.distance(spans[0].from) <= tolerance;
     const auto kink = [](const Vector& a, const Vector& b) { return a.cross(b).magnitude() > 1e-9 || a.dot(b) < 0.0; };
+
+    bool has_kink = false;
+    for (int k = 0; k < n && !has_kink; ++k) {
+        const bool last = !closed && k == n - 1;
+        if (!last && kink(spans[k].out, spans[(k + 1) % n].in))
+            has_kink = true;
+    }
+    if (round_corners && has_kink) {
+        Xform place = Xform::identity();
+        std::vector<BRep> runs, joints;
+        for (int k = 0; k < n; ++k) {
+            const Span& span = spans[k];
+            const bool last = !closed && k == n - 1;
+            const Vector after = last ? span.out : spans[(k + 1) % n].in;
+            BRep section = profile;
+            section.transform(place);
+            runs.push_back(sweep(section, span.motion, tolerance));
+            place = span.motion.end() * place;
+            if (!last && kink(span.out, after)) {
+                require(span.out.dot(after) > -1.0 + 1e-9, "A sweep's path turns straight back on itself");
+                const Point c_pt = span.to;
+                const Vector omega = span.out.cross(after).normalized();
+                const double theta = std::atan2(span.out.cross(after).magnitude(), span.out.dot(after));
+                const Vector outward = span.out.cross(omega).normalized();
+                BRep end_sec = profile;
+                end_sec.transform(place);
+                const std::vector<std::vector<Curve>> loops = rim(end_sec);
+                bool built_joint = false;
+                if (loops.size() == 1 && loops[0].size() == 1) {
+                    const Curve rec = Curve::recognized(loops[0][0].nurbs(), 1e-8);
+                    if (rec.kind() == Curve::Kind::Circle && rec.origin().distance(c_pt) <= tolerance) {
+                        const double r = rec.radius();
+                        const BRep half_disk = face({arc(c_pt - omega * r, c_pt + outward * r, c_pt + omega * r), Curve::line(c_pt + omega * r, c_pt - omega * r)}, {}, tolerance);
+                        joints.push_back(revolve(half_disk, c_pt, omega, theta, tolerance));
+                        built_joint = true;
+                    }
+                }
+                if (!built_joint && loops.size() == 1) {
+                    std::vector<Point> poly;
+                    bool all_lines = true;
+                    for (const Curve& c : loops[0]) {
+                        const Curve rec = Curve::recognized(c.nurbs(), 1e-8);
+                        if (rec.kind() != Curve::Kind::Line) {
+                            all_lines = false;
+                            break;
+                        }
+                        poly.push_back(rec.point_at(rec.domain().first));
+                    }
+                    if (all_lines && poly.size() >= 3) {
+                        std::vector<Point> clipped;
+                        for (size_t i = 0; i < poly.size(); ++i) {
+                            const Point &a = poly[i], &b = poly[(i + 1) % poly.size()];
+                            const double da = (a - c_pt).dot(outward), db = (b - c_pt).dot(outward);
+                            if (da >= -tolerance)
+                                clipped.push_back(da < 0.0 ? a - outward * da : a);
+                            if ((da > tolerance && db < -tolerance) || (da < -tolerance && db > tolerance))
+                                clipped.push_back(a + (b - a) * (da / (da - db)));
+                        }
+                        std::vector<Point> clean;
+                        for (const Point& p : clipped)
+                            if (clean.empty() || clean.back().distance(p) > tolerance)
+                                clean.push_back(p);
+                        if (clean.size() >= 3 && clean.front().distance(clean.back()) <= tolerance)
+                            clean.pop_back();
+                        if (clean.size() >= 3) {
+                            joints.push_back(revolve(face(polygon(clean), {}, tolerance), c_pt, omega, theta, tolerance));
+                            built_joint = true;
+                        } else
+                            built_joint = true;
+                    }
+                }
+                require(built_joint, "A round-cornered sweep takes a centered circular or polygonal profile");
+                place = about(span.to, omega, theta) * place;
+            }
+        }
+        BRep out = runs[0];
+        const auto unite = [&](const BRep& part) {
+            bop::Report rep;
+            out = bop::apply(out, part, bop::Operation::Union, 0.0, &rep);
+            require(rep.failure.empty(), ("A round-cornered sweep union failed: " + rep.failure).c_str());
+        };
+        for (size_t i = 1; i < runs.size(); ++i)
+            unite(runs[i]);
+        for (const BRep& j : joints)
+            unite(j);
+        brep_make::checked(out, "The round-cornered sweep");
+        return out;
+    }
 
     Xform place = Xform::identity();
     std::vector<BRep> sheets;
