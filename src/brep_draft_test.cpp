@@ -76,10 +76,26 @@ MINI_TEST("BRep Draft", "Sides Of A Box") {
             side = f;
     const double u = std::tan(10 * pi / 180);
     MINI_CHECK(measures(draft(b, {side}, Z, Point(0, 0, 0), 10 * pi / 180), 12 * (200 - 50 * u), 240 + 12 * (20 - 10 * u) + 120 / std::cos(10 * pi / 180) + 120 + 2 * (200 - 50 * u)));
-    // The long sides would meet under the top: the topology would change.
+    // The long sides meet under the top in a 5-face hip roof; an impossible neutral plane above the box still throws.
     const BRep bar = box(30, 10, 10);
-    MINI_CHECK(throws([&] { draft(bar, upright(bar), Z, Point(0, 0, 0), pi / 6); }));
+    const BRep hip = draft(bar, upright(bar), Z, Point(0, 0, 0), pi / 6);
+    MINI_CHECK(measures(hip, 2000.0 / std::sqrt(3.0), 900.0) && hip.face_count() == 5);
+    MINI_CHECK(throws([&] { draft(bar, upright(bar), Z, Point(0, 0, -20), pi / 3); }));
     MINI_CHECK(throws([&] { draft(b, {0, 1, 2, 3, 4, 5}, Z, Point(0, 0, 0), 0.1); }));
+}
+
+MINI_TEST("BRep Draft", "Closing L And T Blocks") {
+    const auto xy_prism = [](const std::vector<std::pair<double, double>>& pts, double h) {
+        std::vector<Point> q;
+        for (const auto& [x, y] : pts)
+            q.push_back(Point(x, y, 0.0));
+        return brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon(q)), Vector(0, 0, h));
+    };
+    const BRep l_blk = xy_prism({{0, 0}, {20, 0}, {20, 5}, {5, 5}, {5, 15}, {0, 15}}, 8.0);
+    MINI_CHECK(measures(draft(l_blk, upright(l_blk), Z, Point(0, 0, 0), pi / 6), 2125.0 * std::sqrt(3.0) / 12.0, 450.0));
+
+    const BRep t_blk = xy_prism({{0, 0}, {20, 0}, {20, 4}, {13, 4}, {13, 16}, {7, 16}, {7, 4}, {0, 4}}, 8.0);
+    MINI_CHECK(measures(draft(t_blk, upright(t_blk), Z, Point(0, 0, 0), pi / 4), 182.0, 152.0 * (1.0 + std::sqrt(2.0))));
 }
 
 MINI_TEST("BRep Draft", "Cylinders And Rounds") {

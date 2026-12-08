@@ -3133,6 +3133,12 @@ BRep moved_and_rounded(const BRep& s, const std::set<int>& open, double by, bool
     BRep moved = brep_tweak::move(s, dists, tolerance);
     if (!round_edges || to_round.empty())
         return moved;
+    static thread_local bool in_fillet_round = false;
+    require(!in_fillet_round, "Nested moved_and_rounded fillet fallback");
+    struct FilletRoundGuard {
+        FilletRoundGuard() { in_fillet_round = true; }
+        ~FilletRoundGuard() { in_fillet_round = false; }
+    } fillet_round_guard;
     std::vector<brep_fillet::Edge> fillets;
     for (int e : to_round)
         fillets.push_back({e, std::abs(by)});
@@ -3878,7 +3884,7 @@ BRep offset_solid(const BRep& source, double distance, double tolerance, bool sh
     std::vector<int> convex, concave;
     classify_edges(source, convex, concave);
     // Fast right-prism Minkowski decomposition: 2D offset core extrusion + Z-mirrored top cap assembly.
-    if (source.solid_count() == 1 && source.m_solids[0].shells.size() == 1 && source.face_count() >= 5) {
+    if (source.solid_count() == 1 && source.m_solids[0].shells.size() == 1 && source.face_count() >= 4) {
         try {
             int f_top = -1, f_bot = -1;
             Vector up(0, 0, 0);

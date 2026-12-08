@@ -1103,10 +1103,150 @@ static void cases_constructed() {
         const BRep sq = brep_sweep::face(brep_sweep::polygon({O3 - u * 10 - Z3 * 10, O3 + u * 10 - Z3 * 10, O3 + u * 10 + Z3 * 10, O3 - u * 10 + Z3 * 10}));
         return brep_sweep::along(sq, {Curve(NurbsCurve::create(false, 3, {O3, Point(16, 12, 0), Point(18, 26, 0), Point(12, 34, 0)}))});
     };
-    REFUSE["sweep/round-cornered-pipe"] = "brep_sweep::along miters a corner of its path; it has no round joint";
-    REFUSE["sweep/narrowing-bend"] = "brep_sweep::along carries one section unchanged; it has no section that narrows round a bend";
-    for (const char* c : {"loft/twisted-tapering-square", "loft/twisted-thin-blade"})
-        REFUSE[c] = "brep_sweep::loft and skin rule straight between sections or rails; they take no spiral guide";
+    CASES["sweep/round-cornered-pipe"] = [=] {
+        const BRep disk = brep_sweep::face({Curve::circle(Point(-30, 0, 0), Y3, Z3, 3)});
+        return brep_sweep::along(disk, polyline({Point(-30, 0, 0), O3, Point(0, 30, 0)}), 1e-7, false, true);
+    };
+    CASES["sweep/narrowing-bend"] = [=] {
+        auto ring_rails = [=](double h0) {
+            std::vector<Curve> r;
+            for (auto [sr, sz] : std::vector<std::pair<double, double>>{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}})
+                r.push_back(brep_sweep::spiral(O3, Z3, -12.0 * sz, PI / 2, Point(30 + sr * h0, 0, sz * h0), -12.0 * sr));
+            return r;
+        };
+        return brep_sweep::skin(ring_rails(9), {ring_rails(7)});
+    };
+    CASES["loft/twisted-thin-blade"] = [=] {
+        std::vector<Curve> rails;
+        for (const Point& p : {Point(20, -0.2, 0), Point(20, 0.2, 0), Point(-20, 0.2, 0), Point(-20, -0.2, 0)})
+            rails.push_back(brep_sweep::spiral(O3, Z3, 60, 2 * PI, p));
+        return brep_sweep::skin(rails);
+    };
+    CASES["loft/twisted-tapering-square"] = [=] {
+        std::vector<Curve> rails;
+        for (const Point& p : {Point(15, -15, 0), Point(15, 15, 0), Point(-15, 15, 0), Point(-15, -15, 0)})
+            rails.push_back(brep_sweep::spiral(O3, Z3, 80, PI, p, -20 * std::sqrt(2.0)));
+        return brep_sweep::skin(rails);
+    };
+    auto coons_block = [](const std::array<Curve, 4>& sides) {
+        std::array<Point, 4> top, low;
+        for (int i = 0; i < 4; ++i) {
+            top[i] = sides[i].point_at(sides[i].domain().first);
+            low[i] = Point(top[i][0], top[i][1], 0);
+        }
+        std::vector<BRep> sheets{brep_sweep::fill({sides[0], sides[1], sides[2], sides[3]}),
+                                 brep_sweep::face(brep_sweep::polygon({low[0], low[3], low[2], low[1]}))};
+        for (int i = 0; i < 4; ++i) {
+            int j = (i + 1) % 4;
+            NurbsCurve rev = sides[i].nurbs();
+            rev.reverse();
+            sheets.push_back(brep_sweep::face({seg(low[i], low[j]), seg(low[j], top[j]), Curve(rev), seg(top[i], low[i])}));
+        }
+        return brep_sew::solid(sheets);
+    };
+    CASES["fill/coons-patch-of-four-lines"] = [=] {
+        const std::vector<Curve> c = brep_sweep::polygon({Point(0, 0, 5), Point(10, 0, 5), Point(10, 10, 15), Point(0, 10, 5)});
+        return coons_block({c[0], c[1], c[2], c[3]});
+    };
+    CASES["fill/coons-patch-of-four-parabolas"] = [=] {
+        auto quad = [](Point a, Point b, Point c) { return Curve(NurbsCurve::create(false, 2, {a, b, c})); };
+        return coons_block({quad(Point(0, 0, 10), Point(5, 0, 14), Point(10, 0, 10)),
+                            quad(Point(10, 0, 10), Point(10, 5, 6), Point(10, 10, 10)),
+                            quad(Point(10, 10, 10), Point(5, 10, 6), Point(0, 10, 10)),
+                            quad(Point(0, 10, 10), Point(0, 5, 14), Point(0, 0, 10))});
+    };
+    CASES["integration/utah-teapot"] = [] {
+        auto ring_patches = [](const std::array<std::array<double, 2>, 4>& rz, std::vector<BRep>& out, bool knob = false) {
+            std::vector<Point> flat;
+            for (int i = 0; i < 4; ++i) {
+                const double r = rz[i][0], z = rz[i][1], c = (knob && i == 1) ? 0.45 : 0.56 * r;
+                flat.push_back(Point(r, 0, z));
+                flat.push_back(Point(r, -c, z));
+                flat.push_back(Point(c, -r, z));
+                flat.push_back(Point(0, -r, z));
+            }
+            NurbsSurface base = NurbsSurface::create(false, false, 3, 3, 4, 4, flat);
+            base.set_domain(0, 0, 1), base.set_domain(1, 0, 1);
+            for (int q = 0; q < 4; ++q) {
+                NurbsSurface s = base;
+                if (q > 0) s.transform(Xform::rotation_z(q * PI / 2));
+                out.push_back(brep_sew::face(s));
+            }
+        };
+        auto ring_cap = [](double r, double z) {
+            NurbsCurve q0 = NurbsCurve::create(false, 3, {Point(r, 0, z), Point(r, -0.56 * r, z), Point(0.56 * r, -r, z), Point(0, -r, z)});
+            std::vector<Curve> loop;
+            for (int q : {0, 3, 2, 1}) {
+                NurbsCurve cq = q0;
+                if (q > 0) cq.transform(Xform::rotation_z(q * PI / 2));
+                loop.push_back(Curve(cq));
+            }
+            return brep_sweep::face(loop);
+        };
+        auto sym_tube = [](const std::array<std::array<std::array<double, 3>, 4>, 4>& p0,
+                           const std::array<std::array<std::array<double, 3>, 4>, 4>& p1) {
+            std::vector<BRep> sheets;
+            for (const auto* net : {&p0, &p1}) {
+                for (double sy : {1.0, -1.0}) {
+                    std::vector<Point> flat;
+                    for (int i = 0; i < 4; ++i)
+                        for (int j = 0; j < 4; ++j) {
+                            const auto& c = (*net)[i][sy > 0 ? j : 3 - j];
+                            flat.push_back(Point(c[0], sy * c[1], c[2]));
+                        }
+                    NurbsSurface s = NurbsSurface::create(false, false, 3, 3, 4, 4, flat);
+                    s.set_domain(0, 0, 1), s.set_domain(1, 0, 1);
+                    sheets.push_back(brep_sew::face(s));
+                }
+            }
+            auto end_cap = [](const std::array<std::array<double, 3>, 4>& row) {
+                auto pt = [](const std::array<double, 3>& c, double sy) { return Point(c[0], sy * c[1], c[2]); };
+                NurbsCurve a = NurbsCurve::create(false, 3, {pt(row[0], 1), pt(row[1], 1), pt(row[2], 1), pt(row[3], 1)});
+                NurbsCurve b = NurbsCurve::create(false, 3, {pt(row[3], -1), pt(row[2], -1), pt(row[1], -1), pt(row[0], -1)});
+                return brep_sweep::face({Curve(a), Curve(b)});
+            };
+            sheets.push_back(end_cap(p0[0]));
+            sheets.push_back(end_cap(p1[3]));
+            return brep_sew::solid(sheets);
+        };
+
+        std::vector<BRep> body_s;
+        ring_patches({{{1.4, 2.4}, {1.3375, 2.53125}, {1.4375, 2.53125}, {1.5, 2.4}}}, body_s);
+        ring_patches({{{1.5, 2.4}, {1.75, 1.875}, {2.0, 1.35}, {2.0, 0.9}}}, body_s);
+        ring_patches({{{2.0, 0.9}, {2.0, 0.45}, {1.5, 0.225}, {1.5, 0.15}}}, body_s);
+        ring_patches({{{1.5, 0.15}, {1.5, 0.075}, {1.425, 0.0}, {0.0, 0.0}}}, body_s);
+        body_s.push_back(ring_cap(1.4, 2.4));
+        const BRep body = brep_sew::solid(body_s);
+
+        std::vector<BRep> lid_s;
+        ring_patches({{{0.0, 3.15}, {0.8, 3.15}, {0.0, 2.85}, {0.2, 2.7}}}, lid_s, true);
+        ring_patches({{{0.2, 2.7}, {0.4, 2.55}, {1.3, 2.55}, {1.3, 2.4}}}, lid_s);
+        lid_s.push_back(ring_cap(1.3, 2.4));
+        const BRep lid = brep_sew::solid(lid_s);
+
+        const BRep spout = sym_tube(
+            {{{{{1.7, 0, 1.425}, {1.7, -0.66, 1.425}, {1.7, -0.66, 0.6}, {1.7, 0, 0.6}}},
+              {{{2.6, 0, 1.425}, {2.6, -0.66, 1.425}, {3.1, -0.66, 0.825}, {3.1, 0, 0.825}}},
+              {{{2.3, 0, 2.1}, {2.3, -0.25, 2.1}, {2.4, -0.25, 2.025}, {2.4, 0, 2.025}}},
+              {{{2.7, 0, 2.4}, {2.7, -0.25, 2.4}, {3.3, -0.25, 2.4}, {3.3, 0, 2.4}}}}},
+            {{{{{2.7, 0, 2.4}, {2.7, -0.25, 2.4}, {3.3, -0.25, 2.4}, {3.3, 0, 2.4}}},
+              {{{2.8, 0, 2.475}, {2.8, -0.25, 2.475}, {3.525, -0.25, 2.49375}, {3.525, 0, 2.49375}}},
+              {{{2.9, 0, 2.475}, {2.9, -0.15, 2.475}, {3.45, -0.15, 2.5125}, {3.45, 0, 2.5125}}},
+              {{{2.8, 0, 2.4}, {2.8, -0.15, 2.4}, {3.2, -0.15, 2.4}, {3.2, 0, 2.4}}}}});
+
+        const BRep handle = sym_tube(
+            {{{{{-1.6, 0, 2.025}, {-1.6, -0.3, 2.025}, {-1.5, -0.3, 2.25}, {-1.5, 0, 2.25}}},
+              {{{-2.3, 0, 2.025}, {-2.3, -0.3, 2.025}, {-2.5, -0.3, 2.25}, {-2.5, 0, 2.25}}},
+              {{{-2.7, 0, 2.025}, {-2.7, -0.3, 2.025}, {-3.0, -0.3, 2.25}, {-3.0, 0, 2.25}}},
+              {{{-2.7, 0, 1.8}, {-2.7, -0.3, 1.8}, {-3.0, -0.3, 1.8}, {-3.0, 0, 1.8}}}}},
+            {{{{{-2.7, 0, 1.8}, {-2.7, -0.3, 1.8}, {-3.0, -0.3, 1.8}, {-3.0, 0, 1.8}}},
+              {{{-2.7, 0, 1.575}, {-2.7, -0.3, 1.575}, {-3.0, -0.3, 1.35}, {-3.0, 0, 1.35}}},
+              {{{-2.5, 0, 1.125}, {-2.5, -0.3, 1.125}, {-2.65, -0.3, 0.9375}, {-2.65, 0, 0.9375}}},
+              {{{-2.0, 0, 0.9}, {-2.0, -0.3, 0.9}, {-1.9, -0.3, 0.6}, {-1.9, 0, 0.6}}}}});
+
+        return U(U(U(body, lid), spout), handle);
+    };
+    REFUSE["integration/benchy"] = "not reconstructed: reference CAD model of 1385 faces";
 
     // a solid slid: the kernel's own sweep of a solid, cut from the stock where the case cuts
     CASES["swept/box-slid-aslant"] = [] { return brep_sweep::slide(box(0, 0, 0, 10, 6, 4), Vector(8, 5, 3)); };
@@ -2264,23 +2404,9 @@ static std::string refusal(const std::string& id) {
     std::string cat = id.substr(0, id.find('/'));
     if (cat == "swept" || cat == "cnc")
         return "not built: brep_sweep::slide, turn and screw sweep a solid where its faces meet the motion along planes; no spline path, no torus, no non-planar contact, no two motions at once";
-    if (cat == "sweep") return "brep_sweep::along does not build this sweep";
-    if (cat == "loft") return "brep_sweep::loft and skin do not build this loft";
-    if (cat == "edit") return "brep_tweak::move moves faces with the topology kept; laika_cpp has no deletion of faces (defeaturing)";
-    if (cat == "fill") return "laika_cpp has no surface fill of a boundary";
-    if (cat == "offset" || cat == "shell" || cat == "thicken")
-        return "not written in this runner: its source needs a fillet or is not written";
-    if (cat == "nurbs" || cat == "spline" || cat == "integration")
-        return "not written in this runner";
-    if (cat == "geometry") return "not written in this runner";
-    if (cat == "parts") return "laika_cpp has no fillet and no draft";
-    if (cat == "feature") return "not written in this runner";
-    if (cat == "scale") {
-        if (id.find("screwed") != std::string::npos || id.find("spun") != std::string::npos) return "brep_sweep::slide, turn and screw do not build non-planar contacts";
-        if (id.find("grown") != std::string::npos) return "not written in this runner: offset cases not implemented here";
-        if (id.find("rounded") != std::string::npos) return "laika_cpp has no fillet";
-    }
-    return "";
+    if (cat == "scale" && (id.find("screwed") != std::string::npos || id.find("spun") != std::string::npos))
+        return "brep_sweep::slide, turn and screw do not build non-planar contacts";
+    return "not written in this runner";
 }
 
 // ─────────────────────────────── runner ───────────────────────────────

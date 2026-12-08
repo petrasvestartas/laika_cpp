@@ -1,4 +1,5 @@
 #include "brep_sweep.h"
+#include "bop.h"
 #include "bop_ds.h"
 #include "brep_make.h"
 #include "brep_sew.h"
@@ -502,7 +503,14 @@ BRep loft(const std::vector<Curve>& lower, const std::vector<Curve>& upper, doub
     return brep_sew::solid(sheets, tolerance);
 }
 
-BRep skin(const std::vector<Curve>& rails, double tolerance) {
+BRep fill(const std::vector<Curve>& sides, double tolerance) {
+    require(sides.size() == 4, "A Coons fill takes four boundary curves");
+    const NurbsSurface s = Primitives::create_edge(sides[0].nurbs(), sides[1].nurbs(), sides[2].nurbs(), sides[3].nurbs());
+    require(s.is_valid(), "The four curves do not close a Coons patch");
+    return brep_sew::face(s, tolerance);
+}
+
+BRep skin(const std::vector<Curve>& rails, const std::vector<std::vector<Curve>>& holes, double tolerance) {
     require(rails.size() >= 3, "A skin needs three rails or more");
     std::vector<BRep> sheets;
     std::array<std::vector<Point>, 2> ends;
@@ -511,18 +519,38 @@ BRep skin(const std::vector<Curve>& rails, double tolerance) {
         ends[0].push_back(rails[i].point_at(rails[i].domain().first));
         ends[1].push_back(rails[i].point_at(rails[i].domain().second));
     }
-    for (const std::vector<Point>& end : ends)
-        if (std::any_of(end.begin(), end.end(), [&](const Point& p) { return p.distance(end[0]) > tolerance; }))
-            sheets.push_back(face(polygon(end), {}, tolerance));
+    std::array<std::vector<std::vector<Curve>>, 2> hole_ends;
+    for (const std::vector<Curve>& hole : holes) {
+        require(hole.size() >= 3, "A skin's hole needs three rails or more");
+        std::array<std::vector<Point>, 2> hend;
+        for (size_t i = 0; i < hole.size(); ++i) {
+            sheets.push_back(ruled(hole[i], hole[(i + 1) % hole.size()], tolerance));
+            hend[0].push_back(hole[i].point_at(hole[i].domain().first));
+            hend[1].push_back(hole[i].point_at(hole[i].domain().second));
+        }
+        for (int e = 0; e < 2; ++e)
+            if (std::any_of(hend[e].begin(), hend[e].end(), [&](const Point& p) { return p.distance(hend[e][0]) > tolerance; }))
+                hole_ends[e].push_back(polygon(hend[e]));
+    }
+    for (int e = 0; e < 2; ++e)
+        if (std::any_of(ends[e].begin(), ends[e].end(), [&](const Point& p) { return p.distance(ends[e][0]) > tolerance; }))
+            sheets.push_back(face(polygon(ends[e]), hole_ends[e], tolerance));
     return brep_sew::solid(sheets, tolerance);
 }
 
-Curve spiral(const Point& origin, const Vector& axis, double pitch, double angle, const Point& start) {
+BRep skin(const std::vector<Curve>& rails, double tolerance) {
+    return skin(rails, {}, tolerance);
+}
+
+Curve spiral(const Point& origin, const Vector& axis, double pitch, double angle, const Point& start, double radial) {
     require(axis.magnitude() > 0.0 && std::abs(angle) > 1e-12, "A spiral needs an axis and an angle");
-    const double total = std::abs(angle), lead = pitch / (2.0 * PI);
+    const double total = std::abs(angle), lead = pitch / (2.0 * PI), grow = radial / (2.0 * PI);
     const Vector w = axis.normalized() * (angle < 0.0 ? -1.0 : 1.0);
     const Point base = origin + w * (start - origin).dot(w);
     const Vector rx = start - base, ry = w.cross(rx);
+    const double r0 = rx.magnitude();
+    const bool tapered = std::abs(grow) > 1e-15 && r0 > 1e-12;
+    const Vector ux = tapered ? rx * (1.0 / r0) : Vector(0, 0, 0), uy = tapered ? w.cross(ux) : Vector(0, 0, 0);
     const int m = std::max(4, int(std::ceil(total / (PI / 16.0) - 1e-9)));
     const double h = total / m;
     std::vector<nurbs_hermite::QuinticSpan> spans(m);
@@ -531,8 +559,20 @@ Curve spiral(const Point& origin, const Vector& axis, double pitch, double angle
     double kt = 0.0;
     for (int k = 0; k <= m; ++k) {
         const double nt = k * h, c = std::cos(nt), s = std::sin(nt);
-        const Point np = k == 0 ? start : base + rx * c + ry * s + w * (lead * nt);
-        const Vector ndp = rx * (-s) + ry * c + w * lead, nddp = rx * (-c) + ry * (-s);
+        Point np;
+        Vector ndp, nddp;
+        if (!tapered) {
+            np = k == 0 ? start : base + rx * c + ry * s + w * (lead * nt);
+            ndp = rx * (-s) + ry * c + w * lead;
+            nddp = rx * (-c) + ry * (-s);
+        } else {
+            const double r = r0 + grow * nt;
+            require(r >= -1e-12, "A spiral crosses its own axis");
+            const Vector er = ux * c + uy * s, et = ux * (-s) + uy * c;
+            np = k == 0 ? start : base + er * r + w * (lead * nt);
+            ndp = er * grow + et * r + w * lead;
+            nddp = et * (2.0 * grow) - er * r;
+        }
         if (k > 0)
             spans[k - 1] = {kt, nt, kp, np, dp, ndp, ddp, nddp};
         kt = nt, kp = np, dp = ndp, ddp = nddp;
@@ -842,7 +882,7 @@ BRep along_rmf(const BRep& profile, const std::vector<Curve>& path, double toler
 
 }
 
-BRep along(const BRep& profile, const std::vector<Curve>& path, double tolerance, bool round) {
+BRep along(const BRep& profile, const std::vector<Curve>& path, double tolerance, bool round, bool round_corners) {
     const int n = int(path.size()), nf = profile.face_count();
     require(n > 0, "A sweep needs a path");
     if (round || std::any_of(path.begin(), path.end(), [](const Curve& c) { return c.kind() != Curve::Kind::Line && c.kind() != Curve::Kind::Circle; }))
@@ -867,6 +907,94 @@ BRep along(const BRep& profile, const std::vector<Curve>& path, double tolerance
         require(spans[k].to.distance(spans[k + 1].from) <= tolerance, "The curves of a sweep's path join end to start");
     const bool closed = spans[n - 1].to.distance(spans[0].from) <= tolerance;
     const auto kink = [](const Vector& a, const Vector& b) { return a.cross(b).magnitude() > 1e-9 || a.dot(b) < 0.0; };
+
+    bool has_kink = false;
+    for (int k = 0; k < n && !has_kink; ++k) {
+        const bool last = !closed && k == n - 1;
+        if (!last && kink(spans[k].out, spans[(k + 1) % n].in))
+            has_kink = true;
+    }
+    if (round_corners && has_kink) {
+        Xform place = Xform::identity();
+        std::vector<BRep> runs, joints;
+        for (int k = 0; k < n; ++k) {
+            const Span& span = spans[k];
+            const bool last = !closed && k == n - 1;
+            const Vector after = last ? span.out : spans[(k + 1) % n].in;
+            BRep section = profile;
+            section.transform(place);
+            runs.push_back(sweep(section, span.motion, tolerance));
+            place = span.motion.end() * place;
+            if (!last && kink(span.out, after)) {
+                require(span.out.dot(after) > -1.0 + 1e-9, "A sweep's path turns straight back on itself");
+                const Point c_pt = span.to;
+                const Vector omega = span.out.cross(after).normalized();
+                const double theta = std::atan2(span.out.cross(after).magnitude(), span.out.dot(after));
+                const Vector outward = span.out.cross(omega).normalized();
+                BRep end_sec = profile;
+                end_sec.transform(place);
+                const std::vector<std::vector<Curve>> loops = rim(end_sec);
+                bool built_joint = false;
+                if (loops.size() == 1 && loops[0].size() == 1) {
+                    const Curve rec = Curve::recognized(loops[0][0].nurbs(), 1e-8);
+                    if (rec.kind() == Curve::Kind::Circle && rec.origin().distance(c_pt) <= tolerance) {
+                        const double r = rec.radius();
+                        const BRep half_disk = face({arc(c_pt - omega * r, c_pt + outward * r, c_pt + omega * r), Curve::line(c_pt + omega * r, c_pt - omega * r)}, {}, tolerance);
+                        joints.push_back(revolve(half_disk, c_pt, omega, theta, tolerance));
+                        built_joint = true;
+                    }
+                }
+                if (!built_joint && loops.size() == 1) {
+                    std::vector<Point> poly;
+                    bool all_lines = true;
+                    for (const Curve& c : loops[0]) {
+                        const Curve rec = Curve::recognized(c.nurbs(), 1e-8);
+                        if (rec.kind() != Curve::Kind::Line) {
+                            all_lines = false;
+                            break;
+                        }
+                        poly.push_back(rec.point_at(rec.domain().first));
+                    }
+                    if (all_lines && poly.size() >= 3) {
+                        std::vector<Point> clipped;
+                        for (size_t i = 0; i < poly.size(); ++i) {
+                            const Point &a = poly[i], &b = poly[(i + 1) % poly.size()];
+                            const double da = (a - c_pt).dot(outward), db = (b - c_pt).dot(outward);
+                            if (da >= -tolerance)
+                                clipped.push_back(da < 0.0 ? a - outward * da : a);
+                            if ((da > tolerance && db < -tolerance) || (da < -tolerance && db > tolerance))
+                                clipped.push_back(a + (b - a) * (da / (da - db)));
+                        }
+                        std::vector<Point> clean;
+                        for (const Point& p : clipped)
+                            if (clean.empty() || clean.back().distance(p) > tolerance)
+                                clean.push_back(p);
+                        if (clean.size() >= 3 && clean.front().distance(clean.back()) <= tolerance)
+                            clean.pop_back();
+                        if (clean.size() >= 3) {
+                            joints.push_back(revolve(face(polygon(clean), {}, tolerance), c_pt, omega, theta, tolerance));
+                            built_joint = true;
+                        } else
+                            built_joint = true;
+                    }
+                }
+                require(built_joint, "A round-cornered sweep takes a centered circular or polygonal profile");
+                place = about(span.to, omega, theta) * place;
+            }
+        }
+        BRep out = runs[0];
+        const auto unite = [&](const BRep& part) {
+            bop::Report rep;
+            out = bop::apply(out, part, bop::Operation::Union, 0.0, &rep);
+            require(rep.failure.empty(), ("A round-cornered sweep union failed: " + rep.failure).c_str());
+        };
+        for (size_t i = 1; i < runs.size(); ++i)
+            unite(runs[i]);
+        for (const BRep& j : joints)
+            unite(j);
+        brep_make::checked(out, "The round-cornered sweep");
+        return out;
+    }
 
     Xform place = Xform::identity();
     std::vector<BRep> sheets;

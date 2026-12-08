@@ -1,6 +1,7 @@
 #include "bop.h"
 #include "brep_area.h"
 #include "brep_check.h"
+#include "brep_sew.h"
 #include "brep_sweep.h"
 #include "mini_test.h"
 #include "xform.h"
@@ -368,5 +369,45 @@ MINI_TEST("BRep Sweep", "Turn Enclosing Axis And Scaled Screw") {
     const BRep screwed100 = brep_sweep::screw(tool100, O, Z, 400, 2 * pi / 3);
     MINI_CHECK(brep_check::check(screwed100).valid() && screwed100.is_solid());
 }
+
+MINI_TEST("BRep Sweep", "Coons Fill Conical Spiral Hollow Skin And Round Corner Pipe") {
+    // Bilinear Coons fill of four straight edges z = 5 + x y / 10 over [0, 10]^2.
+    const std::array<Point, 4> top{Point(0, 0, 5), Point(10, 0, 5), Point(10, 10, 15), Point(0, 10, 5)};
+    const std::array<Point, 4> low{Point(0, 0, 0), Point(10, 0, 0), Point(10, 10, 0), Point(0, 10, 0)};
+    const std::vector<Curve> rim = brep_sweep::polygon({top[0], top[1], top[2], top[3]});
+    std::vector<BRep> coons_sheets{brep_sweep::fill(rim), brep_sweep::face(brep_sweep::polygon({low[0], low[3], low[2], low[1]}))};
+    for (int i = 0; i < 4; ++i) {
+        const int j = (i + 1) % 4;
+        NurbsCurve rev = rim[i].nurbs();
+        rev.reverse();
+        coons_sheets.push_back(brep_sweep::face({Curve::line(low[i], low[j]), Curve::line(low[j], top[j]), Curve(rev), Curve::line(top[i], low[i])}));
+    }
+    const BRep coons_solid = brep_sew::solid(coons_sheets);
+    const double coons_I = std::sqrt(3.0) / 3.0 + (2.0 / 3.0) * std::log(2.0 + std::sqrt(3.0)) - pi / 18.0;
+    MINI_CHECK(measures(coons_solid, 750.0, 400.0 + 100.0 * coons_I));
+
+    // Tapering square column on four conical spirals (side 30 -> 10 over z = 0..40, half turn).
+    std::vector<Curve> taper_rails;
+    for (const Point& p : {Point(15, -15, 0), Point(15, 15, 0), Point(-15, 15, 0), Point(-15, -15, 0)})
+        taper_rails.push_back(brep_sweep::spiral(O, Z, 80.0, pi, p, -20.0 * std::sqrt(2.0)));
+    const BRep tapered = brep_sweep::skin(taper_rails);
+    MINI_CHECK(brep_check::check(tapered).valid() && tapered.is_solid() && std::abs(tapered.volume_exact(1e-7) - 52000.0 / 3.0) < 1e-3);
+
+    // Hollow narrowing bend: quarter turn of radius 30, outer half-width 9 -> 6, wall 2.
+    const auto bend_ring = [&](double h0) {
+        std::vector<Curve> r;
+        for (const auto& [sr, sz] : std::vector<std::pair<double, double>>{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}})
+            r.push_back(brep_sweep::spiral(O, Z, -12.0 * sz, pi / 2.0, Point(30.0 + sr * h0, 0.0, sz * h0), -12.0 * sr));
+        return r;
+    };
+    const BRep duct = brep_sweep::skin(bend_ring(9.0), {bend_ring(7.0)});
+    MINI_CHECK(brep_check::check(duct).valid() && duct.is_solid() && std::abs(duct.volume_exact(1e-7) - 1560.0 * pi) < 1e-2);
+
+    // Round-cornered circular pipe of radius 3 from (-30, 0, 0) -> (0, 0, 0) -> (0, 30, 0).
+    const BRep disk = brep_sweep::face({Curve::circle(Point(-30, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1), 3.0)});
+    const BRep pipe = brep_sweep::along(disk, {Curve::line(Point(-30, 0, 0), O), Curve::line(O, Point(0, 30, 0))}, 1e-7, false, true);
+    MINI_CHECK(measures(pipe, 549.0 * pi - 36.0, 387.0 * pi - 36.0));
+}
+
 
 

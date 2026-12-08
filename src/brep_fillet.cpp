@@ -1,6 +1,7 @@
 #include "brep_fillet.h"
 #include "bop.h"
 #include "brep_blend.h"
+#include "brep_check.h"
 #include "brep_classify.h"
 #include "brep_make.h"
 #include "brep_near.h"
@@ -893,6 +894,205 @@ BRep fillet_square_rims(const BRep& solid, const std::vector<Edge>& edges, doubl
     return out;
 }
 
+bool all_planar_convex(const BRep& solid, double tol) {
+    if (solid.solid_count() != 1 || solid.m_solids[0].shells.size() != 1 || solid.face_count() < 4)
+        return false;
+    for (int e = 0; e < solid.edge_count(); ++e)
+        if (!solid.m_edges[e].degenerated && (solid.m_edges[e].curve_3d_index < 0 || solid.edge_curve(e).kind() != Curve::Kind::Line))
+            return false;
+    for (int f = 0; f < solid.face_count(); ++f) {
+        if (solid.m_faces[f].wires.size() != 1)
+            return false;
+        const Surface& s = solid.m_surfaces[solid.m_faces[f].surface_index];
+        if (s.kind() != Surface::Kind::Plane)
+            return false;
+        const Vector n = s.normal_at(0, 0) * (solid.face_orientation(f) == BRepOrientation::Forward ? 1.0 : -1.0);
+        for (const BRepVertex& v : solid.m_vertices)
+            if (n.dot(v.point - s.origin()) > 10.0 * tol)
+                return false;
+    }
+    return true;
+}
+
+bool all_convex_sharp_edges_rounded(const BRep& solid, const std::vector<Edge>& edges, double& r_out, double tol) {
+    if (solid.solid_count() != 1 || solid.m_solids[0].shells.size() != 1 || edges.empty())
+        return false;
+    const double r = edges[0].radius;
+    if (r <= 10.0 * tol)
+        return false;
+    std::set<int> picked;
+    for (const Edge& e : edges) {
+        if (e.radius_end >= 0.0 || std::abs(e.radius - r) > 1e-12)
+            return false;
+        picked.insert(e.edge);
+    }
+    for (int f = 0; f < solid.face_count(); ++f) {
+        const Surface& raw = solid.m_surfaces[solid.m_faces[f].surface_index];
+        const Surface rec = raw.kind() == Surface::Kind::Nurbs ? Surface::recognized(raw.nurbs(), 1e-8) : raw;
+        if (rec.kind() == Surface::Kind::Plane)
+            continue;
+        if (rec.kind() == Surface::Kind::Cylinder || rec.kind() == Surface::Kind::Sphere || rec.kind() == Surface::Kind::Cone) {
+            if ((solid.face_orientation(f) == BRepOrientation::Forward) != rec.right_handed())
+                return false;
+            continue;
+        }
+        return false;
+    }
+    int sharp_count = 0;
+    for (int ei = 0; ei < solid.edge_count(); ++ei) {
+        if (solid.m_edges[ei].degenerated || solid.m_edges[ei].curve_3d_index < 0)
+            continue;
+        const std::vector<BRepRef> beside = solid.edge_faces(ei);
+        if (beside.size() != 2 || beside[0].index == beside[1].index)
+            continue;
+        const Spine sp = brep_edge_frame::spine(solid, ei);
+        const auto [t0, t1] = sp.curve.domain();
+        const Station mid = brep_edge_frame::station(sp, 0.5 * (t0 + t1));
+        if (mid.n[0].cross(mid.n[1]).magnitude() <= 1e-6)
+            continue;
+        if (!picked.count(ei) || mid.g[1].dot(mid.n[0]) >= -1e-6)
+            return false;
+        ++sharp_count;
+    }
+    if (sharp_count < 3)
+        return false;
+    r_out = r;
+    return true;
+}
+
+bool try_swallow_narrow_face(const BRep& solid, const brep_classify::Solid& classified, const std::vector<Edge>& edges, size_t bad_idx, double tol, BRep& out) {
+    const Edge& bad = edges[bad_idx];
+    if (bad.radius_end >= 0.0 || bad.radius <= 10.0 * tol)
+        return false;
+    const std::vector<BRepRef> bf = solid.edge_faces(bad.edge);
+    if (bf.size() != 2 || bf[0].index == bf[1].index)
+        return false;
+    for (size_t j = 0; j < edges.size(); ++j) {
+        if (j == bad_idx || edges[j].edge == bad.edge || edges[j].radius_end >= 0.0 || std::abs(edges[j].radius - bad.radius) > 1e-12)
+            continue;
+        const std::vector<BRepRef> of = solid.edge_faces(edges[j].edge);
+        if (of.size() != 2 || of[0].index == of[1].index)
+            continue;
+        int f_mid = -1;
+        for (const BRepRef& r1 : bf)
+            for (const BRepRef& r2 : of)
+                if (r1.index == r2.index)
+                    f_mid = r1.index;
+        if (f_mid < 0)
+            continue;
+        const int f_a = bf[0].index == f_mid ? bf[1].index : bf[0].index;
+        const int f_b = of[0].index == f_mid ? of[1].index : of[0].index;
+        if (f_a == f_b)
+            continue;
+        bool third_on_mid = false;
+        for (size_t k = 0; k < edges.size() && !third_on_mid; ++k) {
+            if (k == bad_idx || k == j)
+                continue;
+            for (const BRepRef& rk : solid.edge_faces(edges[k].edge))
+                if (rk.index == f_mid)
+                    third_on_mid = true;
+        }
+        if (third_on_mid)
+            continue;
+        try {
+            const Spine sa = brep_edge_frame::spine(solid, bad.edge);
+            const Spine sb = brep_edge_frame::spine(solid, edges[j].edge);
+            const int ka = sa.face[0] == f_a ? 0 : 1;
+            const int kb = sb.face[0] == f_b ? 0 : 1;
+            const auto [ta0, ta1] = sa.curve.domain();
+            const auto [tb0, tb1] = sb.curve.domain();
+            const bool same_dir = sa.curve.evaluate(0.5 * (ta0 + ta1), 1)[1].dot(sb.curve.evaluate(0.5 * (tb0 + tb1), 1)[1]) >= 0.0;
+            Spine sm;
+            sm.face = {f_a, f_b};
+            sm.surface = {sa.surface[ka], sb.surface[kb]};
+            for (Surface& s : sm.surface)
+                if (s.kind() == Surface::Kind::Plane) {
+                    s.set_domain(0, -1e5, 1e5);
+                    s.set_domain(1, -1e5, 1e5);
+                }
+            sm.out = {sa.out[ka], sb.out[kb]};
+            sm.use = {sa.use[ka], same_dir ? sb.use[kb] : -sb.use[kb]};
+
+            const auto meet = [&](double t, Point& pt_out) -> bool {
+                const Point e0 = sa.curve.point_at(t);
+                const Vector tan = sa.curve.evaluate(t, 1)[1].normalized();
+                Point p = e0;
+                Vector n0, n1;
+                double worst = 1e300;
+                for (int it = 0; it < 30 && worst > 1e-13; ++it) {
+                    const double f0 = off(sm, 0, p, e0, n0), f1 = off(sm, 1, p, e0, n1), f2 = (p - e0).dot(tan);
+                    worst = std::max({std::abs(f0), std::abs(f1), std::abs(f2)});
+                    if (worst <= 1e-13)
+                        break;
+                    const Vector a = n1.cross(tan), b = tan.cross(n0), d = n0.cross(n1);
+                    const double det = n0.dot(a);
+                    if (std::abs(det) <= 1e-12)
+                        return false;
+                    p = p - (a * f0 + b * f1 + d * f2) * (1.0 / det);
+                }
+                pt_out = p;
+                return worst <= 1e-9;
+            };
+            if (sa.curve.kind() == Curve::Kind::Line && sm.surface[0].kind() == Surface::Kind::Plane && sm.surface[1].kind() == Surface::Kind::Plane) {
+                Point p0, p1;
+                if (!meet(ta0, p0) || !meet(ta1, p1) || p0.distance(p1) <= tol)
+                    continue;
+                sm.curve = Curve::line(p0, p1);
+            } else {
+                std::vector<Point> pts;
+                std::vector<double> params;
+                bool ok = true;
+                for (int k = 0; k <= 16 && ok; ++k) {
+                    const double t = ta0 + (ta1 - ta0) * k / 16.0;
+                    Point pk;
+                    ok = meet(t, pk);
+                    pts.push_back(pk);
+                    params.push_back(t);
+                }
+                if (!ok)
+                    continue;
+                sm.curve = Curve::recognized(NurbsCurve::create_interpolated(pts, params), 1e-8);
+            }
+
+            Point p_mid;
+            Vector n_mid;
+            if (!brep_near::face_interior_sample(solid, f_mid, p_mid, n_mid))
+                p_mid = sa.curve.point_at(0.5 * (ta0 + ta1));
+            const auto [tm0, tm1] = sm.curve.domain();
+            const double tm = 0.5 * (tm0 + tm1);
+            const Station st = brep_edge_frame::station(sm, tm);
+            const bool conv = st.g[1].dot(st.n[0]) < 0.0;
+            const Cross cb = ball(sm, tm, bad.radius, conv);
+            const auto [u0, v0] = sm.surface[0].closest_parameters(cb.p);
+            const Vector np0 = sm.surface[0].normal_at(u0, v0) * sm.out[0];
+            const Point c_ball = cb.p + np0 * (conv ? -bad.radius : bad.radius);
+            const Point p_proj = p_mid - st.t * (p_mid - c_ball).dot(st.t);
+            const double sign_dir = (p_proj - c_ball).dot(st.n[0] + st.n[1]) * (conv ? 1.0 : -1.0);
+            if (p_proj.distance(c_ball) <= bad.radius + tol || sign_dir <= 0.0)
+                continue;
+
+            const Tool merged_tool = brep_blend::wedge(solid, sm, bad.edge, [&](double t) { return ball(sm, t, bad.radius, conv); }, tol, &classified);
+            const BRep next_solid = brep_blend::applied(solid, {merged_tool}, {}, "A rounded solid", tol);
+            if (edges.size() == 2) {
+                out = next_solid;
+                return true;
+            }
+            std::vector<Edge> remapped;
+            for (size_t k = 0; k < edges.size(); ++k) {
+                if (k == bad_idx || k == j)
+                    continue;
+                const Curve ck = solid.edge_curve(edges[k].edge);
+                const Point mk = ck.point_at(0.5 * (ck.domain().first + ck.domain().second));
+                remapped.push_back({brep_edge_frame::edge_at(next_solid, mk, 100.0 * tol), edges[k].radius, edges[k].radius_end});
+            }
+            out = fillet(next_solid, remapped, tol);
+            return true;
+        } catch (const std::exception&) {
+        }
+    }
+    return false;
+}
+
 }
 
 BRep fillet(const BRep& solid, const std::vector<Edge>& edges, double tolerance) {
@@ -903,19 +1103,27 @@ BRep fillet(const BRep& solid, const std::vector<Edge>& edges, double tolerance)
         if (r > 10.0 * tolerance && std::all_of(edges.begin(), edges.end(), [&](const Edge& e) {
             return e.radius_end < 0.0 && std::abs(e.radius - r) <= 1e-12;
         })) {
+            const bool convex_poly = all_planar_convex(solid, tolerance);
             try {
                 BRep inner;
-                try {
-                    std::map<int, double> mv;
-                    for (int f = 0; f < solid.face_count(); ++f)
-                        mv[f] = -r;
-                    inner = brep_tweak::move(solid, mv, tolerance);
-                } catch (const std::exception&) {
+                if (convex_poly)
                     inner = solid.offset_convex(-r, tolerance);
+                else {
+                    try {
+                        std::map<int, double> mv;
+                        for (int f = 0; f < solid.face_count(); ++f)
+                            mv[f] = -r;
+                        inner = brep_tweak::move(solid, mv, tolerance);
+                    } catch (const std::exception&) {
+                        inner = solid.offset_convex(-r, tolerance);
+                    }
                 }
-                if (inner.face_count() == solid.face_count() && inner.edge_count() == solid.edge_count() && inner.vertex_count() == solid.vertex_count())
+                if ((convex_poly && inner.is_solid() && inner.face_count() >= 4) ||
+                    (inner.face_count() == solid.face_count() && inner.edge_count() == solid.edge_count() && inner.vertex_count() == solid.vertex_count()))
                     return brep_near::grown_convex_polyhedron(inner, r, tolerance);
             } catch (const std::exception&) {
+                if (convex_poly)
+                    throw;
             }
         }
     }
@@ -923,17 +1131,37 @@ BRep fillet(const BRep& solid, const std::vector<Edge>& edges, double tolerance)
         return fillet_square_rims(solid, edges, tolerance);
     } catch (const std::exception&) {
     }
-    const brep_classify::Solid classified(solid, false);
-    std::vector<Tool> tools;
-    for (const Edge& e : edges) {
-        require(e.radius > 0.0 || e.radius_end > 0.0, "A fillet needs a radius");
-        const Spine s = brep_edge_frame::spine(solid, e.edge);
-        const auto [t0, t1] = s.curve.domain();
-        const Station mid = brep_edge_frame::station(s, 0.5 * (t0 + t1));
-        const bool convex = mid.g[1].dot(mid.n[0]) < 0.0;
-        tools.push_back(brep_blend::wedge(solid, s, e.edge, [&](double t) { return ball(s, t, e.radius_end < 0.0 ? e.radius : e.radius + (e.radius_end - e.radius) * (t - t0) / (t1 - t0), convex); }, tolerance, &classified));
+    try {
+        const brep_classify::Solid classified(solid, false);
+        std::vector<Tool> tools;
+        for (size_t i = 0; i < edges.size(); ++i) {
+            const Edge& e = edges[i];
+            require(e.radius > 0.0 || e.radius_end > 0.0, "A fillet needs a radius");
+            const Spine s = brep_edge_frame::spine(solid, e.edge);
+            const auto [t0, t1] = s.curve.domain();
+            const Station mid = brep_edge_frame::station(s, 0.5 * (t0 + t1));
+            const bool convex = mid.g[1].dot(mid.n[0]) < 0.0;
+            try {
+                tools.push_back(brep_blend::wedge(solid, s, e.edge, [&](double t) { return ball(s, t, e.radius_end < 0.0 ? e.radius : e.radius + (e.radius_end - e.radius) * (t - t0) / (t1 - t0), convex); }, tolerance, &classified));
+            } catch (const std::runtime_error& err) {
+                BRep swallowed;
+                if (std::string(err.what()) == "A blend runs off a face of its edge" && try_swallow_narrow_face(solid, classified, edges, i, tolerance, swallowed))
+                    return swallowed;
+                throw;
+            }
+        }
+        return brep_blend::applied(solid, tools, corners(solid, edges, tools, tolerance), "A rounded solid", tolerance);
+    } catch (const std::runtime_error&) {
+        double r_all = 0.0;
+        if (all_convex_sharp_edges_rounded(solid, edges, r_all, tolerance)) {
+            const BRep inner = brep_near::offset_solid(solid, -r_all, tolerance);
+            require(inner.is_solid() && inner.face_count() >= 2 && brep_check::check(inner).valid(), "No ball of the radius fits inside the solid");
+            const BRep outer = brep_near::offset_solid(inner, r_all, tolerance);
+            require(outer.is_solid() && brep_check::check(outer).valid(), "The rounded convex solid is not valid");
+            return outer;
+        }
+        throw;
     }
-    return brep_blend::applied(solid, tools, corners(solid, edges, tools, tolerance), "A rounded solid", tolerance);
 }
 
 BRep conic(const BRep& solid, int edge, double first, double second, double rho, int face, double tolerance) {

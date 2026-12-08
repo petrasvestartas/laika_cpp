@@ -119,12 +119,34 @@ MINI_TEST("BRep Fillet", "Rounds Meeting At Vertices") {
     const BRep notched = bop::apply(box(20, 20, 20), box(11, 11, 11).transformed(Xform::translation(10, 10, 10)), bop::Operation::Difference, 0.0, &report);
     const BRep inside = fillet(notched, {{edge_at(notched, Point(15, 10, 10)), 3}, {edge_at(notched, Point(10, 15, 10)), 3}, {edge_at(notched, Point(10, 10, 15)), 3}});
     MINI_CHECK(measures(inside, 8000 - 784 - 51.75 * pi, 2274 + 29.25 * pi));
-    // A corner where no one ball touches every face: a pyramid's apex over a rectangle.
+    // A corner where no one ball touches every face: a pyramid's apex over a rectangle splits into a short ridge.
     const std::array<Point, 4> base{Point(10, -6, 0), Point(10, 6, 0), Point(-10, 6, 0), Point(-10, -6, 0)};
     std::vector<BRep> sheets{brep_sweep::face(brep_sweep::polygon({base[0], base[1], base[2], base[3]}))};
     for (int i = 0; i < 4; ++i)
         sheets.push_back(brep_sweep::face(brep_sweep::polygon({base[i], base[(i + 1) % 4], Point(0, 0, 12)})));
-    MINI_CHECK(throws([&] { return all_edges(brep_sew::solid(sheets), 1.5); }));
+    const BRep pyr = brep_sew::solid(sheets);
+    const double pr = 1.5, ap = (35.0 - std::sqrt(61.0)) / 4.0, bp = (21.0 - 3.0 * std::sqrt(5.0)) / 4.0;
+    const double xp = (5.0 * std::sqrt(5.0) - std::sqrt(61.0)) / 4.0, hp = (21.0 - 3.0 * std::sqrt(5.0)) / 2.0;
+    const double vp = (2.0 / 3.0) * hp * bp * (2.0 * ap + xp);
+    const double sp = 4.0 * ap * bp + 2.0 * bp * std::hypot(ap - xp, hp) + 2.0 * (ap + xp) * std::hypot(bp, hp);
+    const double mp = 2.0 * ap * std::acos(-1.0 / std::sqrt(5.0)) + 2.0 * bp * std::acos(-5.0 / std::sqrt(61.0))
+        + 2.0 * std::hypot(std::hypot(ap - xp, bp), hp) * std::acos(5.0 / std::sqrt(305.0)) + xp * std::acos(-0.6);
+    MINI_CHECK(measures(all_edges(pyr, pr), vp + sp * pr + mp * pr * pr + 4.0 * pi * pr * pr * pr / 3.0, sp + 2.0 * mp * pr + 4.0 * pi * pr * pr));
+    MINI_CHECK(throws([&] { return all_edges(pyr, 6.0); }));
+
+    // A narrow broken-edge flat swallowed by two equal fillets of radius 1.
+    const double flat = 0.0001;
+    const BRep pent = brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon({Point(0, 0, 0), Point(10, 0, 0), Point(10, 10 - flat, 0), Point(10 - flat, 10, 0), Point(0, 10, 0)})), Vector(0, 0, 5));
+    const BRep swallowed = fillet(pent, {{edge_at(pent, Point(10, 10 - flat, 2.5)), 1.0}, {edge_at(pent, Point(10 - flat, 10, 2.5)), 1.0}});
+    MINI_CHECK(measures(swallowed, 5.0 * (100.0 - (1.0 - pi / 4.0)), 2.0 * (100.0 - (1.0 - pi / 4.0)) + 5.0 * (38.0 + pi / 2.0)));
+
+    // Half-cylinder with every sharp edge rounded to radius 1.
+    const BRep hcyl = bop::apply(BRep::create_cylinder(5, 10).transformed(Xform::rotation_z(-pi / 2)),
+        BRep::create_box(6, 12, 12).transformed(Xform::translation(3, 0, 5)), bop::Operation::Intersection);
+    const double rho = 4.0, hc_h = 8.0, hc_a = rho * rho * std::acos(1.0 / rho) - std::sqrt(15.0), hc_p = 2.0 * rho * std::acos(1.0 / rho) + 2.0 * std::sqrt(15.0);
+    const BRep hcyl_round = all_edges(hcyl, 1.0);
+    MINI_CHECK(brep_check::check(hcyl_round).valid() && hcyl_round.is_solid()
+        && std::abs(hcyl_round.volume_exact(1e-7) - (hc_h * (hc_a + hc_p + pi) + 2.0 * (hc_a + 0.25 * pi * hc_p + 2.0 * pi / 3.0))) < 1e-4);
 }
 
 MINI_TEST("BRep Fillet", "Chain Of Tangent Edges") {
