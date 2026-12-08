@@ -1347,15 +1347,27 @@ bool exact_curve(const Context& c, const laika_cpp::Curve& c3d, const std::array
             if (given[s])
                 continue;
             const Side& side = s ? c.b : c.a;
+            const double limit = std::max(c.tol, 1e-6 * c.size) + 2.0 * fit;
             std::vector<P3> uv(n);
-            const P3 first = uv_at(side, c3d.point_at(t[mid]), nullptr, c.tol);
+            const P3 p_mid = c3d.point_at(t[mid]);
+            const P3 first = uv_at(side, p_mid, nullptr, c.tol);
+            if (!side.analytic && p_mid.distance(side.at(first)) > limit)
+                return false;
             std::array<double, 2> last = {first[0], first[1]};
             const std::array<double, 2> middle = last;
-            for (size_t i = mid; i < n; ++i)
-                uv[i] = uv_at(side, c3d.point_at(t[i]), &last, c.tol);
+            for (size_t i = mid; i < n; ++i) {
+                const P3 p = c3d.point_at(t[i]);
+                uv[i] = uv_at(side, p, &last, c.tol);
+                if (!side.analytic && p.distance(side.at(uv[i])) > limit)
+                    return false;
+            }
             last = middle;
-            for (size_t i = mid; i-- > 0;)
-                uv[i] = uv_at(side, c3d.point_at(t[i]), &last, c.tol);
+            for (size_t i = mid; i-- > 0;) {
+                const P3 p = c3d.point_at(t[i]);
+                uv[i] = uv_at(side, p, &last, c.tol);
+                if (!side.analytic && p.distance(side.at(uv[i])) > limit)
+                    return false;
+            }
             const NurbsCurve fitted = NurbsCurve::create_interpolated(uv, t);
             if (!fitted.is_valid())
                 return false;
@@ -1665,7 +1677,8 @@ bool closed_form(const Context& c, Result& result) {
             for (int k = 0; k < 2; ++k)
                 if (sides[k]->analytic && pcurve_piece(k ? s.on_b : s.on_a, *sides[k], a, b, on[k]))
                     given[k] = &on[k];
-            if (exact_curve(c, piece, given, s.fit, curve)) {
+            const double rec_fit = (c.a.analytic ? 0.0 : 1e-10 * c.a.size) + (c.b.analytic ? 0.0 : 1e-10 * c.b.size);
+            if (exact_curve(c, piece, given, s.fit + rec_fit, curve)) {
                 // A piece its pcurves cannot follow is not of these patches: the form's extent is not the face's.
                 if (curve.tolerance > std::max(c.tol, 1e-6 * c.size))
                     return false;
@@ -1687,12 +1700,27 @@ void cut_crossings(std::vector<Curve>& curves) {
     const int n = 64;
     std::vector<std::vector<double>> cuts(curves.size());
     std::vector<std::vector<xyz>> samples(curves.size());
-    for (size_t i = 0; i < curves.size(); ++i)
-        for (int k = 0; k <= n; ++k)
-            samples[i].push_back(xyz(curves[i].curve.point_at(curves[i].curve.domain().first + (curves[i].curve.domain().second - curves[i].curve.domain().first) * k / n)));
+    std::vector<xyz> box_lo(curves.size(), {infinity, infinity, infinity}), box_hi(curves.size(), {-infinity, -infinity, -infinity});
+    std::vector<double> max_len(curves.size(), 0.0);
+    for (size_t i = 0; i < curves.size(); ++i) {
+        samples[i].reserve(n + 1);
+        const auto [t0, t1] = curves[i].curve.domain();
+        for (int k = 0; k <= n; ++k) {
+            const xyz p(curves[i].curve.point_at(t0 + (t1 - t0) * k / n));
+            samples[i].push_back(p);
+            for (int a = 0; a < 3; ++a)
+                box_lo[i][a] = std::min(box_lo[i][a], p[a]), box_hi[i][a] = std::max(box_hi[i][a], p[a]);
+        }
+        for (int k = 1; k < n; ++k)
+            max_len[i] = std::max(max_len[i], 0.5 * (samples[i][k + 1] - samples[i][k - 1]).length());
+    }
     for (size_t i = 0; i < curves.size(); ++i)
         for (size_t j = 0; j < curves.size(); ++j) {
             if (i == j)
+                continue;
+            if (box_lo[i][0] - box_hi[j][0] > max_len[i] || box_lo[j][0] - box_hi[i][0] > max_len[i]
+                || box_lo[i][1] - box_hi[j][1] > max_len[i] || box_lo[j][1] - box_hi[i][1] > max_len[i]
+                || box_lo[i][2] - box_hi[j][2] > max_len[i] || box_lo[j][2] - box_hi[i][2] > max_len[i])
                 continue;
             // Where the samples of one come nearest to the polyline of the other, the two curves are brought together.
             std::vector<double> d(n + 1, infinity);
@@ -1708,9 +1736,12 @@ void cut_crossings(std::vector<Curve>& curves) {
                     continue;
                 double t = a.domain_start() + k * step, s = 0.0, gap = infinity;
                 for (int it = 0; it < 30 && gap > 0.1 * tol; ++it) {
+                    const double prev = gap;
                     s = b.closest_parameter(a.point_at(t));
                     t = std::clamp(a.closest_parameter(b.point_at(s)), t - step, t + step);
                     gap = a.point_at(t).distance(b.point_at(s));
+                    if (std::abs(prev - gap) <= 1e-11 * (1.0 + gap))
+                        break;
                 }
                 Vector ta = a.tangent_at(t), tb = b.tangent_at(s);
                 ta.normalize_self();

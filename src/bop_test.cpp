@@ -753,3 +753,21 @@ MINI_TEST("BRep BOP", "Tangent Slit Across Crown And Nurbs Void Shell") {
     const BRep hollow = bop::apply(outer_nurbs, inner_box, bop::Operation::Difference, 0.0, &rep_void);
     MINI_CHECK(rep_void.solid && rep_void.failure.empty() && hollow.solid_count() == 1 && hollow.shell_count() == 2);
 }
+
+MINI_TEST("BRep BOP", "PostTreatFF Crossing Sections And TreatVerticesEE") {
+    const BRep bar_x = BRep::create_box(14, 3, 4).transformed(Xform::rotation_z(25, true) * Xform::translation(0, 0, 2));
+    const BRep bar_y = BRep::create_box(3, 14, 4).transformed(Xform::rotation_z(-25, true) * Xform::translation(0, 0, 2));
+    const BRep cross_bars = bop::apply(bar_x, bar_y, bop::Operation::Union);
+    const BRep base = moved(BRep::create_box(20, 20, 6), 0, 0, -2);
+    bop::Report rep;
+    const BRep cut = bop::apply(base, cross_bars, bop::Operation::Difference, 0.0, &rep);
+    MINI_CHECK(rep.solid && rep.failure.empty() && cut.is_solid());
+
+    // Two orthogonal cylinders united and intersected with a tilted box passing through their saddle junction.
+    const BRep cyl_a = BRep::create_cylinder(4, 16).transformed(Xform::translation(0, 0, -8));
+    const BRep cyl_b = BRep::create_cylinder(3, 16).transformed(Xform::translation(0, 0, -8) * Xform::rotation_y(90, true));
+    const BRep tee = bop::apply(cyl_a, cyl_b, bop::Operation::Union);
+    bop::Report rep_tee;
+    const BRep sliced = bop::apply(tee, BRep::create_box(10, 10, 10).transformed(Xform::rotation_z(30, true)), bop::Operation::Intersection, 0.0, &rep_tee);
+    MINI_CHECK(rep_tee.solid && rep_tee.failure.empty() && sliced.is_solid());
+}

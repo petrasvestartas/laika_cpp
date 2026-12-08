@@ -355,3 +355,18 @@ MINI_TEST("BRep Sweep", "Swung Drum Planar Slot") {
     MINI_CHECK(measures(slotted, 137 * pi / 6, 52 * pi + 14));
 }
 
+MINI_TEST("BRep Sweep", "Turn Enclosing Axis And Scaled Screw") {
+    BRep ball = BRep::create_sphere(2);
+    ball.transform(Xform::translation(1, 0, 0));
+    const BRep swung_ball = brep_sweep::turn(ball, O, Z, 2 * pi / 3);
+    MINI_CHECK(brep_check::check(swung_ball).valid() && swung_ball.is_solid());
+    MINI_CHECK(std::abs(swung_ball.volume_exact(1e-7) - 59.3331943493) < 1e-4);
+    MINI_CHECK(std::abs(brep_area::area(swung_ball) - 75.5328704563) < 1e-4);
+
+    BRep tool100 = BRep::create_box(100, 100, 100);
+    tool100.transform(Xform::translation(300, 0, 250));
+    const BRep screwed100 = brep_sweep::screw(tool100, O, Z, 400, 2 * pi / 3);
+    MINI_CHECK(brep_check::check(screwed100).valid() && screwed100.is_solid());
+}
+
+

@@ -23,9 +23,9 @@ void require(bool ok, const std::string& why) {
         throw std::runtime_error(why);
 }
 
-BRep combined(const BRep& a, const BRep& b, bop::Operation operation, const char* what) {
+BRep combined(const BRep& a, const BRep& b, bop::Operation operation, const char* what, double fuzzy = 0.0) {
     bop::Report report;
-    BRep result = bop::apply(a, b, operation, 0.0, &report);
+    BRep result = bop::apply(a, b, operation, fuzzy, &report);
     require(report.failure.empty(), std::string(what) + ": " + report.failure);
     return result;
 }
@@ -56,9 +56,9 @@ std::pair<double, double> lead(const BRep& b, int f, const Mesh& mesh, const std
     return {least, most};
 }
 
-/// Everything a solid passes through under a slide or a turn: the solid with what each face that leads the motion sweeps. `contact` gives the plane a face that leads in part is cut along, `sweep` the solid a face that leads all over sweeps.
-BRep through(const BRep& solid, const std::function<Vector(const Point&)>& velocity, const std::function<bool(const Surface&, Cut&)>& contact,
-             const std::function<std::vector<BRep>(const BRep&)>& sweep) {
+/// Everything a solid passes through under a slide or a turn: the solid with what each face that leads the motion sweeps. `contact` gives the planes a face that leads in part is cut along, `sweep` the solid a face that leads all over sweeps.
+BRep through(const BRep& solid, const std::function<Vector(const Point&)>& velocity, const std::function<bool(const Surface&, std::vector<Cut>&)>& contact,
+             const std::function<std::vector<BRep>(const BRep&)>& sweep, double fuzzy = 0.0, bool split_pieces = false) {
     require(solid.is_solid(), "A sweep of a solid needs a solid");
     constexpr double edge = 1e-6;
     std::vector<Mesh> meshes = solid.face_meshes();
@@ -74,11 +74,14 @@ BRep through(const BRep& solid, const std::function<Vector(const Point&)>& veloc
         const auto [least, most] = lead(solid, f, meshes[f], velocity);
         if (least >= -edge || most <= edge)
             continue;
-        Cut cut;
-        require(contact(solid.m_surfaces[solid.m_faces[f].surface_index], cut), "A face of the solid leads its motion in part, along a contact that is no plane");
-        cut.normal = cut.normal.normalized();
-        if (std::none_of(cuts.begin(), cuts.end(), [&](const Cut& c) { return c.normal.cross(cut.normal).magnitude() < 1e-9 && std::abs((c.origin - cut.origin).dot(cut.normal)) < 1e-9 * size; }))
-            cuts.push_back(cut);
+        std::vector<Cut> found;
+        require(contact(solid.m_surfaces[solid.m_faces[f].surface_index], found) && !found.empty(), "A face of the solid leads its motion in part, along a contact that is no plane");
+        for (Cut cut : found) {
+            require(cut.normal.magnitude() > 1e-12, "A face of the solid leads its motion in part, along a contact that is no plane");
+            cut.normal = cut.normal.normalized();
+            if (std::none_of(cuts.begin(), cuts.end(), [&](const Cut& c) { return c.normal.cross(cut.normal).magnitude() < 1e-9 && std::abs((c.origin - cut.origin).dot(cut.normal)) < 1e-9 * size; }))
+                cuts.push_back(cut);
+        }
     }
     std::vector<BRep> pieces{solid};
     for (const Cut& cut : cuts) {
@@ -90,7 +93,7 @@ BRep through(const BRep& solid, const std::function<Vector(const Point&)>& veloc
         std::vector<BRep> next;
         for (const BRep& piece : pieces)
             for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Difference}) {
-                BRep part = combined(piece, half, operation, "A solid could not be cut along the contact of its motion");
+                BRep part = combined(piece, half, operation, "A solid could not be cut along the contact of its motion", fuzzy);
                 if (part.face_count() > 0)
                     next.push_back(std::move(part));
             }
@@ -102,75 +105,94 @@ BRep through(const BRep& solid, const std::function<Vector(const Point&)>& veloc
     bool shared = false;
     for (const BRepFace& f : solid.m_faces)
         shared = shared || on_cut(solid.m_surfaces[f.surface_index]);
-    BRep result = solid;
-    for (const BRep& piece : pieces) {
-        meshes = piece.face_meshes();
-        std::vector<int> leading;
-        for (int f = 0; f < piece.face_count(); ++f) {
-            const auto [points, triangles] = meshes[f].to_vertices_and_faces();
-            if (triangles.empty())
-                continue;
-            // A face a cut made lies on the cut's plane, inside the solid; where the solid has a face of its own on that plane, just outside the face's middle tells the two apart.
-            const Surface& s = piece.m_surfaces[piece.m_faces[f].surface_index];
-            if (on_cut(s)) {
-                const auto& t = triangles[triangles.size() / 2];
-                const Point p = points[t[0]] + ((points[t[1]] - points[t[0]]) + (points[t[2]] - points[t[0]])) * (1.0 / 3.0);
-                const Vector n = s.z() * (piece.face_orientation(f) == BRepOrientation::Forward ? 1.0 : -1.0);
-                if (!shared || bop::winding(solid.mesh(), p + n * (1e-3 * size)) > 0.5)
+    const auto assemble = [&](bool per_piece) {
+        BRep result = per_piece ? BRep() : solid;
+        bool has_result = !per_piece;
+        for (const BRep& piece : pieces) {
+            BRep part = per_piece ? piece : BRep();
+            BRep& target = per_piece ? part : result;
+            const std::vector<Mesh> pmeshes = piece.face_meshes();
+            std::vector<int> leading;
+            for (int f = 0; f < piece.face_count(); ++f) {
+                const auto [points, triangles] = pmeshes[f].to_vertices_and_faces();
+                if (triangles.empty())
                     continue;
+                // A face a cut made lies on the cut's plane, inside the solid; where the solid has a face of its own on that plane, just outside the face's middle tells the two apart.
+                const Surface& s = piece.m_surfaces[piece.m_faces[f].surface_index];
+                if (on_cut(s)) {
+                    const auto& t = triangles[triangles.size() / 2];
+                    const Point p = points[t[0]] + ((points[t[1]] - points[t[0]]) + (points[t[2]] - points[t[0]])) * (1.0 / 3.0);
+                    const Vector n = s.z() * (piece.face_orientation(f) == BRepOrientation::Forward ? 1.0 : -1.0);
+                    if (!shared || bop::winding(solid.mesh(), p + n * (1e-3 * size)) > 0.5)
+                        continue;
+                }
+                const auto [least, most] = lead(piece, f, pmeshes[f], velocity);
+                if (most <= edge)
+                    continue;
+                require(least >= -edge, "A face of the solid still leads its motion in part after it is cut along its contact");
+                if (least <= edge && most < 1e-3)
+                    continue;
+                leading.push_back(f);
             }
-            const auto [least, most] = lead(piece, f, meshes[f], velocity);
-            if (most <= edge)
-                continue;
-            require(least >= -edge, "A face of the solid still leads its motion in part after it is cut along its contact");
-            if (least <= edge && most < 1e-3)
-                continue;
-            leading.push_back(f);
-        }
-        std::vector<std::vector<int>> by_edge(piece.edge_count());
-        for (int f : leading)
-            for (const BRepRef& wr : piece.m_faces[f].wires)
-                for (const BRepRef& er : piece.m_wires[wr.index].edges)
-                    if (!piece.m_edges[er.index].degenerated)
-                        by_edge[er.index].push_back(f);
-        std::vector<bool> taken(piece.face_count(), false);
-        for (int start_f : leading) {
-            if (taken[start_f])
-                continue;
-            std::vector<int> comp{start_f};
-            taken[start_f] = true;
-            for (size_t q = 0; q < comp.size(); ++q)
-                for (const BRepRef& wr : piece.m_faces[comp[q]].wires)
-                    for (const BRepRef& er : piece.m_wires[wr.index].edges)
-                        if (!piece.m_edges[er.index].degenerated)
-                            for (int nb : by_edge[er.index])
-                                if (!taken[nb]) {
-                                    taken[nb] = true;
-                                    comp.push_back(nb);
-                                }
-            std::vector<int> euses(piece.edge_count(), 0), vdeg(piece.vertex_count(), 0);
-            for (int f : comp)
+            std::vector<std::vector<int>> by_edge(piece.edge_count());
+            for (int f : leading)
                 for (const BRepRef& wr : piece.m_faces[f].wires)
                     for (const BRepRef& er : piece.m_wires[wr.index].edges)
                         if (!piece.m_edges[er.index].degenerated)
-                            ++euses[er.index];
-            for (int e = 0; e < piece.edge_count(); ++e)
-                if (euses[e] == 1 && piece.m_edges[e].start_vertex != piece.m_edges[e].end_vertex) {
-                    ++vdeg[piece.m_edges[e].start_vertex];
-                    ++vdeg[piece.m_edges[e].end_vertex];
-                }
-            if (std::all_of(vdeg.begin(), vdeg.end(), [](int d) { return d == 0 || d == 2; })) {
-                for (const BRep& swept : sweep(brep_sew::faces(piece, comp)))
-                    result = combined(result, swept, bop::Operation::Union, "What a face sweeps could not be united with the solid");
-            } else {
+                            by_edge[er.index].push_back(f);
+            std::vector<bool> taken(piece.face_count(), false);
+            for (int start_f : leading) {
+                if (taken[start_f])
+                    continue;
+                std::vector<int> comp{start_f};
+                taken[start_f] = true;
+                for (size_t q = 0; q < comp.size(); ++q)
+                    for (const BRepRef& wr : piece.m_faces[comp[q]].wires)
+                        for (const BRepRef& er : piece.m_wires[wr.index].edges)
+                            if (!piece.m_edges[er.index].degenerated)
+                                for (int nb : by_edge[er.index])
+                                    if (!taken[nb]) {
+                                        taken[nb] = true;
+                                        comp.push_back(nb);
+                                    }
+                std::vector<int> euses(piece.edge_count(), 0), vdeg(piece.vertex_count(), 0);
                 for (int f : comp)
-                    for (const BRep& swept : sweep(brep_sew::faces(piece, {f})))
-                        result = combined(result, swept, bop::Operation::Union, "What a face sweeps could not be united with the solid");
+                    for (const BRepRef& wr : piece.m_faces[f].wires)
+                        for (const BRepRef& er : piece.m_wires[wr.index].edges)
+                            if (!piece.m_edges[er.index].degenerated)
+                                ++euses[er.index];
+                for (int e = 0; e < piece.edge_count(); ++e)
+                    if (euses[e] == 1 && piece.m_edges[e].start_vertex != piece.m_edges[e].end_vertex) {
+                        ++vdeg[piece.m_edges[e].start_vertex];
+                        ++vdeg[piece.m_edges[e].end_vertex];
+                    }
+                if (std::all_of(vdeg.begin(), vdeg.end(), [](int d) { return d == 0 || d == 2; })) {
+                    for (const BRep& swept : sweep(brep_sew::faces(piece, comp)))
+                        target = combined(target, swept, bop::Operation::Union, "What a face sweeps could not be united with the solid", fuzzy);
+                } else {
+                    for (int f : comp)
+                        for (const BRep& swept : sweep(brep_sew::faces(piece, {f})))
+                            target = combined(target, swept, bop::Operation::Union, "What a face sweeps could not be united with the solid", fuzzy);
+                }
+            }
+            if (per_piece) {
+                result = has_result ? combined(result, part, bop::Operation::Union, "What a face sweeps could not be united with the solid", fuzzy) : std::move(part);
+                has_result = true;
             }
         }
+        brep_make::checked(result, "The swept solid");
+        return result;
+    };
+    if (!split_pieces) {
+        try {
+            return assemble(false);
+        } catch (const std::runtime_error&) {
+            if (!cuts.empty())
+                return assemble(true);
+            throw;
+        }
     }
-    brep_make::checked(result, "The swept solid");
-    return result;
+    return assemble(true);
 }
 
 }
@@ -180,15 +202,15 @@ BRep slide(const BRep& solid, const Vector& direction, double tolerance) {
     const Vector d = direction.normalized();
     return through(
         solid, [&](const Point&) { return d; },
-        [&](const Surface& s, Cut& cut) {
+        [&](const Surface& s, std::vector<Cut>& out) {
             // A sphere, cylinder or cone touches the slide along a plane: through the centre, the axis, the apex.
             const Vector across = d - s.z() * d.dot(s.z());
             if (s.kind() == Surface::Kind::Sphere)
-                cut = {s.origin(), d};
+                out = {{s.origin(), d}};
             else if (s.kind() == Surface::Kind::Cylinder)
-                cut = {s.origin(), across};
+                out = {{s.origin(), across}};
             else if (s.kind() == Surface::Kind::Cone)
-                cut = {s.origin() - s.z() * (s.radius() / std::tan(s.minor())), across - s.z() * (std::tan(s.minor()) * std::tan(s.minor()) * d.dot(s.z()))};
+                out = {{s.origin() - s.z() * (s.radius() / std::tan(s.minor())), across - s.z() * (std::tan(s.minor()) * std::tan(s.minor()) * d.dot(s.z()))}};
             else
                 return false;
             return true;
@@ -204,18 +226,22 @@ BRep turn(const BRep& solid, const Point& origin, const Vector& axis, double ang
     const double step = std::abs(angle) / spans;
     return through(
         solid, [&](const Point& p) { return w.cross(p - origin); },
-        [&](const Surface& s, Cut& cut) {
-            // A plane touches the turn along the plane through the axis that holds its normal; a sphere, and a cylinder along the axis, along the plane through its centre square to the centre's way.
-            if (s.kind() == Surface::Kind::Plane)
-                cut = {origin, s.z().cross(w)};
-            else if (s.kind() == Surface::Kind::Sphere || (s.kind() == Surface::Kind::Cylinder && s.z().cross(w).magnitude() < 1e-9))
-                cut = {s.origin(), w.cross(s.origin() - origin)};
-            else if (s.kind() == Surface::Kind::Cylinder && std::abs((s.origin() - origin).dot(s.z().cross(w).normalized())) < tolerance)
+        [&](const Surface& s, std::vector<Cut>& out) {
+            // A plane touches the turn along the plane through the axis that holds its normal; a sphere, and a cylinder along the axis, along the plane through its centre square to the centre's way (and across the axis when enclosing it).
+            if (s.kind() == Surface::Kind::Plane) {
+                out = {{origin, s.z().cross(w)}};
+            } else if (s.kind() == Surface::Kind::Sphere || (s.kind() == Surface::Kind::Cylinder && s.z().cross(w).magnitude() < 1e-9)) {
+                const Vector off = (s.origin() - origin) - w * (s.origin() - origin).dot(w);
+                out = {{s.origin(), w.cross(off)}};
+                if (off.magnitude() > 1e-12 && off.magnitude() < s.radius() - tolerance)
+                    out.push_back({origin, off});
+            } else if (s.kind() == Surface::Kind::Cylinder && std::abs((s.origin() - origin).dot(s.z().cross(w).normalized())) < tolerance) {
                 // A cylinder whose axis meets the turn's: along the plane of the two axes.
-                cut = {s.origin(), s.z().cross(w)};
-            else
+                out = {{s.origin(), s.z().cross(w)}};
+            } else {
                 return false;
-            return cut.normal.magnitude() > 1e-12;
+            }
+            return std::all_of(out.begin(), out.end(), [](const Cut& c) { return c.normal.magnitude() > 1e-12; });
         },
         [&](const BRep& sheet) {
             std::vector<BRep> swept;
@@ -235,7 +261,7 @@ Xform screw_xform(const Point& origin, const Vector& w, double c, double angle) 
         * (Xform::translation(origin[0], origin[1], origin[2]) * (Xform::rotation(w, angle) * Xform::translation(-origin[0], -origin[1], -origin[2])));
 }
 
-BRep screw_sheet(const BRep& sheet, const Point& origin, const Vector& w, double c, double amount, double tolerance) {
+BRep screw_sheet(const BRep& sheet, const Point& origin, const Vector& w, double c, double amount, double tolerance, bool refine_spans = false) {
     constexpr BRepOrientation F = BRepOrientation::Forward, R = BRepOrientation::Reversed;
     const int nv = sheet.vertex_count(), ne = sheet.edge_count(), nf = sheet.face_count();
     require(nf > 0 && sheet.solid_count() == 0, "The profile is no sheet");
@@ -288,7 +314,11 @@ BRep screw_sheet(const BRep& sheet, const Point& origin, const Vector& w, double
     require(!(most > slack && least < -slack), "The profile's faces look both ways along the screw motion");
     const bool ahead = most > -least;
 
-    const int m = std::max(4, int(std::ceil(amount / (HALF_TURN / 16.0) - 1e-9)));
+    double r_max = 1.0;
+    for (const BRepVertex& v : sheet.m_vertices)
+        r_max = std::max(r_max, ((v.point - origin) - w * (v.point - origin).dot(w)).magnitude());
+    const double h_max = refine_spans ? std::min(HALF_TURN / 16.0, std::pow(2000.0 * tolerance / r_max, 1.0 / 6.0)) : HALF_TURN / 16.0;
+    const int m = std::max(4, int(std::ceil(amount / h_max - 1e-9)));
     const double h = amount / m;
     std::vector<nurbs_hermite::QuinticSpan> trig_spans(m);
     Point kp;
@@ -312,7 +342,7 @@ BRep screw_sheet(const BRep& sheet, const Point& origin, const Vector& w, double
     const auto vertex = [&](int i, int last) {
         if (vertices[last][i] < 0) {
             const BRepVertex& v = sheet.m_vertices[i];
-            vertices[last][i] = b.add_vertex(last ? end.transform_point(v.point) : v.point, v.tolerance);
+            vertices[last][i] = b.add_vertex(last ? end.transform_point(v.point) : v.point, std::max(v.tolerance, tolerance));
         }
         return vertices[last][i];
     };
@@ -326,7 +356,7 @@ BRep screw_sheet(const BRep& sheet, const Point& origin, const Vector& w, double
                     crv.transform(end);
                 curve = b.add_curve_3d(crv);
             }
-            edges[last][i] = b.add_edge(curve, vertex(e.start_vertex, last), vertex(e.end_vertex, last), e.tolerance, e.range);
+            edges[last][i] = b.add_edge(curve, vertex(e.start_vertex, last), vertex(e.end_vertex, last), std::max(e.tolerance, tolerance), e.range);
         }
         return edges[last][i];
     };
@@ -340,7 +370,7 @@ BRep screw_sheet(const BRep& sheet, const Point& origin, const Vector& w, double
             const Point g = trig.get_cv(j);
             rc.set_cv(j, j == 0 ? p : base + rx * g[0] + ry * g[1] + w * g[2]);
         }
-        return rails[i] = b.add_edge(b.add_curve_3d(Curve(rc)), vertex(i, 0), vertex(i, 1));
+        return rails[i] = b.add_edge(b.add_curve_3d(Curve(rc)), vertex(i, 0), vertex(i, 1), tolerance);
     };
     const auto cap = [&](int f, int last) {
         const BRepFace& fc = sheet.m_faces[f];
@@ -360,7 +390,7 @@ BRep screw_sheet(const BRep& sheet, const Point& origin, const Vector& w, double
             }
             wires.push_back({b.add_wire(refs), wr.orientation});
         }
-        return b.add_face(si, wires, fc.tolerance);
+        return b.add_face(si, wires, std::max(fc.tolerance, tolerance));
     };
 
     std::vector<BRepRef> faces;
@@ -567,16 +597,46 @@ BRep screw(const BRep& solid, const Point& origin, const Vector& axis, double pi
     const Vector w = axis.normalized() * (angle < 0.0 ? -1.0 : 1.0);
     const double total = std::abs(angle), c = pitch / (2.0 * HALF_TURN);
     Point lo(1e300, 1e300, 1e300), hi(-1e300, -1e300, -1e300);
-    for (const BRepVertex& v : solid.m_vertices)
+    double r_max = 0.0, r_min = 1e300, z_lo = 1e300, z_hi = -1e300;
+    Vector u0(0, 0, 0);
+    for (const BRepVertex& v : solid.m_vertices) {
         for (int a = 0; a < 3; ++a)
             lo[a] = std::min(lo[a], v.point[a]), hi[a] = std::max(hi[a], v.point[a]);
-    const double tol = std::max(tolerance, 1e-9 * lo.distance(hi));
-    const int steps = std::max(1, int(std::ceil(total / (2.0 * HALF_TURN / 3.0) - 1e-9)));
+        const double z = (v.point - origin).dot(w);
+        const Vector rad = (v.point - origin) - w * z;
+        z_lo = std::min(z_lo, z), z_hi = std::max(z_hi, z);
+        r_max = std::max(r_max, rad.magnitude());
+        if (rad.magnitude() > u0.magnitude())
+            u0 = rad;
+    }
+    const double tol = std::max(tolerance, 1e-9 * std::max(lo.distance(hi), 2.0 * r_max));
+    const bool refined_spans = std::pow(23040.0 * tolerance / std::max(r_max, 1.0), 1.0 / 6.0) < HALF_TURN / 16.0;
+    double phi_lo = 0.0, phi_hi = 0.0;
+    if (refined_spans && u0.normalize_self()) {
+        const Vector v0 = w.cross(u0);
+        for (const Mesh& mesh : solid.face_meshes())
+            for (const Point& p : mesh.to_vertices_and_faces().first) {
+                const double z = (p - origin).dot(w);
+                const Vector rad = (p - origin) - w * z;
+                z_lo = std::min(z_lo, z), z_hi = std::max(z_hi, z);
+                r_min = std::min(r_min, rad.magnitude());
+                if (rad.magnitude() > tol) {
+                    const double phi = std::atan2(rad.dot(v0), rad.dot(u0));
+                    phi_lo = std::min(phi_lo, phi), phi_hi = std::max(phi_hi, phi);
+                }
+            }
+    }
+    const double dphi = phi_hi - phi_lo, height = z_hi - z_lo;
+    const bool single_pass = refined_spans && total <= 4.0 * HALF_TURN + 1e-9 && r_min > 10.0 * tol && dphi < 2.0 * HALF_TURN / 3.0
+        && std::abs(pitch) * (1.0 - dphi / (2.0 * HALF_TURN)) > height + 10.0 * tol;
+    const int steps = single_pass ? 1 : std::max(1, int(std::ceil(total / (2.0 * HALF_TURN / 3.0) - 1e-9)));
+    const double fuzzy = 0.0;
     const double step = total / steps;
     const auto velocity = [&](const Point& p) { return w.cross(p - origin) + w * c; };
     const BRep unit_span = through(
         solid, velocity,
-        [&](const Surface& s, Cut& cut) {
+        [&](const Surface& s, std::vector<Cut>& out) {
+            Cut cut;
             if (s.kind() == Surface::Kind::Plane) {
                 const Vector n = s.z().cross(w);
                 if (n.magnitude() <= 1e-12)
@@ -592,9 +652,13 @@ BRep screw(const BRep& solid, const Point& origin, const Vector& axis, double pi
                 cut = {apex, w.cross(apex - origin) - s.z() * (s.z().dot(w) * c * t * t)};
             } else
                 return false;
-            return cut.normal.magnitude() > 1e-12;
+            if (cut.normal.magnitude() <= 1e-12)
+                return false;
+            out = {cut};
+            return true;
         },
-        [&](const BRep& sheet) { return std::vector<BRep>{screw_sheet(sheet, origin, w, c, step, tol)}; });
+        [&](const BRep& sheet) { return std::vector<BRep>{screw_sheet(sheet, origin, w, c, step, tol, refined_spans)}; },
+        fuzzy, single_pass);
 
     BRep acc, block = unit_span;
     double block_span = step, placed = 0.0;
@@ -603,13 +667,13 @@ BRep screw(const BRep& solid, const Point& origin, const Vector& axis, double pi
             BRep piece = block;
             if (placed > 0.0)
                 piece.transform(screw_xform(origin, w, c, placed));
-            acc = placed == 0.0 ? std::move(piece) : combined(acc, piece, bop::Operation::Union, "What the screw sweeps could not be united");
+            acc = placed == 0.0 ? std::move(piece) : combined(acc, piece, bop::Operation::Union, "What the screw sweeps could not be united", fuzzy);
             placed += block_span;
         }
         if (rem > 1) {
             BRep shifted = block;
             shifted.transform(screw_xform(origin, w, c, block_span));
-            block = combined(block, shifted, bop::Operation::Union, "What the screw sweeps could not be united");
+            block = combined(block, shifted, bop::Operation::Union, "What the screw sweeps could not be united", fuzzy);
             block_span *= 2.0;
         }
     }

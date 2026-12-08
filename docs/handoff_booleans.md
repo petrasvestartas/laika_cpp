@@ -4,18 +4,18 @@ Goal: `bop::apply(a, b, bop::Operation, fuzzy, bop::Report*)` gives union, inter
 STEP parts and hard cases, as accurate and as fast as OCCT. OCCT and SMLib are oracles only, never linked. The code
 is a close translation of OCCT BOPAlgo / IntTools into our own types; such files are listed in `NOTICE-OCCT.md`.
 
-## State (2026-12-07)
+## State (2026-12-08)
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 1894 / 1894 with `laika_data` (`FileObj::Read Bunny` needs it) |
+| unit suite, from the repo root | 1896 / 1896 with `laika_data` (`FileObj::Read Bunny` needs it) |
 | score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly |
-| score subset (143 judged) | 134 / 131 / 138 |
-| brep-bench, 581 cases | 322 pass / 1 built / 258 refused / 0 wrong (322 / 1 / 258 / 0 as-is, 0 workarounds) |
+| score subset (143 judged) | 134 / 131 / 138 (`0` undrawn faces across 9,644 faces; 40 / 40 dual-oracle) |
+| brep-bench, 581 cases | 325 pass / 1 built / 255 refused / 0 wrong (325 / 1 / 255 / 0 as-is, 0 workarounds) |
 | 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 86 equal / 32 volume-only / 58 different / 24 fail, 0 timeouts |
 
 The full tier has not been rerun since these fixes. On the 280 baseline common passing `brep-bench` cases `laika_cpp`
-runs at 7.40 ms geomean vs OCCT 9.18 ms (9.16 ms vs OCCT 11.00 ms across all 298 common passing cases; 7.02 ms vs OCCT
+runs at 7.46 ms geomean vs OCCT 9.18 ms (9.76 ms vs OCCT 11.53 ms across all 301 common passing cases; 7.51 ms vs OCCT
 11.78 ms on `boolean/`).
 
 ## Open, by cause
@@ -35,7 +35,7 @@ The 24 failures (all 24 where OCCT's reference breaks a volume identity or Monte
   `00015160_chamfer_12#sph` (1), `doorlatch#sph` (2), `00290572_chamfer_12#cyl` (3). All 14 remaining rows
   (`16P-03303`, `elem00_*`) match topology and internal identities within `1e-9` but miss `gap` with unmeasured
   `occt_closure`.
-- OCCT steps known to differ and not translated: recursive `PostTreatFF` and `PutSEInOtherFaces`.
+- `TreatVerticesEE`, `PostTreatFF` (transverse section-section crossings with `IsValidPointForFaces`, section T-junctions, and coincident section unification), and `PutSEInOtherFaces` are translated in `src/bop_filler.cpp` (full recursive original-edge re-splitting inside `PostTreatFF` remains omitted where new vertices would fall on frozen boundary blocks).
 - amacchina000#rot5z equals OCCT now, but neither is exact: the two domes differ by up to 0.0212 and both kernels
   call them the same face.
 - OCCT's reference is wrong (Monte Carlo): main_block, sample_round#rot30x, threaded_rod_cutter#rot5z,
