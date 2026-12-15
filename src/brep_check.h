@@ -37,6 +37,7 @@ struct Issue {
     int index = -1;
     double value = 0.0;
     std::string message;
+    bool reference = false; // Found only against Options::reference_tolerance.
 };
 
 struct Options {
@@ -74,7 +75,7 @@ bool crossing(const Curve2d& p, double p0, double p1, const Curve2d& q, double q
 /// BRepCheck_Analyzer: every vertex, edge, wire, face, shell and solid measured natively on its Surface, Curve and Curve2d, without meshing
 Report check(const BRep& brep, const Options& options = {});
 
-/// Fast Green's-theorem solid volume over face pcurves, or NaN where a face is doubly periodic or lacks complete pcurves
-double solid_volume(const BRep& brep);
+/// Fast Green's-theorem solid volume over face pcurves, or NaN where a face is doubly periodic or lacks complete pcurves; gross is raised by the size of each face's share
+double solid_volume(const BRep& brep, double* gross = nullptr);
 
 }

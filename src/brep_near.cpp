@@ -104,6 +104,11 @@ BRep union_all(std::vector<BRep> parts) {
     for (const BRep& p : parts)
         boxes.push_back(brep_box(p));
     while (parts.size() > 1) {
+        // A part apart from all the others waits for one that reaches it: only when no two overlap are they joined as they are.
+        bool apart = true;
+        for (size_t i = 0; apart && i < parts.size(); ++i)
+            for (size_t j = i + 1; apart && j < parts.size(); ++j)
+                apart = !boxes_overlap(boxes[i], boxes[j]);
         std::vector<BRep> next;
         std::vector<Box3> next_boxes;
         std::vector<bool> used(parts.size(), false);
@@ -117,7 +122,7 @@ BRep union_all(std::vector<BRep> parts) {
                     partner = j;
                     break;
                 }
-            if (partner == parts.size()) {
+            if (partner == parts.size() && apart) {
                 for (size_t j = i + 1; j < parts.size(); ++j)
                     if (!used[j]) {
                         partner = j;
@@ -1424,6 +1429,11 @@ BRep direct_sewn_canal_cylinder(const CanalRingParts& bot, const CanalRingParts&
         top_cap.push_back(Curve(c));
     sheets.push_back(brep_sweep::face(bot_cap, {}, tolerance));
     sheets.push_back(brep_sweep::face(top_cap, {}, tolerance));
+    // The cap that looks away from the other goes first: sewn from a face that looks out, the solid is the right way out at once.
+    Point at;
+    Vector out;
+    if (face_interior_sample(sheets[0], 0, at, out) && out.dot(top.rail0[0].point_at(top.rail0[0].domain_start()) - at) > 0.0)
+        std::swap(sheets[0], sheets[1]);
     for (const BRep& f : bot.conics)
         sheets.push_back(f);
     for (const BRep& f : top.conics)
@@ -3904,9 +3914,12 @@ BRep offset_solid(const BRep& source, double distance, double tolerance, bool sh
                             if (w == f || w == g)
                                 continue;
                             const Surface sw = recognized_face_surface(source, w);
-                            if (sw.kind() == Surface::Kind::Plane)
-                                all_perp = all_perp && std::abs(samples[w].second.dot(samples[f].second)) <= 1e-6;
-                            else if (sw.kind() == Surface::Kind::Cylinder)
+                            if (sw.kind() == Surface::Kind::Plane) {
+                                // A face in the plane of a cap is a piece of that cap: a blend of an upright edge leaves its ends beside it.
+                                const double along = samples[w].second.dot(samples[f].second);
+                                const Point& level = samples[along > 0.0 ? f : g].first;
+                                all_perp = all_perp && (std::abs(along) <= 1e-6 || (std::abs(along) >= 1.0 - 1e-6 && std::abs((samples[w].first - level).dot(samples[f].second)) <= tolerance));
+                            } else if (sw.kind() == Surface::Kind::Cylinder)
                                 all_perp = all_perp && sw.z().cross(samples[f].second).magnitude() <= 1e-6;
                             else
                                 all_perp = false;
@@ -3925,16 +3938,25 @@ BRep offset_solid(const BRep& source, double distance, double tolerance, bool sh
             require(f_top >= 0 && f_bot >= 0, "Not a right prism");
             const double H = (p_top - p_bot).dot(up);
             require(H > 2.0 * tolerance, "Degenerate prism height");
-            std::set<int> top_edges, bot_edges, top_verts;
-            for (const BRepRef& w : source.m_faces[f_top].wires)
-                for (const BRepRef& u : source.m_wires[w.index].edges) {
-                    top_edges.insert(u.index);
-                    top_verts.insert(source.m_edges[u.index].start_vertex);
-                    top_verts.insert(source.m_edges[u.index].end_vertex);
-                }
-            for (const BRepRef& w : source.m_faces[f_bot].wires)
-                for (const BRepRef& u : source.m_wires[w.index].edges)
-                    bot_edges.insert(u.index);
+            std::vector<int> tops;
+            std::set<int> top_edges, bot_edges, top_verts, inner;
+            for (int f = 0; f < source.face_count(); ++f) {
+                if (recognized_face_surface(source, f).kind() != Surface::Kind::Plane || std::abs(samples[f].second.dot(up)) < 0.5)
+                    continue;
+                const bool top = samples[f].second.dot(up) > 0.0;
+                if (top)
+                    tops.push_back(f);
+                for (const BRepRef& w : source.m_faces[f].wires)
+                    for (const BRepRef& u : source.m_wires[w.index].edges) {
+                        // An edge between two pieces of the top is not on its outline.
+                        if (!(top ? top_edges : bot_edges).insert(u.index).second && top)
+                            inner.insert(u.index);
+                        if (top) {
+                            top_verts.insert(source.m_edges[u.index].start_vertex);
+                            top_verts.insert(source.m_edges[u.index].end_vertex);
+                        }
+                    }
+            }
             for (int e = 0; e < source.edge_count(); ++e) {
                 if (source.m_edges[e].degenerated || top_edges.count(e) || bot_edges.count(e))
                     continue;
@@ -3943,7 +3965,7 @@ BRep offset_solid(const BRep& source, double distance, double tolerance, bool sh
                 const auto [t0, t1] = c.domain();
                 require((c.point_at(t1) - c.point_at(t0)).normalized().cross(up).magnitude() <= 1e-6, "Tilted prism wall edge");
             }
-            // Build 2D offset core extrusion [p_bot .. p_top] from f_top's 2D line/arc wires:
+            // Build 2D offset core extrusion [p_bot .. p_top] from the top's 2D line/arc outline:
             const Vector ref = std::abs(up[0]) < 0.9 ? Vector(1, 0, 0) : Vector(0, 1, 0);
             const Vector fx = (ref - up * ref.dot(up)).normalized(), fy = up.cross(fx);
             const Point base_o = p_top - up * H;
@@ -3970,41 +3992,43 @@ BRep offset_solid(const BRep& source, double distance, double tolerance, bool sh
                 double len() const { return arc ? r * std::abs(sw) : a.dist(b); }
             };
             std::vector<Seg2> orig;
-            const BRepOrientation fo = source.face_orientation(f_top);
-            for (const BRepRef& w : source.m_faces[f_top].wires)
-                for (const BRepRef& u : source.m_wires[w.index].edges) {
-                    const int e = u.index;
-                    require(!source.m_edges[e].degenerated, "Degenerate top prism edge");
-                    const Curve cv = recognized_edge_curve(source, e);
-                    const auto [t0, t1] = cv.domain();
-                    const bool fwd = brep_compose(fo, u.orientation) == F;
-                    const Vec2 pa = to2(cv.point_at(fwd ? t0 : t1)), pb = to2(cv.point_at(fwd ? t1 : t0));
-                    if (cv.kind() == Curve::Kind::Line) {
-                        orig.push_back({false, pa, pb, {}, 0.0, 0.0, 0.0});
-                    } else if (cv.kind() == Curve::Kind::Circle) {
-                        const Vec2 cc = to2(cv.origin()), pm = to2(cv.point_at(0.5 * (t0 + t1)));
-                        const double r = cv.radius();
-                        if (pa.dist(pb) <= 10.0 * tolerance && (t1 - t0) >= TAU - 1e-4) {
-                            const double sgn = cv.z().dot(up) * (fwd ? 1.0 : -1.0) >= 0.0 ? 1.0 : -1.0;
-                            orig.push_back({true, {cc.x + r, cc.y}, {cc.x - r, cc.y}, cc, r, 0.0, sgn * PI});
-                            orig.push_back({true, {cc.x - r, cc.y}, {cc.x + r, cc.y}, cc, r, PI, sgn * PI});
-                        } else {
-                            const double aa = std::atan2(pa.y - cc.y, pa.x - cc.x), ab = std::atan2(pb.y - cc.y, pb.x - cc.x);
-                            const double am = std::atan2(pm.y - cc.y, pm.x - cc.x);
-                            const double ccw_ab = rem_euclid(ab - aa, TAU), ccw_am = rem_euclid(am - aa, TAU);
-                            const double sw = ccw_am < ccw_ab ? ccw_ab : -(TAU - ccw_ab);
-                            if (std::abs(sw) > PI + 1e-9) {
-                                Seg2 full_arc{true, pa, pb, cc, r, aa, sw};
-                                orig.push_back(full_arc.sub(0.0, 0.5));
-                                orig.push_back(full_arc.sub(0.5, 1.0));
+            for (int top : tops)
+                for (const BRepRef& w : source.m_faces[top].wires)
+                    for (const BRepRef& u : source.m_wires[w.index].edges) {
+                        const int e = u.index;
+                        if (inner.count(e))
+                            continue;
+                        require(!source.m_edges[e].degenerated, "Degenerate top prism edge");
+                        const Curve cv = recognized_edge_curve(source, e);
+                        const auto [t0, t1] = cv.domain();
+                        const bool fwd = brep_compose(source.face_orientation(top), u.orientation) == F;
+                        const Vec2 pa = to2(cv.point_at(fwd ? t0 : t1)), pb = to2(cv.point_at(fwd ? t1 : t0));
+                        if (cv.kind() == Curve::Kind::Line) {
+                            orig.push_back({false, pa, pb, {}, 0.0, 0.0, 0.0});
+                        } else if (cv.kind() == Curve::Kind::Circle) {
+                            const Vec2 cc = to2(cv.origin()), pm = to2(cv.point_at(0.5 * (t0 + t1)));
+                            const double r = cv.radius();
+                            if (pa.dist(pb) <= 10.0 * tolerance && (t1 - t0) >= TAU - 1e-4) {
+                                const double sgn = cv.z().dot(up) * (fwd ? 1.0 : -1.0) >= 0.0 ? 1.0 : -1.0;
+                                orig.push_back({true, {cc.x + r, cc.y}, {cc.x - r, cc.y}, cc, r, 0.0, sgn * PI});
+                                orig.push_back({true, {cc.x - r, cc.y}, {cc.x + r, cc.y}, cc, r, PI, sgn * PI});
                             } else {
-                                orig.push_back({true, pa, pb, cc, r, aa, sw});
+                                const double aa = std::atan2(pa.y - cc.y, pa.x - cc.x), ab = std::atan2(pb.y - cc.y, pb.x - cc.x);
+                                const double am = std::atan2(pm.y - cc.y, pm.x - cc.x);
+                                const double ccw_ab = rem_euclid(ab - aa, TAU), ccw_am = rem_euclid(am - aa, TAU);
+                                const double sw = ccw_am < ccw_ab ? ccw_ab : -(TAU - ccw_ab);
+                                if (std::abs(sw) > PI + 1e-9) {
+                                    Seg2 full_arc{true, pa, pb, cc, r, aa, sw};
+                                    orig.push_back(full_arc.sub(0.0, 0.5));
+                                    orig.push_back(full_arc.sub(0.5, 1.0));
+                                } else {
+                                    orig.push_back({true, pa, pb, cc, r, aa, sw});
+                                }
                             }
+                        } else {
+                            throw std::runtime_error("Non-line/circle prism cap edge");
                         }
-                    } else {
-                        throw std::runtime_error("Non-line/circle prism cap edge");
                     }
-                }
             const auto dist_seg = [](const Seg2& sg, Vec2 q) {
                 if (!sg.arc) {
                     const Vec2 dv = sg.b - sg.a;
@@ -4167,7 +4191,9 @@ BRep offset_solid(const BRep& source, double distance, double tolerance, bool sh
             BRep core_mid = brep_sweep::extrude(brep_sweep::face(loops3[outer_i].second, holes3, tolerance), up * H, tolerance);
             require(core_mid.is_solid(), "Prism core extrusion invalid");
 
-            std::vector<BRep> top_parts = {slab(source, f_top, d, tolerance)};
+            std::vector<BRep> top_parts;
+            for (int top : tops)
+                top_parts.push_back(slab(source, top, d, tolerance));
             for (int e : convex)
                 if (top_edges.count(e))
                     top_parts.push_back(tube(source, e, d, tolerance));
@@ -4177,7 +4203,7 @@ BRep offset_solid(const BRep& source, double distance, double tolerance, bool sh
             BRep top_cap = union_all(std::move(top_parts));
             const Point mid_pt = base_o + up * (0.5 * H);
             const Xform mir = Xform::frame_to_world(mid_pt, fx, fy, up * -1.0) * Xform::world_to_frame(mid_pt, fx, fy, up);
-            BRep bot_cap = top_cap.as_nurbs();
+            BRep bot_cap = top_cap;
             bot_cap.transform(mir);
             for (BRepShell& sh : bot_cap.m_shells)
                 for (BRepRef& fr : sh.faces)

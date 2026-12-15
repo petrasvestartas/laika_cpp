@@ -113,7 +113,14 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
     }
     const double diag = std::hypot(region.hi[0] - region.lo[0], region.hi[1] - region.lo[1]);
     const double near = 1e-6 * diag + 10.0 * region.eps, node = 1e-3 * diag + 10.0 * region.eps;
+    const double small = 1e-12 * diag * diag;
     std::vector<bool> alive(n, true);
+    for (size_t i = 0; i < n; ++i)
+        if (alive[i] && uses[i].internal && twin[i] >= 0 && uses[i].start == uses[i].end
+            && p0[i].distance(p1[i]) <= near
+            && uses[i].pcurve.at(0.5).distance(p0[i]) <= near
+            && std::abs(area(loop_polygon(uses, {static_cast<int>(i)}))) <= small)
+            alive[i] = alive[twin[i]] = false;
     const auto degree = [&](int v, const Point& q) {
         int count = 0;
         for (size_t k = 0; k < n; ++k)
@@ -170,7 +177,6 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             in[twin[i]] = angle + Tolerance::PI;
         out[i] = angle;
     }
-    const double small = 1e-12 * diag * diag;
     std::vector<bool> used(n, false);
     std::vector<std::vector<int>> loops;
     for (size_t s = 0; s < n; ++s) {

@@ -1,4 +1,5 @@
 #include "mini_test.h"
+#include "bop.h"
 #include "file_step.h"
 #include "nurbscurve.h"
 #include "nurbssurface.h"
@@ -1099,6 +1100,21 @@ MINI_TEST("FileStep", "BRep Read Loose Circle On Cone Carries Its Distance") {
         edge = std::max(edge, e.tolerance);
     MINI_CHECK(std::abs(edge - 1.00001 * 1e-4 * std::cos(std::atan(0.5))) < 1e-12);
 }
+MINI_TEST("FileStep", "BRep Read Cone Through Its Circles Where They Miss It Out Of Proportion") {
+    // a semi-angle of atan(-0.75) turned to radians twice: the top circle is 0.74 from that cone, over half of the 1.25 between the circles
+    std::string text = step_fixture("loose_cone.step");
+    for (const auto& [from, to] : {std::pair<std::string, std::string>{"0.5001", "0.25"}, {"-0.4636476090008061", "-0.011231213"}})
+        for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size()))
+            text.replace(at, from.size(), to);
+    const auto shapes = step_read_text(text, "unit_cone.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].is_solid());
+    double edge = 0.0;
+    for (const auto& e : shapes[0].m_edges)
+        edge = std::max(edge, e.tolerance);
+    MINI_CHECK(edge < 1e-9);
+    const auto [volume, leak] = brep_measure::volume_closure(shapes[0]);
+    MINI_CHECK(leak < 1e-8 && std::abs(volume - Tolerance::PI * 1.3125 / 3.0) < 1e-12 + leak);
+}
 MINI_TEST("FileStep", "BRep Read Entity Ids And Counts") {
     const std::string path = serialization_path("ids_cube.step");
     std::ofstream(path) << step_fixture("senses_cube.step");
@@ -1400,5 +1416,21 @@ MINI_TEST("FileStep", "BRep Read Edge Tolerance At Twenty Three Control Points")
     MINI_CHECK(read.size() == 1 && read[0].edge_count() == 4);
     for (const BRepEdge& e : read[0].m_edges)
         MINI_CHECK(e.tolerance < 1e-6);
+}
+MINI_TEST("FileStep", "Hollow Solid Writes And Reads Back As BRepWithVoids") {
+    const BRep hollow = bop::apply(BRep::create_box(10, 10, 10), BRep::create_box(6, 6, 6), bop::Operation::Difference);
+    MINI_CHECK(hollow.is_valid() && hollow.is_solid() && hollow.solid_count() == 1 && hollow.shell_count() == 2);
+    MINI_CHECK(std::abs(hollow.volume_exact() - 784.0) < 1e-8);
+    const std::string path = serialization_path("hollow_box_voids.step");
+    MINI_CHECK(file_step::write_file_step_brep(hollow, path));
+    const auto counts = file_step::read_file_step_entity_counts(path);
+    MINI_CHECK(counts.count("BREP_WITH_VOIDS") && counts.at("BREP_WITH_VOIDS") == 1);
+    MINI_CHECK(counts.count("ORIENTED_CLOSED_SHELL") && counts.at("ORIENTED_CLOSED_SHELL") == 1);
+    MINI_CHECK(!counts.count("MANIFOLD_SOLID_BREP"));
+    const std::vector<BRep> read = file_step::read_file_step_breps(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
+    MINI_CHECK(read[0].solid_count() == 1 && read[0].shell_count() == 2 && read[0].face_count() == 12);
+    MINI_CHECK(std::abs(read[0].volume_exact() - 784.0) < 1e-8 && std::abs(read[0].volume() - 784.0) < 1e-4);
 }
 }

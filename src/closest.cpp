@@ -17,6 +17,29 @@ namespace laika_cpp {
 const int STACK_SIZE = 64;
 
 // ═══════════════════════════════════════════════════════════════════════════
+// Seed grids
+// ═══════════════════════════════════════════════════════════════════════════
+/// The grid a closest-point query samples, kept for the geometry last asked: a query on the same curve or surface window reads the points the one before evaluated. Geometry is the same where its layout, knots and control points are, value by value.
+struct SeedGrid {
+    std::array<double, 12> layout{};
+    std::vector<double> knots0, knots1, cv;
+    std::vector<xyz> points;
+};
+
+template <class Fill>
+static const std::vector<xyz>& seed_grid(const std::array<double, 12>& layout, const std::vector<double>& knots0, const std::vector<double>& knots1, const std::vector<double>& cv, const Fill& fill) {
+    thread_local std::array<SeedGrid, 8> kept;
+    thread_local size_t next = 0;
+    for (const SeedGrid& grid : kept)
+        if (grid.layout == layout && grid.cv == cv && grid.knots0 == knots0 && grid.knots1 == knots1)
+            return grid.points;
+    SeedGrid& grid = kept[next++ % kept.size()];
+    grid = {layout, knots0, knots1, cv, {}};
+    fill(grid.points);
+    return grid.points;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // Curve helpers
 // ═══════════════════════════════════════════════════════════════════════════
 /// Parameter of the closest sample on a grid over [t0, t1], ten samples per control point of the window's share of the domain, never under fifty.
@@ -25,12 +48,18 @@ static double curve_seed(const NurbsCurve& curve, const Point& test_point, doubl
     const double share = (t1 - t0) / std::max(curve.domain_end() - curve.domain_start(), std::numeric_limits<double>::min());
     const int num_samples = std::max(50, (int)std::ceil(curve.cv_count() * 10 * std::min(share, 1.0)));
     const double dt = (t1 - t0) / num_samples;
+    const std::array<double, 12> key{double(curve.m_dim), double(curve.m_is_rat), double(curve.m_order), double(curve.m_cv_count), double(curve.m_cv_stride), t0, t1};
+    static const std::vector<double> no_kv;
+    const std::vector<xyz>& points = seed_grid(key, curve.m_nurbsknot, no_kv, curve.m_cv, [&](std::vector<xyz>& grid) {
+        for (int i = 0; i <= num_samples; i++)
+            grid.push_back(curve.point(t0 + i * dt));
+    });
     double best_t = t0;
-    double best_dist = curve.point(t0).distance(test_point);
+    double best_dist = points[0].distance(test_point);
 
     for (int i = 0; i <= num_samples; i++) {
         const double t = t0 + i * dt;
-        const double dist = curve.point(t).distance(test_point);
+        const double dist = points[i].distance(test_point);
 
         if (dist < best_dist) {
             best_dist = dist;
@@ -182,10 +211,22 @@ static std::vector<std::pair<double, double>> surface_seeds(
     const double du_param = (u1 - u0) / u_samples;
     const double dv_param = (v1 - v0) / v_samples;
     std::vector<double> dist((u_samples + 1) * (v_samples + 1));
+    const auto fill = [&](std::vector<xyz>& grid) {
+        for (int i = 0; i <= u_samples; i++)
+            for (int j = 0; j <= v_samples; j++)
+                grid.push_back(surface.point(u0 + i * du_param, v0 + j * dv_param));
+    };
+    // A window of its own is asked once: only the whole surface's grid is kept.
+    std::vector<xyz> own;
+    const bool whole = u0 == domain_u0 && u1 == domain_u1 && v0 == domain_v0 && v1 == domain_v1;
+    if (!whole)
+        fill(own);
+    const std::array<double, 12> key{double(surface.m_dim), double(surface.m_is_rat), double(surface.m_order[0]), double(surface.m_order[1]), double(surface.m_cv_count[0]),
+        double(surface.m_cv_count[1]), double(surface.m_cv_stride[0]), double(surface.m_cv_stride[1]), u0, u1, v0, v1};
+    const std::vector<xyz>& points = !whole ? own : seed_grid(key, surface.m_nurbsknot[0], surface.m_nurbsknot[1], surface.m_cv, fill);
 
-    for (int i = 0; i <= u_samples; i++)
-        for (int j = 0; j <= v_samples; j++)
-            dist[i * (v_samples + 1) + j] = surface.point(u0 + i * du_param, v0 + j * dv_param).distance(test_point);
+    for (size_t k = 0; k < dist.size(); k++)
+        dist[k] = points[k].distance(test_point);
 
     // The lows of the grid, nearest first: the three nearest stand for the turns and folds the point may be closest to.
     std::vector<std::array<double, 3>> lows;
@@ -225,9 +266,12 @@ static std::pair<double, double> surface_newton(
 
     double u = seed.first;
     double v = seed.second;
-    const int max_iterations = 20;
-    const double step_tolerance = std::min(u1 - u0, v1 - v0) * 1e-10;
-    const double max_step = std::min(u1 - u0, v1 - v0) * 0.5;
+    const int max_iterations = 24;
+    const double step_tol_u = (u1 - u0) * 1e-10;
+    const double step_tol_v = (v1 - v0) * 1e-10;
+    const double grad_tolerance = std::min(step_tol_u, step_tol_v);
+    const double max_step_u = (u1 - u0) * 0.5;
+    const double max_step_v = (v1 - v0) * 0.5;
 
     for (int iter = 0; iter < max_iterations; iter++) {
         std::array<xyz, 6> derivs;
@@ -242,7 +286,7 @@ static std::pair<double, double> surface_newton(
         const double fu = -delta.dot(du_vec);
         const double fv = -delta.dot(dv_vec);
 
-        if (std::abs(fu) < step_tolerance && std::abs(fv) < step_tolerance)
+        if (std::abs(fu) < grad_tolerance && std::abs(fv) < grad_tolerance)
             break;
 
         const double duu = du_vec.dot(du_vec);
@@ -256,16 +300,16 @@ static std::pair<double, double> surface_newton(
         double du_step = (dvv * fu - duv * fv) / det;
         double dv_step = (duu * fv - duv * fu) / det;
 
-        if (std::abs(du_step) > max_step)
-            du_step = std::copysign(max_step, du_step);
+        if (std::abs(du_step) > max_step_u)
+            du_step = std::copysign(max_step_u, du_step);
 
-        if (std::abs(dv_step) > max_step)
-            dv_step = std::copysign(max_step, dv_step);
+        if (std::abs(dv_step) > max_step_v)
+            dv_step = std::copysign(max_step_v, dv_step);
 
         u = std::max(u0, std::min(u1, u - du_step));
         v = std::max(v0, std::min(v1, v - dv_step));
 
-        if (std::abs(du_step) < step_tolerance && std::abs(dv_step) < step_tolerance)
+        if (std::abs(du_step) < step_tol_u && std::abs(dv_step) < step_tol_v)
             break;
     }
 
@@ -1036,8 +1080,15 @@ std::pair<double, double> Closest::curve_point(const NurbsCurve& curve, const Po
 
     double t = 0.0;
 
-    if (!segment_foot(curve, test_point, t0, t1, t))
-        t = curve_newton(curve, test_point, t0, t1, curve_seed(curve, test_point, t0, t1));
+    if (!segment_foot(curve, test_point, t0, t1, t)) {
+        const double seed = curve_seed(curve, test_point, t0, t1);
+        t = curve_newton(curve, test_point, t0, t1, seed);
+        if ((t == t0 || t == t1) && (seed == t0 || seed == t1)) {
+            const double alt = curve_newton(curve, test_point, t0, t1, seed == t0 ? t1 : t0);
+            if (curve.point(alt).distance(test_point) < curve.point(t).distance(test_point))
+                t = alt;
+        }
+    }
 
     double final_dist = curve.point(t).distance(test_point);
     const double dist_start = curve.point(t0).distance(test_point);

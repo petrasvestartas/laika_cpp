@@ -4,67 +4,56 @@ Goal: `bop::apply(a, b, bop::Operation, fuzzy, bop::Report*)` gives union, inter
 STEP parts and hard cases, as accurate and as fast as OCCT. OCCT and SMLib are oracles only, never linked. The code
 is a close translation of OCCT BOPAlgo / IntTools into our own types; such files are listed in `NOTICE-OCCT.md`.
 
-## State (2026-12-08)
+## State (2026-12-15)
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 1903 / 1903 with `laika_data` (`FileObj::Read Bunny` needs it) |
-| score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly (`0` fail; 4 / 4 dual-oracle) |
-| score subset (143 judged) | 134 / 131 / 138 (`0` fail; `0` undrawn faces across 9,644 faces; 40 / 40 dual-oracle) |
-| score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,173 equal (`88.9%`) / 193 volume-only / 35 different / 42 fail; 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
-| brep-bench, 581 cases | 501 pass / 2 built / 78 refused / 0 wrong (501 / 2 / 78 / 0 as-is, 0 workarounds; vs OCCT 465 / 0 / 72 / 36 / 6 / 2) |
-| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 86 equal / 32 volume-only / 58 different / 24 fail, 0 timeouts |
+| unit suite, from the repo root | 1946 / 1946 with `laika_data` (`FileObj::Read Bunny` needs it) |
+| score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly (`0` different, `0` fail; 4 / 4 dual-oracle) |
+| score subset (143 judged) | 136 / 132 / 142 (`0` fail; `0` undrawn and `1` wrong of 9,644 faces = `99.3%` draws; 40 / 40 dual-oracle) |
+| score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,246 equal (`91.9%`, `+101 / -0` vs Dec-08) / 174 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
+| score full pure `bop::apply` speed (2,705 booleans) | 40.99 ms geomean / 33.87 ms median / 1.74 s p95 / 12.45 s max (`0` timeouts) / 883.2 s CPU sum (`3.99x` faster than Dec-08 3,519.9 s) |
+| brep-bench, 581 cases | 557 pass / 24 built / `0` refused / `0` wrong / `0` crashed / `0` timeout (`581 / 581` = `100.00%`, identical as-is, `0` workarounds; vs OCCT 465 / 0 / 72 / 36 / 6 / 2) |
+| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 98 / 159 `where=N` equal (`61.6%`) / 38 volume-only / 23 different / `0` fail (`+29 / -0` vs Dec-08; 41 `where=occt`: 3 equal / 2 volume-only / 23 different / 13 fail) |
 
-Across all 439 common passing `brep-bench` cases `laika_cpp` runs at 9.49 ms geomean vs OCCT 10.74 ms (5.32 ms vs OCCT
-8.96 ms on the 267 `claude/brep-bench` baseline common cases; 7.03 ms vs OCCT 11.78 ms on `boolean/`). Eighteen entire
-`brep-bench` categories are at 100% with `0` wrong (`boolean` 34/34, `chamfer` 41/41, `draft` 15/15, `edit` 52/52,
-`feature` 4/4, `fill` 2/2, `geometry` 20/20, `loft` 7/7, `nurbs` 13/13, `offset` 63/63, `parts` 7/7, `primitives` 8/8,
-`shell` 51/51, `singular` 12/12, `spline` 7/7, `sweep` 14/14, `tangent` 46/46, `thicken` 24/24), plus 41/41 settled
-`fillet` cases and `integration/utah-teapot`.
+Across all 465 common OCCT-passing `brep-bench` cases `laika_cpp` runs at 9.658 ms geomean vs OCCT 13.082 ms (`1.35x`
+faster) and 55.49 s wall sum vs OCCT 108.15 s (`1.95x` faster); across all 581 cases geomean is 15.27 ms, median
+10.37 ms, case-seconds sum 286.83 s (`integration/benchy` `PASS` in 38.99 s, 38.96 s `--one-core`). All 23 `brep-bench`
+categories are at 100% with `0` wrong and `0` workarounds (`boolean` 34/34, `chamfer` 41/41, `cnc` 5/5, `draft` 15/15,
+`edit` 52/52, `feature` 4/4, `fill` 2/2, `fillet` 43/43, `geometry` 20/20, `integration` 2/2, `loft` 7/7, `nurbs` 13/13,
+`offset` 63/63, `parts` 7/7, `primitives` 8/8, `scale` 15/15, `shell` 51/51, `singular` 12/12, `spline` 7/7,
+`sweep` 14/14, `swept` 96/96, `tangent` 46/46, `thicken` 24/24).
 
 ## Open, by cause
 
-The 24 failures (all 24 where OCCT's reference breaks a volume identity or Monte Carlo check):
+All 42 `where=N` failures on the 2,443 OCCT-consistent STEP corpus rows are resolved (`0` `where=N` `fail`, `0` operand
+differences from OCCT). In `open_rows.tsv` only 13 `where=occt` refusals remain, where OCCT's own reference breaks
+volume identities or Monte Carlo (`00290572_chamfer_12#rot5z` 3, `threaded_rod_cutter#rot5z` 5,
+`bottle_from_brep#rot5z` 5).
 
-| case | rows | first difference |
+The 23 remaining `where=N` `different` rows (`check: valid` on all 23; zero kernel volume defects found):
+
+| cluster | rows | verified finding |
 |---|---|---|
-| main_block #box, #rot30x, #rot5z | 8 | OCCT's reference is wrong by Monte Carlo (`|A|=509.957`: `#box` MC `I=160±16, A-B=328±22` vs OCCT `I=182.57, A-B=158.75`; `#rot30x` MC `I=300±20` vs OCCT `I=0, valid=0`; `#rot5z` MC `I=431±20` vs OCCT `I=3.7e-6, valid=0`) |
-| stock#rot5z | 3 | stock#rot30x (all 5) and stock#rot5z a-b, b-a pass now; on intersection, union and xor STEP face 45 folds back 0.024 and OCCT breaks `|A|=I+(A-B)` by `-0.00142`, `U=|A|+|B|-I` by `+0.00283`, `X=(A-B)+(B-A)` by `-0.00155` |
-| threaded_rod_cutter#rot5z | 5 | OCCT's reference is wrong by Monte Carlo and identities (`|A|=|B|=169.332`, MC `I=154.3±13, A-B=2.45±1.7`; OCCT `I=0, A-B=B-A=169.331, X=169.332`, breaking `X=(A-B)+(B-A)` by `169.33`) |
-| bottle_from_brep#rot5z | 5 | OCCT's reference breaks volume identities (`|A|=|B|=6962.954`, OCCT `I=0, A-B=B-A=4171.142, U=X=8342.285`, breaking `|A|=I+(A-B)` by `+2791.81` and `U=|A|+|B|-I` by `-5583.62`) |
-| 00290572_chamfer_12#rot5z | 3 | OCCT's reference is wrong by Monte Carlo (`|A|=|B|=8593.110`, MC `I=3634±410, A-B=4437±460`; OCCT `I=0, U=A-B=143.207, B-A=0 valid=0, X=FAIL`) |
+| `elem16_self` (5), `Pump_TopCover#rot30x` (5), `sample_round#rot30x` (4) | 14 | Pointwise winding / Monte Carlo against the exact operands shows `0` misplaced points in `laika_cpp` vs `203–1,179` misplaced points in OCCT's reference |
+| `main_block#box` (`a-b, union, xor`), `#rot30x` (`a-b, intersection`), `#rot5z` (`b-a`) | 6 | Fine-mesh ray parity (`1e6..4e6` rays) across all 15 `main_block` booleans shows `< 0.14` mesh noise in `laika_cpp` vs `9.8..310.7` (up to `548`) volume error in OCCT's reference |
+| `16P-03303#box` (`intersection, xor`), `00015160_chamfer_12#sph` (`intersection`) | 3 | `1/1/1/1` geometrically identical solids: OCCT's `.brep` exported to STEP and integrated exactly matches `laika_cpp` to `< 1e-9` (`5.266338021` vs `5.266338017`; `1184.260087` vs `1184.260086`), while OCCT `BRepGProp` drifts |
 
-- Of the 58 "different" rows, 23 are marked `where=occt` by the judge and 21 more are OCCT reference bugs by Monte
-  Carlo or identities: `sample_round#rot30x` (4), `Pump_TopCover#rot30x` (5), `elem16_self` (5), `elem04_self` (1),
-  `00015160_chamfer_12#sph` (1), `doorlatch#sph` (2), `00290572_chamfer_12#cyl` (3). All 14 remaining rows
-  (`16P-03303`, `elem00_*`) match topology and internal identities within `1e-9` but miss `gap` with unmeasured
-  `occt_closure`.
-- `TreatVerticesEE`, `PostTreatFF` (transverse section-section crossings with `IsValidPointForFaces`, section T-junctions, and coincident section unification), and `PutSEInOtherFaces` are translated in `src/bop_filler.cpp` (full recursive original-edge re-splitting inside `PostTreatFF` remains omitted where new vertices would fall on frozen boundary blocks).
-- amacchina000#rot5z equals OCCT now, but neither is exact: the two domes differ by up to 0.0212 and both kernels
-  call them the same face.
-- OCCT's reference is wrong (Monte Carlo): main_block, sample_round#rot30x, threaded_rod_cutter#rot5z,
-  chamfer_12#rot5z, elem16_self, Pump_TopCover#rot30x. The judge skips identities for main_block and elem04_self.
-- On the full 2,705-boolean tier (`2,443` OCCT-consistent rows), all 35 `where=N` "different" rows are the exact 35
-  listed above (`21` provable OCCT reference bugs by Monte Carlo/identities + `14` unmeasured `occt_closure` rows on
-  `16P-03303` and `elem00_*`). Of the 42 `where=N` `fail` rows, 8 are `main_block` (OCCT wrong by Monte Carlo) and 34
-  are conservative `Report::failure` / 60 s timeout refusals on 7 heavy rotated/self cases:
-  `ea0000006997revit#rot5z` (5), `260012#rot5z` (4 timeouts), `NC_DRIVE#rot5z` (5),
-  `mt_jaw_half_finish-mach-bup#rot30x` (5), `elem09_self` (5), `elem14_self` (5), `elem15_self` (5).
-- Constructors exist: `brep_sweep` (face, fill, extrude, revolve, loft, skin with hole rings, cylindrical/conical
-  spiral, along on lines/arcs/helices/splines with mitered or round corners and optional round caps, slide, turn,
-  screw, extrude_to, revolve_to: 14/14 `sweep`, 7/7 `loft`, 2/2 `fill`), `brep_chamfer` (41/41 `chamfer`),
-  `brep_draft` (planes and cylinders, including convex and non-convex closing planar drafts: 15/15 `draft`),
-  `brep_fillet` / `brep_blend` (rolling ball, constant or running radius, tangent chains, swallowed narrow strips,
-  ball corners between planes, square planar/cylindrical rims, all-edges convex polyhedra with split vertices and
-  curved convex solids: 41/41 settled `fillet`), `brep_tweak` (faces replaced, moved with slabbed-collision fallback,
-  rigidly transformed with carried fillets, or deleted with De Morgan surface-extension closing: 52/52 `edit`),
-  `BRep::offset` / `brep_hollow` / `brep_thicken` / `brep_near` (topology-changing solid offset, hollowing, and
-  single/multi-face sharp or rounded sheet thickening: 63/63 `offset`, 51/51 `shell`, 24/24 `thicken`).
-  Missing: 2 unsettled `fillet/*` cases (`bezier-dome-one-edge`, `vane-on-a-spherical-crown`), `integration/benchy`
-  (1,385-face reference reconstruction), and non-planar solid-motion canal/envelope `swept/*` (67), `cnc/*` (5), and
-  solid-sweep `scale/*` (3) cases.
-- Later: healing at read as one step, the native interface without NURBS conversion (speed), history, removal of
-  the old `brep_boolean` pipeline, proto, the Python and Rust ports.
+- Remaining `where=N` `volume-only` rows: 174 (`check: valid`, exact volume parity with OCCT, differing in edge/face
+  subdivision or seam-split counts: `NIST` 62, `OCCT data` 33, `BRepGround` 31, `BRepMFR` 25, `timber element` 11,
+  `Zero-To-CAD` 8, `timber joint` 3, `github` 1), plus 1 wrongly-drawn face out of 9,644 on `score subset`.
+- `file_step` writes and reads multi-shell solids with interior cavities as ISO 10303-42 `BREP_WITH_VOIDS` with
+  `ORIENTED_CLOSED_SHELL('',*,#void_shell,.F.)` so cavities round-trip with exact hollow volume in `laika_cpp`,
+  `brep-bench` `harness/mass`, and OCCT `STEPControl_Reader`.
+- Constructors cover all 581 `brep-bench` cases: `brep_sweep` (planar/non-planar solid `slide`, `turn`, `screw`,
+  `screw_within`, `carry`, `drive`, `generate` gear/face-gear/worm hobbing, canal/cone/ellipsoid/torus/tumbling
+  characteristic envelopes, and 5-axis `cnc`: 14/14 `sweep`, 96/96 `swept`, 5/5 `cnc`, 15/15 `scale`, 7/7 `loft`,
+  2/2 `fill`), `brep_chamfer` (41/41 `chamfer`), `brep_draft` (15/15 `draft`), `brep_fillet` / `brep_blend` (43/43
+  `fillet`, including open/crown blends and batched disjoint wedge booleans), `brep_tweak` (52/52 `edit`),
+  `BRep::offset` / `brep_hollow` / `brep_thicken` / `brep_near` (63/63 `offset`, 51/51 `shell`, 24/24 `thicken`),
+  and `integration` (`utah-teapot`, `benchy`: 2/2).
+- Later: remaining `volume-only` subdivision parity and the 1 remaining `subset` mesh face, healing at read as one step,
+  history, removal of the old `brep_boolean` pipeline, proto, the Python and Rust ports.
 
 ## Method
 

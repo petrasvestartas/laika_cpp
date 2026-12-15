@@ -506,14 +506,21 @@ double signed_volume(const std::vector<Mesh>& meshes) {
 std::vector<std::vector<std::pair<int, BRepOrientation>>> edge_uses(const BRep& b) {
 
     std::vector<std::vector<std::pair<int, BRepOrientation>>> uses(b.m_edges.size());
+    bool any = false;
 
     for (int fi = 0; fi < b.face_count(); ++fi)
         for (const BRepRef& wr : b.m_faces[fi].wires)
             for (const BRepRef& er : b.wire_edges(wr))
-                uses[er.index].push_back({fi, er.orientation});
+                if (er.orientation == BRepOrientation::Forward || er.orientation == BRepOrientation::Reversed) {
+                    uses[er.index].push_back({fi, er.orientation});
+                    any = true;
+                }
+
+    if (!any)
+        return {};
 
     for (const std::vector<std::pair<int, BRepOrientation>>& use : uses)
-        if (use.size() != 2)
+        if (!use.empty() && use.size() != 2)
             return {};
 
     return uses;
@@ -544,7 +551,9 @@ std::vector<std::vector<int>> face_components(
             comp.push_back(fi);
 
             for (const BRepRef& wr : b.m_faces[fi].wires)
-                for (const BRepRef& er : b.wire_edges(wr))
+                for (const BRepRef& er : b.wire_edges(wr)) {
+                    if (er.orientation != BRepOrientation::Forward && er.orientation != BRepOrientation::Reversed)
+                        continue;
                     for (const std::pair<int, BRepOrientation>& use : uses[er.index]) {
                         if (use.first == fi || seen[use.first])
                             continue;
@@ -553,6 +562,7 @@ std::vector<std::vector<int>> face_components(
                         seen[use.first] = true;
                         stack.push_back(use.first);
                     }
+                }
         }
 
         components.push_back(comp);
@@ -720,6 +730,8 @@ struct EdgeBoundary {
     std::map<int, std::tuple<int, int, std::vector<double>>> basis; // (face, pcurve, parameters) per edge.
     std::map<int, std::vector<std::pair<double, Point>>> samples; // Refined (t, uv) samples per edge.
     std::map<std::tuple<int, int, int, int>, std::vector<ParametricBoundarySample>> parametric_uses;
+    double reach = std::numeric_limits<double>::infinity(); // Farthest a vertex draws the end of an edge onto itself.
+    std::map<int, std::pair<Point, Point>> loose; // Drawn ends of the edges with an end beyond that reach.
 };
 
 /// Order (parameter, point) pairs by parameter
@@ -1014,6 +1026,50 @@ void snap_sample_ends(std::vector<std::tuple<double, Point, Point>>& samples, co
     std::get<2>(samples.back()) = ends.second;
 }
 
+/// Edges whose curve ends farther from its vertex than the mesh's own chord error: such an end is drawn where the curve has it, ends of one vertex closer than that together, and a cap joins it to the vertex
+void loose_ends(const BRep& b, EdgeBoundary& boundary) {
+
+    std::map<int, std::vector<Point>> drawn;
+
+    for (int ei = 0; ei < b.edge_count(); ++ei) {
+        const BRepEdge& edge = b.m_edges[ei];
+
+        if (edge.degenerated || edge.curve_3d_index < 0 || edge.start_vertex == edge.end_vertex)
+            continue;
+
+        const NurbsCurve& curve = b.m_curves_3d[edge.curve_3d_index].nurbs();
+        const auto seat = [&](int vertex, const Point& end) {
+            std::vector<Point>& known = drawn[vertex];
+
+            if (known.empty())
+                known.push_back(b.m_vertices[vertex].point);
+
+            for (const Point& p : known)
+                if (p.distance(end) <= boundary.reach)
+                    return p;
+
+            known.push_back(end);
+            return end;
+        };
+        const std::pair<Point, Point> vertices = edge_ends(b, ei);
+        const std::pair<Point, Point> ends = {seat(edge.start_vertex, curve.point_at(curve.domain().first)), seat(edge.end_vertex, curve.point_at(curve.domain().second))};
+
+        if (!same_boundary_point(ends.first, vertices.first) || !same_boundary_point(ends.second, vertices.second))
+            boundary.loose[ei] = ends;
+    }
+}
+
+/// True when the face uses an edge with a loose end
+bool loose_face(const BRep& b, int fi, const EdgeBoundary& boundary) {
+
+    for (const BRepRef& wire : b.m_faces[fi].wires)
+        for (const BRepRef& er : b.wire_edges(wire))
+            if (boundary.loose.count(er.index))
+                return true;
+
+    return false;
+}
+
 /// Phase 1: move the grid vertices of a direct face that sit on a pcurve end onto that edge's vertex, as every other face does
 void snap_grid_corners(const BRep& b, int fi, Mesh& grid) {
 
@@ -1053,12 +1109,25 @@ void snap_grid_corners(const BRep& b, int fi, Mesh& grid) {
     }
 }
 
+bool single_boundary_wire(const BRep& b, const BRepFace& face) {
+    int count = 0;
+    for (const BRepRef& w : face.wires) {
+        const std::vector<BRepRef> edges = b.wire_edges(w);
+        if (std::any_of(edges.begin(), edges.end(), [](const BRepRef& er) { return er.orientation == BRepOrientation::Forward || er.orientation == BRepOrientation::Reversed; }))
+            ++count;
+    }
+    if (count != 1 || face.wires.empty())
+        return false;
+    const std::vector<BRepRef> first = b.wire_edges(face.wires[0]);
+    return std::all_of(first.begin(), first.end(), [](const BRepRef& er) { return er.orientation == BRepOrientation::Forward || er.orientation == BRepOrientation::Reversed; });
+}
+
 /// Phase 1: the outer wire is the full UV rectangle (straight pcurves enclosing the whole domain, no holes), so the face meshes directly on the surface grid
 bool direct_face(const BRep& b, int fi) {
 
     const BRepFace& face = b.m_faces[fi];
 
-    if (face.wires.size() != 1)
+    if (!single_boundary_wire(b, face))
         return false;
 
     for (const BRepRef& er : b.wire_edges(face.wires[0])) {
@@ -1651,14 +1720,23 @@ bool edge_use_samples(
     if (boundary.points.count(ei) && !edge.degenerated) {
         lift_canonical(b, fi, ei, ci, boundary, samples);
     } else {
-        samples = fresh_samples(b.m_surfaces[b.m_faces[fi].surface_index].nurbs(), crv, edge.degenerated ? crv : b.m_curves_3d[edge.curve_3d_index].nurbs(), edge_ends(b, ei), scale, angle, chord);
+        samples = fresh_samples(b.m_surfaces[b.m_faces[fi].surface_index].nurbs(), crv, edge.degenerated ? crv : b.m_curves_3d[edge.curve_3d_index].nurbs(), boundary.loose.count(ei) ? boundary.loose.at(ei) : edge_ends(b, ei), scale, angle, chord);
         add_other_face_creases(b, fi, edge, crv, samples);
         std::vector<Point> positions;
+        const Point& vertex = b.m_vertices[edge.start_vertex].point;
 
-        // A degenerated edge is its vertex: the surface only reaches it within rounding along a pole or an apex.
+        // A degenerated edge is its vertex: the surface only reaches it within rounding along a pole or an apex. One that runs
+        // along the surface inside its vertex's tolerance is drawn where it runs.
+        const bool point = edge.degenerated && std::all_of(samples.begin(), samples.end(), [&](const std::tuple<double, Point, Point>& sample) {
+            const Point& uv = std::get<1>(sample);
+            return Point(b.m_surfaces[b.m_faces[fi].surface_index].nurbs().point(uv[0], uv[1])).distance(vertex) <= boundary.reach;
+        });
+
         for (std::tuple<double, Point, Point>& sample : samples) {
-            if (edge.degenerated)
-                std::get<2>(sample) = b.m_vertices[edge.start_vertex].point;
+            if (point)
+                std::get<2>(sample) = vertex;
+            else if (edge.degenerated)
+                std::get<2>(sample) = b.m_surfaces[b.m_faces[fi].surface_index].nurbs().point_at(std::get<1>(sample)[0], std::get<1>(sample)[1]);
 
             positions.push_back(std::get<2>(sample));
         }
@@ -1802,7 +1880,7 @@ std::set<int> refine_parametric_boundaries(const BRep& brep, const std::vector<b
     for (int face = 0; face < brep.face_count(); ++face)
         for (const BRepRef& wire : brep.m_faces[face].wires)
             for (const BRepRef& edge : brep.wire_edges(wire))
-                if (!brep.m_edges[edge.index].degenerated)
+                if (!brep.m_edges[edge.index].degenerated && edge.orientation != BRepOrientation::Internal && edge.orientation != BRepOrientation::External)
                     uses[edge.index].push_back({face, edge});
     std::set<int> rebuild;
     for (const auto& group : uses) {
@@ -1842,7 +1920,7 @@ std::set<int> synchronize_parametric_boundaries(const BRep& brep, const std::vec
     for (int face = 0; face < brep.face_count(); ++face)
         for (const BRepRef& wire : brep.m_faces[face].wires)
             for (const BRepRef& edge : brep.wire_edges(wire)) {
-                if (brep.m_edges[edge.index].degenerated)
+                if (brep.m_edges[edge.index].degenerated || edge.orientation == BRepOrientation::Internal || edge.orientation == BRepOrientation::External)
                     continue;
                 const int pc = brep.pcurve_index(edge.index, face, edge.orientation);
                 ParametricBoundaryUse use{face, edge.index, pc, edge.orientation, {}};
@@ -1871,76 +1949,91 @@ bool trim_loops(
     double angle,
     double chord,
     TrimLoops& loops,
-    std::vector<std::tuple<int, size_t, size_t, size_t>>& uses
+    std::vector<std::tuple<int, size_t, size_t, size_t>>& uses,
+    std::vector<std::array<Point, 3>>& caps
 ) {
 
     const BRepFace& face = b.m_faces[fi];
     const NurbsSurface& srf = b.m_surfaces[face.surface_index].nurbs();
 
     for (size_t wi = 0; wi < face.wires.size(); ++wi) {
-        const std::vector<BRepRef> wire = b.wire_edges(face.wires[wi]);
+        std::vector<BRepRef> wire;
+        for (const BRepRef& er : b.wire_edges(face.wires[wi]))
+            if (er.orientation == BRepOrientation::Forward || er.orientation == BRepOrientation::Reversed)
+                wire.push_back(er);
+        if (wire.empty())
+            continue;
         std::vector<std::vector<std::tuple<double, Point, Point>>> edge_samples(wire.size());
 
         for (size_t ei = 0; ei < wire.size(); ++ei)
             if (!edge_use_samples(b, fi, wire[ei], boundary, scale, angle, chord, edge_samples[ei]))
                 return false;
 
-        // Where two consecutive edges cross in UV inside their shared vertex's tolerance ball (CorrectWires), trim both UV polylines to that crossing while keeping sample counts and 3D positions unchanged.
-        if (wire.size() >= 2) {
-            const auto resample_uv = [](std::vector<std::tuple<double, Point, Point>>& samples, double from, double to) {
-                const size_t n = samples.size();
-                if (n < 2)
-                    return;
-                std::vector<Point> orig(n);
-                for (size_t k = 0; k < n; ++k)
-                    orig[k] = std::get<1>(samples[k]);
-                for (size_t k = 0; k < n; ++k) {
-                    const double pos = from + (to - from) * static_cast<double>(k) / static_cast<double>(n - 1);
-                    const size_t seg = std::min(static_cast<size_t>(std::max(0.0, std::floor(pos))), n - 2);
-                    const double frac = std::clamp(pos - static_cast<double>(seg), 0.0, 1.0);
-                    std::get<1>(samples[k]) = orig[seg] + (orig[seg + 1] - orig[seg]) * frac;
-                }
-            };
-            for (size_t ei = 0; ei < wire.size(); ++ei) {
-                const size_t next = (ei + 1) % wire.size();
-                if (b.m_edges[wire[ei].index].degenerated || b.m_edges[wire[next].index].degenerated)
-                    continue;
-                auto &sa = edge_samples[ei], &sb = edge_samples[next];
-                if (sa.size() < 2 || sb.size() < 2)
-                    continue;
-                const BRepEdge& ea = b.m_edges[wire[ei].index];
-                const int v_shared = wire[ei].orientation == BRepOrientation::Forward ? ea.end_vertex : ea.start_vertex;
-                const Point& vp = b.m_vertices[v_shared].point;
-                const double allowed = 2.0 * b.m_vertices[v_shared].tolerance + 2.0 * face.tolerance + 1e-6;
-                bool found = false;
-                double cut_a = static_cast<double>(sa.size() - 1), cut_b = 0.0;
-                for (size_t ka = sa.size() - 1; ka-- > 0 && !found;) {
-                    const Point &a0 = std::get<1>(sa[ka]), &a1 = std::get<1>(sa[ka + 1]);
-                    const double dax = a1[0] - a0[0], day = a1[1] - a0[1];
-                    for (size_t kb = 0; kb + 1 < sb.size() && !found; ++kb) {
-                        const Point &b0 = std::get<1>(sb[kb]), &b1 = std::get<1>(sb[kb + 1]);
-                        const double dbx = b1[0] - b0[0], dby = b1[1] - b0[1];
-                        const double det = dax * (-dby) - day * (-dbx);
-                        if (std::abs(det) <= 1e-24)
-                            continue;
-                        const double rx = b0[0] - a0[0], ry = b0[1] - a0[1];
-                        const double ta = (rx * (-dby) - ry * (-dbx)) / det;
-                        const double tb = (dax * ry - day * rx) / det;
-                        if (ta < -1e-9 || ta > 1.0 + 1e-9 || tb < -1e-9 || tb > 1.0 + 1e-9)
-                            continue;
-                        if (ka + 2 == sa.size() && kb == 0 && ta > 1.0 - 1e-7 && tb < 1e-7)
-                            continue;
-                        const Point uv_hit(a0[0] + std::clamp(ta, 0.0, 1.0) * dax, a0[1] + std::clamp(ta, 0.0, 1.0) * day, 0.0);
-                        if (srf.point_at(uv_hit[0], uv_hit[1]).distance(vp) <= allowed) {
-                            cut_a = static_cast<double>(ka) + std::clamp(ta, 0.0, 1.0);
-                            cut_b = static_cast<double>(kb) + std::clamp(tb, 0.0, 1.0);
-                            found = true;
-                        }
-                    }
-                }
-                if (found) {
-                    resample_uv(sa, 0.0, cut_a);
-                    resample_uv(sb, cut_b, static_cast<double>(sb.size() - 1));
+        const auto cap = [&](const Point& x, const Point& y, const Point& z) {
+            if (!same_boundary_point(x, y) && !same_boundary_point(y, z) && !same_boundary_point(z, x))
+                caps.push_back({x, y, z});
+        };
+
+        // Where two consecutive edges cross in UV inside their shared vertex's tolerance ball (CorrectWires), the loop turns from
+        // one to the other at the crossing; what they run past it, kept for the faces across, closes in a flat fan around it.
+        struct Turn {
+            size_t last = 0, first = 0; // Samples kept: up to `last` of the edge before, from `first` of the edge after.
+            std::optional<std::pair<Point, Point>> at; // (uv, point) of a crossing between samples of both.
+        };
+        std::vector<Turn> turns(wire.size());
+
+        for (size_t ei = 0; ei < wire.size(); ++ei)
+            turns[ei].last = edge_samples[ei].size() - 1;
+
+        for (size_t ei = 0; ei < wire.size() && wire.size() >= 2; ++ei) {
+            const size_t next = (ei + 1) % wire.size();
+            if (b.m_edges[wire[ei].index].degenerated || b.m_edges[wire[next].index].degenerated)
+                continue;
+            const auto &sa = edge_samples[ei], &sb = edge_samples[next];
+            const size_t begin = turns[(ei + wire.size() - 1) % wire.size()].first, end = turns[next].last;
+            const BRepEdge& ea = b.m_edges[wire[ei].index];
+            const int v_shared = wire[ei].orientation == BRepOrientation::Forward ? ea.end_vertex : ea.start_vertex;
+            const Point& vp = b.m_vertices[v_shared].point;
+            const double allowed = 2.0 * b.m_vertices[v_shared].tolerance + 2.0 * face.tolerance + 1e-6;
+            bool found = false;
+            for (size_t ka = sa.size() - 1; ka-- > begin && !found;) {
+                const Point &a0 = std::get<1>(sa[ka]), &a1 = std::get<1>(sa[ka + 1]);
+                const double dax = a1[0] - a0[0], day = a1[1] - a0[1];
+                for (size_t kb = 0; kb + 1 <= end && !found; ++kb) {
+                    const Point &b0 = std::get<1>(sb[kb]), &b1 = std::get<1>(sb[kb + 1]);
+                    const double dbx = b1[0] - b0[0], dby = b1[1] - b0[1];
+                    const double det = dax * (-dby) - day * (-dbx);
+                    if (std::abs(det) <= 1e-24)
+                        continue;
+                    const double rx = b0[0] - a0[0], ry = b0[1] - a0[1];
+                    const double ta = (rx * (-dby) - ry * (-dbx)) / det;
+                    const double tb = (dax * ry - day * rx) / det;
+                    if (ta < -1e-9 || ta > 1.0 + 1e-9 || tb < -1e-9 || tb > 1.0 + 1e-9)
+                        continue;
+                    if (ka + 2 == sa.size() && kb == 0 && ta > 1.0 - 1e-7 && tb < 1e-7)
+                        continue;
+                    const Point uv_hit(a0[0] + ta * dax, a0[1] + ta * day, 0.0);
+                    if (srf.point_at(uv_hit[0], uv_hit[1]).distance(vp) > allowed)
+                        continue;
+                    // a crossing at a sample is that sample
+                    const size_t i = ta > 1.0 - 1e-6 ? ka + 1 : ka, j = tb > 1.0 - 1e-6 ? kb + 1 : kb;
+                    const bool on_a = ta < 1e-6 || i > ka, on_b = tb < 1e-6 || j > kb;
+                    if (on_a && on_b && i == begin)
+                        continue;
+                    found = true;
+                    turns[ei].last = on_a && on_b ? i - 1 : i;
+                    turns[ei].first = on_b ? j : j + 1;
+                    const Point &p0 = std::get<2>(sa[ka]), &p1 = std::get<2>(sa[ka + 1]);
+                    if (!on_a && !on_b)
+                        turns[ei].at = {uv_hit, p0 + (p1 - p0) * ta};
+                    const Point apex = turns[ei].at ? turns[ei].at->second : std::get<2>(on_b ? sb[j] : sa[i]);
+                    std::vector<Point> past;
+                    for (size_t k = turns[ei].last; k < sa.size(); ++k)
+                        past.push_back(std::get<2>(sa[k]));
+                    for (size_t k = 0; k <= turns[ei].first; ++k)
+                        past.push_back(std::get<2>(sb[k]));
+                    for (size_t k = 0; k + 1 < past.size(); ++k)
+                        cap(past[k], past[k + 1], apex);
                 }
             }
         }
@@ -1949,13 +2042,36 @@ bool trim_loops(
         std::vector<Point> xyz;
 
         for (size_t ei = 0; ei < wire.size(); ++ei) {
-            const auto& samples = edge_samples[ei];
-            uses.push_back({wire[ei].index, wi, uv.size(), samples.size()});
+            const size_t before = (ei + wire.size() - 1) % wire.size();
+            auto& samples = edge_samples[ei];
+            const BRepEdge& edge = b.m_edges[wire[ei].index];
+            const Point after = std::get<2>(edge_samples[(ei + 1) % wire.size()].front());
+            const Point& vertex = b.m_vertices[wire[ei].orientation == BRepOrientation::Forward ? edge.end_vertex : edge.start_vertex].point;
 
-            for (size_t k = 0; k + 1 < samples.size(); ++k) {
-                uv.push_back(std::get<1>(samples[k]));
-                xyz.push_back(std::get<2>(samples[k]));
+            if (edge.degenerated && wire.size() > 1) {
+                std::get<2>(samples.front()) = std::get<2>(edge_samples[before].back());
+                std::get<2>(samples.back()) = after;
+                for (size_t k = 0; k + 1 < samples.size(); ++k)
+                    cap(std::get<2>(samples[k + 1]), std::get<2>(samples[k]), vertex);
             }
+
+            const Point end = std::get<2>(samples.back());
+            const bool whole = turns[ei].last + 1 == samples.size() && turns[ei].first == 0;
+            const size_t from = turns[before].first, count = turns[ei].last + 1 - from;
+            uses.push_back({wire[ei].index, loops.uv.size(), uv.size(), count});
+
+            // the next edge starts with the last sample of this one unless their ends are loose or the loop turned before it
+            for (size_t k = 0; k + (whole && same_boundary_point(end, after) ? 1 : 0) < count; ++k) {
+                uv.push_back(std::get<1>(samples[from + k]));
+                xyz.push_back(std::get<2>(samples[from + k]));
+            }
+
+            if (turns[ei].at) {
+                uv.push_back(turns[ei].at->first);
+                xyz.push_back(turns[ei].at->second);
+            }
+
+            cap(after, end, vertex);
         }
 
         loops.uv.push_back(uv);
@@ -1963,6 +2079,54 @@ bool trim_loops(
     }
 
     return true;
+}
+
+/// The triangles, wound as the face's loops run, that join its loops to the edges' shared samples and vertices where the loops leave them: the faces around close the shell there
+void add_caps(Mesh& mesh, const TrimLoops& loops, const std::vector<std::array<Point, 3>>& caps) {
+
+    if (caps.empty() || mesh.face.empty())
+        return;
+
+    const auto position = [](const Point& p) { return std::array<double, 3>{p[0], p[1], p[2]}; };
+    std::map<std::array<double, 3>, size_t> at;
+    std::set<std::pair<size_t, size_t>> sides;
+
+    for (const std::pair<const size_t, VertexData>& entry : mesh.vertex)
+        at.emplace(position(entry.second.position()), entry.first);
+
+    for (const std::pair<const size_t, std::vector<size_t>>& face : mesh.face)
+        for (size_t k = 0; k < face.second.size(); ++k)
+            sides.insert({face.second[k], face.second[(k + 1) % face.second.size()]});
+
+    int along = 0;
+
+    for (const std::vector<Point>& loop : loops.xyz)
+        for (size_t k = 0; k < loop.size(); ++k) {
+            const auto a = at.find(position(loop[k])), c = at.find(position(loop[(k + 1) % loop.size()]));
+            if (a != at.end() && c != at.end())
+                along += (int)sides.count({a->second, c->second}) - (int)sides.count({c->second, a->second});
+        }
+
+    const std::optional<std::array<double, 3>> normal = mesh.vertex.begin()->second.normal();
+
+    for (const std::array<Point, 3>& cap : caps) {
+        std::vector<size_t> corners;
+
+        for (const Point& p : cap) {
+            const auto [entry, added] = at.emplace(position(p), 0);
+            if (added) {
+                entry->second = mesh.add_vertex(p);
+                if (normal)
+                    mesh.vertex[entry->second].set_normal((*normal)[0], (*normal)[1], (*normal)[2]);
+            }
+            corners.push_back(entry->second);
+        }
+
+        if (along < 0)
+            std::reverse(corners.begin(), corners.end());
+
+        mesh.add_face(corners);
+    }
 }
 
 /// Phase 3: a chord of a CDT face's loops that another part of its loops reaches into, a loop point inside its bulge or a
@@ -1980,6 +2144,8 @@ bool split_bulging_chords(const BRep& b, int fi, const std::vector<bool>& cdt, E
 
     for (const BRepRef& wire : b.m_faces[fi].wires)
         for (const BRepRef& er : b.wire_edges(wire)) {
+            if (er.orientation == BRepOrientation::Internal || er.orientation == BRepOrientation::External)
+                continue;
             std::vector<std::tuple<double, Point, Point>> samples;
 
             if (!edge_use_samples(b, fi, er, boundary, scale, angle, chord, samples))
@@ -2284,15 +2450,21 @@ Mesh planar_loops_mesh(const NurbsSurface& srf, const TrimLoops& loops) {
         }
 
         add_ring_faces(mesh, border, holes, border_2d, holes_2d, border_uv, holes_uv);
+
+        double enclosed = std::abs(ring_signed_area(border_2d));
+        for (const std::vector<std::pair<double, double>>& hole : holes_2d)
+            enclosed -= std::abs(ring_signed_area(hole));
+        return mesh.face.empty() ? std::numeric_limits<double>::infinity() : std::abs(mesh.area() - enclosed) / std::max(enclosed, 1e-300);
     };
 
-    build_rings(false);
-    if (mesh.face.empty() && loops.uv.size() == loops.xyz.size()) {
-        bool same_counts = true;
-        for (size_t li = 0; li < loops.xyz.size(); ++li)
-            same_counts = same_counts && loops.uv[li].size() == loops.xyz[li].size();
-        if (same_counts)
-            build_rings(true);
+    // rings moved within the tolerances can cross where the pcurves do not: their triangles then miss the area they enclose
+    const double missed = build_rings(false);
+
+    if (missed > 1e-3) {
+        const Mesh first = mesh;
+
+        if (build_rings(true) >= missed && !first.face.empty())
+            mesh = first;
     }
 
     wind_to_normal(mesh, normal);
@@ -2368,7 +2540,7 @@ bool strip_face(const BRep& b, int fi, const EdgeBoundary& boundary) {
 
     const BRepFace& face = b.m_faces[fi];
 
-    if (face.wires.size() != 1)
+    if (!single_boundary_wire(b, face))
         return false;
 
     const std::vector<BRepRef> edges = b.wire_edges(face.wires[0]);
@@ -2620,7 +2792,7 @@ int ruled_face(const BRep& b, int fi) {
 
     const BRepFace& face = b.m_faces[fi];
 
-    if (face.wires.size() != 1)
+    if (!single_boundary_wire(b, face))
         return -1;
 
     const std::vector<BRepRef> edges = b.wire_edges(face.wires[0]);
@@ -3029,12 +3201,15 @@ bool face_rings(const BRep& b, Mesh& rings) {
             for (const BRepRef& er : b.wire_edges(wire)) {
                 const BRepEdge& edge = b.m_edges[er.index];
 
-                if (edge.degenerated)
+                if (edge.degenerated || er.orientation == BRepOrientation::Internal || er.orientation == BRepOrientation::External)
                     continue;
 
                 planar = planar && b.m_curves_3d[edge.curve_3d_index].nurbs().degree() == 1;
                 loops.back().push_back(er.orientation == BRepOrientation::Reversed ? edge.end_vertex : edge.start_vertex);
             }
+
+            if (loops.back().empty())
+                loops.pop_back();
         }
 
         for (size_t vi : loops[0])
@@ -4234,15 +4409,24 @@ std::vector<Mesh> BRep::face_meshes_q(bool has_quality, double max_angle_deg, do
     std::vector<Mesh> fmesh(nf);
     EdgeBoundary boundary;
 
+    if (!mesh_parametric_metadata::capture_depth) {
+        boundary.reach = scale * chord;
+        loose_ends(*this, boundary);
+    }
+
+    std::vector<bool> loose(nf);
+    for (int fi = 0; fi < nf; ++fi)
+        loose[fi] = !boundary.loose.empty() && loose_face(*this, fi, boundary);
+
     for (int fi = 0; fi < nf; ++fi) {
-        face_strip[fi] = strip_face(*this, fi, boundary);
+        face_strip[fi] = !loose[fi] && strip_face(*this, fi, boundary);
 
         if (face_strip[fi])
             fmesh[fi] = strip_mesh(*this, fi, boundary, scale, angle, chord);
     }
 
     for (int fi = 0; fi < nf; ++fi)
-        if (!face_strip[fi]) {
+        if (!face_strip[fi] && !loose[fi]) {
             face_ruled[fi] = ruled_face(*this, fi);
 
             if (mesh_parametric_metadata::capture_depth && face_ruled[fi] >= 0
@@ -4263,7 +4447,7 @@ std::vector<Mesh> BRep::face_meshes_q(bool has_quality, double max_angle_deg, do
     }
 
     for (int fi = 0; fi < nf; ++fi)
-        face_direct[fi] = !face_strip[fi] && face_ruled[fi] < 0 && direct_face(*this, fi);
+        face_direct[fi] = !loose[fi] && !face_strip[fi] && face_ruled[fi] < 0 && direct_face(*this, fi);
 
     for (int fi = 0; fi < nf; ++fi) {
         if (!face_direct[fi])
@@ -4324,8 +4508,9 @@ std::vector<Mesh> BRep::face_meshes_q(bool has_quality, double max_angle_deg, do
             loops.interior_uv = grid_interior_uv(srf, RemeshNurbsSurfaceGrid::from_u_v_q(srf, 0, 0, angle, chord));
 
         std::vector<std::tuple<int, size_t, size_t, size_t>> uses;
+        std::vector<std::array<Point, 3>> caps;
 
-        if (!trim_loops(*this, fi, boundary, scale, angle, chord, loops, uses)) {
+        if (!trim_loops(*this, fi, boundary, scale, angle, chord, loops, uses, caps)) {
             unmeshed += fmt::format(" {} (an edge use without a pcurve on it)", fi);
             continue;
         }
@@ -4339,6 +4524,7 @@ std::vector<Mesh> BRep::face_meshes_q(bool has_quality, double max_angle_deg, do
             unmeshed += fmt::format(" {} (trim loops that cross or touch themselves)", fi);
 
         tag_edge_uses(fmesh[fi], loops, uses);
+        add_caps(fmesh[fi], loops, caps);
     }
 
     // a face is drawn or the call says which is not and why: never a face silently left out

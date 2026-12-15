@@ -7,8 +7,11 @@
 #include "nurbs_implicit.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <unordered_map>
 
 namespace laika_cpp::bop_ff {
 namespace {
@@ -50,10 +53,12 @@ struct Context {
 };
 
 struct Constraint {
-    int k = -2; // -2 none, -1 plane (p - origin).dir = h, else parameter k held at value
+    int k = -2; // -2 none, -1 plane (p - origin).dir = h, else parameter k held at value (and k2 at value2 when >= 0)
     double value = 0.0;
     xyz origin{}, dir{};
     double h = 0.0;
+    int k2 = -1;
+    double value2 = 0.0;
 };
 
 Jet jet(const NurbsSurface& s, double u, double v) {
@@ -89,6 +94,26 @@ std::pair<double, double> extent(const NurbsCurve& c, int d) {
             range = {std::min(range.first, c.get_cv(i)[d]), std::max(range.second, c.get_cv(i)[d])};
         return range;
     }
+    // A face's box is asked for every pair the face is in: the ranges found are kept, of a curve that is the same knot by knot and control point by control point.
+    struct Kept {
+        std::array<int, 6> layout;
+        std::vector<double> knots, cv;
+        std::pair<double, double> range;
+    };
+    thread_local std::unordered_map<std::uint64_t, std::vector<Kept>> kept;
+    const std::array<int, 6> layout = {c.m_dim, static_cast<int>(c.m_is_rat), c.m_order, c.m_cv_count, c.m_cv_stride, d};
+    std::uint64_t hash = 1469598103934665603ull;
+    for (int v : layout)
+        hash = (hash ^ static_cast<std::uint64_t>(v)) * 1099511628211ull;
+    for (const std::vector<double>* values : {&c.m_nurbsknot, &c.m_cv})
+        for (double v : *values)
+            hash = (hash ^ std::bit_cast<std::uint64_t>(v)) * 1099511628211ull;
+    if (kept.size() > 8192)
+        kept.clear();
+    std::vector<Kept>& same = kept[hash];
+    for (const Kept& k : same)
+        if (k.layout == layout && k.knots == c.m_nurbsknot && k.cv == c.m_cv)
+            return k.range;
     const int n = 8 * c.span_count();
     const double t0 = c.domain_start(), dt = (c.domain_end() - t0) / n, golden = 0.5 * (std::sqrt(5.0) - 1.0);
     for (double sign : {-1.0, 1.0}) {
@@ -105,6 +130,7 @@ std::pair<double, double> extent(const NurbsCurve& c, int d) {
         const double value = c.point_at(0.5 * (lo + hi))[d];
         range = {std::min(range.first, value), std::max(range.second, value)};
     }
+    same.push_back({layout, c.m_nurbsknot, c.m_cv, range});
     return range;
 }
 
@@ -229,7 +255,9 @@ Side make_side(const BRep& brep, int face, double tol) {
         side.form = form;
         for (int d = 0; d < 2; ++d) {
             side.form.set_domain(d, box[2 * d], box[2 * d + 1]);
-            side.closed[d] = form.period(d) > 0.0 && box[2 * d + 1] - box[2 * d] >= form.period(d) * (1.0 - 1e-9);
+            const std::pair<double, double> domain = side.full->domain(d);
+            side.closed[d] = form.period(d) > 0.0 ? form.period(d) > 0.0 && box[2 * d + 1] - box[2 * d] >= form.period(d) * (1.0 - 1e-9)
+                                                  : box[2 * d] <= domain.first && box[2 * d + 1] >= domain.second && side.full->is_closed(d);
         }
         side.surface = side.form.nurbs();
         side.box = box;
@@ -394,13 +422,23 @@ bool solve(std::array<std::array<double, 5>, 4>& m, X& out) {
 
 // Levenberg-Marquardt on Sa(u, v) = Sb(s, t) and the constraint; gap is the distance left between the surfaces.
 bool correct(const Context& c, X& x, const Constraint& con, double& gap, bool wrap = false) {
+    if (con.k2 >= 0)
+        x[con.k2] = con.value2;
     std::array<double, 4> r{};
     std::array<X, 4> J{};
     gap = residual(c, x, con, r, J);
     double norm = r[0] * r[0] + r[1] * r[1] + r[2] * r[2] + r[3] * r[3], lambda = 1e-9;
-    for (int it = 0; it < 60 && norm > c.eps * c.eps; ++it) {
+    for (int it = 0; it < 60 && norm > 0.0; ++it) {
+        if (norm <= c.eps * c.eps) {
+            const xyz na = unit(xyz{J[0][0], J[1][0], J[2][0]}.cross(xyz{J[0][1], J[1][1], J[2][1]}));
+            const xyz nb = unit(xyz{J[0][2], J[1][2], J[2][2]}.cross(xyz{J[0][3], J[1][3], J[2][3]}));
+            if (con.k < 0 || na.cross(nb).length() >= 1e-2)
+                break;
+        }
         // A parameter on its box bound that the step would push out stays there (active set).
         std::array<bool, 4> held{};
+        if (con.k2 >= 0)
+            held[con.k2] = true;
         X dx{};
         bool solved = false;
         for (int pass = 0; pass < 4; ++pass) {
@@ -427,6 +465,8 @@ bool correct(const Context& c, X& x, const Constraint& con, double& gap, bool wr
                 break;
         }
         if (!solved) {
+            if (norm <= c.eps * c.eps)
+                break;
             lambda *= 10;
             continue;
         }
@@ -434,8 +474,52 @@ bool correct(const Context& c, X& x, const Constraint& con, double& gap, bool wr
         clamp(c, y, wrap);
         std::array<double, 4> r2{};
         std::array<X, 4> J2{};
-        const double gap2 = residual(c, y, con, r2, J2);
-        const double norm2 = r2[0] * r2[0] + r2[1] * r2[1] + r2[2] * r2[2] + r2[3] * r2[3];
+        double gap2 = residual(c, y, con, r2, J2);
+        double norm2 = r2[0] * r2[0] + r2[1] * r2[1] + r2[2] * r2[2] + r2[3] * r2[3];
+        // A step along a curved tangent valley bends off the tangent plane; one orthogonal Gauss-Newton step brings it back onto the floor.
+        if (norm2 >= norm && lambda <= 1e-5 && gap <= 1e-2 * c.size) {
+            const xyz na = unit(xyz{J[0][0], J[1][0], J[2][0]}.cross(xyz{J[0][1], J[1][1], J[2][1]}));
+            const xyz nb = unit(xyz{J[0][2], J[1][2], J[2][2]}.cross(xyz{J[0][3], J[1][3], J[2][3]}));
+            X step{}, w{};
+            double denom = 0.0, scale = 0.0;
+            std::array<std::array<double, 5>, 4> m{};
+            for (int i = 0; i < 4 && na.cross(nb).length() < 0.1; ++i) {
+                const Side& s = i < 2 ? c.a : c.b;
+                step[i] = wrap && s.closed[i % 2] ? dx[i] : y[i] - x[i];
+                for (int j = 0; j < 4; ++j)
+                    for (int k = 0; k < 4; ++k)
+                        m[i][j] += held[i] || held[j] ? 0.0 : J2[k][i] * J2[k][j];
+                for (int k = 0; k < 4; ++k)
+                    m[i][4] -= held[i] ? 0.0 : J2[k][i] * r2[k];
+                w[i] = m[i][i] * step[i];
+                denom += w[i] * step[i];
+                scale = std::max(scale, m[i][i]);
+            }
+            if (denom > 0.0) {
+                const double mu = std::min(lambda, 1e-9);
+                for (int i = 0; i < 4; ++i) {
+                    if (held[i]) {
+                        m[i][i] = 1.0;
+                        continue;
+                    }
+                    for (int j = 0; j < 4; ++j)
+                        if (!held[j])
+                            m[i][j] += w[i] * w[j] / denom;
+                    m[i][i] += mu * (m[i][i] + 1e-12 * scale);
+                }
+                X dx2{};
+                if (solve(m, dx2)) {
+                    X z = {y[0] + dx2[0], y[1] + dx2[1], y[2] + dx2[2], y[3] + dx2[3]};
+                    clamp(c, z, wrap);
+                    std::array<double, 4> r3{};
+                    std::array<X, 4> J3{};
+                    const double gap3 = residual(c, z, con, r3, J3);
+                    const double norm3 = r3[0] * r3[0] + r3[1] * r3[1] + r3[2] * r3[2] + r3[3] * r3[3];
+                    if (norm3 < norm)
+                        y = z, r2 = r3, J2 = J3, gap2 = gap3, norm2 = norm3;
+                }
+            }
+        }
         if (norm2 < norm) {
             bool still = true;
             for (int k = 0; k < 4; ++k) {
@@ -446,11 +530,36 @@ bool correct(const Context& c, X& x, const Constraint& con, double& gap, bool wr
             lambda = std::max(lambda * 0.1, 1e-15);
             if (still)
                 break;
-        } else if ((lambda *= 10) > 1e10) {
+        } else if (norm <= c.eps * c.eps || (lambda *= 10) > 1e10) {
             break;
         }
     }
     return gap <= c.tol && std::abs(r[3]) <= c.tol;
+}
+
+// Where the surfaces are nearly tangent on a box bound k and a second bound lies within reach, holding both pins the corner they share.
+void snap_corner(const Context& c, int k, X& y, double& gap, const xyz* from = nullptr, const xyz* dir = nullptr) {
+    double sine = 0.0;
+    tangent(c, y, sine);
+    if (sine >= 1e-2)
+        return;
+    const xyz py = point(c, y);
+    for (int i = 0; i < 4; ++i)
+        for (int end = 0; end < 2; ++end) {
+            if (i == k)
+                continue;
+            const double b = bound(c, i, end);
+            if (travel(c, y, i, b - y[i]) > std::sqrt(c.tol * c.size))
+                continue;
+            X z = y;
+            double gap2 = 0.0;
+            if (!correct(c, z, {k, y[k], {}, {}, 0.0, i, b}, gap2) || gap2 > std::max(2.0 * gap, 100.0 * c.eps))
+                continue;
+            if (from && dir && (point(c, z) - *from).cross(*dir).length() > (py - *from).cross(*dir).length() + c.tol)
+                continue;
+            y = z, gap = gap2;
+            return;
+        }
 }
 
 // The parameter steps that move both surfaces by the 3D step, first order.
@@ -563,6 +672,7 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
                             if (i != k && travel(c, y, i, z[i] - y[i]) <= std::sqrt(c.tol * c.size) && pace(i) > pace(k) && correct(c, z, {i, z[i]}, gap))
                                 y = z, k = i;
                         }
+                    snap_corner(c, k, y, gap, &cur.p, &t);
                     const xyz p = point(c, y), d = p - cur.p;
                     if (const int cut = cut_back(y, p)) {
                         h *= cut == 1 ? 0.5 : 1.0;
@@ -729,6 +839,8 @@ std::vector<std::pair<Node, double>> seeds(const Context& c) {
             double gap = 0.0, sine = 0.0;
             if (!correct(c, x, con, gap, true))
                 continue;
+            if (con.k >= 0 && (con.value == bound(c, con.k, 0) || con.value == bound(c, con.k, 1)))
+                snap_corner(c, con.k, x, gap);
             const xyz p = point(c, x);
             for (const auto& [n, _] : found)
                 if ((n.p - p).length() <= 1e-9 * c.size)
@@ -885,22 +997,29 @@ std::array<double, 2> plane_uv(const Plane3& plane, const xyz& d) {
     return {(g * p - f * q) / det, (e * q - f * p) / det};
 }
 
-// ClassifyLin2d: the parameters [p1, p2] of the line uv(s) = origin + s dir inside the face's uv box, false when it misses it
-// or touches it over no more than tol; tol is a length, read along each parameter through the plane's scale.
+// ClassifyLin2d: the parameters [p1, p2] of the line uv(s) = origin + s dir between its two crossings of the face's uv box, a side
+// both of whose corners lie within tol of the line taken whole; false where it misses the box or holds no more than tol of it.
 bool classify_lin2d(const Side& side, const Plane3& plane, const std::array<double, 2>& origin, const std::array<double, 2>& dir,
                     double tol, double& p1, double& p2) {
-    p1 = -infinity, p2 = infinity;
-    for (int k = 0; k < 2; ++k) {
-        const double lo = side.box[2 * k], hi = side.box[2 * k + 1], scale = (k ? plane.v : plane.u).length();
-        if (std::abs(dir[k]) * scale <= 1e-12) {
-            if (origin[k] < lo - tol / scale || origin[k] > hi + tol / scale)
-                return false;
+    const xyz along = plane.u * dir[0] + plane.v * dir[1], across = plane.n.cross(along);
+    const double a = plane.u.dot(across), b = plane.v.dot(across);
+    const std::array<std::array<double, 2>, 4> corner = {{{side.box[0], side.box[2]}, {side.box[0], side.box[3]}, {side.box[1], side.box[3]}, {side.box[1], side.box[2]}}};
+    const auto gap = [&](int i) { return a * (corner[i % 4][0] - origin[0]) + b * (corner[i % 4][1] - origin[1]); };
+    const auto at = [&](int i) { return (plane.u * (corner[i % 4][0] - origin[0]) + plane.v * (corner[i % 4][1] - origin[1])).dot(along); };
+    double par[2] = {0.0, 0.0};
+    int n = 0;
+    for (int i = 0; i < 4 && n < 2; ++i) {
+        const double d1 = gap(i), d2 = gap(i + 1);
+        const bool on1 = std::abs(d1) <= tol, on2 = std::abs(d2) <= tol;
+        if (i && on1)
             continue;
-        }
-        const double a = (lo - origin[k]) / dir[k], b = (hi - origin[k]) / dir[k];
-        p1 = std::max(p1, std::min(a, b)), p2 = std::min(p2, std::max(a, b));
+        if (on1 && on2)
+            par[0] = at(i), par[1] = at(i + 1), n = 2;
+        else if (on1 || on2 || (d1 < 0) != (d2 < 0))
+            par[n++] = (corner[i][i % 2] - origin[i % 2]) / dir[i % 2];
     }
-    return p2 - p1 > tol;
+    p1 = std::min(par[0], par[1]), p2 = std::max(par[0], par[1]);
+    return n == 2 && p2 - p1 > tol;
 }
 
 // PerformPlanes: IntAna_QuadQuadGeo on two planes (same within TolAng and TolTang, else parallel and apart, else a line), the
@@ -1302,6 +1421,12 @@ P3 uv_at(const Side& side, const P3& p, std::array<double, 2>* near, double tol)
     if (near && d[2].magnitude() <= 1e-9 * d[1].magnitude())
         uv.first = (*near)[0];
     uv = near ? side.form.adjusted(uv.first, uv.second, {(*near)[0], (*near)[0], (*near)[1], (*near)[1]}) : side.form.adjusted(uv.first, uv.second, side.box);
+    for (int d = 0; d < 2 && near; ++d)
+        if (side.closed[d] && !(side.form.period(d) > 0.0)) {
+            const double lo = side.box[2 * d], hi = side.box[2 * d + 1], span = hi - lo;
+            double& val = d ? uv.second : uv.first;
+            val = std::clamp(val - std::round((val - (*near)[d]) / span) * span, lo, hi);
+        }
     if (near)
         *near = {uv.first, uv.second};
     return P3(uv.first, uv.second, 0);
@@ -1604,10 +1729,21 @@ bool closed_form(const Context& c, Result& result) {
             cuts[i].push_back(start);
             std::sort(cuts[i].begin(), cuts[i].end());
         }
-        // The closed quartic of two quadrics, which IntAna_IntQuadQuad sweeps, keeps the vertex it starts and ends at; a torus is walked, and so are two cylinders (IntPatch_ImpImpIntersection_6), which start at their seams.
+        // Any other closed section cut elsewhere runs on through its own origin, unless that is a pole or an apex, where its pcurve ends.
+        const auto singular = [&](const P3& p) {
+            for (const Surface& f : form) {
+                const std::pair<double, double> uv = f.closest_parameters(p);
+                const std::vector<Vector> d = f.evaluate(uv.first, uv.second, 1);
+                if (std::min(d[1].magnitude(), d[2].magnitude()) <= 1e-9 * std::max(d[1].magnitude(), d[2].magnitude()))
+                    return true;
+            }
+            return false;
+        };
+        // The closed quartic of two quadrics, which IntAna_IntQuadQuad sweeps, keeps the vertex it starts and ends at unless cut elsewhere away from a pole or apex; a torus is walked, and so are two cylinders (IntPatch_ImpImpIntersection_6), which start at their seams.
         const auto quadric = [](const Surface& f) { return f.kind() == Surface::Kind::Sphere || f.kind() == Surface::Kind::Cylinder || f.kind() == Surface::Kind::Cone; };
+        const bool uncut = std::all_of(cuts[i].begin(), cuts[i].end(), [&](double t) { return std::min(t - first, last - t) <= 1e-8 * (last - first); });
         const bool swept = s.curve.kind() == laika_cpp::Curve::Kind::Nurbs && (c.a.analytic || c.b.analytic) && quadric(form[0]) && quadric(form[1]) && !ellipses && (form[0].kind() != Surface::Kind::Cylinder || form[1].kind() != Surface::Kind::Cylinder)
-            && s.curve.point_at(first).distance(s.curve.point_at(last)) <= c.tol;
+            && s.curve.point_at(first).distance(s.curve.point_at(last)) <= c.tol && (uncut || singular(s.curve.point_at(first)));
         if (ellipses) {
             std::array<Vector, 2> axis;
             for (int k = 0; k < 2; ++k) {
@@ -1631,16 +1767,6 @@ bool closed_form(const Context& c, Result& result) {
             std::sort(cuts[i].begin(), cuts[i].end());
         }
         const auto at_start = [&](double t) { return (origin && std::abs(std::remainder(t - start, s.curve.period())) <= 1e-12) || (swept && (t == first || t == last)) || std::find(kept[i].begin(), kept[i].end(), t) != kept[i].end(); };
-        // Any other closed section cut elsewhere runs on through its own origin, unless that is a pole or an apex, where its pcurve ends.
-        const auto singular = [&](const P3& p) {
-            for (const Surface& f : form) {
-                const std::pair<double, double> uv = f.closest_parameters(p);
-                const std::vector<Vector> d = f.evaluate(uv.first, uv.second, 1);
-                if (std::min(d[1].magnitude(), d[2].magnitude()) <= 1e-9 * std::max(d[1].magnitude(), d[2].magnitude()))
-                    return true;
-            }
-            return false;
-        };
         if (cuts[i].size() > 2 && s.curve.period() > 0 && s.curve.is_closed() && !singular(s.curve.point_at(first))) {
             cuts[i].erase(cuts[i].begin());
             cuts[i].back() = cuts[i].front() + s.curve.period();
@@ -1823,8 +1949,14 @@ bool exact_algebraic(const Side& sa, const Side& sb, double tol) {
         return false;
     const Surface &a = sa.form, &b = sb.form;
     const auto ka = a.kind(), kb = b.kind();
-    if (ka > Surface::Kind::Sphere || kb > Surface::Kind::Sphere)
+    if (ka > Surface::Kind::Torus || kb > Surface::Kind::Torus)
         return false;
+    if (ka == Surface::Kind::Torus || kb == Surface::Kind::Torus) {
+        // A torus and a quadric or torus about its axis meet in circles, where their meridians do.
+        const Surface &t = ka == Surface::Kind::Torus ? a : b, &o = ka == Surface::Kind::Torus ? b : a;
+        const Vector z = t.z().normalized(), d = o.origin() - t.origin();
+        return o.kind() != Surface::Kind::Plane && (o.kind() == Surface::Kind::Sphere || z.cross(o.z().normalized()).magnitude() <= 1e-12) && (d - z * d.dot(z)).magnitude() <= 0.5 * tol;
+    }
     if (ka == Surface::Kind::Plane || kb == Surface::Kind::Plane)
         return true;
     if (ka == Surface::Kind::Sphere && kb == Surface::Kind::Sphere)
@@ -1842,6 +1974,59 @@ bool exact_algebraic(const Side& sa, const Side& sb, double tol) {
     }
     return ka == Surface::Kind::Cylinder && kb == Surface::Kind::Cylinder
         && std::abs(a.radius() - b.radius()) <= 0.5 * tol && std::abs(d.dot(cr.normalized())) <= 0.5 * tol;
+}
+
+// Certified: two analytic patches stay farther apart than tol, so no start of seeds() can close. A cell of a box is a ball about its
+// middle (the surface moves no faster than `speed` per unit of a parameter); a pair of cells whose balls, or one ball and the other
+// whole surface, keep the distance is clear, any other is halved, the nearer half first. False where that is not settled.
+bool apart(const Context& c) {
+    const std::array<const Side*, 2> sides = {&c.a, &c.b};
+    std::array<std::array<double, 2>, 2> speed{};
+    std::array<nurbs_implicit::Implicit, 2> whole;
+    for (int s = 0; s < 2; ++s) {
+        const Surface& f = sides[s]->form;
+        if (!sides[s]->analytic || !(whole[s] = analytic_implicit(f)).kind)
+            return false;
+        const double r = std::abs(f.radius()), m = std::abs(f.minor());
+        switch (f.kind()) {
+        case Surface::Kind::Plane: speed[s] = {1.0, 1.0}; break;
+        case Surface::Kind::Cylinder: speed[s] = {r, 1.0}; break;
+        case Surface::Kind::Cone: speed[s] = {r + std::max(std::abs(sides[s]->box[2]), std::abs(sides[s]->box[3])), 1.0}; break;
+        case Surface::Kind::Sphere: speed[s] = {r, r}; break;
+        default: speed[s] = {r + m, m}; break;
+        }
+    }
+    struct Cell {
+        std::array<double, 4> box;
+        xyz p;
+        double r;
+    };
+    const auto cell = [&](int s, const std::array<double, 4>& box) {
+        const P3 p = sides[s]->form.point_at(0.5 * (box[0] + box[1]), 0.5 * (box[2] + box[3]));
+        return Cell{box, xyz{p[0], p[1], p[2]}, 0.5 * (speed[s][0] * (box[1] - box[0]) + speed[s][1] * (box[3] - box[2]))};
+    };
+    const double clear = c.tol + 1e-9 * c.size;
+    std::vector<std::array<Cell, 2>> stack = {{cell(0, c.a.box), cell(1, c.b.box)}};
+    for (int budget = 600; !stack.empty();) {
+        const std::array<Cell, 2> pair = stack.back();
+        stack.pop_back();
+        const double reach = pair[0].r + pair[1].r + clear;
+        if ((pair[0].p - pair[1].p).length() > reach || implicit_gap(whole[1], pair[0].p) > pair[0].r + clear || implicit_gap(whole[0], pair[1].p) > pair[1].r + clear)
+            continue;
+        if (--budget < 0 || reach < 2.0 * clear)
+            return false;
+        const int s = pair[1].r > pair[0].r, d = speed[s][1] * (pair[s].box[3] - pair[s].box[2]) > speed[s][0] * (pair[s].box[1] - pair[s].box[0]);
+        std::array<std::array<Cell, 2>, 2> halves = {pair, pair};
+        for (int h = 0; h < 2; ++h) {
+            std::array<double, 4> box = pair[s].box;
+            box[2 * d + 1 - h] = 0.5 * (box[2 * d] + box[2 * d + 1]);
+            halves[h][s] = cell(s, box);
+        }
+        const bool first = (halves[0][s].p - pair[1 - s].p).length() - halves[0][s].r < (halves[1][s].p - pair[1 - s].p).length() - halves[1][s].r;
+        stack.push_back(halves[first]);
+        stack.push_back(halves[!first]);
+    }
+    return true;
 }
 
 }
@@ -1886,7 +2071,7 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
             }
             result = {};
         }
-        std::vector<std::pair<Node, double>> found = seeds(c);
+        std::vector<std::pair<Node, double>> found = apart(c) ? std::vector<std::pair<Node, double>>{} : seeds(c);
         for (const laika_cpp::Point& p : through) {
             const std::pair<double, double> on_a = sa.surface.closest_parameters(p), on_b = sb.surface.closest_parameters(p);
             X x{on_a.first, on_a.second, on_b.first, on_b.second};

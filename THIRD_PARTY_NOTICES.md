@@ -4,7 +4,9 @@ See also `NOTICE-OCCT.md` for clean-room algorithmic translations from Open CASC
 
 ## springrep
 
-Clean-room C++23 algorithmic adaptations in `src/brep_near.*`, `src/brep_offset.cpp`, `src/brep_hollow.cpp`, `src/brep_thicken.cpp`, `src/brep_tweak.cpp`, and `src/brep_draft.cpp` (Rossignac & Requicha 1986 Minkowski slab/tube/ball parallel-body offset, erosion, and colliding face-offset fallback, Farouki & Neff 1990 planar parallel-curve cusp and swallowtail trimming, moved-face plus rolling-ball blend solid offset and hollowing, sharp/rounded multi-face sheet thickening, neighbor-material surface-extension face deletion, and half-space closing drafts) reference algorithmic designs from `springrep` (<https://github.com/springcraft-ai/springrep>), licensed under either of Apache License, Version 2.0 or MIT License.
+Clean-room C++23 algorithmic adaptations in `src/brep_near.*`, `src/brep_offset.cpp`, `src/brep_hollow.cpp`, `src/brep_thicken.cpp`, `src/brep_tweak.cpp`, `src/brep_draft.cpp`, `src/brep_sweep.cpp`, `src/brep_sweep_solid.cpp`, and `src/brep_sweep_contour.h` (Rossignac & Requicha 1986 Minkowski slab/tube/ball parallel-body offset, erosion, and colliding face-offset fallback, Farouki & Neff 1990 planar parallel-curve cusp and swallowtail trimming, moved-face plus rolling-ball blend solid offset and hollowing, sharp/rounded multi-face sheet thickening, neighbor-material surface-extension face deletion, half-space closing drafts, and steady-motion characteristic-curve solid sweeps with fold refusal and meeting-axis spherical circle revolution) reference algorithmic designs from `springrep` (<https://github.com/springcraft-ai/springrep>), licensed under either of Apache License, Version 2.0 or MIT License.
+
+`src/brep_sweep_gear.cpp` (`brep_sweep::generate`: the solid swept under a general motion of one parameter, its boundary taken from the paths of corners, the envelopes of sides where the normal is square to the velocity, and the end positions, cut where they cross and fitted as NURBS) follows the same clean-room way the algorithmic design of `springrep`'s `src/sweep/solid/moving.rs` and `motion.rs`.
 
 ```text
 MIT License

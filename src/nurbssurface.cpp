@@ -353,6 +353,7 @@ NurbsSurface NurbsSurface::transformed(const Xform& xform) const {
 // ═══════════════════════════════════════════════════════════════════════════
 void NurbsSurface::initialize() {
 
+    const Changing changing{m_kept};
     _guid.clear();
     name = "my_nurbssurface";
     width = 1.0;
@@ -463,6 +464,17 @@ bool NurbsSurface::is_valid() const {
     return nurbsknot::all_finite(m_cv.data(), m_cv.size());
 }
 
+bool NurbsSurface::still_valid() const {
+
+    if (m_kept.valid.load(std::memory_order_relaxed) && has_evaluation_tables())
+        return true;
+
+    const bool valid = is_valid();
+    m_kept.valid.store(valid, std::memory_order_relaxed);
+
+    return valid;
+}
+
 bool NurbsSurface::has_evaluation_tables() const {
 
     return m_dim >= 1 && m_order[0] >= 2 && m_order[1] >= 2 && m_cv_count[0] >= m_order[0] && m_cv_count[1] >= m_order[1]
@@ -495,7 +507,7 @@ bool NurbsSurface::is_valid_nurbsknot_vector(int dir) const {
 
 bool NurbsSurface::is_closed(int dir) const {
 
-    if (dir < 0 || dir > 1 || !is_valid())
+    if (dir < 0 || dir > 1 || !still_valid())
         return false;
 
     if (!is_clamped(dir, 2))
@@ -516,7 +528,7 @@ bool NurbsSurface::is_closed(int dir) const {
 
 bool NurbsSurface::is_periodic(int dir) const {
 
-    if (dir < 0 || dir > 1 || !is_valid())
+    if (dir < 0 || dir > 1 || !still_valid())
         return false;
 
     if (!nurbsknot::is_periodic(m_order[dir], m_cv_count[dir], m_nurbsknot[dir]))
@@ -579,7 +591,7 @@ bool NurbsSurface::is_planar(Plane* plane, double tolerance) const {
 
 bool NurbsSurface::is_singular(int side) const {
 
-    if (side < 0 || side > 3 || !is_valid())
+    if (side < 0 || side > 3 || !still_valid())
         return false;
 
     const int fix = (side % 2 == 0) ? 1 : 0;
@@ -681,6 +693,8 @@ double* NurbsSurface::cv(int i, int j) {
 
     if (i < 0 || i >= m_cv_count[0] || j < 0 || j >= m_cv_count[1])
         return nullptr;
+
+    m_kept.valid.store(false, std::memory_order_relaxed);
 
     return &m_cv[i * m_cv_stride[0] + j * m_cv_stride[1]];
 }
@@ -811,6 +825,7 @@ bool NurbsSurface::set_nurbsknot(int dir, int nurbsknot_index, double nurbsknot_
     if (dir < 0 || dir > 1 || nurbsknot_index < 0 || nurbsknot_index >= static_cast<int>(m_nurbsknot[dir].size()))
         return false;
 
+    const Changing changing{m_kept};
     m_nurbsknot[dir][nurbsknot_index] = nurbsknot_value;
 
     return true;
@@ -865,6 +880,8 @@ bool NurbsSurface::set_domain(int dir, double t0, double t1) {
     if (dir < 0 || dir > 1 || !is_valid() || t0 >= t1)
         return false;
 
+    const Changing changing{m_kept};
+
     const std::pair<double, double> interval = domain(dir);
     const double d0 = interval.first;
     const double d1 = interval.second;
@@ -882,7 +899,7 @@ bool NurbsSurface::set_domain(int dir, double t0, double t1) {
 
 std::vector<double> NurbsSurface::get_span_vector(int dir) const {
 
-    if (dir < 0 || dir > 1 || !is_valid())
+    if (dir < 0 || dir > 1 || !still_valid())
         return {};
 
     return nurbsknot::span_vector(m_order[dir], m_cv_count[dir], m_nurbsknot[dir]);
@@ -974,7 +991,7 @@ NurbsSurface::divide_by_count_planes(int nu, int nv) const {
 // ═══════════════════════════════════════════════════════════════════════════
 Point NurbsSurface::point_at(double u, double v) const {
 
-    if (!is_valid())
+    if (!still_valid())
         return Point(0, 0, 0);
 
     return Point(point(u, v));
@@ -1268,7 +1285,7 @@ std::vector<Vector> NurbsSurface::evaluate(double u, double v, int num_derivs) c
     std::vector<Vector> result;
     std::array<xyz, 6> values;
 
-    if (!is_valid() || !jet(u, v, num_derivs, values))
+    if (!still_valid() || !jet(u, v, num_derivs, values))
         return result;
 
     const int n = std::min(num_derivs, 2);
@@ -1333,6 +1350,8 @@ bool NurbsSurface::reverse(int dir) {
     if (dir < 0 || dir > 1 || !is_valid())
         return false;
 
+    const Changing changing{m_kept};
+
     nurbsknot::reverse(m_order[dir], m_cv_count[dir], m_nurbsknot[dir]);
     const int n = m_cv_count[dir];
     const int size = cv_size();
@@ -1353,6 +1372,8 @@ bool NurbsSurface::transpose() {
 
     if (!is_valid())
         return false;
+
+    const Changing changing{m_kept};
 
     const int size = cv_size();
     std::vector<double> new_cv(m_cv.size());
@@ -1427,6 +1448,7 @@ bool NurbsSurface::to_rational() {
     if (m_is_rat)
         return true;
 
+    const Changing changing{m_kept};
     std::vector<double> new_cv(cv_count() * (m_dim + 1));
 
     for (int i = 0; i < m_cv_count[0]; i++)
@@ -1453,6 +1475,7 @@ bool NurbsSurface::to_non_rational() {
     if (!m_is_rat)
         return true;
 
+    const Changing changing{m_kept};
     std::vector<double> new_cv(cv_count() * m_dim);
 
     for (int i = 0; i < m_cv_count[0]; i++)
@@ -1888,6 +1911,7 @@ std::ostream& operator<<(std::ostream& os, const NurbsSurface& surface) {
 // ═══════════════════════════════════════════════════════════════════════════
 void NurbsSurface::deep_copy_from(const NurbsSurface& src) {
 
+    const Changing changing{m_kept};
     _guid.clear();
     name = src.name;
     is_visible = src.is_visible;
@@ -1913,6 +1937,7 @@ void NurbsSurface::deep_copy_from(const NurbsSurface& src) {
 
 bool NurbsSurface::zero_cvs() {
 
+    const Changing changing{m_kept};
     std::fill(m_cv.begin(), m_cv.end(), 0.0);
 
     if (m_is_rat)
@@ -1928,6 +1953,7 @@ bool NurbsSurface::set_clamped_uniform_nurbsknot_vector(int dir, double delta) {
     if (dir < 0 || dir > 1 || delta <= 0.0)
         return false;
 
+    const Changing changing{m_kept};
     m_nurbsknot[dir] = nurbsknot::compute_clamped_uniform(m_order[dir], m_cv_count[dir], delta);
 
     return !m_nurbsknot[dir].empty();
@@ -1938,6 +1964,7 @@ bool NurbsSurface::set_periodic_uniform_nurbsknot_vector(int dir, double delta) 
     if (dir < 0 || dir > 1 || delta <= 0.0)
         return false;
 
+    const Changing changing{m_kept};
     m_nurbsknot[dir] = nurbsknot::compute_periodic_uniform(m_order[dir], m_cv_count[dir], delta);
 
     return !m_nurbsknot[dir].empty();
@@ -2105,6 +2132,7 @@ bool NurbsSurface::from_curve(const NurbsCurve& crv, int dir) {
         }
     }
 
+    const Changing changing{m_kept};
     m_order[dir] = crv.m_order;
     m_cv_count[dir] = count;
     m_cv_stride[0] = row;

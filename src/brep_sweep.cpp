@@ -29,6 +29,7 @@ struct Motion {
     Vector axis;
     double amount = 0.0;
     bool whole = false;
+    bool solid = false;
 
     /// From the axis to a point, square to the axis.
     Vector off(const Point& p) const {
@@ -50,6 +51,7 @@ struct Swept {
     Surface surface;
     bool flat = false;
     double p0 = 0.0, k = 1.0, t0 = 0.0;
+    bool spherical = false;
 };
 
 Swept along(const Surface& s, int dir, const Curve& c) {
@@ -116,6 +118,29 @@ Swept swept(const Curve& c, const Motion& m, double tolerance) {
             return along(Surface::sphere(c.origin(), m.axis, x, c.radius()), 1, c);
         if (major > c.radius() + tolerance)
             return along(Surface::torus(on_axis(c.origin()), m.axis, x, major, c.radius()), 1, c);
+    }
+    if (m.solid && circle && c.z().cross(m.axis).magnitude() > 1e-9) {
+        const Vector n = c.z().normalized(), w = c.origin() - m.origin;
+        const double b = n.dot(m.axis), denom = 1.0 - b * b, d = n.dot(w), e = m.axis.dot(w);
+        const Point center = m.origin + m.axis * ((e - b * d) / denom);
+        const Vector mid = m.off(c.point_at(0.5 * (t0 + t1)));
+        if (center.distance(c.origin() + n * ((b * e - d) / denom)) <= tolerance && mid.magnitude() > tolerance) {
+            const Vector ux = mid.normalized(), uy = m.axis.cross(ux);
+            const Surface probe = Surface::sphere(center, m.axis, ux, c.point_at(t0).distance(center));
+            bool clear = true;
+            double u_lo = 1e300, u_hi = -1e300;
+            for (int i = 0; i <= 64 && clear; ++i) {
+                const Point q = c.point_at(t0 + (t1 - t0) * i / 64);
+                const double u = std::remainder(probe.closest_parameters(q).first, 2.0 * PI);
+                clear = m.off(q).magnitude() > tolerance && std::abs(u) < PI - 1e-3;
+                u_lo = std::min(u_lo, u), u_hi = std::max(u_hi, u);
+            }
+            if (clear && (u_hi - u_lo) + m.amount < 2.0 * PI - 2e-3) {
+                const double u_base = u_lo - 1e-3;
+                const Vector sx = ux * std::cos(u_base) + uy * std::sin(u_base);
+                return {Surface::sphere(center, m.axis, sx, c.point_at(t0).distance(center)), false, 0.0, 1.0, t0, true};
+            }
+        }
     }
     if (!m.whole && !c.is_closed()) {
         const Point p0 = c.point_at(t0), p1 = c.point_at(t1);
@@ -286,6 +311,10 @@ BRep sweep(const BRep& sheet, const Motion& m, double tolerance) {
                         const std::pair<double, double> q = sw.surface.closest_parameters(last ? end.transform_point(p) : p);
                         return Point(q.first, q.second, 0.0);
                     }
+                    if (sw.spherical) {
+                        const std::pair<double, double> q = sw.surface.closest_parameters(curve.point_at(t));
+                        return Point(q.first + (last ? m.amount : 0.0), q.second, 0.0);
+                    }
                     const double p = sw.p0 + sw.k * (t - sw.t0), s = last ? m.amount : 0.0;
                     return m.turn ? Point(s, p, 0.0) : Point(p, s, 0.0);
                 };
@@ -299,10 +328,10 @@ BRep sweep(const BRep& sheet, const Motion& m, double tolerance) {
                         loops.push_back({{ra, R, a1, a0, true}});
                 } else {
                     // A vertex on the axis is a corner of a plane and a pole of any other surface.
-                    std::vector<Use> loop{{edge(r.index, 0), o, a0, c0, true}};
+                    std::vector<Use> loop{{edge(r.index, 0), o, a0, c0, !sw.spherical}};
                     if (rc >= 0 || !sw.flat)
                         loop.push_back({rc >= 0 ? rc : b.add_edge(-1, vertex(c, 0), vertex(c, 0)), F, c0, c1, true});
-                    loop.push_back({edge(r.index, 1), brep_reverse(o), c1, a1, true});
+                    loop.push_back({edge(r.index, 1), brep_reverse(o), c1, a1, !sw.spherical});
                     if (ra >= 0 || !sw.flat)
                         loop.push_back({ra >= 0 ? ra : b.add_edge(-1, vertex(a, 0), vertex(a, 0)), R, a1, a0, true});
                     loops.push_back(loop);
@@ -1047,6 +1076,12 @@ BRep revolve(const BRep& profile, const Point& origin, const Vector& axis, doubl
     require(axis.magnitude() > 0.0 && std::abs(angle) > 1e-12 && std::abs(angle) <= 2.0 * PI + 1e-12, "A revolution needs an axis and an angle of at most a whole turn");
     const bool whole = std::abs(angle) >= 2.0 * PI - 1e-12;
     return sweep(profile, {true, origin, axis.normalized() * (angle < 0.0 ? -1.0 : 1.0), whole ? 2.0 * PI : std::abs(angle), whole}, tolerance);
+}
+
+BRep revolve_turn(const BRep& profile, const Point& origin, const Vector& axis, double angle, double tolerance) {
+    require(axis.magnitude() > 0.0 && std::abs(angle) > 1e-12 && std::abs(angle) <= 2.0 * PI + 1e-12, "A revolution needs an axis and an angle of at most a whole turn");
+    const bool whole = std::abs(angle) >= 2.0 * PI - 1e-12;
+    return sweep(profile, {true, origin, axis.normalized() * (angle < 0.0 ? -1.0 : 1.0), whole ? 2.0 * PI : std::abs(angle), whole, true}, tolerance);
 }
 
 }

@@ -278,6 +278,8 @@ BRep solid(const std::vector<BRep>& sheets, double tolerance) {
             }
         }
     require((int)queue.size() == nf, "The sewn faces fall into more than one piece");
+    b.update_tolerances();
+    brep_check::Report report;
     for (int flip : {1, -1}) {
         std::vector<BRepRef> refs;
         for (int f = 0; f < nf; ++f)
@@ -285,11 +287,12 @@ BRep solid(const std::vector<BRep>& sheets, double tolerance) {
         b.m_shells.clear();
         b.m_solids.clear();
         b.add_solid({{b.add_shell(refs), F}});
-        if (!brep_check::check(b).has(brep_check::Status::SolidInsideOut))
+        report = brep_check::check(b);
+        if (!report.has(brep_check::Status::SolidInsideOut))
             break;
     }
-    b.update_tolerances();
-    brep_make::checked(b, "The sewn solid");
+    if (!report.valid())
+        throw std::runtime_error("The sewn solid is not valid: " + report.summary());
     return b;
 }
 

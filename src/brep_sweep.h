@@ -1,6 +1,8 @@
 #pragma once
 
 #include "brep.h"
+#include "xform.h"
+#include <functional>
 #include <vector>
 
 namespace laika_cpp::brep_sweep {
@@ -47,6 +49,30 @@ BRep turn(const BRep& solid, const Point& origin, const Vector& axis, double ang
 
 /// Everything a solid passes through turned right-handed about `axis` through `origin` by `angle` while advancing `pitch` along the unit `axis` per whole turn.
 BRep screw(const BRep& solid, const Point& origin, const Vector& axis, double pitch, double angle, double tolerance = 1e-7);
+
+/// Everything a solid passes through carried without turning along `path` (or turned along circular arcs of `path`).
+BRep along_solid(const BRep& solid, const std::vector<Curve>& path, double tolerance = 1e-7);
+
+/// Everything a solid passes through turned steadily about `axis` through `origin` by `angle` while slid steadily by `translation`.
+BRep turn_slide(const BRep& solid, const Point& origin, const Vector& axis, double angle, const Vector& translation, double tolerance = 1e-7);
+
+/// Everything a solid passes through carried by `motion` as its parameter runs from `from` to `to`: a motion of one parameter that no slide, turn or screw need make, given a little past both ends too. Three kinds are built, their walls quintics to 1e-10 of the solid's size. A prism moved in the planes square to its length: the region its section sweeps, bounded by the envelopes of its sides and the paths of its corners, extruded. A bar of one section, flat-sided or round about the axis, turned about an axis along its length while it moves along it at any lead, where each circle about the axis meets the section in one arc: ruled surfaces from its leading and trailing sides between the cylinders its nearest and farthest points sweep. A solid between two spheres about a point, its sides planes through the point, turned about the point: the cone over the region its section sweeps on the sphere. Throws for any other solid or motion, and where the boundary cannot be told apart.
+BRep generate(const BRep& solid, const std::function<Xform(double)>& motion, double from, double to, double tolerance = 1e-7);
+
+/// What `brep_sweep::generate` sweeps between `inner_reach` and `outer_reach` of `center`, for a motion that holds `center` fixed (and so preserves every point's distance from `center`).
+BRep generate_within(const BRep& solid, const std::function<Xform(double)>& motion, double from, double to, const Point& center, double inner_reach, double outer_reach, double tolerance = 1e-7);
+
+/// Everything a solid passes through carried by the frame that rides a path lying in a plane: the frame's origin the path's point, its x the path's tangent, its z `up`, the plane's normal; the solid is drawn in the frame where the path starts. Swept are a convex prism standing on the plane (the prism on what its outline sweeps there), a solid of revolution about an axis along `up` whose meridian only rises (at each height the region within its radius of the axis's path, peaks left inside a loop of the path included), a bull-nose mill leaning the way it goes, and a ring standing across the path like a wheel, along a path whose bend is even or only grows or only lessens. Their curved faces are splines within the tolerance of what is swept. Throws for a solid of another kind, and where the solid passes back over what it swept.
+BRep carry(const BRep& solid, const Curve& path, const Vector& up, double tolerance = 1e-7);
+
+/// Everything a convex solid with flat faces passes through as `motion` places it from `from` to `to`: the tube swept by the line along which its leading and trailing parts meet (whole edges, parts of edges and straight lines across faces, each sweeping a ruled surface), closed by its trailing parts where the motion starts and its leading parts where it ends. The motion must not bring the solid back through what it swept. Throws for a solid of another kind.
+BRep drive(const BRep& solid, const std::function<Xform(double)>& motion, double from, double to, double tolerance = 1e-7);
+
+/// Everything a whole ring torus passes through carried by two turns at once: at roll t it is turned by `rate_a` t about the first line and then by `rate_b` t about the second, t running from `from` to `to`. The solid is every point within the tube radius of the surface the tube's centers sweep: the two offsets of that surface, fitted within a hundredth of the tolerance, and the half of the torus behind the motion at each end. Where an offset folds on its way out through an end it is cut along its crease and by the end torus, and parted along the line of the crease's start so that neither part meets itself. Throws where the offsets fold otherwise or pass through one another.
+BRep tumble(const BRep& solid, const Point& origin_a, const Vector& axis_a, double rate_a, const Point& origin_b, const Vector& axis_b, double rate_b, double from, double to, double tolerance = 1e-7);
+
+/// What is left of `blank` hobbed by a worm: the worm's thread turns right-handed about `worm_axis` through `worm_origin` while the blank turns a whole turn about `axis` through `origin` in `teeth` turns of the worm, the worm's angle measured from the line from the blank's axis to its own. The thread, of one start and `lead`, between `worm_from` and `worm_to` along its axis, is a rack of trapezoids in each plane through its axis, `width` wide on its pitch cylinder or cone of radius `pitch` at `worm_origin` widening along `worm_axis` at `taper`, from `dedendum` inside it to `addendum` outside, its sides leaning `pressure` from square to the axis, centred where the angle times lead / 2 pi is a whole number of leads. Built for a worm square to the blank's axis whose ends and core never reach the blank, either cylindrical beside the blank's rim or cylindrical or conical over a ring blank's face: the tooth spaces are bounded by the flank envelopes, tip-corner paths and root surface, splines within a twentieth of the tolerance, certified against the finite thread at points on every face.
+BRep hob(const BRep& blank, const Point& origin, const Vector& axis, int teeth, const Point& worm_origin, const Vector& worm_axis, double worm_from, double worm_to, double lead, double pitch, double width, double addendum, double dedendum, double pressure, double taper = 0.0, double tolerance = 1e-7);
 
 /// The solid a planar sheet sweeps along `direction` until it meets `face` of `target` (the nearest face met when `face < 0`).
 BRep extrude_to(const BRep& profile, const Vector& direction, const BRep& target, int face = -1, double tolerance = 1e-7);

@@ -1,6 +1,10 @@
 #include "bop.h"
 #include "bop_builder_face.h"
 #include "bop_ds.h"
+#include "bop_ff.h"
+#include "brep_area.h"
+#include "brep_check.h"
+#include "brep_sweep.h"
 #include "mini_test.h"
 #include "xform.h"
 #include <algorithm>
@@ -770,4 +774,260 @@ MINI_TEST("BRep BOP", "PostTreatFF Crossing Sections And TreatVerticesEE") {
     bop::Report rep_tee;
     const BRep sliced = bop::apply(tee, BRep::create_box(10, 10, 10).transformed(Xform::rotation_z(30, true)), bop::Operation::Intersection, 0.0, &rep_tee);
     MINI_CHECK(rep_tee.solid && rep_tee.failure.empty() && sliced.is_solid());
+}
+
+MINI_TEST("BRep BOP", "Edge Crossing A Cylinder Twice At A Shallow Angle") {
+    // IntTools_EdgeFace: a line that enters and leaves a cylinder 0.03 apart, at 0.014 to its surface, makes a vertex at each crossing.
+    const double d = 0.9999, half = std::acos(d);
+    const BRep a = BRep::create_cylinder(1, 4), b = moved(BRep::create_box(1, 6, 1), -d - 0.5, 0, 2);
+    bop::Report report;
+    const BRep common = bop::apply(a, b, bop::Operation::Intersection, 0.0, &report);
+    MINI_CHECK(report.failure.empty() && report.solid);
+    MINI_CHECK(common.face_count() == 4);
+    MINI_CHECK(std::abs(common.volume_exact() - (half - d * std::sin(half))) < 1e-9);
+}
+
+MINI_TEST("BRep BOP", "Corner Edge Dipping Into A Cylinder") {
+    // IntTools_EdgeFace: every root of a line with a cylinder is a vertex, whatever the angle: an edge 12 long that dips 0.0002 into the cylinder for 0.2 of its length.
+    const BRep a = BRep::create_cylinder(1, 4);
+    const BRep b = BRep::create_box(2, 2, 12).transformed(Xform::translation(-0.9998 - std::sqrt(2.0), 0, 2) * Xform::rotation_x(11.3, true) * Xform::rotation_z(45, true));
+    bop::Report report;
+    const BRep common = bop::apply(a, b, bop::Operation::Intersection, 0.0, &report);
+    MINI_CHECK(report.failure.empty() && report.solid);
+    MINI_CHECK(common.face_count() == 3 && common.vertex_count() == 2);
+    bop::Report cut_report;
+    const BRep cut = bop::apply(a, b, bop::Operation::Difference, 0.0, &cut_report);
+    MINI_CHECK(cut_report.failure.empty() && cut_report.solid && cut.face_count() == 5);
+}
+
+MINI_TEST("BRep BOP", "Run On A Face Ending At A Pave") {
+    // PerformEF: the common part of an edge with a face it lies in ends at the pave where the edge leaves the face, not at a vertex of its own beside it.
+    const BRep a = BRep::create_box(4, 4, 2).as_nurbs(false);
+    for (const auto& [x, y] : {std::pair{2.0, 0.3}, std::pair{1.7, 1.9}, std::pair{2.3, -0.7}}) {
+        const BRep b = moved(BRep::create_cylinder(1.5, 2), x, y, -1).as_nurbs(false);
+        const bop::DS ds = bop::fill(a, b, 0.0);
+        int made = 0;
+        for (const bop::Vertex& v : ds.vertices)
+            made += v.operand < 0 && v.sd < 0;
+        MINI_CHECK(made == 4);
+        for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference}) {
+            bop::Report report;
+            const BRep result = bop::apply(a, b, operation, 0.0, &report);
+            MINI_CHECK(report.failure.empty() && report.solid);
+        }
+    }
+}
+
+MINI_TEST("BRep BOP", "Same Domain Strip Between Two Seams In Another Turn") {
+    // AreFacesSameDomain: a point of a piece is looked for on the other face in every turn of its surface: two equal cylinders and tori a few degrees apart, their loops laid out past the first turn.
+    for (int k = 0; k < 4; ++k) {
+        BRep a = k % 2 ? BRep::create_torus(3, 1) : BRep::create_cylinder(1, 2);
+        const double turn = 100.0 * Tolerance::PI / 180.0;
+        for (int si = 0; si < static_cast<int>(a.m_surfaces.size()); ++si) {
+            if (a.m_surfaces[si].kind() == Surface::Kind::Plane)
+                continue;
+            a.m_surfaces[si].transform(Xform::rotation_z(-turn));
+            for (BRepEdge& e : a.m_edges)
+                for (BRepCurveOnSurface& pc : e.pcurves)
+                    if (pc.surface_index == si)
+                        for (int c : {pc.curve_2d_index, pc.curve_2d_index_2})
+                            if (c >= 0)
+                                a.m_curves_2d[c].transform(Xform::translation(turn, 0, 0));
+        }
+        const BRep b = a.transformed(Xform::rotation_z(k < 2 ? 5 : -5, true));
+        for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Union}) {
+            bop::Report report;
+            const BRep result = bop::apply(a, b, operation, 0.0, &report);
+            MINI_CHECK(report.failure.empty() && report.solid);
+            MINI_CHECK(result.face_count() == (k % 2 ? 2 : 4) && result.vertex_count() == (k % 2 ? 2 : 4));
+        }
+    }
+}
+
+MINI_TEST("BRep BOP", "Tangent Sphere Internal Vertices") {
+    const BRep box = BRep::create_box(12, 12, 12);
+    const BRep sph = moved(BRep::create_sphere(3), -3, -3, 3);
+    const auto has_near = [](const BRep& b, const Point& p) {
+        return std::any_of(b.m_vertices.begin(), b.m_vertices.end(), [&](const BRepVertex& v) { return v.point.distance(p) < 1e-5; });
+    };
+    bop::Report rep_u, rep_i, rep_d;
+    const BRep u = bop::apply(box, sph, bop::Operation::Union, 0.0, &rep_u);
+    const BRep inter = bop::apply(box, sph, bop::Operation::Intersection, 0.0, &rep_i);
+    const BRep diff = bop::apply(box, sph, bop::Operation::Difference, 0.0, &rep_d);
+    MINI_CHECK(rep_u.solid && rep_u.failure.empty() && u.face_count() == 6 && u.edge_count() == 12 && u.vertex_count() == 11);
+    MINI_CHECK(rep_i.solid && rep_i.failure.empty() && inter.face_count() == 1 && inter.edge_count() == 3 && inter.vertex_count() == 4);
+    MINI_CHECK(rep_d.solid && rep_d.failure.empty() && diff.face_count() == 7 && diff.edge_count() == 15 && diff.vertex_count() == 12);
+    for (const BRep* r : {&u, &diff})
+        MINI_CHECK(has_near(*r, Point(-6, -3, 3)) && has_near(*r, Point(-3, -6, 3)) && has_near(*r, Point(-3, -3, 6)));
+    MINI_CHECK(has_near(inter, Point(-6, -3, 3)) && has_near(inter, Point(-3, -6, 3)));
+
+    // IntAna_QuadQuadGeo::Perform(gp_Pln, gp_Sphere): a sphere separated from a plane by 1e-8 (< fuzzy) emits no tangent point.
+    const BRep apart = moved(BRep::create_sphere(0.15), -0.3, -0.4 - 1e-8, -0.3);
+    const BRep slab = moved(BRep::create_box(1.0, 0.5, 1.0), 0.0, 0.0, 0.0);
+    bop::Report rep_apart;
+    const BRep cut_apart = bop::apply(apart, slab, bop::Operation::Difference, 1e-7, &rep_apart);
+    MINI_CHECK(rep_apart.solid && rep_apart.failure.empty() && cut_apart.face_count() == 1 && cut_apart.edge_count() == 3 && cut_apart.vertex_count() == 2);
+}
+
+MINI_TEST("BRep BOP", "Internal Wire Edge Skipped By Area Check And Mesher") {
+    BRep box = BRep::create_box(10, 10, 10);
+    const double area_before = brep_area::face(box, 0, 1e-7);
+    const int surf = box.m_faces[0].surface_index;
+    const Surface& s = box.m_surfaces[surf];
+    const auto [u0, v0] = s.closest_parameters(s.point_at(0.25, 0.25));
+    const auto [u1, v1] = s.closest_parameters(s.point_at(0.75, 0.75));
+    const int va = box.add_vertex(s.point_at(u0, v0), 1e-7), vb = box.add_vertex(s.point_at(u1, v1), 1e-7);
+    const int c3 = box.add_curve_3d(Curve(NurbsCurve::create(false, 1, {s.point_at(u0, v0), s.point_at(u1, v1)})));
+    const int c2 = box.add_curve_2d(Curve2d(NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)})));
+    const int edge = box.add_edge(c3, va, vb, 1e-7);
+    box.add_pcurve(edge, surf, c2, -1);
+    box.m_faces[0].wires.push_back({box.add_wire({{edge, BRepOrientation::Internal}}), BRepOrientation::Forward});
+    MINI_CHECK(brep_check::check(box).valid() && std::abs(brep_area::face(box, 0, 1e-7) - area_before) < 1e-9 && box.face_meshes().size() == 6);
+}
+
+MINI_TEST("BRep BOP", "MakeInternalWires Emits Slit Edge On Cut Face") {
+    const BRep box = BRep::create_box(10, 10, 10);
+    const BRep prism = BRep::create_box(4, 4, 4).transformed(Xform::translation(0, 0, 5.0 - 2.0 * std::sqrt(2.0)) * Xform::rotation_x(45, true));
+    bop::Report rep_u, rep_d;
+    const BRep u = bop::apply(box, prism, bop::Operation::Union, 0.0, &rep_u);
+    const BRep d = bop::apply(box, prism, bop::Operation::Difference, 0.0, &rep_d);
+    const auto internal_uses = [](const BRep& b) {
+        int count = 0;
+        for (const BRepFace& f : b.m_faces)
+            for (const BRepRef& w : f.wires)
+                for (const BRepRef& e : b.wire_edges(w))
+                    count += e.orientation == BRepOrientation::Internal;
+        return count;
+    };
+    MINI_CHECK(rep_u.solid && rep_u.failure.empty() && u.face_count() == 6 && u.edge_count() == 13 && u.vertex_count() == 10 && internal_uses(u) == 1);
+    MINI_CHECK(rep_d.solid && rep_d.failure.empty() && d.face_count() == 12 && d.edge_count() == 24 && d.vertex_count() == 16 && internal_uses(d) == 1);
+    double total_area = 0.0;
+    for (int fi = 0; fi < u.face_count(); ++fi)
+        total_area += brep_area::face(u, fi, 1e-7);
+    MINI_CHECK(std::abs(total_area - 600.0) < 1e-5 && std::abs(u.volume_exact() - 1000.0) < 1e-5 && std::abs(d.volume_exact() - 936.0) < 1e-5 && u.face_meshes().size() == 6);
+}
+
+MINI_TEST("BRep BOP", "Notched Cylinder Cut Above Its Seam") {
+    BRep notched = bop::apply(BRep::create_cylinder(3.0, 10.0), moved(BRep::create_box(6.0, 8.0, 6.0), 2.0, 0.0, 8.0), bop::Operation::Difference);
+    for (BRepEdge& e : notched.m_edges)
+        if (!e.degenerated && notched.m_curves_3d[e.curve_3d_index].kind() == Curve::Kind::Line) {
+            e.curve_3d_index = notched.add_curve_3d(Curve::line(notched.m_vertices[e.start_vertex].point, notched.m_vertices[e.end_vertex].point));
+            e.range = {0.0, 0.0};
+        }
+    const BRep cutter = BRep::create_box(8.0, 8.0, 2.0).transformed(Xform::translation(0.0, 0.0, 7.5) * Xform::rotation_y(5, true));
+    bop::Report report;
+    const BRep slice = bop::apply(notched, cutter, bop::Operation::Intersection, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && slice.is_valid());
+    MINI_CHECK(slice.face_count() == 4 && slice.edge_count() == 6 && slice.vertex_count() == 4);
+}
+
+MINI_TEST("BRep BOP", "Trimmed Quadric Quartic Without Singular Origin") {
+    const BRep cyl = moved(BRep::create_cylinder(85.0, 45.0), 0.0, 70.5, 2.5);
+    const BRep sph = moved(BRep::create_sphere(9.0), -21.0, -9.0, 11.0);
+    bop::Report report;
+    const BRep lens = bop::apply(cyl, sph, bop::Operation::Intersection, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && lens.is_valid());
+    MINI_CHECK(lens.face_count() == 3 && lens.edge_count() == 6 && lens.vertex_count() == 4);
+}
+
+MINI_TEST("BRep BOP", "Closed Section In Two Pieces Along A Closed Edge") {
+    // IsExistingPaveBlock: half a torus, cut by a tilted plane and turned about the axis, lies in the torus with its two ovals on it. The section of a cap with the torus is the oval, returned in two pieces from the seam of the torus: they are the edge, which is not cut where they join.
+    const BRep a = BRep::create_torus(3, 1);
+    for (double tilt : {20.0, 25.0, 30.0}) {
+        const BRep half = bop::apply(a, BRep::create_box(10, 10, 4).transformed(Xform::rotation_y(tilt, true) * Xform::translation(0, 0, 2)), bop::Operation::Intersection);
+        const BRep b = half.transformed(Xform::rotation_z(5, true));
+        const std::array<std::array<int, 3>, 3> counts = {{{5, 7, 4}, {4, 8, 4}, {3, 3, 2}}};
+        int k = 0;
+        for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference}) {
+            bop::Report report;
+            const BRep result = bop::apply(a, b, operation, 0.0, &report);
+            MINI_CHECK(report.failure.empty() && report.solid);
+            MINI_CHECK(result.face_count() == counts[k][0] && result.edge_count() == counts[k][1] && result.vertex_count() == counts[k][2]);
+            ++k;
+        }
+    }
+}
+
+MINI_TEST("BRep BOP", "Periodic B-Spline Extrusion And Cylinder") {
+    const BRep section = brep_sweep::face({Curve(NurbsCurve::create(true, 3, {
+        Point(3.5, -8, 0), Point(4.5, -8, -1.5), Point(8, -8, -1.5), Point(12, -8, -1),
+        Point(12, -8, 1), Point(8, -8, 1.5), Point(4.5, -8, 1.5)}))});
+    const BRep prism = brep_sweep::extrude(section, Vector(0, 16, 0));
+    const BRep cyl = BRep::create_cylinder(5.5, 18).transformed(Xform::translation(0, 0, -9));
+    bop::Report r0, r1, rd, ru;
+    const BRep i0 = bop::apply(prism, cyl, bop::Operation::Intersection, 0.0, &r0);
+    const BRep i1 = bop::apply(cyl, prism, bop::Operation::Intersection, 0.0, &r1);
+    const BRep d0 = bop::apply(prism, cyl, bop::Operation::Difference, 0.0, &rd);
+    const BRep u0 = bop::apply(prism, cyl, bop::Operation::Union, 0.0, &ru);
+    MINI_CHECK(r0.solid && r0.failure.empty() && r0.log.empty());
+    MINI_CHECK(r1.solid && r1.failure.empty() && r1.log.empty());
+    MINI_CHECK(rd.solid && rd.failure.empty() && rd.log.empty());
+    MINI_CHECK(ru.solid && ru.failure.empty() && ru.log.empty());
+    MINI_CHECK(i0.face_count() == 4 && i1.face_count() == 4);
+    MINI_CHECK(std::abs(i0.volume_exact() - i1.volume_exact()) < 1e-9);
+    MINI_CHECK(std::abs(i0.volume_exact() + d0.volume_exact() - prism.volume_exact()) < 1e-7);
+}
+
+MINI_TEST("BRep BOP", "Tilted Cones Planar Ellipse Without Duplicate Spline") {
+    const BRep raw = BRep::create_cone(26, 105).transformed(Xform::translation(0, 0, 15));
+    const BRep clip = moved(BRep::create_box(80, 80, 64), 0, 0, 48);
+    const BRep frustum = bop::apply(raw, clip, bop::Operation::Intersection);
+    const BRep tilted = frustum.transformed(Xform::translation(0, 0, 40) * Xform::rotation_x(30, true) * Xform::translation(0, 0, -40));
+    int cone_a = -1, cone_b = -1;
+    for (int i = 0; i < frustum.face_count(); ++i)
+        if (frustum.m_surfaces[frustum.m_faces[i].surface_index].kind() == Surface::Kind::Cone)
+            cone_a = i;
+    for (int i = 0; i < tilted.face_count(); ++i)
+        if (tilted.m_surfaces[tilted.m_faces[i].surface_index].kind() == Surface::Kind::Cone)
+            cone_b = i;
+    MINI_CHECK(cone_a >= 0 && cone_b >= 0);
+    const bop_ff::Result ff = bop_ff::intersect(frustum, cone_a, tilted, cone_b, 1e-7);
+    MINI_CHECK(!ff.curves.empty() && ff.curves.size() <= 10);
+    bop::Report ri, rd, rr;
+    const BRep common = bop::apply(frustum, tilted, bop::Operation::Intersection, 1e-7, &ri);
+    const BRep diff_a = bop::apply(frustum, tilted, bop::Operation::Difference, 1e-7, &rd);
+    const BRep diff_b = bop::apply(tilted, frustum, bop::Operation::ReverseDifference, 1e-7, &rr);
+    MINI_CHECK(ri.solid && ri.failure.empty());
+    MINI_CHECK(rd.solid && rd.failure.empty());
+    MINI_CHECK(rr.solid && rr.failure.empty());
+    MINI_CHECK(std::abs(common.volume_exact() + diff_a.volume_exact() - frustum.volume_exact()) < 1e-4);
+    MINI_CHECK(std::abs(diff_a.volume_exact() - diff_b.volume_exact()) < 1e-4);
+}
+
+MINI_TEST("BRep BOP", "Tangential Nurbs Torus Boundary Corner") {
+    // Two freeform NURBS quarter-tori sharing a boundary point p0 with identical surface normal (1 - |na . nb| = 0),
+    // one turned 1.5 degrees about that normal so an indefinite saddle section branch leaves p0 along a curved tangent valley.
+    const BRep tor = BRep::create_torus(1.0, 0.22);
+    const BRep a = bop::apply(tor, moved(BRep::create_box(2, 2, 1), -1, 1, 0.2), bop::Operation::Intersection).as_nurbs(false);
+    const BRep b0 = bop::apply(tor, moved(BRep::create_box(2, 2, 1), -1, -1, 0.2), bop::Operation::Intersection).as_nurbs(false);
+    const double v0 = 1.1;
+    const Point p0(-(1.0 + 0.22 * std::cos(v0)), 0.0, 0.22 * std::sin(v0));
+    const Vector n0(-std::cos(v0), 0.0, std::sin(v0));
+    const BRep b = b0.transformed(Xform::translation(p0[0], p0[1], p0[2]) * Xform::rotation(n0, 1.5, true) * Xform::translation(-p0[0], -p0[1], -p0[2]));
+    bop::Report ru, ri, rd;
+    const BRep u = bop::apply(a, b, bop::Operation::Union, 0.0, &ru);
+    const BRep it = bop::apply(a, b, bop::Operation::Intersection, 0.0, &ri);
+    const BRep d = bop::apply(a, b, bop::Operation::Difference, 0.0, &rd);
+    MINI_CHECK(ru.solid && ru.failure.empty() && brep_check::check(u).valid());
+    MINI_CHECK(ri.solid && ri.failure.empty() && brep_check::check(it).valid());
+    MINI_CHECK(rd.solid && rd.failure.empty() && brep_check::check(d).valid());
+    const double va = a.volume_exact(), vb = b.volume_exact(), vu = u.volume_exact(), vi = it.volume_exact(), vd = d.volume_exact();
+    MINI_CHECK(vi > 1e-4 && std::abs(va + vb - (vu + vi)) < 1e-9 && std::abs(va - vd - vi) < 1e-9);
+}
+
+MINI_TEST("BRep BOP", "Inscribed Grazing Solid Subtracted Leaves Empty Solid") {
+    const BRep a = BRep::create_box(10, 10, 10).as_nurbs(false);
+    const Curve top(NurbsCurve::create(false, 3, {Point(-2, -2, 5.0 - 1e-13), Point(-0.7, -2, 5.0), Point(0.7, -2, 5.0), Point(2, -2, 5.0 - 1e-13)}));
+    const BRep profile = brep_sweep::face({
+        top,
+        Curve::line(Point(2, -2, 5.0 - 1e-13), Point(2, -2, -2)),
+        Curve::line(Point(2, -2, -2), Point(-2, -2, -2)),
+        Curve::line(Point(-2, -2, -2), Point(-2, -2, 5.0 - 1e-13)),
+    });
+    const BRep b = brep_sweep::extrude(profile, Vector(0, 4, 0)).as_nurbs(false);
+    bop::Report rep_empty, rep_cut;
+    const BRep empty = bop::apply(b, a, bop::Operation::Difference, 0.0, &rep_empty);
+    const BRep cut = bop::apply(a, b, bop::Operation::Difference, 0.0, &rep_cut);
+    MINI_CHECK(rep_empty.failure.empty() && empty.face_count() == 0);
+    MINI_CHECK(rep_cut.solid && rep_cut.failure.empty() && std::abs(cut.volume_exact() + b.volume_exact() - a.volume_exact()) < 1e-6);
 }

@@ -38,7 +38,9 @@ double face(const BRep& b, int face_index, double tolerance) {
     std::vector<Piece> pieces;
     double left = 1e300, scale = 0.0;
     for (const BRepRef& w : f.wires)
-        for (const BRepRef& r : b.wire_edges(w))
+        for (const BRepRef& r : b.wire_edges(w)) {
+            if (r.orientation == BRepOrientation::Internal || r.orientation == BRepOrientation::External)
+                continue;
             for (const BRepCurveOnSurface& use : b.m_edges[r.index].pcurves) {
                 if (use.surface_index != f.surface_index)
                     continue;
@@ -48,6 +50,7 @@ double face(const BRep& b, int face_index, double tolerance) {
                 left = std::min(left, box.cx - box.hx);
                 scale = std::max({scale, box.hx, box.hy});
             }
+        }
     const auto density = [&](double u, double v) {
         const std::vector<Vector> d = s.evaluate(u, v, 1);
         return d[2].cross(d[1]).magnitude();

@@ -1977,6 +1977,65 @@ namespace laika_cpp {
         MINI_CHECK(std::abs(sector.volume() - ref) / ref < 0.01);
     }
 
+    MINI_TEST("BRep", "Face Meshes Loose Vertex") {
+        // using laika_cpp::BRep;
+        // using laika_cpp::Curve;
+        // using laika_cpp::Mesh;
+        // using laika_cpp::Point;
+
+        // A vertex far from where its edges end, inside its tolerance: the faces keep their trims.
+        BRep box = BRep::create_box(1.0, 1.0, 1.0);
+        BRepVertex& corner = box.m_vertices[0];
+        corner.point = Point(corner.point[0] * 1.2, corner.point[1] * 1.4, corner.point[2] * 1.6);
+        corner.tolerance = 0.5;
+
+        for (const Mesh& m : box.face_meshes())
+            MINI_CHECK(std::abs(m.area() - 1.0) < 1e-9);
+        MINI_CHECK(box.mesh().is_closed());
+
+        // One edge ends short of the others as well: the faces beside it close the gap to the vertex.
+        for (BRepEdge& e : box.m_edges) {
+            if (e.start_vertex != 0 && e.end_vertex != 0)
+                continue;
+            const auto shorten = [&](std::pair<double, double> d) {
+                const double cut = 0.1 * (d.second - d.first);
+                return e.start_vertex == 0 ? std::array<double, 2>{d.first + cut, d.second} : std::array<double, 2>{d.first, d.second - cut};
+            };
+            e.range = shorten(box.m_curves_3d[e.curve_3d_index].domain());
+            for (BRepCurveOnSurface& use : e.pcurves)
+                use.range = shorten(box.m_curves_2d[use.curve_2d_index].domain());
+            break;
+        }
+
+        double area = 0.0;
+        for (const Mesh& m : box.face_meshes())
+            area += m.area();
+        MINI_CHECK(area > 6.0 && area < 6.1 && box.mesh().is_closed());
+
+        // Two edges that run past each other inside their vertex's tolerance: the face turns at the crossing.
+        BRep sheet;
+        const int plane = sheet.add_surface(BRep::create_box(2.0, 2.0, 2.0).as_nurbs().m_surfaces[0]);
+        const NurbsSurface patch = sheet.m_surfaces[plane].nurbs();
+        const auto [u0, u1] = patch.domain(0);
+        const auto [v0, v1] = patch.domain(1);
+        const auto uv = [&](double x, double y) { return Point(u0 + (u1 - u0) * (0.25 + 0.5 * x), v0 + (v1 - v0) * (0.25 + 0.5 * y), 0.0); };
+        const auto at = [&](const Point& q) { return patch.point_at(q[0], q[1]); };
+        const std::array<Point, 4> vertices = {uv(0, 0), uv(1.03, -0.03), uv(1, 1), uv(0, 1)};
+        const std::array<std::array<Point, 2>, 4> lines = {{{uv(0, 0), uv(1.02, 0)}, {uv(1, -0.02), uv(1, 1)}, {uv(1, 1), uv(0, 1)}, {uv(0, 1), uv(0, 0)}}};
+        std::vector<BRepRef> wire;
+
+        for (const Point& v : vertices)
+            sheet.add_vertex(at(v), 0.05);
+        for (int k = 0; k < 4; ++k) {
+            const int edge = sheet.add_edge(sheet.add_curve_3d(Curve::line(at(lines[k][0]), at(lines[k][1]))), k, (k + 1) % 4, 1e-7);
+            sheet.add_pcurve(edge, plane, sheet.add_curve_2d(Curve2d::line(lines[k][0][0], lines[k][0][1], lines[k][1][0], lines[k][1][1])));
+            wire.push_back({edge, BRepOrientation::Forward});
+        }
+        sheet.add_face(plane, {{sheet.add_wire(wire), BRepOrientation::Forward}});
+
+        MINI_CHECK(std::abs(sheet.face_meshes()[0].area() - 1.0) < 1e-3);
+    }
+
     MINI_TEST("BRep", "Face Polylines Box") {
         // using laika_cpp::BRep;
         // using laika_cpp::Polyline;

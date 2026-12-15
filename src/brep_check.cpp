@@ -584,8 +584,10 @@ struct Checker {
         for (int e = 0; e < (int)b.m_edges.size(); ++e) {
             const BRepEdge& edge = b.m_edges[e];
             const double size = edge.degenerated ? 0.0 : edge_size[e];
-            if (o.reference_tolerance > 0.0 && edge.tolerance > o.reference_factor * o.reference_tolerance)
+            if (o.reference_tolerance > 0.0 && edge.tolerance > o.reference_factor * o.reference_tolerance) {
                 add(Status::ToleranceOutOfProportion, Entity::Edge, e, edge.tolerance, "edge " + std::to_string(e) + " tolerance " + num(edge.tolerance) + " above " + num(o.reference_factor) + " times the reference " + num(o.reference_tolerance));
+                report.issues.back().reference = true;
+            }
             if (edge.tolerance > o.size_fraction * size && edge.tolerance > o.median_factor * median && edge.tolerance > o.min_tolerance)
                 add(Status::ToleranceOutOfProportion, Entity::Edge, e, edge.tolerance, std::string(edge.degenerated ? "degenerated edge " : "edge ") + std::to_string(e) + " tolerance " + num(edge.tolerance) + " against size " + num(size) + " and median " + num(median));
         }
@@ -674,7 +676,7 @@ Report check(const BRep& brep, const Options& options) {
     return checker.report;
 }
 
-double solid_volume(const BRep& brep) {
+double solid_volume(const BRep& brep, double* gross) {
     if (brep.m_solids.empty())
         return std::nan("");
     Checker checker{brep, {}, {}, {}, {}};
@@ -724,6 +726,8 @@ double solid_volume(const BRep& brep) {
                 if (std::isnan(cache[face.index]))
                     return std::nan("");
                 total += (brep_compose(shell.orientation, face.orientation) == BRepOrientation::Reversed ? -1.0 : 1.0) * cache[face.index];
+                if (gross)
+                    *gross += std::abs(cache[face.index]);
             }
     return total;
 }

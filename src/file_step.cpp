@@ -4619,6 +4619,56 @@ public:
         }
     }
 
+    /// A cone its face's boundary misses out of all proportion (a semi-angle in another unit): every edge on a circle about the axis, at two stations along it,
+    /// one of them farther off the cone than half the way between the circles, as brep_check holds a tolerance against half the size of what carries it.
+    /// The face is read on the cone through the circles, which its neighbours share; on a cylinder where they are equal.
+    void cone_through_bounds(const std::vector<int>& bound_refs, AnFace& an) {
+
+        std::vector<std::array<double, 2>> rings;
+        const double limit = std::max(tolerance, r.uncertainty());
+
+        for (int bid : bound_refs) {
+            const std::optional<Bound> b = bound_loop(r, bid);
+
+            if (!b)
+                return;
+
+            for (int oe : b->oe_refs) {
+                const int geometry = edge_geom_id(r, oriented_edge(r, oe).first);
+                const std::optional<Curve> c = geometry < 0 ? std::nullopt : curve_of(r.basis_curve_of(geometry));
+
+                if (!c || c->kind() != Curve::Kind::Circle)
+                    return;
+
+                const Vector d = c->origin() - an.a.origin;
+                const double z = d.dot(an.a.az);
+
+                if ((d - an.a.az * z).magnitude() > limit || c->z().cross(an.a.az).magnitude() > 1e-9)
+                    return;
+
+                if (std::none_of(rings.begin(), rings.end(), [&](const std::array<double, 2>& ring) { return std::abs(ring[0] - z) <= limit && std::abs(ring[1] - c->radius()) <= limit; }))
+                    rings.push_back({z, c->radius()});
+            }
+        }
+
+        if (rings.size() != 2)
+            return;
+
+        const double along = rings[1][0] - rings[0][0], out = rings[1][1] - rings[0][1];
+        double off = 0.0;
+
+        for (const std::array<double, 2>& ring : rings)
+            off = std::max(off, std::abs(ring[1] - an.radius - ring[0] * std::tan(an.r2)) * std::cos(an.r2));
+
+        if (std::abs(along) <= limit || off <= 0.5 * std::hypot(along, out))
+            return;
+
+        an.a.origin = an.a.origin + an.a.az * rings[0][0];
+        an.radius = rings[0][1];
+        an.r2 = std::atan(out / along);
+        an.kind = std::abs(out) <= limit ? 2 : 3;
+    }
+
     /// ADVANCED_FACE or FACE_SURFACE: vertex-loop face, analytic face, or face on a plane or B-spline surface.
     void add_face(int face_id) {
 
@@ -4643,7 +4693,10 @@ public:
             return;
         }
 
-        const AnFace an = r.get_analytic_srf(surface_ref);
+        AnFace an = r.get_analytic_srf(surface_ref);
+
+        if (an.kind == 3)
+            cone_through_bounds(bound_refs, an);
 
         if (an.kind >= 2)
             add_face_analytic(bound_refs, same_sense, an);
@@ -5037,8 +5090,8 @@ public:
         return write_raw("PRESENTATION_STYLE_ASSIGNMENT((#" + std::to_string(su) + "))");
     }
 
-    /// CLOSED_SHELL + MANIFOLD_SOLID_BREP or OPEN_SHELL + SHELL_BASED_SURFACE_MODEL over the faces; -1 when there are none.
-    int write_body(const std::vector<int>& faces, bool closed) {
+    /// CLOSED_SHELL + MANIFOLD_SOLID_BREP (or BREP_WITH_VOIDS when voids are given) or OPEN_SHELL + SHELL_BASED_SURFACE_MODEL; -1 when empty.
+    int write_body(const std::vector<int>& faces, bool closed, const std::vector<std::vector<int>>& voids = {}) {
 
         if (faces.empty())
             return -1;
@@ -5046,10 +5099,19 @@ public:
         const int shell =
             write_raw(std::string(closed ? "CLOSED_SHELL" : "OPEN_SHELL") + "(''," + fmt_ref_list(faces) + ")");
 
-        if (closed)
+        if (!closed)
+            return write_raw("SHELL_BASED_SURFACE_MODEL('',(#" + std::to_string(shell) + "))");
+
+        if (voids.empty())
             return write_raw("MANIFOLD_SOLID_BREP('',#" + std::to_string(shell) + ")");
 
-        return write_raw("SHELL_BASED_SURFACE_MODEL('',(#" + std::to_string(shell) + "))");
+        std::vector<int> oriented_voids;
+        for (const std::vector<int>& vf : voids) {
+            const int vs = write_raw("CLOSED_SHELL(''," + fmt_ref_list(vf) + ")");
+            oriented_voids.push_back(write_raw("ORIENTED_CLOSED_SHELL('',*,#" + std::to_string(vs) + ",.F.)"));
+        }
+
+        return write_raw("BREP_WITH_VOIDS('',#" + std::to_string(shell) + "," + fmt_ref_list(oriented_voids) + ")");
     }
 
     /// Emit a DIRECTION and return its id.
@@ -5292,12 +5354,15 @@ public:
         std::map<int, int> uses;
 
         for (const BRepRef& er : brep.wire_edges(wire))
-            if (!brep.m_edges[er.index].degenerated)
+            if (!brep.m_edges[er.index].degenerated && er.orientation != BRepOrientation::Internal && er.orientation != BRepOrientation::External)
                 uses[er.index] += er.orientation == BRepOrientation::Forward ? 1 : -1;
 
         const bool whole = (kind == Surface::Kind::Sphere || kind == Surface::Kind::Torus) && std::all_of(uses.begin(), uses.end(), [](const auto& use) { return use.second == 0; });
 
         for (const BRepRef& er : brep.wire_edges(wire)) {
+            if (er.orientation == BRepOrientation::Internal || er.orientation == BRepOrientation::External)
+                continue;
+
             const BRepEdge& e = brep.m_edges[er.index];
 
             if (any_vertex < 0)
@@ -5356,28 +5421,105 @@ public:
     }
 };
 
-/// Face-id groups of a brep written into w: one per shell with its closed flag, then the free faces as an open group.
-static std::vector<std::pair<std::vector<int>, bool>> emit_brep_shells(StepWriter& w, const BRep& brep) {
+struct EmittedBody {
+    std::vector<int> faces;
+    bool closed = false;
+    std::vector<std::vector<int>> voids;
+};
 
+/// Emitted bodies of a brep written into w: one per solid (with any void cavity shells), then standalone shells, then free faces.
+static std::vector<EmittedBody> emit_brep_shells(StepWriter& w, const BRep& brep) {
 
     BRepEmitter em(w, brep);
-    std::vector<std::pair<std::vector<int>, bool>> groups;
+    std::vector<EmittedBody> groups;
     std::vector<bool> in_shell(brep.m_faces.size(), false);
+    std::vector<bool> used_shell(brep.m_shells.size(), false);
 
-    for (int si = 0; si < brep.shell_count(); si++) {
+    const auto shell_faces = [&](int si, BRepOrientation shell_ori) {
         std::vector<int> ids;
-
         for (const BRepRef& fr : brep.m_shells[si].faces) {
             in_shell[fr.index] = true;
-
-            const int id = em.face_id(fr.index, fr.orientation);
-
+            const int id = em.face_id(fr.index, brep_compose(shell_ori, fr.orientation));
             if (id >= 0)
                 ids.push_back(id);
         }
+        return ids;
+    };
 
+    const auto shell_diag = [&](int si) {
+        Point lo(1e300, 1e300, 1e300), hi(-1e300, -1e300, -1e300);
+        for (const BRepRef& fr : brep.m_shells[si].faces) {
+            const Surface& s = brep.m_surfaces[brep.m_faces[fr.index].surface_index];
+            if (s.kind() == Surface::Kind::Sphere || s.kind() == Surface::Kind::Torus) {
+                const double r = s.radius() + (s.kind() == Surface::Kind::Torus ? s.minor() : 0.0);
+                for (int k = 0; k < 3; ++k) {
+                    lo[k] = std::min(lo[k], s.origin()[k] - r);
+                    hi[k] = std::max(hi[k], s.origin()[k] + r);
+                }
+            }
+            for (const BRepRef& wr : brep.m_faces[fr.index].wires)
+                for (const BRepRef& er : brep.wire_edges(wr))
+                    for (int vi : {brep.m_edges[er.index].start_vertex, brep.m_edges[er.index].end_vertex})
+                        for (int k = 0; k < 3; ++k) {
+                            lo[k] = std::min(lo[k], brep.m_vertices[vi].point[k]);
+                            hi[k] = std::max(hi[k], brep.m_vertices[vi].point[k]);
+                        }
+        }
+        return lo[0] <= hi[0] ? lo.distance(hi) : 0.0;
+    };
+
+    for (const BRepSolid& solid : brep.m_solids) {
+        std::vector<BRepRef> srefs;
+        for (const BRepRef& sr : solid.shells)
+            if (sr.index >= 0 && sr.index < brep.shell_count()) {
+                used_shell[sr.index] = true;
+                srefs.push_back(sr);
+            }
+        if (srefs.empty())
+            continue;
+
+        size_t outer_k = 0;
+        if (srefs.size() > 1) {
+            double best = -1.0;
+            for (size_t k = 0; k < srefs.size(); ++k) {
+                const double d = shell_diag(srefs[k].index);
+                if (d > best) {
+                    best = d;
+                    outer_k = k;
+                }
+            }
+        }
+
+        const BRepRef& out_sr = srefs[outer_k];
+        std::vector<int> outer_ids = shell_faces(out_sr.index, out_sr.orientation);
+        const bool outer_closed = brep.is_closed(out_sr.index);
+        std::vector<std::vector<int>> voids;
+
+        for (size_t k = 0; k < srefs.size(); ++k) {
+            if (k == outer_k)
+                continue;
+            const BRepRef& vsr = srefs[k];
+            if (outer_closed && brep.is_closed(vsr.index)) {
+                std::vector<int> vids = shell_faces(vsr.index, brep_reverse(vsr.orientation));
+                if (!vids.empty())
+                    voids.push_back(std::move(vids));
+            } else {
+                std::vector<int> vids = shell_faces(vsr.index, vsr.orientation);
+                if (!vids.empty())
+                    groups.push_back({std::move(vids), brep.is_closed(vsr.index), {}});
+            }
+        }
+
+        if (!outer_ids.empty())
+            groups.push_back({std::move(outer_ids), outer_closed, std::move(voids)});
+    }
+
+    for (int si = 0; si < brep.shell_count(); si++) {
+        if (used_shell[si])
+            continue;
+        std::vector<int> ids = shell_faces(si, BRepOrientation::Forward);
         if (!ids.empty())
-            groups.push_back({ids, brep.is_closed(si)});
+            groups.push_back({std::move(ids), brep.is_closed(si), {}});
     }
 
     std::vector<int> free_ids;
@@ -5390,7 +5532,7 @@ static std::vector<std::pair<std::vector<int>, bool>> emit_brep_shells(StepWrite
     }
 
     if (!free_ids.empty())
-        groups.push_back({free_ids, false});
+        groups.push_back({std::move(free_ids), false, {}});
 
     return groups;
 }
@@ -5665,30 +5807,100 @@ std::vector<BRep> read_file_step_breps(
     for (const auto& [model, placement] : placed_models(r, order)) {
         if (!built.count(model)) {
             const StepSubEntity* root = model_of(r, model);
-            std::vector<int> shell_refs = all_refs(root->params);
-
-            for (int sh : list_refs(root->params))
-                shell_refs.push_back(sh);
-
-            for (int shell_ref : shell_refs) {
+            const auto build_shells = [&](int shell_ref) {
+                std::vector<std::pair<BRep, StepIds>> parts_out;
                 const StepEntity* sh = r.get(shell_ref);
                 const StepSubEntity* os = sh ? sh->find("ORIENTED_CLOSED_SHELL") : nullptr;
                 const int inner = os ? first_ref(os->params) : -1;
+                const int target = inner >= 0 ? inner : shell_ref;
 
-                for (const std::vector<int>& faces : shell_parts(r, inner >= 0 ? inner : shell_ref)) {
+                for (const std::vector<int>& faces : shell_parts(r, target)) {
                     BRepBuilder builder(r, tolerance);
                     StepIds part;
-                    BRep b = builder.build_from_shell(inner >= 0 ? inner : shell_ref, faces, part);
+                    BRep b = builder.build_from_shell(target, faces, part);
 
                     if (builder.reread()) {
                         BRepBuilder again(r, tolerance, builder.reach);
                         part = {};
-                        b = again.build_from_shell(inner >= 0 ? inner : shell_ref, faces, part);
+                        b = again.build_from_shell(target, faces, part);
                     }
 
                     if (!b.m_faces.empty())
-                        built[model].push_back({std::move(b), std::move(part)});
+                        parts_out.push_back({std::move(b), std::move(part)});
                 }
+
+                return parts_out;
+            };
+
+            if (root->type == "BREP_WITH_VOIDS") {
+                for (int oref : all_refs(root->params))
+                    for (auto& p : build_shells(oref))
+                        built[model].push_back(std::move(p));
+
+                for (int vref : list_refs(root->params))
+                    for (auto& [vb, vids] : build_shells(vref)) {
+                        if (built[model].empty() || built[model][0].first.m_solids.empty()) {
+                            built[model].push_back({std::move(vb), std::move(vids)});
+                            continue;
+                        }
+                        BRep& dst = built[model][0].first;
+                        StepIds& dst_ids = built[model][0].second;
+                        const int s_off = (int)dst.m_surfaces.size();
+                        const int c3_off = (int)dst.m_curves_3d.size();
+                        const int c2_off = (int)dst.m_curves_2d.size();
+                        const int v_off = (int)dst.m_vertices.size();
+                        const int e_off = (int)dst.m_edges.size();
+                        const int w_off = (int)dst.m_wires.size();
+                        const int f_off = (int)dst.m_faces.size();
+                        dst.m_surfaces.insert(dst.m_surfaces.end(), vb.m_surfaces.begin(), vb.m_surfaces.end());
+                        dst.m_curves_3d.insert(dst.m_curves_3d.end(), vb.m_curves_3d.begin(), vb.m_curves_3d.end());
+                        dst.m_curves_2d.insert(dst.m_curves_2d.end(), vb.m_curves_2d.begin(), vb.m_curves_2d.end());
+                        dst.m_vertices.insert(dst.m_vertices.end(), vb.m_vertices.begin(), vb.m_vertices.end());
+                        for (BRepEdge e : vb.m_edges) {
+                            if (e.curve_3d_index >= 0)
+                                e.curve_3d_index += c3_off;
+                            e.start_vertex += v_off;
+                            e.end_vertex += v_off;
+                            for (BRepCurveOnSurface& pc : e.pcurves) {
+                                pc.surface_index += s_off;
+                                if (pc.curve_2d_index >= 0)
+                                    pc.curve_2d_index += c2_off;
+                                if (pc.curve_2d_index_2 >= 0)
+                                    pc.curve_2d_index_2 += c2_off;
+                            }
+                            dst.m_edges.push_back(std::move(e));
+                        }
+                        for (BRepWire w : vb.m_wires) {
+                            for (BRepRef& er : w.edges)
+                                er.index += e_off;
+                            dst.m_wires.push_back(std::move(w));
+                        }
+                        for (BRepFace f : vb.m_faces) {
+                            f.surface_index += s_off;
+                            for (BRepRef& wr : f.wires)
+                                wr.index += w_off;
+                            dst.m_faces.push_back(std::move(f));
+                        }
+                        for (const BRepShell& sh : vb.m_shells) {
+                            std::vector<BRepRef> void_faces = sh.faces;
+                            for (BRepRef& fr : void_faces) {
+                                fr.index += f_off;
+                                fr.orientation = brep_reverse(fr.orientation);
+                            }
+                            dst.m_solids[0].shells.push_back({dst.add_shell(void_faces), BRepOrientation::Forward});
+                        }
+                        dst_ids.faces.insert(dst_ids.faces.end(), vids.faces.begin(), vids.faces.end());
+                        dst_ids.edges.insert(dst_ids.edges.end(), vids.edges.begin(), vids.edges.end());
+                    }
+            } else {
+                std::vector<int> shell_refs = all_refs(root->params);
+
+                for (int sh : list_refs(root->params))
+                    shell_refs.push_back(sh);
+
+                for (int shell_ref : shell_refs)
+                    for (auto& p : build_shells(shell_ref))
+                        built[model].push_back(std::move(p));
             }
 
             first_part[model] = part_count;
@@ -5807,15 +6019,13 @@ bool write_file_step_brep(const BRep& brep, const std::string& filepath) {
     std::vector<int> bodies;
     bool any_closed = false;
 
-    for (const std::pair<std::vector<int>, bool>& group : emit_brep_shells(w, brep)) {
-        const std::vector<int>& ids = group.first;
-        const bool closed = group.second;
-        const int body = w.write_body(ids, closed);
+    for (const EmittedBody& group : emit_brep_shells(w, brep)) {
+        const int body = w.write_body(group.faces, group.closed, group.voids);
 
         if (body >= 0)
             bodies.push_back(body);
 
-        any_closed = any_closed || closed;
+        any_closed = any_closed || group.closed;
     }
 
     w.finish_product(bodies, any_closed, brep.name.empty() ? "brep" : brep.name, vertex_diagonal(brep) * 1e-4);
@@ -5838,25 +6048,28 @@ bool write_file_step_breps(
         if (!b)
             continue;
 
-        const std::vector<std::pair<std::vector<int>, bool>> groups = emit_brep_shells(w, *b);
+        const std::vector<EmittedBody> groups = emit_brep_shells(w, *b);
         diag = std::max(diag, vertex_diagonal(*b));
 
         const int psa = w.color_style(b->surfacecolor.r, b->surfacecolor.g, b->surfacecolor.b);
 
-        for (const std::pair<std::vector<int>, bool>& group : groups) {
-            const std::vector<int>& ids = group.first;
-            const bool closed = group.second;
-            const int body = w.write_body(ids, closed);
+        for (const EmittedBody& group : groups) {
+            const int body = w.write_body(group.faces, group.closed, group.voids);
 
             if (body >= 0)
                 bodies.push_back(body);
 
-            any_closed = any_closed || closed;
+            any_closed = any_closed || group.closed;
 
-            for (int fid : ids)
+            for (int fid : group.faces)
                 styled.push_back(
                     w.write_raw("STYLED_ITEM('',(#" + std::to_string(psa) + "),#" + std::to_string(fid) + ")")
                 );
+            for (const std::vector<int>& vf : group.voids)
+                for (int fid : vf)
+                    styled.push_back(
+                        w.write_raw("STYLED_ITEM('',(#" + std::to_string(psa) + "),#" + std::to_string(fid) + ")")
+                    );
         }
     }
 
@@ -5888,13 +6101,13 @@ bool write_file_step_assembly(
         std::vector<int> bodies;
         bool closed = false;
 
-        for (const std::pair<std::vector<int>, bool>& group : emit_brep_shells(w, part)) {
-            const int body = w.write_body(group.first, group.second);
+        for (const EmittedBody& group : emit_brep_shells(w, part)) {
+            const int body = w.write_body(group.faces, group.closed, group.voids);
 
             if (body >= 0)
                 bodies.push_back(body);
 
-            closed = closed || group.second;
+            closed = closed || group.closed;
         }
 
         std::vector<int> items = {origin};

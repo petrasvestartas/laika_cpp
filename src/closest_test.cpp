@@ -495,4 +495,19 @@ MINI_TEST("Closest", "Boxes Closest") {
     MINI_CHECK(Closest::boxes_closest(boxes, -0.01).empty());
 }
 
+MINI_TEST("Closest", "Closed Curve Near Seam End") {
+    const double pi = 3.14159265358979323846;
+    std::vector<Point> pts;
+    for (int i = 0; i <= 32; ++i) {
+        const double a = 2.0 * pi * (i % 32) / 32.0;
+        pts.push_back(Point(20.0 * std::cos(a), 18.0 * std::sin(a), 0.0));
+    }
+    const NurbsCurve c = NurbsCurve::create(false, 3, pts);
+    const double t0 = c.domain_start(), t1 = c.domain_end(), target = t1 - 0.00025 * (t1 - t0);
+    const Point p = c.point_at(target);
+    const auto [t, d] = Closest::curve_point(c, p);
+    MINI_CHECK(d < 1e-8);
+    MINI_CHECK(std::abs(t - target) < 1e-6 * (t1 - t0));
+}
+
 } // namespace laika_cpp

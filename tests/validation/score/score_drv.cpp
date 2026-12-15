@@ -190,6 +190,7 @@ static FaceMeasure face_measure(const BRep& r, int fi, int level) {
         const std::vector<BRepRef> uses = r.wire_edges(wire);
         std::vector<std::array<double, 4>> ends;
         for (const BRepRef& er : uses) {
+            if (er.orientation == BRepOrientation::Internal || er.orientation == BRepOrientation::External) continue;
             const BRepCurveOnSurface* use = nullptr;
             for (const BRepCurveOnSurface& pc : r.m_edges[er.index].pcurves)
                 if (pc.surface_index == face.surface_index) { use = &pc; break; }

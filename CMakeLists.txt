@@ -421,6 +421,9 @@ set(MINITEST_SOURCES
     src/bop_test.cpp
     src/brep_check_test.cpp
     src/brep_sweep_test.cpp
+    src/brep_sweep_gear_test.cpp
+    src/brep_sweep_frame_test.cpp
+    src/brep_sweep_char_test.cpp
     src/brep_chamfer_test.cpp
     src/brep_draft_test.cpp
     src/brep_fillet_test.cpp
