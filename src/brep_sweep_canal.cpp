@@ -7,7 +7,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace laika_cpp::brep_sweep {
+namespace laika_cpp::brep_sweep::canal_impl {
 namespace {
 
 constexpr double PI = 3.14159265358979323846;
@@ -101,6 +101,18 @@ BRep turn_slide(const BRep& solid, const Point& origin, const Vector& axis, doub
         kp = np, dp = ndp, ddp = nddp;
     }
     return along_solid(solid, {Curve(nurbs_hermite::quintic(spans))}, tolerance);
+}
+
+}
+
+namespace laika_cpp::brep_sweep {
+
+BRep along_solid(const BRep& solid, const std::vector<Curve>& path, double tolerance) {
+    return canal_impl::along_solid(solid, path, tolerance);
+}
+
+BRep turn_slide(const BRep& solid, const Point& origin, const Vector& axis, double angle, const Vector& translation, double tolerance) {
+    return canal_impl::turn_slide(solid, origin, axis, angle, translation, tolerance);
 }
 
 }

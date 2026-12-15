@@ -12,7 +12,7 @@
 #include <set>
 #include <stdexcept>
 
-namespace laika_cpp::brep_sweep {
+namespace laika_cpp::brep_sweep::frame_impl {
 namespace {
 
 void require(bool ok, const std::string& why) {
@@ -3356,6 +3356,18 @@ BRep drive(const BRep& solid, const std::function<Xform(double)>& motion, double
     Polytope p;
     require(polytope(solid, p), "A solid driven by a motion is swept where it is convex and its faces are flat");
     return driven(p, motion, from, to, tolerance);
+}
+
+}
+
+namespace laika_cpp::brep_sweep {
+
+BRep carry(const BRep& solid, const Curve& path, const Vector& up, double tolerance) {
+    return frame_impl::carry(solid, path, up, tolerance);
+}
+
+BRep drive(const BRep& solid, const std::function<Xform(double)>& motion, double from, double to, double tolerance) {
+    return frame_impl::drive(solid, motion, from, to, tolerance);
 }
 
 }

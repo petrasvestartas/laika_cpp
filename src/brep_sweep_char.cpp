@@ -12,7 +12,7 @@
 #include <memory>
 #include <stdexcept>
 
-namespace laika_cpp::brep_sweep {
+namespace laika_cpp::brep_sweep::char_impl {
 namespace {
 
 constexpr BRepOrientation F = BRepOrientation::Forward, R = BRepOrientation::Reversed;
@@ -943,7 +943,7 @@ BRep split(const BRep& given, const std::function<Vector(const Point&)>& velocit
 
 }
 
-BRep split_along_contact(const BRep& given, const std::function<Vector(const Point&)>& velocity, std::vector<int>& leading, double tolerance, bool* sinks) {
+BRep split_along_contact(const BRep& given, const std::function<Vector(const Point&)>& velocity, std::vector<int>& leading, double tolerance = 1e-7, bool* sinks = nullptr) {
     return split(given, velocity, nullptr, leading, tolerance, sinks);
 }
 
@@ -1557,6 +1557,34 @@ BRep slide_within(const BRep& solid, const Vector& direction, const Point& origi
     }
     brep_make::checked(swept, "What the solid sweeps between the planes");
     return swept;
+}
+
+}
+
+namespace laika_cpp::brep_sweep {
+
+BRep split_along_contact(const BRep& solid, const std::function<Vector(const Point&)>& velocity, std::vector<int>& leading, double tolerance, bool* sinks) {
+    return char_impl::split_along_contact(solid, velocity, leading, tolerance, sinks);
+}
+
+bool curved_contact(const BRep& solid, const std::function<Vector(const Point&)>& velocity) {
+    return char_impl::curved_contact(solid, velocity);
+}
+
+BRep through_contact(const BRep& solid, const std::function<Vector(const Point&)>& velocity, const std::function<BRep(const BRep&, double)>& sweep, double extent, double tolerance, int spans) {
+    return char_impl::through_contact(solid, velocity, sweep, extent, tolerance, spans);
+}
+
+BRep screw_within(const BRep& solid, const Point& origin, const Vector& axis, double pitch, double angle, double reach, double tolerance) {
+    return char_impl::screw_within(solid, origin, axis, pitch, angle, reach, tolerance);
+}
+
+BRep turn_within(const BRep& solid, const Point& origin, const Vector& axis, double angle, double least, double most, double tolerance) {
+    return char_impl::turn_within(solid, origin, axis, angle, least, most, tolerance);
+}
+
+BRep slide_within(const BRep& solid, const Vector& direction, const Point& origin, const Vector& normal, double from, double to, double tolerance) {
+    return char_impl::slide_within(solid, direction, origin, normal, from, to, tolerance);
 }
 
 }

@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-namespace laika_cpp::brep_sweep {
+namespace laika_cpp::brep_sweep::tumble_impl {
 namespace {
 
 constexpr BRepOrientation F = BRepOrientation::Forward, R = BRepOrientation::Reversed;
@@ -6845,6 +6845,14 @@ BRep tumble(const BRep& solid, const Point& origin_a, const Vector& axis_a, doub
             throw first_err;
         }
     }
+}
+
+}
+
+namespace laika_cpp::brep_sweep {
+
+BRep tumble(const BRep& solid, const Point& origin_a, const Vector& axis_a, double rate_a, const Point& origin_b, const Vector& axis_b, double rate_b, double from, double to, double tolerance) {
+    return tumble_impl::tumble(solid, origin_a, axis_a, rate_a, origin_b, axis_b, rate_b, from, to, tolerance);
 }
 
 }

@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace laika_cpp::brep_sweep {
+namespace laika_cpp::brep_sweep::gear_impl {
 namespace {
 
 void need(bool ok, const char* why) {
@@ -2359,6 +2359,22 @@ BRep hob(const BRep& blank, const Point& origin, const Vector& axis, int teeth, 
     const BRep result = bop::apply(blank, shell.b, bop::Operation::Intersection, 0.0, &report);
     need(report.failure.empty() && result.is_solid(), "The hobbed gear could not be cut to the blank");
     return result;
+}
+
+}
+
+namespace laika_cpp::brep_sweep {
+
+BRep generate(const BRep& solid, const std::function<Xform(double)>& motion, double from, double to, double tolerance) {
+    return gear_impl::generate(solid, motion, from, to, tolerance);
+}
+
+BRep generate_within(const BRep& solid, const std::function<Xform(double)>& motion, double from, double to, const Point& center, double inner_reach, double outer_reach, double tolerance) {
+    return gear_impl::generate_within(solid, motion, from, to, center, inner_reach, outer_reach, tolerance);
+}
+
+BRep hob(const BRep& blank, const Point& origin, const Vector& axis, int teeth, const Point& worm_origin, const Vector& worm_axis, double worm_from, double worm_to, double lead, double pitch, double width, double addendum, double dedendum, double pressure, double taper, double tolerance) {
+    return gear_impl::hob(blank, origin, axis, teeth, worm_origin, worm_axis, worm_from, worm_to, lead, pitch, width, addendum, dedendum, pressure, taper, tolerance);
 }
 
 }
