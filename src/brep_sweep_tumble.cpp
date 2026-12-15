@@ -1655,10 +1655,11 @@ BRep tumble_span(const Carried& c, double major, double r, double from, double t
         const auto cell = [&](const V3& p, int a) { return std::int64_t(std::floor((p[a] - lo[a]) / rho)) + 1; };
         const auto key = [](std::int64_t x, std::int64_t y, std::int64_t z) { return std::uint64_t(x) << 42 | std::uint64_t(y) << 21 | std::uint64_t(z); };
         size_t hcap = 1024;
+        int hbits = 10;
         while (hcap < s.size() * 2)
-            hcap <<= 1;
+            hcap <<= 1, ++hbits;
         const size_t hmask = hcap - 1;
-        const auto hslot = [&](std::uint64_t k) { return size_t((k * 11400714819323198485ull) >> (64 - __builtin_ctzll(hcap))) & hmask; };
+        const auto hslot = [&](std::uint64_t k) { return size_t((k * 11400714819323198485ull) >> (64 - hbits)) & hmask; };
         std::vector<std::uint64_t> cell_key(s.size());
         std::vector<std::int32_t> head(hcap, -1), next(s.size(), -1);
         for (size_t k = 0; k < s.size(); ++k) {
