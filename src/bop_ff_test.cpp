@@ -512,3 +512,18 @@ MINI_TEST("Bop FF", "Equal Cylinders Whose Axes Miss") {
     MINI_CHECK(met >= 0 && met < 1e-6);
     MINI_CHECK(missed > 1e-4 && wider > 1e-4);
 }
+
+MINI_TEST("Bop FF", "Torus Patch Grazed Past Its Crest") {
+    // IntAna_QuadQuadGeo Perform(gp_Pln, gp_Torus): a plane 1.7e-12 inside a torus tube of minor radius 12.7 cuts two circles 6.6e-6 from the crest, so the one inside a patch ending on the crest is no boundary restriction.
+    const auto analytic_face = [](const Surface& s) {
+        BRep b = patch(s.nurbs());
+        b.m_surfaces[0] = s;
+        return b;
+    };
+    const double pi = Tolerance::PI;
+    const BRep torus = analytic_face(Surface::torus(Point(1.73e-12, 0, 0), Vector(1, 0, -9e-15), Vector(0, 1, 0), 177.8, 12.7, {0, 0.5 * pi, 0, 0.5 * pi}));
+    const BRep plane = analytic_face(Surface::plane(Point(12.7, 500, -250), Vector(1, 0, 0), Vector(0, 1, 0), {-700, -300, 50, 450}));
+    const bop_ff::Result r = bop_ff::intersect(torus, 0, plane, 0, 1e-7);
+    MINI_CHECK(!r.same_domain && r.curves.size() == 1 && r.curves[0].curve.kind() == Curve::Kind::Circle);
+    MINI_CHECK(r.curves.size() == 1 && r.curves[0].curve.radius() > 177.8 + 6e-6 && worst_fit(torus, 0, plane, 0, r) <= 1.0);
+}

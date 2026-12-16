@@ -1168,3 +1168,20 @@ MINI_TEST("BRep BOP", "FindSolutions Box Reach And UpdatePaveBlocks") {
     MINI_CHECK(std::abs(inter.volume_exact() + diff.volume_exact() - a.volume_exact()) < 1e-6);
     MINI_CHECK(std::abs(uni.volume_exact() + inter.volume_exact() - (a.volume_exact() + b.volume_exact())) < 1e-6);
 }
+
+MINI_TEST("BRep BOP", "Walked Section Keeps Its Start Beside A Seam") {
+    // IntPatch walks a freeform face against a quadric from a point inside: PutBoundPaveOnCurve keeps it besides the seam's, and where the quadric's face holds only a part of the loop, if that part has it (counts of OCCT 8.0.1).
+    const BRep block = BRep::create_box(4, 4, 2).as_nurbs(false), round = moved(BRep::create_cylinder(1, 4), 0.2, 0.3, -2);
+    const BRep with_seam = bop::apply(round, moved(BRep::create_box(4, 4, 8), 2.5, 0.3, 0), bop::Operation::Intersection);
+    const BRep with_start = bop::apply(round, moved(BRep::create_box(4, 4, 8), -1.5, 0.3, 0), bop::Operation::Intersection);
+    const std::array<BRep, 4> tools = {round, moved(BRep::create_sphere(1.2), 0.2, 0.3, 1), with_seam, with_start};
+    const std::array<bop::Operation, 3> operations = {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference};
+    const int counts[4][3][3] = {{{3, 5, 4}, {10, 20, 14}, {7, 17, 12}}, {{2, 4, 3}, {7, 16, 11}, {7, 16, 11}}, {{5, 9, 6}, {14, 30, 20}, {9, 21, 14}}, {{4, 8, 6}, {12, 26, 18}, {8, 20, 14}}};
+    for (int i = 0; i < 4; ++i)
+        for (int k = 0; k < 3; ++k) {
+            bop::Report report;
+            const BRep result = bop::apply(block, tools[i], operations[k], 1e-7, &report);
+            MINI_CHECK(report.solid && report.failure.empty());
+            MINI_CHECK(result.face_count() == counts[i][k][0] && result.edge_count() == counts[i][k][1] && result.vertex_count() == counts[i][k][2]);
+        }
+}

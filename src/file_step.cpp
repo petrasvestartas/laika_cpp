@@ -1952,7 +1952,7 @@ struct PendingEdge {
     int edge = -1; // Brep edge index.
     bool reversed = false; // Whether the edge runs against the loop.
     NurbsCurve c2d; // Parameter-space curve.
-    NurbsCurve along; // The curve in the edge's direction when it came so, stored without reversing it twice (not exact in floating point).
+    NurbsCurve along = {}; // The curve in the edge's direction when it came so, stored without reversing it twice (not exact in floating point).
 };
 
 /// One edge use with its parameter-space samples in curve order; pc2d is an exact pcurve when exact.
@@ -2973,29 +2973,58 @@ static NurbsCurve fit_pcurve(const NurbsCurve& world, const NurbsSurface& srf, c
     return line;
 }
 
-/// Bounds of a surface's partial derivatives as BSplSLib::Resolution takes them: its degree times the largest step between control points
-/// over the knot span that step covers, by the spread of its weights.
+/// Bounds of a surface's partial derivatives as BSplSLib::Resolution takes them: its degree times the largest step between control points, in the sum of its
+/// coordinates, over the knot span it covers; where the weights vary across that direction, the step of the weighted differences to every control point near it
+/// over the smallest weight; both by the square root of 2.
 static std::array<double, 2> partial_bounds(const NurbsSurface& s) {
 
     std::array<double, 2> bound = {0.0, 0.0};
-    double low = INFINITY, high = 0.0;
+    double low = INFINITY;
 
     for (int i = 0; i < s.cv_count(0); i++)
-        for (int j = 0; j < s.cv_count(1); j++) {
+        for (int j = 0; j < s.cv_count(1); j++)
             low = std::min(low, s.weight(i, j));
-            high = std::max(high, s.weight(i, j));
+
+    for (int dir = 0; dir < 2; dir++) {
+        const int along = s.cv_count(dir), across = s.cv_count(1 - dir), degree = s.degree(dir), other = s.degree(1 - dir);
+        const auto pole = [&](int i, int j) { return dir == 0 ? s.get_cv(i, j) : s.get_cv(j, i); };
+        const auto weight = [&](int i, int j) { return dir == 0 ? s.weight(i, j) : s.weight(j, i); };
+        bool rational = false;
+
+        for (int i = 0; i < along && !rational; i++)
+            for (int j = 1; j < across && !rational; j++)
+                rational = std::abs(weight(i, j) - weight(i, j - 1)) > std::abs(weight(i, j - 1)) * std::numeric_limits<double>::epsilon();
+
+        for (int i = 1; i < along; i++) {
+            const double span = s.nurbsknot(dir, i - 1 + degree) - s.nurbsknot(dir, i - 1);
+
+            if (!(span > 0.0))
+                continue;
+
+            for (int j = 0; j < across; j++) {
+                const Point p = pole(i, j), q = pole(i - 1, j);
+                const double wp = weight(i, j), wq = weight(i - 1, j);
+
+                if (!rational) {
+                    bound[dir] = std::max(bound[dir], degree * (std::abs(p[0] - q[0]) + std::abs(p[1] - q[1]) + std::abs(p[2] - q[2])) / span);
+                    continue;
+                }
+
+                for (int k = std::max(0, i - degree - 1); k <= std::min(along - 1, i + 2 * degree + 1); k++)
+                    for (int l = std::max(0, j - other - 1); l <= std::min(across - 1, j + 2 * other + 1); l++) {
+                        const Point c = pole(k, l);
+                        double step = 0.0;
+
+                        for (int d = 0; d < 3; d++)
+                            step += std::abs((c[d] - p[d]) * wp - (c[d] - q[d]) * wq);
+
+                        bound[dir] = std::max(bound[dir], degree * step / span / low);
+                    }
+            }
         }
 
-    for (int dir = 0; dir < 2; dir++)
-        for (int i = 0; i + 1 < s.cv_count(dir); i++)
-            for (int j = 0; j < s.cv_count(1 - dir); j++) {
-                const double span = s.nurbsknot(dir, i + s.degree(dir)) - s.nurbsknot(dir, i);
-                const Point p = dir == 0 ? s.get_cv(i, j) : s.get_cv(j, i);
-                const Point q = dir == 0 ? s.get_cv(i + 1, j) : s.get_cv(j, i + 1);
-
-                if (span > 0.0)
-                    bound[dir] = std::max(bound[dir], s.degree(dir) * p.distance(q) / span * high / low);
-            }
+        bound[dir] *= std::sqrt(2.0);
+    }
 
     return bound;
 }
@@ -3189,17 +3218,18 @@ class BRepBuilder {
     std::vector<BRepRef> face_refs; // Face references in file order.
     std::map<int, std::tuple<int, int, double>> splits; // Edge split for a missing seam: its pieces and the normalized parameter of the cut.
     std::map<int, Surface> forms; // The file's analytic surface of a brep surface, over the window its face was read in.
-    std::map<int, double> vertex_reach; // The largest reach any face gave a vertex in an earlier read.
+    std::map<int, double> vertex_reach; // The farthest end of an edge's curve from a vertex, over an earlier read.
+    std::map<int, double> held_tolerance; // Tolerance the faces read so far gave a vertex.
     std::vector<std::pair<int, double>> lacking; // Degenerated edge on a B-spline face: its vertex and the reach under which its gap is none.
 
 public:
 
-    std::map<int, double> reach; // The largest reach a face gives a vertex at a gap between its pcurves.
+    std::map<int, double> reach; // The farthest end of an edge's curve from a vertex.
 
     /// Construct over an entity reader, with the vertex reach of an earlier read.
     BRepBuilder(StepReader& reader, double precision, std::map<int, double> known = {}) : r(reader), tolerance(precision), vertex_reach(std::move(known)) {}
 
-    /// Whether a degenerated edge was made across a gap that the reach other faces gave its vertex closes: read again with that reach.
+    /// Whether a degenerated edge was made across a gap that the curves of later edges would close: read again with the reach they give its vertex.
     bool reread() const {
         for (const auto& [vertex, under] : lacking)
             if (reach.at(vertex) > under)
@@ -3538,6 +3568,9 @@ public:
         if (!crv3d.is_valid())
             throw std::runtime_error("edge #" + std::to_string(ec_id) + " has no valid curve");
 
+        reach[sv] = std::max(reach[sv], crv3d.point_at_start().distance(brep.m_vertices[sv].point));
+        reach[ev] = std::max(reach[ev], crv3d.point_at_end().distance(brep.m_vertices[ev].point));
+
         return emap[ec_id] = brep.add_edge(brep.add_curve_3d(crv3d), sv, ev);
     }
 
@@ -3553,19 +3586,17 @@ public:
         const NurbsCurve& world = brep.m_curves_3d[be.curve_3d_index].nurbs();
         const Point& vs = brep.m_vertices[be.start_vertex].point;
         const Point& ve = brep.m_vertices[be.end_vertex].point;
-        const auto lift = [&](const Point& q) { return Point(srf.point(q[0], q[1])); };
         double error = 0.0;
         NurbsCurve pc = fit_pcurve(world, srf, pre, seeds, world.point_at_start().distance(vs) <= tolerance ? vs : world.point_at_start(),
                                    world.point_at_end().distance(ve) <= tolerance ? ve : world.point_at_end(), tolerance, error, file_error);
-        const bool moved_ends = file.is_valid() && pc.is_valid() && error > 0.9 * file_error &&
-            (lift(pc.point_at_start()).distance(lift(file.point_at_start())) > tolerance ||
-             lift(pc.point_at_end()).distance(lift(file.point_at_end())) > tolerance);
+        const double fitted = pc.is_valid() ? control_deviation(world, pc, [&](double u, double v) { return srf.point(u, v); }) : INFINITY;
 
-        if (!pc.is_valid() || moved_ends || file_error < error) {
+        // XSAlgo_ShapeProcessor::CheckPCurve: the file's pcurve stays unless the fit is closer; a fit farther off than the file's between the control points, and twice as far as at them, has left its branch.
+        if (file_error < fitted || error > std::max(2.0 * fitted, file_error)) {
             pc = file;
             error = file_error;
         } else {
-            error = control_deviation(world, pc, [&](double u, double v) { return srf.point(u, v); });
+            error = fitted;
         }
 
         if (!pc.is_valid() || (reversed && !pc.reverse()))
@@ -3585,6 +3616,10 @@ public:
         }
 
         brep.m_edges[edge].tolerance = std::max(be.tolerance, error);
+
+        if (std::isfinite(file_error))
+            for (const int vertex : {be.start_vertex, be.end_vertex})
+                reach[vertex] = std::max(reach[vertex], error);
 
         return pc;
     }
@@ -3975,9 +4010,6 @@ public:
                 pa.distance(pb) > (an.radius + std::abs(an.r2) + 1.0) * 1e-9)
                 continue;
 
-            const Point& vp = brep.m_vertices[vertex].point;
-            reach[vertex] = std::max({reach[vertex], be.tolerance, brep.m_edges[next.edge].tolerance, pa.distance(vp), pb.distance(vp)});
-
             // ShapeFix_Wire::FixLacking with ShapeAnalysis_Surface::IsDegenerated: a degenerated edge only where the surface is singular (a pole or an apex).
             if (chart_eval(an, w, Point(a2[0] + 1e-6, a2[1], 0)).distance(pa) > 1e-12 * (an.radius + 1.0))
                 continue;
@@ -4008,8 +4040,11 @@ public:
 
         std::vector<std::vector<PendingEdge>> pending;
 
-        for (const Loop& lp : loops)
+        for (const Loop& lp : loops) {
             pending.push_back(analytic_pending(lp, an, *w, srf));
+            for (const PendingEdge& use : pending.back())
+                hold(use, srf);
+        }
 
         finish_face(srf_idx, !same_sense, pending);
     }
@@ -4191,8 +4226,30 @@ public:
         return (m0[1 - varying] > m1[1 - varying]) == maximum ? 0 : 1;
     }
 
+    /// ShapeFix_EdgeProjAux: the parameter at which a pcurve lifted to its surface is nearest to p.
+    static double nearest_parameter(const NurbsCurve& pc, const NurbsSurface& support, const Point& p) {
+        const auto [first, last] = pc.domain();
+        const auto gap = [&](double t) { const Point q = pc.point_at(t); return Point(support.point(q[0], q[1])).distance(p); };
+        const int count = 32 * std::max<int>(1, pc.cv_count());
+        int best = 0;
+        double least = INFINITY;
+        for (int i = 0; i <= count; ++i)
+            if (const double d = gap(std::lerp(first, last, double(i) / count)); d < least) {
+                least = d;
+                best = i;
+            }
+        const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
+        double a = std::lerp(first, last, std::max(0, best - 1) / double(count)), b = std::lerp(first, last, std::min(count, best + 1) / double(count));
+        for (int i = 0; i < 48; ++i) {
+            const double step = golden * (b - a);
+            (gap(b - step) < gap(a + step) ? b : a) = gap(b - step) < gap(a + step) ? a + step : b - step;
+        }
+        const double t = 0.5 * (a + b);
+        return gap(t) < least ? t : std::lerp(first, last, double(best) / count);
+    }
+
     /// The file's pcurve of an edge on a B-spline surface: one certified against the world curve at the tolerance (error 0), else the one of least deviation (error); the forward or reversed seam alias by the use, a seam the face uses twice on one pcurve given its second alias.
-    std::optional<NurbsCurve> source_pcurve(int edge, int geometry_id, int surface_id, const NurbsSurface& support, bool forward, bool seam, double& error) {
+    std::optional<NurbsCurve> source_pcurve(int edge, int geometry_id, int surface_id, const NurbsSurface& support, bool forward, bool seam, bool whole_loop, double& error) {
         const NurbsCurve& world = brep.m_curves_3d[brep.m_edges[edge].curve_3d_index].nurbs();
         const StepEntity* source = r.get(surface_id);
         if (!support.is_valid() || !source || !surface_params(*source)) return std::nullopt;
@@ -4242,8 +4299,25 @@ public:
         }
         if (pick.size() > 1 && deviation(pick[1]) < deviation(pick[0])) std::swap(pick[0], pick[1]);
         const int selected = pick.size() == 2 && deviation(pick[1]) <= 2.0 * deviation(pick[0]) + tolerance ? forward_seam(pick) : -1;
-        const NurbsCurve& pc = selected < 0 ? pick.front() : pick[forward ? selected : 1 - selected];
-        error = accepted.empty() ? deviation(pc) : 0.0;
+        NurbsCurve pc = selected < 0 ? pick.front() : pick[forward ? selected : 1 - selected];
+        error = 0.0;
+        if (!accepted.empty()) return pc;
+        // XSAlgo_ShapeProcessor::CheckPCurve: the file's pcurve stays where its ends lie within the file's uncertainty of the curve's and its deviation is under
+        // twice that, the edge and its vertices taking the deviation; cut first to the points nearest to the curve's ends where every edge of the loop has one.
+        BRepEdge& be = brep.m_edges[edge];
+        const double precision = r.uncertainty();
+        if (NurbsCurve cut = pc; whole_loop && be.start_vertex != be.end_vertex) {
+            const double t0 = nearest_parameter(pc, support, world.point_at_start()), t1 = nearest_parameter(pc, support, world.point_at_end());
+            if (t1 - t0 > 1e-9 && cut.trim(t0, t1)) pc = cut;
+        }
+        const auto off = [&](const Point& uv, const Point& p) { return Point(support.point(uv[0], uv[1])).distance(p); };
+        error = deviation(pc);
+        if (off(pc.point_at_start(), world.point_at_start()) <= precision && off(pc.point_at_end(), world.point_at_end()) <= precision && error <= std::min(1.0, 2.0 * precision)) {
+            be.tolerance = std::max(be.tolerance, error);
+            for (const int vertex : {be.start_vertex, be.end_vertex})
+                reach[vertex] = std::max(reach[vertex], error);
+            error = 0.0;
+        }
         return pc;
     }
 
@@ -4273,7 +4347,12 @@ public:
             Loop lp;
             lp.is_outer = b->is_outer;
 
-            for (const std::pair<int, bool>& use : bound_uses(r, *b, same_sense)) {
+            const std::vector<std::pair<int, bool>> chain = bound_uses(r, *b, same_sense);
+            const bool whole_loop = proj.kind == 0 && std::all_of(chain.begin(), chain.end(), [&](const std::pair<int, bool>& use) {
+                return !r.original_pcurves(edge_geom_id(r, use.first), surface_ref, brep.m_curves_3d[brep.m_edges[get_edge(use.first)].curve_3d_index].nurbs()).empty();
+            });
+
+            for (const std::pair<int, bool>& use : chain) {
                 LoopEdge le;
                 le.edge_idx = get_edge(use.first);
                 le.reversed = use.second;
@@ -4291,7 +4370,7 @@ public:
                 }
 
                 const NurbsCurve& world = brep.m_curves_3d[edge.curve_3d_index].nurbs();
-                const std::optional<NurbsCurve> pc = source_pcurve(le.edge_idx, edge_geom_id(r, use.first), surface_ref, proj_srf, !le.reversed, uses[use.first] == 2, le.error);
+                const std::optional<NurbsCurve> pc = source_pcurve(le.edge_idx, edge_geom_id(r, use.first), surface_ref, proj_srf, !le.reversed, uses[use.first] == 2, whole_loop, le.error);
 
                 if (pc) {
                     le.pc2d = *pc;
@@ -4315,9 +4394,62 @@ public:
         pick_outer_loop(loops);
     }
 
+    /// Tolerance a vertex has reached: the largest distance of its edges' ends from it, over all faces for the curves and over those read so far for their pcurves.
+    double vertex_tolerance(int vertex) const {
+        double value = tolerance;
+        for (const std::map<int, double>* from : {&held_tolerance, &reach, &vertex_reach})
+            if (const auto it = from->find(vertex); it != from->end())
+                value = std::max(value, it->second);
+        return value;
+    }
+
+    /// ShapeFix_Edge::FixVertexTolerance: the vertices of an edge take the distances of its pcurve's ends on a face; the reader leaves the edge's own tolerance to the end (FixEdgeSameParameterMode is off).
+    void hold(const PendingEdge& use, const NurbsSurface& support) {
+        const BRepEdge& e = brep.m_edges[use.edge];
+        const Point ends[2] = {use.c2d.point_at_start(), use.c2d.point_at_end()};
+        for (int k = 0; k < 2; ++k) {
+            const int vertex = (k == 0) == use.reversed ? e.end_vertex : e.start_vertex;
+            held_tolerance[vertex] = std::max(held_tolerance[vertex], Point(support.point(ends[k][0], ends[k][1])).distance(brep.m_vertices[vertex].point));
+        }
+    }
+
+    /// ShapeAnalysis_Surface::ComputeSingularities: whether a side of the surface shrinks to a point within reach of p, its ends and middle within reach of each other.
+    static bool at_pole(const NurbsSurface& s, const Point& p, double reach) {
+        for (int d = 0; d < 2; ++d)
+            for (const double side : {s.domain(d).first, s.domain(d).second}) {
+                const auto [lo, hi] = s.domain(1 - d);
+                const auto at = [&](double t) { return d == 0 ? Point(s.point(side, t)) : Point(s.point(t, side)); };
+                const Point first = at(lo), middle = at(0.5 * (lo + hi)), last = at(hi);
+                if (std::max({first.distance(last), middle.distance(first), middle.distance(last)}) <= reach && middle.distance(p) <= reach)
+                    return true;
+            }
+        return false;
+    }
+
+    /// ShapeFix_Face's precision on a face: the file's uncertainty, at most half of its smallest edge (ShapeFix::LeastEdgeSize).
+    double face_precision(const std::vector<Loop>& loops) const {
+        double size = INFINITY;
+        for (const Loop& loop : loops)
+            for (const LoopEdge& use : loop.edges) {
+                const NurbsCurve& c = brep.m_curves_3d[brep.m_edges[use.edge_idx].curve_3d_index].nurbs();
+                const Point p[3] = {c.point_at_start(), c.point_at(c.domain_middle()), c.point_at_end()};
+                double square = 0.0;
+                for (int d = 0; d < 3; ++d) {
+                    const auto [lo, hi] = std::minmax({p[0][d], p[1][d], p[2][d]});
+                    square += (hi - lo) * (hi - lo);
+                }
+                size = std::min(size, std::sqrt(square));
+            }
+        const double least = 0.5 * 1.00001 * size, uncertainty = r.uncertainty();
+        return uncertainty > least && least > 1e-7 ? least : uncertainty;
+    }
+
     /// Pending edges of a loop, with a degenerated edge across each uv gap at one vertex whose image stays within its reach.
-    std::vector<PendingEdge> projected_pending(const Loop& loop, const NurbsSurface& support) {
+    std::vector<PendingEdge> projected_pending(const Loop& loop, const NurbsSurface& support, double precision) {
         const auto original = pending_of(loop);
+        const std::array<double, 2> bound = partial_bounds(support);
+        const double inverse = std::max(bound[0] > 0 ? 1.0 / bound[0] : 0.0, bound[1] > 0 ? 1.0 / bound[1] : 0.0);
+        const double max_tolerance = std::max(1.0, r.uncertainty());
         std::vector<PendingEdge> result;
         for (size_t i = 0; i < original.size(); ++i) {
             const auto& current = original[i];
@@ -4334,29 +4466,26 @@ public:
             const Point a = current.c2d.point_at_end(), b = next.c2d.point_at_start();
             if (a.distance(b) <= 1e-9 * (1.0 + std::abs(a[0]) + std::abs(a[1])))
                 continue;
-            // A gap whose image stays within the vertex's reach, the tolerance its edges carry or the distance of their ends from it, takes a
-            // degenerated edge where that image spans under a tenth of the length the surface's partial bounds give the gap
-            // (ShapeFix_Wire::FixLacking with ShapeAnalysis_Surface::IsDegenerated at ratio 10): a pole, or a vertex off its curves; an
-            // overlap of two pcurves along the surface keeps its gap, the vertex's tolerance covering it.
+            // ShapeFix_Wire::FixDegenerated, then FixLacking: with the tolerance the vertex has after the faces before, a degenerated edge where the image of the
+            // gap spans under a tenth of the length the surface's partial bounds give it (ShapeAnalysis_Surface::IsDegenerated), on a side of the surface that
+            // shrinks to the vertex or where the gap asks more than the precision; else the vertex's tolerance covers it.
             const Point& point = brep.m_vertices.at(vertex).point;
             const Point pa = Point(support.point(a[0], a[1])), pb = Point(support.point(b[0], b[1]));
             const Point pm = Point(support.point(0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])));
-            const double allowed = std::max({tolerance, first_edge.tolerance, second_edge.tolerance, pa.distance(point), pb.distance(point)}) * (1.0 + 1e-9);
-            reach[vertex] = std::max(reach[vertex], allowed);
-            // ShapeAnalysis_Wire::CheckLacking: no gap under twice the uv image of the vertex tolerance, the largest reach any face gives the vertex.
-            const std::array<double, 2> bound = partial_bounds(support);
-            const double inverse = std::max(bound[0] > 0 ? 1.0 / bound[0] : 0.0, bound[1] > 0 ? 1.0 / bound[1] : 0.0);
-            const auto known = vertex_reach.find(vertex);
-            const double held = std::max(allowed, known == vertex_reach.end() ? 0.0 : known->second);
-            const bool on_border = std::min(std::abs(0.5 * (a[0] + b[0]) - support.domain(0).first), std::abs(0.5 * (a[0] + b[0]) - support.domain(0).second)) <= 1e-4 * (support.domain(0).second - support.domain(0).first) ||
-                std::min(std::abs(0.5 * (a[1] + b[1]) - support.domain(1).first), std::abs(0.5 * (a[1] + b[1]) - support.domain(1).second)) <= 1e-4 * (support.domain(1).second - support.domain(1).first);
-            if (a.distance(b) < 2.0 * (on_border ? held : std::max(held, r.uncertainty())) * inverse)
-                continue;
+            const double held = vertex_tolerance(vertex), reach = precision < held ? 2.0 * held : precision;
             const double span = std::max({pa.distance(pb), pm.distance(pa), pm.distance(pb)});
-            if (span <= 2.0 * held && std::hypot((b[0] - a[0]) * bound[0], (b[1] - a[1]) * bound[1]) > 10.0 * span) {
+            const bool collapsed = std::hypot((b[0] - a[0]) * bound[0], (b[1] - a[1]) * bound[1]) > 10.0 * span;
+            const double needed = a.distance(b) / (2.0 * inverse);
+            const bool pole = collapsed && span <= reach && 2.0 * needed > precision && at_pole(support, point, reach);
+
+            if (!pole && needed < held)
+                continue;
+            if (pole || (needed >= precision && (needed >= max_tolerance || (collapsed && span <= 2.0 * held)) && point.distance(pm) <= held)) {
                 result.push_back({brep.add_edge(-1, vertex, vertex), false, polyline_nurbs({a, b}, 2)});
-                lacking.push_back({vertex, a.distance(b) / (2.0 * inverse)});
-            }
+                if (!pole)
+                    lacking.push_back({vertex, needed});
+            } else if (needed < max_tolerance)
+                held_tolerance[vertex] = std::max(held, 1.001 * needed);
         }
         return result;
     }
@@ -4450,8 +4579,14 @@ public:
                 if (!le.exact)
                     le.pc2d = use_pcurve(le.edge_idx, false, srf, pre, le.uv, le.pc2d, le.error);
 
-            pending.push_back(projected_pending(lp, srf));
+            for (const PendingEdge& use : pending_of(lp))
+                hold(use, srf);
         }
+
+        const double precision = face_precision(loops);
+
+        for (const Loop& lp : loops)
+            pending.push_back(projected_pending(lp, srf, precision));
 
         finish_face(srf_idx, !same_sense, pending);
     }

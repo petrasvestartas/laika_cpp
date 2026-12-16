@@ -1889,10 +1889,26 @@ struct Filler {
                 }
                 const std::vector<int> loop = loops(r.curves);
                 std::map<int, Point> origins;
-                for (int chain : loop) {
+                // PutBoundPaveOnCurve: the start of a section walked over a freeform face is a vertex where it lies in both faces, whatever else meets the section.
+                const auto in_both = [&](const bop_ff::Curve& c, const Point& p) {
+                    const double t = parameter(c.curve, p, c.curve.domain().first, c.curve.domain().second);
+                    return c.curve.point_at(t).distance(p) <= std::max(c.tolerance, 5e-6) + ds.fuzzy && ds.faces[ia].region.state(c.pcurve_a.point_at(t)) >= 0 && ds.faces[ib].region.state(c.pcurve_b.point_at(t)) >= 0;
+                };
+                const auto root = [&](size_t i) { return loop[i] >= 0 ? loop[i] : static_cast<int>(i); };
+                for (size_t i = 0; i < loop.size(); ++i) {
+                    if (root(i) != static_cast<int>(i))
+                        continue;
+                    std::vector<const bop_ff::Curve*> on;
+                    for (size_t k = i; k < loop.size(); ++k)
+                        if (root(k) == root(i))
+                            on.push_back(&r.curves[k]);
                     Point origin;
-                    if (chain >= 0 && !origins.count(chain) && !crosses_seam(ia, ib, r.curves, loop, chain) && loop_origin(ia, ib, r.curves, loop, chain, origin))
-                        origins[chain] = origin;
+                    if (walk_start(ia, ib, on, origin)) {
+                        for (const bop_ff::Curve* c : on)
+                            if (in_both(*c, origin))
+                                origins[root(i)] = origin;
+                    } else if (loop[i] >= 0 && !crosses_seam(ia, ib, r.curves, loop, loop[i]) && loop_origin(ia, ib, r.curves, loop, loop[i], origin))
+                        origins[loop[i]] = origin;
                 }
                 // GetStickVertices: the vertices an edge of one face made where it crosses the other.
                 std::vector<int> ef;
@@ -1904,7 +1920,7 @@ struct Filler {
                     }
                 const size_t first = ds.curves.size();
                 for (size_t i = 0; i < r.curves.size(); ++i)
-                    make_section(ia, ib, r.curves[i], origins.count(loop[i]) ? &origins[loop[i]] : nullptr, &ef, r.curves.size() == 1);
+                    make_section(ia, ib, r.curves[i], origins.count(root(i)) ? &origins[root(i)] : nullptr, &ef, r.curves.size() == 1);
                 // Where an edge of one face crosses the other and no section passes, a section the grids did not find is walked from there.
                 std::vector<int> missed = missed_sections(ia, ib, first);
                 if (!missed.empty()) {
@@ -2175,6 +2191,103 @@ struct Filler {
                     && ds.faces[ib].region.state(curves[i].pcurve_b.point_at(t)) >= 0)
                     return true;
             }
+        }
+        return false;
+    }
+
+    /// IntStart_SearchInside: where IntPatch starts to walk a closed section of a freeform face and a quadric, the first sample of a grid over the freeform one's uv box that Newton brings onto the loop; false for another pair. `on` are the pieces of the loop the faces hold; a single piece the quadric's uv box has cut from a loop is followed round to its start.
+    bool walk_start(int ia, int ib, const std::vector<const bop_ff::Curve*>& on, Point& start) const {
+        const auto quadric = [](Surface::Kind k) { return k >= Surface::Kind::Plane && k <= Surface::Kind::Sphere; };
+        const bool swap = quadric(ds.face_surface(ds.faces[ia]).kind());
+        const Face &f = ds.faces[swap ? ib : ia], &other = ds.faces[swap ? ia : ib];
+        const Surface &s = ds.face_surface(f), &q = ds.face_surface(other);
+        if (!quadric(q.kind()) || quadric(s.kind()) || s.kind() == Surface::Kind::Torus || !f.seams.empty())
+            return false;
+        const std::array<double, 2> lo = f.region.lo, hi = f.region.hi;
+        const int n = s.kind() == Surface::Kind::Nurbs ? 10 : 15;
+        const std::array<double, 2> cell{(hi[0] - lo[0]) / (n + 1), (hi[1] - lo[1]) / (n + 1)}, reach{2.0 * (hi[0] - lo[0]) / n, 2.0 * (hi[1] - lo[1]) / n};
+        Vector slope;
+        const auto gap = [&](const std::array<double, 2>& x) {
+            const std::vector<Vector> d = s.evaluate(x[0], x[1], 1);
+            const Point p(d[0][0], d[0][1], d[0][2]);
+            const auto [u, v] = q.closest_parameters(p);
+            const Vector normal = q.normal_at(u, v).normalized();
+            slope = Vector(d[2].dot(normal), d[1].dot(normal), 0.0);
+            return (p - q.point_at(u, v)).dot(normal);
+        };
+        const std::array<double, 2> size{hi[0] - lo[0], hi[1] - lo[1]};
+        const auto unit = [&](const bop_ff::Curve& c, double t) {
+            const Point uv = (swap ? c.pcurve_b : c.pcurve_a).point_at(t);
+            return Vector((uv[0] - lo[0]) / size[0], (uv[1] - lo[1]) / size[1], 0.0);
+        };
+        // A section that ends on the freeform face's own uv box is walked from there.
+        for (const bop_ff::Curve* c : on)
+            for (double t : {c->curve.domain().first, c->curve.domain().second})
+                if (const Vector x = unit(*c, t); std::min({x[0], x[1], 1.0 - x[0], 1.0 - x[1]}) < 1e-4)
+                    return false;
+        const Curve& w = on[0]->curve;
+        const auto [t0, t1] = w.domain();
+        std::vector<Point> rest;
+        if (on.size() == 1 && w.point_at(t0).distance(w.point_at(t1)) > std::max(on[0]->tolerance, confusion)) {
+            const Vector goal = unit(*on[0], t0);
+            Vector x = unit(*on[0], t1), ahead = x - unit(*on[0], t1 - 1e-3 * (t1 - t0));
+            for (bool back = false; !back;) {
+                const double g = gap({lo[0] + x[0] * size[0], lo[1] + x[1] * size[1]});
+                const Vector down(slope[0] * size[0], slope[1] * size[1], 0.0), along = Vector(-down[1], down[0], 0.0).normalized();
+                ahead = along.dot(ahead) < 0.0 ? along * -1.0 : along;
+                x = x + ahead * 0.01 - down * (g / std::max(down.dot(down), 1e-300));
+                if (std::min(x[0], x[1]) < 0.0 || std::max(x[0], x[1]) > 1.0 || rest.size() > 1000 || !std::isfinite(x[0] + x[1]))
+                    return false;
+                rest.push_back(s.point_at(lo[0] + x[0] * size[0], lo[1] + x[1] * size[1]));
+                back = (x - goal).magnitude() < 0.01;
+            }
+        }
+        for (int i = 0; i < n * n; ++i) {
+            std::array<double, 2> x{lo[0] + (1 + i % n) * cell[0], lo[1] + (1 + i / n) * cell[1]}, a, b;
+            for (int d = 0; d < 2; ++d)
+                a[d] = std::max(lo[d] + 0.01 * reach[d], x[d] - reach[d]), b[d] = std::min(hi[d] - 0.01 * reach[d], x[d] + reach[d]);
+            double g = gap(x);
+            if (g * g > 3.0 * std::pow(s.point_at(a[0], a[1]).distance(s.point_at(b[0], b[1])), 2))
+                continue;
+            for (int it = 0; it < 100 && std::abs(g) > 1e-9; ++it) {
+                const double size = slope.dot(slope);
+                if (size <= 0.0)
+                    break;
+                std::array<double, 2> step{-g * slope[0] / size, -g * slope[1] / size};
+                const double over = std::max({1.0, std::abs(step[0]) * 4.0 / (b[0] - a[0]), std::abs(step[1]) * 4.0 / (b[1] - a[1])}), before = g;
+                const std::array<double, 2> from = x;
+                const auto along = [&](double k) { return std::array<double, 2>{std::clamp(from[0] + k * step[0] / over, a[0], b[0]), std::clamp(from[1] + k * step[1] / over, a[1], b[1])}; };
+                // Newton that goes down too slowly goes on the same way, ever further; what rises again is brought back to the lowest point of the way (MinimizeDirection).
+                const auto fall = [&](double value) { return value * (slope[0] * step[0] + slope[1] * step[1]) / over; };
+                double k0 = 0.0, k1 = 1.0, d0 = fall(g), h = gap(along(k1)), d1 = fall(h);
+                for (double more = 1.0; h * h > 0.005 * before * before && d1 < 0.0 && std::abs(h) < std::abs(g) && k1 < 1e3; more *= 1.7)
+                    k0 = k1, g = h, d0 = d1, k1 += more, h = gap(along(k1)), d1 = fall(h);
+                if (std::abs(h) >= std::abs(g)) {
+                    const double low = g;
+                    const bool once = k0 == 0.0 && d1 > 0.0;
+                    double k = once ? d0 / (d0 - d1) : 0.5 * (k0 + k1);
+                    h = gap(along(k));
+                    for (int cut = 0; cut < 50 && !(once && h * h <= 0.2 * low * low); ++cut) {
+                        (fall(h) < 0.0 ? k0 : k1) = k;
+                        k = 0.5 * (k0 + k1);
+                        h = gap(along(k));
+                    }
+                    k1 = k;
+                }
+                x = along(k1);
+                g = gap(x);
+                if (g * g > 0.95 * before * before)
+                    break;
+            }
+            if (std::abs(g) > confusion)
+                continue;
+            start = s.point_at(x[0], x[1]);
+            for (const bop_ff::Curve* c : on)
+                if (c->curve.point_at(parameter(c->curve, start, c->curve.domain().first, c->curve.domain().second)).distance(start) <= std::max(c->tolerance, 5e-6) + ds.fuzzy)
+                    return true;
+            for (size_t k = 1; k < rest.size(); ++k)
+                if (start.distance(rest[k - 1]) + start.distance(rest[k]) <= 1.05 * rest[k - 1].distance(rest[k]))
+                    return true;
         }
         return false;
     }

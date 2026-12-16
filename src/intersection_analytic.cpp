@@ -1427,7 +1427,7 @@ bool meridians(const Form& s, const xyz& origin, const xyz& z, double tol, std::
         return false;
     for (double side : {-1.0, 1.0})
         switch (s.kind) {
-        case FormKind::Plane: out.push_back({false, {0, h}, {1, 0}, 0}); break;
+        case FormKind::Plane: out.push_back({false, {0, d.dot(s.frame.z) / s.frame.z.dot(z)}, {1, 0}, 0}); break;
         case FormKind::Cylinder: out.push_back({false, {side * s.radius, h}, {0, 1}, 0}); break;
         case FormKind::Cone: out.push_back({false, {side * s.radius, h}, {side * std::sin(s.angle), sense * std::cos(s.angle)}, 0}); break;
         case FormKind::Sphere: out.push_back({true, {0, h}, {}, s.radius}); break;
@@ -1449,22 +1449,24 @@ void meet(const Meridian& m, const Meridian& k, double tol, std::vector<std::pai
         const double f = (round.p[0] - line.p[0]) * line.d[0] + (round.p[1] - line.p[1]) * line.d[1];
         const P2 foot = {line.p[0] + f * line.d[0], line.p[1] + f * line.d[1]};
         const double gap = std::hypot(foot[0] - round.p[0], foot[1] - round.p[1]);
-        if (std::abs(gap - round.r) <= tol)
+        if (gap > round.r + tol)
+            return;
+        const double half = round.r - gap > 1e-13 ? std::sqrt(round.r * round.r - gap * gap) : 0.0;
+        if (half <= tol)
             out.push_back({foot, true});
-        else if (gap < round.r)
-            for (double side : {-1.0, 1.0}) {
-                const double half = side * std::sqrt(round.r * round.r - gap * gap);
-                out.push_back({{foot[0] + half * line.d[0], foot[1] + half * line.d[1]}, false});
-            }
+        else
+            for (double side : {-1.0, 1.0})
+                out.push_back({{foot[0] + side * half * line.d[0], foot[1] + side * half * line.d[1]}, false});
     } else {
         const double dx = k.p[0] - m.p[0], dy = k.p[1] - m.p[1], apart = std::hypot(dx, dy);
         if (apart <= tol || apart > m.r + k.r + tol || apart < std::abs(m.r - k.r) - tol)
             return;
-        const bool touch = std::abs(apart - m.r - k.r) <= tol || std::abs(apart - std::abs(m.r - k.r)) <= tol;
-        const double f = touch ? (apart > std::max(m.r, k.r) ? m.r : (m.r > k.r ? m.r : -m.r)) : (apart * apart + m.r * m.r - k.r * k.r) / (2 * apart);
-        const double half = touch ? 0.0 : std::sqrt(std::max(m.r * m.r - f * f, 0.0));
+        const bool clamped = apart >= m.r + k.r - 1e-13 || apart <= std::abs(m.r - k.r) + 1e-13;
+        const double f = clamped ? (apart > std::max(m.r, k.r) ? m.r : (m.r > k.r ? m.r : -m.r)) : (apart * apart + m.r * m.r - k.r * k.r) / (2 * apart);
+        const double half = clamped ? 0.0 : std::sqrt(std::max(m.r * m.r - f * f, 0.0));
+        const bool touch = half <= tol;
         for (double side : {-1.0, 1.0}) {
-            out.push_back({{m.p[0] + (f * dx - side * half * dy) / apart, m.p[1] + (f * dy + side * half * dx) / apart}, touch});
+            out.push_back({{m.p[0] + (f * dx - (touch ? 0.0 : side * half) * dy) / apart, m.p[1] + (f * dy + (touch ? 0.0 : side * half) * dx) / apart}, touch});
             if (touch)
                 break;
         }

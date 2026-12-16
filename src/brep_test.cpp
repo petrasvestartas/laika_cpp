@@ -2034,6 +2034,13 @@ namespace laika_cpp {
         sheet.add_face(plane, {{sheet.add_wire(wire), BRepOrientation::Forward}});
 
         MINI_CHECK(std::abs(sheet.face_meshes()[0].area() - 1.0) < 1e-3);
+
+        const int bridge = sheet.add_edge(-1, 1, 1, 1e-7);
+        sheet.m_edges[bridge].degenerated = true;
+        sheet.add_pcurve(bridge, plane, sheet.add_curve_2d(Curve2d::line(lines[0][1][0], lines[0][1][1], lines[1][0][0], lines[1][0][1])));
+        wire.insert(wire.begin() + 1, {bridge, BRepOrientation::Forward});
+        sheet.m_wires[0].edges = wire;
+        MINI_CHECK(std::abs(sheet.face_meshes()[0].area() - 1.0) < 1e-3);
     }
 
     MINI_TEST("BRep", "Face Meshes Loose Edge") {
@@ -2081,6 +2088,61 @@ namespace laika_cpp {
         const std::vector<Mesh> meshes = b.face_meshes();
         MINI_CHECK(std::abs(meshes[0].area() - 1.0) < 1e-2);
         MINI_CHECK(std::abs(meshes[1].area() - 1.0) < 0.25);
+    }
+
+    MINI_TEST("BRep", "Face Meshes Degenerated Bridge") {
+        // A degenerated edge bridging a loose-vertex gap on one face keeps that face's surface trim while the face across
+        // the gap caps its chord to the bridge.
+        BRep b;
+        const int s0 = b.add_surface(NurbsSurface::create(false, false, 2, 1, 3, 2, {
+            Point(0, 0, 0), Point(0, 1, 0), Point(0.5, -0.4, 0), Point(0.5, 1, 0), Point(1, 0, 0), Point(1, 1, 0)}));
+        const int s1 = b.add_surface(NurbsSurface::create(false, false, 1, 1, 2, 2, {
+            Point(0, 0, -1), Point(0, 0, 0), Point(1, 0, -1), Point(1, 0, 0)}));
+        const NurbsSurface &top = b.m_surfaces[s0].nurbs(), &wall = b.m_surfaces[s1].nurbs();
+        const auto [u0, u1] = top.domain(0);
+        const auto [v0, v1] = top.domain(1);
+        const auto [w0, w1] = wall.domain(0);
+        const auto [z0, z1] = wall.domain(1);
+        const double uc = u0 + 0.6 * (u1 - u0), wc = w0 + 0.6 * (w1 - w0);
+        const std::array<Point, 6> pts = {Point(0, 0, 0), Point(1, 0, 0), Point(1, 1, 0), Point(0, 1, 0), Point(0, 0, -1), Point(1, 0, -1)};
+        for (size_t i = 0; i < pts.size(); ++i)
+            b.add_vertex(pts[i], i == 0 ? 0.7 : 1e-7);
+
+        const int deg = b.add_edge(-1, 0, 0, 1e-7);
+        b.m_edges[deg].degenerated = true;
+        b.add_pcurve(deg, s0, b.add_curve_2d(Curve2d::line(u0, v0, uc, v0)));
+
+        const int shared = b.add_edge(b.add_curve_3d(Curve::line(top.point_at(uc, v0), pts[1])), 0, 1, 0.1);
+        b.add_pcurve(shared, s0, b.add_curve_2d(Curve2d::line(uc, v0, u1, v0)));
+        b.add_pcurve(shared, s1, b.add_curve_2d(Curve2d::line(wc, z1, w1, z1)));
+
+        const auto side = [&](int srf, int va, int vb, double a0, double b0, double a1, double b1) {
+            const int e = b.add_edge(b.add_curve_3d(Curve::line(pts[va], pts[vb])), va, vb, 1e-7);
+            b.add_pcurve(e, srf, b.add_curve_2d(Curve2d::line(a0, b0, a1, b1)));
+            return BRepRef{e, BRepOrientation::Forward};
+        };
+        b.add_face(s0, {{b.add_wire({{deg, BRepOrientation::Forward}, {shared, BRepOrientation::Forward},
+            side(s0, 1, 2, u1, v0, u1, v1), side(s0, 2, 3, u1, v1, u0, v1), side(s0, 3, 0, u0, v1, u0, v0)}), BRepOrientation::Forward}});
+        b.add_face(s1, {{b.add_wire({side(s1, 0, 4, w0, z1, w0, z0), side(s1, 4, 5, w0, z0, w1, z0),
+            side(s1, 5, 1, w1, z0, w1, z1), {shared, BRepOrientation::Reversed}}), BRepOrientation::Forward}});
+
+        const std::vector<Mesh> meshes = b.face_meshes();
+        MINI_CHECK(std::abs(meshes[0].area() - 17.0 / 15.0) < 5e-3);
+        const auto [vs, fs] = b.mesh().to_vertices_and_faces();
+        std::map<std::array<double, 3>, size_t> id;
+        for (const Point& p : vs)
+            id.emplace(std::array<double, 3>{p[0], p[1], p[2]}, id.size());
+        std::set<std::pair<size_t, size_t>> he;
+        for (const auto& f : fs)
+            for (size_t k = 0; k < f.size(); ++k)
+                he.insert({id[{vs[f[k]][0], vs[f[k]][1], vs[f[k]][2]}], id[{vs[f[(k + 1) % f.size()]][0], vs[f[(k + 1) % f.size()]][1], vs[f[(k + 1) % f.size()]][2]}]});
+        int open_seam = 0;
+        for (const auto& [u, v] : he)
+            if (!he.count({v, u}))
+                for (const Point& p : vs)
+                    if (id[{p[0], p[1], p[2]}] == u && p[1] < -1e-6)
+                        ++open_seam;
+        MINI_CHECK(open_seam == 0);
     }
 
     MINI_TEST("BRep", "Face Polylines Box") {

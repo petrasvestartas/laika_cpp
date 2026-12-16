@@ -732,6 +732,7 @@ struct EdgeBoundary {
     std::map<std::tuple<int, int, int, int>, std::vector<ParametricBoundarySample>> parametric_uses;
     double reach = std::numeric_limits<double>::infinity(); // Farthest a vertex draws the end of an edge onto itself.
     std::map<int, std::pair<Point, Point>> loose; // Drawn ends of the edges with an end beyond that reach.
+    std::map<int, std::vector<std::vector<Point>>> bridges; // Sampled non-point degenerated edges per vertex.
 };
 
 /// Order (parameter, point) pairs by parameter
@@ -1766,7 +1767,7 @@ bool edge_use_samples(
         boundary.points[ei] = positions;
     }
 
-    if (edge.start_vertex == edge.end_vertex && samples.size() > 1) {
+    if (!edge.degenerated && edge.start_vertex == edge.end_vertex && samples.size() > 1) {
         const std::tuple<double, Point, Point> first = samples.front();
 
         if (!same_boundary_point(std::get<2>(first), std::get<2>(samples.back())))
@@ -1996,11 +1997,18 @@ bool trim_loops(
                 caps.push_back({x, y, z});
         };
 
-        // Where two consecutive edges cross in UV inside their shared vertex's tolerance ball (CorrectWires), the loop turns from
-        // one to the other at the crossing; what they run past it, kept for the faces across, closes in a flat fan around it.
+        for (size_t ei = 0; ei < wire.size() && wire.size() > 1; ++ei)
+            if (b.m_edges[wire[ei].index].degenerated) {
+                std::get<2>(edge_samples[ei].front()) = std::get<2>(edge_samples[(ei + wire.size() - 1) % wire.size()].back());
+                std::get<2>(edge_samples[ei].back()) = std::get<2>(edge_samples[(ei + 1) % wire.size()].front());
+            }
+
+        // Where two consecutive edges cross in UV inside their shared vertex's tolerance ball (CorrectWires), even across a
+        // degenerated bridge between their ends, the loop turns at the crossing and closes what runs past it in a flat fan.
         struct Turn {
-            size_t last = 0, first = 0; // Samples kept: up to `last` of the edge before, from `first` of the edge after.
-            std::optional<std::pair<Point, Point>> at; // (uv, point) of a crossing between samples of both.
+            size_t from = 0, last = 0;
+            bool turned = false, skipped = false;
+            std::optional<std::pair<Point, Point>> at;
         };
         std::vector<Turn> turns(wire.size());
 
@@ -2008,11 +2016,15 @@ bool trim_loops(
             turns[ei].last = edge_samples[ei].size() - 1;
 
         for (size_t ei = 0; ei < wire.size() && wire.size() >= 2; ++ei) {
-            const size_t next = (ei + 1) % wire.size();
-            if (b.m_edges[wire[ei].index].degenerated || b.m_edges[wire[next].index].degenerated)
+            if (b.m_edges[wire[ei].index].degenerated)
+                continue;
+            size_t next = (ei + 1) % wire.size();
+            while (next != ei && b.m_edges[wire[next].index].degenerated)
+                next = (next + 1) % wire.size();
+            if (next == ei)
                 continue;
             const auto &sa = edge_samples[ei], &sb = edge_samples[next];
-            const size_t begin = turns[(ei + wire.size() - 1) % wire.size()].first, end = turns[next].last;
+            const size_t begin = turns[ei].from, end = turns[next].last;
             const BRepEdge& ea = b.m_edges[wire[ei].index];
             const int v_shared = wire[ei].orientation == BRepOrientation::Forward ? ea.end_vertex : ea.start_vertex;
             const Point& vp = b.m_vertices[v_shared].point;
@@ -2037,14 +2049,16 @@ bool trim_loops(
                     const Point uv_hit(a0[0] + ta * dax, a0[1] + ta * day, 0.0);
                     if (srf.point_at(uv_hit[0], uv_hit[1]).distance(vp) > allowed)
                         continue;
-                    // a crossing at a sample is that sample
                     const size_t i = ta > 1.0 - 1e-6 ? ka + 1 : ka, j = tb > 1.0 - 1e-6 ? kb + 1 : kb;
                     const bool on_a = ta < 1e-6 || i > ka, on_b = tb < 1e-6 || j > kb;
                     if (on_a && on_b && i == begin)
                         continue;
                     found = true;
+                    turns[ei].turned = true;
                     turns[ei].last = on_a && on_b ? i - 1 : i;
-                    turns[ei].first = on_b ? j : j + 1;
+                    turns[next].from = on_b ? j : j + 1;
+                    for (size_t m = (ei + 1) % wire.size(); m != next; m = (m + 1) % wire.size())
+                        turns[m].skipped = true;
                     const Point &p0 = std::get<2>(sa[ka]), &p1 = std::get<2>(sa[ka + 1]);
                     if (!on_a && !on_b)
                         turns[ei].at = {uv_hit, p0 + (p1 - p0) * ta};
@@ -2052,7 +2066,10 @@ bool trim_loops(
                     std::vector<Point> past;
                     for (size_t k = turns[ei].last; k < sa.size(); ++k)
                         past.push_back(std::get<2>(sa[k]));
-                    for (size_t k = 0; k <= turns[ei].first; ++k)
+                    for (size_t m = (ei + 1) % wire.size(); m != next; m = (m + 1) % wire.size())
+                        for (size_t k = 1; k + 1 < edge_samples[m].size(); ++k)
+                            past.push_back(std::get<2>(edge_samples[m][k]));
+                    for (size_t k = 0; k <= turns[next].from; ++k)
                         past.push_back(std::get<2>(sb[k]));
                     for (size_t k = 0; k + 1 < past.size(); ++k)
                         cap(past[k], past[k + 1], apex);
@@ -2064,22 +2081,19 @@ bool trim_loops(
         std::vector<Point> xyz;
 
         for (size_t ei = 0; ei < wire.size(); ++ei) {
-            const size_t before = (ei + wire.size() - 1) % wire.size();
-            auto& samples = edge_samples[ei];
-            const BRepEdge& edge = b.m_edges[wire[ei].index];
-            const Point after = std::get<2>(edge_samples[(ei + 1) % wire.size()].front());
-            const Point& vertex = b.m_vertices[wire[ei].orientation == BRepOrientation::Forward ? edge.end_vertex : edge.start_vertex].point;
-
-            if (edge.degenerated && wire.size() > 1) {
-                std::get<2>(samples.front()) = std::get<2>(edge_samples[before].back());
-                std::get<2>(samples.back()) = after;
-                for (size_t k = 0; k + 1 < samples.size(); ++k)
-                    cap(std::get<2>(samples[k + 1]), std::get<2>(samples[k]), vertex);
+            if (turns[ei].skipped) {
+                uses.push_back({wire[ei].index, loops.uv.size(), uv.size(), 0});
+                continue;
             }
-
+            const auto& samples = edge_samples[ei];
+            const BRepEdge& edge = b.m_edges[wire[ei].index];
+            const size_t after_ei = (ei + 1) % wire.size();
+            const Point after = std::get<2>(edge_samples[after_ei].front());
+            const int vid = wire[ei].orientation == BRepOrientation::Forward ? edge.end_vertex : edge.start_vertex;
+            const Point& vertex = b.m_vertices[vid].point;
             const Point end = std::get<2>(samples.back());
-            const bool whole = turns[ei].last + 1 == samples.size() && turns[ei].first == 0;
-            const size_t from = turns[before].first, count = turns[ei].last + 1 - from;
+            const bool whole = !turns[ei].turned;
+            const size_t from = turns[ei].from, count = turns[ei].last >= from ? turns[ei].last + 1 - from : 0;
             uses.push_back({wire[ei].index, loops.uv.size(), uv.size(), count});
 
             // the next edge starts with the last sample of this one unless their ends are loose or the loop turned before it
@@ -2093,7 +2107,28 @@ bool trim_loops(
                 xyz.push_back(turns[ei].at->second);
             }
 
-            cap(after, end, vertex);
+            if (!edge.degenerated && !turns[after_ei].skipped && !same_boundary_point(end, after)) {
+                const auto span = [&](const Point& p, const Point& q, std::vector<Point>& out) {
+                    const auto it = boundary.bridges.find(vid);
+                    if (it != boundary.bridges.end()) {
+                        for (const std::vector<Point>& br : it->second)
+                            if (same_boundary_point(br.front(), p) && same_boundary_point(br.back(), q))
+                                return out.insert(out.end(), br.begin() + 1, br.end()), true;
+                            else if (same_boundary_point(br.back(), p) && same_boundary_point(br.front(), q))
+                                return out.insert(out.end(), br.rbegin() + 1, br.rend()), true;
+                    }
+                    return false;
+                };
+                std::vector<Point> chain = {end};
+                if (!span(end, after, chain)) {
+                    if (!span(end, vertex, chain) && !same_boundary_point(end, vertex))
+                        chain.push_back(vertex);
+                    if (!span(vertex, after, chain) && !same_boundary_point(chain.back(), after))
+                        chain.push_back(after);
+                }
+                for (size_t k = 1; k + 1 < chain.size(); ++k)
+                    cap(chain[0], chain[k], chain[k + 1]);
+            }
         }
 
         loops.uv.push_back(uv);
@@ -2219,6 +2254,18 @@ bool split_bulging_chords(const BRep& b, int fi, const std::vector<bool>& cdt, E
             if (crosses) {
                 const double share = cross(p, q, a) / (cross(p, q, a) - cross(p, q, z));
                 target = Point(a[0] + share * (z[0] - a[0]), a[1] + share * (z[1] - a[1]), 0);
+            }
+
+            if (other.edge != c.edge) {
+                const BRepEdge &ec = b.m_edges[c.edge], &eo = b.m_edges[other.edge];
+                const Point lifted = srf.point_at(target[0], target[1]);
+                bool inside_vertex = false;
+                for (int v : {ec.start_vertex, ec.end_vertex})
+                    if (v >= 0 && (v == eo.start_vertex || v == eo.end_vertex)
+                        && lifted.distance(b.m_vertices[v].point) <= 2.0 * b.m_vertices[v].tolerance + 2.0 * b.m_faces[fi].tolerance + 1e-6)
+                        inside_vertex = true;
+                if (inside_vertex)
+                    continue;
             }
 
             const NurbsCurve& crv = b.m_curves_2d[c.pcurve].nurbs();
@@ -4513,6 +4560,38 @@ std::vector<Mesh> BRep::face_meshes_q(bool has_quality, double max_angle_deg, do
         for (int fi = 0; fi < nf; ++fi)
             while (cdt[fi] && added[fi] < 128 && split_bulging_chords(*this, fi, cdt, boundary, scale, angle, chord))
                 more = ++added[fi];
+    }
+
+    for (int fi = 0; fi < nf; ++fi) {
+        if (!cdt[fi])
+            continue;
+        for (const BRepRef& wr : m_faces[fi].wires) {
+            std::vector<BRepRef> wire;
+            for (const BRepRef& er : wire_edges(wr))
+                if (er.orientation == BRepOrientation::Forward || er.orientation == BRepOrientation::Reversed)
+                    wire.push_back(er);
+            if (wire.size() < 2 || std::none_of(wire.begin(), wire.end(), [&](const BRepRef& er) { return m_edges[er.index].degenerated; }))
+                continue;
+            for (size_t k = 0; k < wire.size(); ++k) {
+                const BRepEdge& e = m_edges[wire[k].index];
+                if (!e.degenerated)
+                    continue;
+                std::vector<std::tuple<double, Point, Point>> prev, cur, next;
+                if (!edge_use_samples(*this, fi, wire[(k + wire.size() - 1) % wire.size()], boundary, scale, angle, chord, prev)
+                    || !edge_use_samples(*this, fi, wire[k], boundary, scale, angle, chord, cur)
+                    || !edge_use_samples(*this, fi, wire[(k + 1) % wire.size()], boundary, scale, angle, chord, next))
+                    continue;
+                std::get<2>(cur.front()) = std::get<2>(prev.back());
+                std::get<2>(cur.back()) = std::get<2>(next.front());
+                const Point& vp = m_vertices[e.start_vertex].point;
+                if (std::any_of(cur.begin(), cur.end(), [&](const auto& s) { return !same_boundary_point(std::get<2>(s), vp); })) {
+                    std::vector<Point> pts;
+                    for (const auto& s : cur)
+                        pts.push_back(std::get<2>(s));
+                    boundary.bridges[e.start_vertex].push_back(std::move(pts));
+                }
+            }
+        }
     }
 
     for (int fi = 0; fi < nf; ++fi) {

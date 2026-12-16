@@ -1621,8 +1621,25 @@ std::vector<P3> conic_hits(const laika_cpp::Curve& a, const laika_cpp::Curve& b,
             }
             return out;
         }
-        if (cross_mag <= 1e-9 && std::abs(height) > tol)
-            return out;
+        if (cross_mag <= 1e-9) {
+            if (std::abs(height) > tol)
+                return out;
+            if (ka == laika_cpp::Curve::Kind::Circle && kb == laika_cpp::Curve::Kind::Circle) {
+                Vector along = between - na * height;
+                const double d = along.magnitude(), ra = a.radius(), rb = b.radius();
+                if (d > tol && d <= ra + rb + tol && d >= std::abs(ra - rb) - tol) {
+                    along.normalize_self();
+                    const Vector across = na.cross(along);
+                    const double k = std::clamp((ra * ra - rb * rb + d * d) / (2.0 * d), -ra, ra), h = std::sqrt(std::max(ra * ra - k * k, 0.0));
+                    for (double sign : {-1.0, 1.0}) {
+                        const P3 p = a.origin() + along * k + across * (sign * h);
+                        if (out.empty() || out.back().distance(p) > tol)
+                            out.push_back(p);
+                    }
+                }
+                return out;
+            }
+        }
     }
     for (const curve_intersection::Hit& hit : curve_intersection::intersect(a.nurbs(), b.nurbs(), tol).points)
         out.push_back(hit.point);
@@ -1999,10 +2016,12 @@ bool exact_algebraic(const Side& sa, const Side& sb, double tol) {
     if (ka > Surface::Kind::Torus || kb > Surface::Kind::Torus)
         return false;
     if (ka == Surface::Kind::Torus || kb == Surface::Kind::Torus) {
-        // A torus and a quadric or torus about its axis meet in circles, where their meridians do.
+        // A torus and a plane, quadric or torus about its axis meet in circles, where their meridians do.
         const Surface &t = ka == Surface::Kind::Torus ? a : b, &o = ka == Surface::Kind::Torus ? b : a;
         const Vector z = t.z().normalized(), d = o.origin() - t.origin();
-        return o.kind() != Surface::Kind::Plane && (o.kind() == Surface::Kind::Sphere || z.cross(o.z().normalized()).magnitude() <= 1e-12) && (d - z * d.dot(z)).magnitude() <= 0.5 * tol;
+        if (o.kind() == Surface::Kind::Plane)
+            return z.cross(o.z().normalized()).magnitude() <= 1e-12;
+        return (o.kind() == Surface::Kind::Sphere || z.cross(o.z().normalized()).magnitude() <= 1e-12) && (d - z * d.dot(z)).magnitude() <= 0.5 * tol;
     }
     if (ka == Surface::Kind::Plane || kb == Surface::Kind::Plane)
         return true;
