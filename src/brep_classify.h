@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bop_ds.h"
 #include "brep.h"
 #include "brep_face_boundary.h"
 #include "flat_bvh.h"
@@ -40,6 +41,7 @@ struct RayResult {
 struct Face {
     brep_face_boundary::Result boundary;
     std::vector<std::vector<std::array<double, 2>>> ends;
+    std::optional<bop::Region> region;
     BRepOrientation orientation = BRepOrientation::Forward;
     bool active = false;
 };
@@ -49,11 +51,14 @@ struct Solid {
     const BRep& brep;
     bool solid; // BRep::is_solid
     bool valid; // BRep::is_valid
+    bool native = false;
+    double tol = 1e-7;
     mutable std::vector<Face> faces;
     std::vector<std::array<xyz, 2>> boxes; // Lowest and highest control point of each surface.
     FlatBvh bvh;
     mutable std::vector<std::optional<surface_ray::Form>> forms; // Each surface's recognised form, made when a ray first needs it.
     explicit Solid(const BRep& model, bool boundaries = true);
+    Solid(const BRep& model, double tolerance, bool trusted_solid);
 };
 
 /// A height for a +x parity ray from a point, within a quarter of tolerance of it and clear of every curve end: two curves meeting at a corner can differ in their last bits, and a ray through that gap counts the corner wrong.

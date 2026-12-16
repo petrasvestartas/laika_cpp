@@ -1,9 +1,11 @@
 #include "bop.h"
 #include "brep_check.h"
+#include "brep_measure.h"
 #include "brep_sweep.h"
 #include "mini_test.h"
 #include "xform.h"
 #include <cmath>
+#include <tuple>
 
 using namespace laika_cpp;
 using namespace laika_cpp::mini_test;
@@ -281,4 +283,44 @@ MINI_TEST("BRep Check", "Thin Curved Solid Far From Origin") {
     BRep flipped = far;
     flipped.m_solids[0].shells[0].orientation = brep_reverse(flipped.m_solids[0].shells[0].orientation);
     MINI_CHECK(flags(flipped, Status::SolidInsideOut));
+}
+
+MINI_TEST("BRep Check", "Trimmed Cone And Torus Volume Parity") {
+    const double sweep = 7.0 * Tolerance::PI / 9.0;
+    const BRep cone_sector = brep_sweep::revolve(brep_sweep::face({
+        Curve::line(Point(1.1, 0, 0), Point(2.3, 0, 0)),
+        Curve::line(Point(2.3, 0, 0), Point(1.6, 0, 1.9)),
+        Curve::line(Point(1.6, 0, 1.9), Point(1.1, 0, 1.9)),
+        Curve::line(Point(1.1, 0, 1.9), Point(1.1, 0, 0))
+    }), Point(0, 0, 0), Vector(0, 0, 1), sweep);
+    const double cone_ref = 0.5 * sweep * (1.9 * (2.3 * 2.3 + 2.3 * 1.6 + 1.6 * 1.6) / 3.0 - 1.9 * 1.1 * 1.1);
+    const BRep torus_sector = brep_sweep::revolve(brep_sweep::face({
+        brep_sweep::arc(Point(2.2, 0, -0.65), Point(2.85, 0, 0), Point(2.2, 0, 0.65)),
+        Curve::line(Point(2.2, 0, 0.65), Point(2.2, 0, -0.65))
+    }), Point(0, 0, 0), Vector(0, 0, 1), sweep);
+    const double torus_ref = sweep * (2.2 * 0.5 * Tolerance::PI * 0.65 * 0.65 + 2.0 * 0.65 * 0.65 * 0.65 / 3.0);
+    const Xform pose = Xform::translation(17.3, -29.1, 41.7) * Xform::rotation(Vector(2, -1, 3), 0.83);
+    const Xform mirror = pose * Xform::scale_xyz(-1.0, 1.0, 1.0);
+    for (const auto& [base, ref, expect_kind] : {
+        std::tuple{cone_sector, cone_ref, Surface::Kind::Cone},
+        std::tuple{torus_sector, torus_ref, Surface::Kind::Torus}
+    }) {
+        MINI_CHECK(brep_check::check(base).valid());
+        MINI_CHECK(std::abs(brep_check::solid_volume(base) - ref) < 1e-11);
+        MINI_CHECK(std::abs(brep_check::solid_volume(base) - brep_measure::volume(base, 1e-10)) < 1e-10);
+        const BRep posed = base.transformed(pose);
+        MINI_CHECK(brep_check::check(posed).valid());
+        MINI_CHECK(std::abs(brep_check::solid_volume(posed) - ref) < 1e-11);
+        BRep left = base.transformed(mirror);
+        for (BRepSolid& s : left.m_solids)
+            for (BRepRef& sh : s.shells)
+                sh.orientation = brep_reverse(sh.orientation);
+        bool saw_left_analytic = false;
+        for (const Surface& s : left.m_surfaces)
+            if (s.kind() == expect_kind)
+                saw_left_analytic = saw_left_analytic || !s.right_handed();
+        MINI_CHECK(saw_left_analytic);
+        MINI_CHECK(brep_check::check(left).valid());
+        MINI_CHECK(std::abs(brep_check::solid_volume(left) - ref) < 1e-11);
+    }
 }

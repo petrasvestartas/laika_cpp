@@ -265,7 +265,7 @@ struct Checker {
         const auto kind = s.kind();
         const bool is_plane = kind == Surface::Kind::Plane;
         const Vector w0 = s.origin() - Point(centre[0], centre[1], centre[2]), sx = s.x(), sy = s.y(), sz = s.z();
-        const double handed = sx.cross(sy).dot(sz), wx = w0.dot(sx), wy = w0.dot(sy), wz = w0.dot(sz), R = s.radius();
+        const double handed = sx.cross(sy).dot(sz), wx = w0.dot(sx), wy = w0.dot(sy), wz = w0.dot(sz), R = s.radius(), r = s.minor();
         const double plane_g = is_plane ? w0.dot(sx.cross(sy)) / 3.0 : 0.0;
         auto primitive = [&](const UV& p) {
             if (is_plane)
@@ -276,6 +276,12 @@ struct Checker {
                     ? k * (R * (p[0] - origin) + wx * (std::sin(p[0]) - std::sin(origin)) - wy * (std::cos(p[0]) - std::cos(origin)))
                     : k * (R + wx * std::cos(p[0]) + wy * std::sin(p[0])) * (p[1] - origin);
             }
+            if (kind == Surface::Kind::Cone) {
+                const double sa = std::sin(r), ca = std::cos(r), c0 = R * ca - wz * sa, k = handed / 3.0;
+                return dir == 0
+                    ? k * (R + p[1] * sa) * (c0 * (p[0] - origin) + ca * (wx * (std::sin(p[0]) - std::sin(origin)) - wy * (std::cos(p[0]) - std::cos(origin))))
+                    : k * (c0 + ca * (wx * std::cos(p[0]) + wy * std::sin(p[0]))) * (p[1] - origin) * (R + 0.5 * (p[1] + origin) * sa);
+            }
             if (kind == Surface::Kind::Sphere) {
                 const double k = handed * R * R / 3.0;
                 if (dir == 0) {
@@ -284,6 +290,16 @@ struct Checker {
                 }
                 const double sv = std::sin(p[1]), sv0 = std::sin(origin);
                 return k * (R * (sv - sv0) + (wx * std::cos(p[0]) + wy * std::sin(p[0])) * (0.5 * (p[1] - origin) + 0.25 * (std::sin(2.0 * p[1]) - std::sin(2.0 * origin))) + 0.5 * wz * (sv * sv - sv0 * sv0));
+            }
+            if (kind == Surface::Kind::Torus) {
+                const double k = handed * r / 3.0;
+                if (dir == 0) {
+                    const double cv = std::cos(p[1]), sv = std::sin(p[1]);
+                    return k * (R + r * cv) * ((r + R * cv + wz * sv) * (p[0] - origin) + cv * (wx * (std::sin(p[0]) - std::sin(origin)) - wy * (std::cos(p[0]) - std::cos(origin))));
+                }
+                const double sv = std::sin(p[1]), sv0 = std::sin(origin), rw = R + wx * std::cos(p[0]) + wy * std::sin(p[0]);
+                return k * (R * r * (p[1] - origin) + (R * rw + r * r) * (sv - sv0) + r * rw * (0.5 * (p[1] - origin) + 0.25 * (std::sin(2.0 * p[1]) - std::sin(2.0 * origin)))
+                    - R * wz * (std::cos(p[1]) - std::cos(origin)) + 0.5 * r * wz * (sv * sv - sv0 * sv0));
             }
             const int chunks = std::max(1, (int)std::ceil(4.0 * std::abs(p[dir] - origin) / span));
             const double h = (p[dir] - origin) / chunks;
@@ -299,12 +315,16 @@ struct Checker {
         const double sign = dir == 0 ? 1.0 : -1.0;
         for (const Use& use : uses) {
             const Curve2d& c = b.m_curves_2d[use.curve];
-            if (is_plane && c.kind() == Curve::Kind::Line) {
-                const Point pm = c.point_at(0.5 * (use.s0 + use.s1));
-                total += sign * (use.s1 - use.s0) * plane_g * (pm[dir] - origin) * c.x()[1 - dir];
-                continue;
+            if (c.kind() == Curve::Kind::Line) {
+                if (c.x()[1 - dir] == 0.0)
+                    continue;
+                if (is_plane) {
+                    const Point pm = c.point_at(0.5 * (use.s0 + use.s1));
+                    total += sign * (use.s1 - use.s0) * plane_g * (pm[dir] - origin) * c.x()[1 - dir];
+                    continue;
+                }
             }
-            const int panels = c.kind() == Curve::Kind::Line ? 1 : 2;
+            const int panels = kind >= Surface::Kind::Plane && kind <= Surface::Kind::Torus ? (c.kind() == Curve::Kind::Line ? 4 : 8) : (c.kind() == Curve::Kind::Line ? 1 : 2);
             const double h = (use.s1 - use.s0) / panels;
             for (int k = 0; k < panels; ++k) {
                 const double a = use.s0 + k * h;

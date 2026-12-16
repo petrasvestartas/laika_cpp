@@ -5,8 +5,10 @@
 #include "brep_check.h"
 #include "brep_boolean.h"
 #include "brep_classify.h"
+#include "nurbs_memo.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -26,6 +28,17 @@ bool occupied(bool a, bool b, Operation operation) {
     return false;
 }
 
+/// The loosest of the operands' vertices, their edges and the fuzzy value
+double operand_tolerance(const DS& ds) {
+    double tolerance = std::max(ds.fuzzy, 1e-7);
+    for (const Edge& e : ds.edges)
+        tolerance = std::max(tolerance, e.tolerance);
+    for (const BRep* o : ds.operands)
+        for (const BRepVertex& v : o->m_vertices)
+            tolerance = std::max(tolerance, v.tolerance);
+    return tolerance;
+}
+
 /// A split face: loops of uses of its DS face, its state against the other operand (1 in, -1 out, 0 on) and its same-domain twin
 struct Piece {
     int face = -1;
@@ -36,6 +49,7 @@ struct Piece {
     int twin = -1;
     Point uv, point;
     bool has_point = false;
+    mutable std::optional<Region> region;
 };
 
 struct Builder {
@@ -244,7 +258,9 @@ struct Builder {
     }
 
     /// A piece as a region of its face's parameters
-    Region region_of(const Piece& piece) const {
+    const Region& region_of(const Piece& piece) const {
+        if (piece.region)
+            return *piece.region;
         const Face& f = ds.faces[piece.face];
         Region region;
         region.eps = f.region.eps;
@@ -261,12 +277,12 @@ struct Builder {
             }
             region.add_loop(std::move(l.polygons[k]), l.winds[k]);
         }
-        return region;
+        return piece.region.emplace(std::move(region));
     }
 
     bool inside_piece(const Piece& piece, Point uv) const {
         const Face& f = ds.faces[piece.face];
-        const Region region = region_of(piece);
+        const Region& region = region_of(piece);
         for (int d = 0; d < 2 && f.region.whole && !region.loops.empty(); ++d)
             if (f.region.period[d] > 0.0 && region.period[d] == 0.0)
                 uv[d] += std::round((0.5 * (region.lo[d] + region.hi[d]) - uv[d]) / f.region.period[d]) * f.region.period[d];
@@ -444,14 +460,12 @@ struct Builder {
         std::array<bool, 2> tried_solid{};
         std::array<std::unique_ptr<Mesh>, 2> meshes;
         std::array<bool, 2> meshed{};
-        std::array<BRep, 2> plain;
+        const double solid_tol = operand_tolerance(ds);
         const auto get_solid = [&](int o) -> const brep_classify::Solid* {
             if (!tried_solid[o]) {
                 tried_solid[o] = true;
                 try {
-                    if (!ds.brep(o).is_nurbs())
-                        plain[o] = ds.brep(o).as_nurbs();
-                    solids[o] = std::make_unique<brep_classify::Solid>(ds.brep(o).is_nurbs() ? ds.brep(o) : plain[o], false);
+                    solids[o] = std::make_unique<brep_classify::Solid>(ds.brep(o), solid_tol, true);
                 } catch (const std::exception& error) {
                     report.log.push_back(std::string("classifier: ") + error.what());
                 }
@@ -494,7 +508,7 @@ struct Builder {
                         on = on || s == brep_classify::State::Boundary;
                         if (k > 0 || state != 2)
                             continue;
-                        const Region region = region_of(piece);
+                        const Region& region = region_of(piece);
                         for (const auto& [u, v] : {std::pair{0.37, 0.63}, std::pair{0.63, 0.31}, std::pair{0.23, 0.77}})
                             if (const Point q(region.lo[0] + u * (region.hi[0] - region.lo[0]), region.lo[1] + v * (region.hi[1] - region.lo[1]), 0); region.state(q) == 1)
                                 points.push_back(ds.surface_of(ds.faces[piece.face]).point_at(q[0], q[1]));
@@ -749,16 +763,15 @@ struct Builder {
     /// BOPAlgo_BOP::BuildRC and BuildShape: the pieces each operation keeps, oriented, then shells and solids
     void build(Operation operation) {
         std::vector<BRepRef> faces;
-        for (const Piece& piece : pieces) {
+        for (Piece& piece : pieces) {
             const Face& f = ds.faces[piece.face];
             bool minus, plus;
             if (piece.state == 0) {
                 if (f.operand == 1)
                     continue;
-                Piece copy = piece;
-                if (!sample(copy))
+                if (!sample(piece))
                     continue;
-                const double sense = normal(piece, copy.point).dot(normal(pieces[piece.twin], copy.point));
+                const double sense = normal(piece, piece.point).dot(normal(pieces[piece.twin], piece.point));
                 minus = occupied(true, sense > 0.0, operation);
                 plus = occupied(false, sense < 0.0, operation);
             } else {
@@ -830,12 +843,30 @@ void grow_tolerances(BRep& b) {
 }
 
 void settle_ends(BRep& b, const std::vector<int>& sections, double tolerance) {
-    const auto settles_corner = [&](int edge, bool end, const Point& before, const Point& after) {
-        const int vtx = end ? b.m_edges[edge].end_vertex : b.m_edges[edge].start_vertex;
-        double max_before = 0.0, max_after = 0.0;
-        int seen = 0;
+    std::vector<bool> candidate(b.edge_count(), false);
+    std::vector<int> linear_sections;
+    for (int i : sections) {
+        const BRepEdge& e = b.m_edges[i];
+        if (e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex || b.m_curves_3d[e.curve_3d_index].kind() != Curve::Kind::Line
+            || std::any_of(e.pcurves.begin(), e.pcurves.end(), [&](const BRepCurveOnSurface& pc) {
+                return pc.curve_2d_index_2 >= 0 || b.m_curves_2d[pc.curve_2d_index].kind() != Curve::Kind::Line || b.m_surfaces[pc.surface_index].kind() != Surface::Kind::Plane;
+            }))
+            continue;
+        candidate[i] = true;
+        linear_sections.push_back(i);
+    }
+    if (linear_sections.empty())
+        return;
+    std::vector<std::array<std::vector<std::pair<int, bool>>, 2>> neighbours;
+    bool indexed = false;
+    const auto ensure_neighbours = [&]() {
+        if (indexed)
+            return;
+        indexed = true;
+        neighbours.resize(b.edge_count());
+        std::vector<BRepRef> ring;
         for (const BRepWire& w : b.m_wires) {
-            std::vector<BRepRef> ring;
+            ring.clear();
             for (const BRepRef& r : w.edges)
                 if ((r.orientation == BRepOrientation::Forward || r.orientation == BRepOrientation::Reversed)
                     && !b.m_edges[r.index].degenerated && b.m_edges[r.index].curve_3d_index >= 0)
@@ -844,35 +875,43 @@ void settle_ends(BRep& b, const std::vector<int>& sections, double tolerance) {
             if (n < 2)
                 continue;
             for (size_t k = 0; k < n; ++k) {
-                if (ring[k].index != edge)
+                const int edge = ring[k].index;
+                if (!candidate[edge])
                     continue;
-                const bool leave = (ring[k].orientation == BRepOrientation::Forward) == end;
-                const BRepRef& nb = ring[leave ? (k + 1) % n : (k + n - 1) % n];
-                if (nb.index == edge)
-                    continue;
-                const BRepEdge& ej = b.m_edges[nb.index];
-                const auto [r0, r1] = b.edge_range(nb.index);
-                const bool nb_end = ej.start_vertex != ej.end_vertex
-                    ? ej.end_vertex == vtx
-                    : ((nb.orientation == BRepOrientation::Forward) != leave);
-                const Point q = b.m_curves_3d[ej.curve_3d_index].point_at(nb_end ? r1 : r0);
-                const double db = before.distance(q), da = after.distance(q);
-                if (db <= tolerance && da > std::max(tolerance, db))
-                    return false;
-                max_before = std::max(max_before, db);
-                max_after = std::max(max_after, da);
-                ++seen;
+                for (int end = 0; end < 2; ++end) {
+                    const int vtx = end ? b.m_edges[edge].end_vertex : b.m_edges[edge].start_vertex;
+                    const bool leave = (ring[k].orientation == BRepOrientation::Forward) == static_cast<bool>(end);
+                    const BRepRef& nb = ring[leave ? (k + 1) % n : (k + n - 1) % n];
+                    if (nb.index == edge)
+                        continue;
+                    const BRepEdge& ej = b.m_edges[nb.index];
+                    const bool nb_end = ej.start_vertex != ej.end_vertex
+                        ? ej.end_vertex == vtx
+                        : ((nb.orientation == BRepOrientation::Forward) != leave);
+                    neighbours[edge][end].push_back({nb.index, nb_end});
+                }
             }
+        }
+    };
+    const auto settles_corner = [&](int edge, bool end, const Point& before, const Point& after) {
+        ensure_neighbours();
+        double max_before = 0.0, max_after = 0.0;
+        int seen = 0;
+        for (const auto& [nb_edge, nb_end] : neighbours[edge][end]) {
+            const BRepEdge& ej = b.m_edges[nb_edge];
+            const auto [r0, r1] = b.edge_range(nb_edge);
+            const Point q = b.m_curves_3d[ej.curve_3d_index].point_at(nb_end ? r1 : r0);
+            const double db = before.distance(q), da = after.distance(q);
+            if (db <= tolerance && da > std::max(tolerance, db))
+                return false;
+            max_before = std::max(max_before, db);
+            max_after = std::max(max_after, da);
+            ++seen;
         }
         return seen > 0 && max_before > tolerance && max_after < max_before;
     };
-    for (int i : sections) {
+    for (int i : linear_sections) {
         BRepEdge& e = b.m_edges[i];
-        if (e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex || b.m_curves_3d[e.curve_3d_index].kind() != Curve::Kind::Line
-            || std::any_of(e.pcurves.begin(), e.pcurves.end(), [&](const BRepCurveOnSurface& pc) {
-                return pc.curve_2d_index_2 >= 0 || b.m_curves_2d[pc.curve_2d_index].kind() != Curve::Kind::Line || b.m_surfaces[pc.surface_index].kind() != Surface::Kind::Plane;
-            }))
-            continue;
         const Curve& line = b.m_curves_3d[e.curve_3d_index];
         const auto [t0, t1] = b.edge_range(i);
         const auto foot = [&](double t, bool end, const BRepVertex& v) {
@@ -973,17 +1012,6 @@ void cover_crossings(BRep& b) {
 
 namespace {
 
-/// The loosest of the operands' vertices, their edges and the fuzzy value
-double operand_tolerance(const DS& ds) {
-    double tolerance = std::max(ds.fuzzy, 1e-7);
-    for (const Edge& e : ds.edges)
-        tolerance = std::max(tolerance, e.tolerance);
-    for (const BRep* o : ds.operands)
-        for (const BRepVertex& v : o->m_vertices)
-            tolerance = std::max(tolerance, v.tolerance);
-    return tolerance;
-}
-
 /// The check of a result, once for closes() and for what makes it untrustworthy although it closes: brep_check's statuses, an edge far looser than the operands allow (their vertices, and their edges as far as they run from their faces) among them
 brep_check::Report checked(const DS& ds, const BRep& result) {
     brep_check::Options options;
@@ -1022,7 +1050,7 @@ bool empty(const BRep& b) {
 }
 
 BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Report* report) {
-
+    const nurbs_memo::Scope memo_scope;
     Report local;
     Report& out = report ? *report : local;
     if (empty(a) || empty(b)) {
@@ -1114,7 +1142,34 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
     if (out.failure.empty())
         out.failure = check().valid() ? "" : "result fails the check: " + check().summary();
     // Where the analytic operands do not give a solid, their NURBS may: the result is then NURBS.
-    if (!out.failure.empty() && (!a.is_freeform() || !b.is_freeform()) && a.face_count() + b.face_count() <= 256) {
+    const auto has_nurbs_face = [](const BRep& m) {
+        return std::any_of(m.m_faces.begin(), m.m_faces.end(), [&](const BRepFace& f) {
+            return m.m_surfaces[f.surface_index].kind() == Surface::Kind::Nurbs;
+        });
+    };
+    bool retry_nurbs = !has_nurbs_face(a) && !has_nurbs_face(b);
+    if (!retry_nurbs) {
+        bool incomplete = false, analytic_split = false;
+        for (const std::string& line : out.log) {
+            incomplete = incomplete || line.rfind("FF incomplete:", 0) == 0 || line.rfind("EF incomplete:", 0) == 0;
+            if (line.rfind("face split:", 0) == 0)
+                if (const size_t at = line.rfind("(face "); at != std::string::npos && at + 7 < line.size()) {
+                    const BRep& src = line[at + 6] == 'B' ? b : a;
+                    const int loc = std::atoi(line.c_str() + at + 7);
+                    if (loc >= 0 && loc < src.face_count() && src.m_surfaces[src.m_faces[loc].surface_index].kind() != Surface::Kind::Nurbs)
+                        analytic_split = true;
+                }
+        }
+        size_t nurbs_sc = 0, nurbs_nn = 0;
+        for (const Section& sc : ds.curves) {
+            const bool na = ds.surface_of(ds.faces[sc.face_a]).kind() == Surface::Kind::Nurbs;
+            const bool nb = ds.surface_of(ds.faces[sc.face_b]).kind() == Surface::Kind::Nurbs;
+            nurbs_sc += na || nb;
+            nurbs_nn += na && nb;
+        }
+        retry_nurbs = !incomplete && ((nurbs_nn <= 1 && 8 * nurbs_sc <= ds.curves.size()) || (nurbs_nn == 0 && analytic_split));
+    }
+    if (!out.failure.empty() && retry_nurbs && (!a.is_freeform() || !b.is_freeform()) && a.face_count() + b.face_count() <= 256) {
         Report plain;
         const BRep through = apply(a.as_nurbs(false), b.as_nurbs(false), operation, fuzzy, &plain);
         if (plain.failure.empty()) {

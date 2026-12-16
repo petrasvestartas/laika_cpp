@@ -152,7 +152,7 @@ static std::string volume_text(const BRep& r, double& closure) {
 }
 
 static int valid_solid(const BRep& r) {
-    try { return r.is_valid() && r.is_solid(); } catch (...) { return 0; }
+    try { return r.is_solid(); } catch (...) { return 0; }
 }
 
 // position of every edge among the drawn ones (not degenerated, with a 3D curve), -1 for the rest
@@ -446,28 +446,70 @@ static std::string dump(const BRep& r) {
     return o.str();
 }
 
-static BRep apply(const BRep& a, const BRep& b, const std::string& op, double tol, std::string& notes) {
+#if __has_include("brep_check.h")
+static std::pair<bool, bool> valid_and_solid(const BRep& r, const brep_check::Report& chk) {
+    using S = brep_check::Status;
+    const auto solid_ok = [](const brep_check::Issue& i) {
+        return i.status == S::SolidInsideOut || i.status == S::LoopOrientation || i.status == S::SameParameter
+            || i.status == S::EdgeOffPCurve || i.status == S::VertexOffEdge || i.status == S::EdgeWithoutPCurve;
+    };
+    const bool valid = !r.m_faces.empty() && std::all_of(chk.issues.begin(), chk.issues.end(), [&](const brep_check::Issue& i) {
+        return solid_ok(i) || i.status == S::EdgeUses || i.status == S::ShellOpen || i.status == S::ShellNotOrientable;
+    });
+    const bool solid = !r.m_solids.empty() && !r.m_faces.empty() && std::all_of(chk.issues.begin(), chk.issues.end(), solid_ok);
+    return {valid, solid};
+}
+#endif
+
+static BRep apply(const BRep& a, const BRep& b, const std::string& op, double tol, std::string& notes, double& seconds, bool& valid, bool& solid) {
     using O = SCORE_OP;
     const O o = op == "intersection" ? O::Intersection : op == "union" ? O::Union : op == "xor" ? O::Xor : O::Difference;
     const BRep& first = op == "b-a" ? b : a;
     const BRep& second = op == "b-a" ? a : b;
+    const auto t0 = std::chrono::steady_clock::now();
 #ifdef SCORE_BOP
     bop::Report report;
-    const BRep r = bop::apply(first, second, o, tol, &report);
+    BRep r;
+    try {
+        r = bop::apply(first, second, o, tol, &report);
+    } catch (...) {
+        seconds = since(t0);
+        throw;
+    }
+    seconds = since(t0);
     std::vector<std::string> seen;
     for (const std::string& note : report.log)
         if (std::find(seen.begin(), seen.end(), note) == seen.end()) { seen.push_back(note); notes += (notes.empty() ? "" : "; ") + note; }
 #if __has_include("brep_check.h")
     // the check of what bop returned leads the message; SCORE_STEP=<file> also writes it, failed or not
-    notes = "check: " + brep_check::check(r).summary() + (notes.empty() ? "" : "; " + notes);
+    const brep_check::Report chk = brep_check::check(r);
+    std::tie(valid, solid) = valid_and_solid(r, chk);
+    notes = "check: " + chk.summary() + (notes.empty() ? "" : "; " + notes);
     if (const char* path = std::getenv("SCORE_STEP")) file_step::write_file_step_brep(r, path);
+#else
+    try { valid = r.is_valid(); } catch (...) {}
+    try { solid = r.is_solid(); } catch (...) {}
 #endif
     // a result bop itself declares untrustworthy is no result: FAIL with its reason (builds before Report::failure have none)
     if constexpr (requires { report.failure; })
         if (!report.failure.empty()) throw std::runtime_error("bop: " + report.failure + (notes.empty() ? "" : "; " + notes));
     return r;
 #else
-    return brep_boolean::apply(first, second, o, tol);
+    BRep r;
+    try {
+        r = brep_boolean::apply(first, second, o, tol);
+    } catch (...) {
+        seconds = since(t0);
+        throw;
+    }
+    seconds = since(t0);
+#if __has_include("brep_check.h")
+    try { std::tie(valid, solid) = valid_and_solid(r, brep_check::check(r)); } catch (...) {}
+#else
+    try { valid = r.is_valid(); } catch (...) {}
+    try { solid = r.is_solid(); } catch (...) {}
+#endif
+    return r;
 #endif
 }
 
@@ -505,17 +547,14 @@ int main(int argc, char** argv) {
     }
     BRep r;
     std::string notes;
-    const auto t0 = std::chrono::steady_clock::now();
+    double seconds = 0.0;
+    bool valid = false, solid = false;
     try {
-        r = apply(a, b, op, tol, notes);
+        r = apply(a, b, op, tol, notes, seconds, valid, solid);
     } catch (const std::exception& e) {
-        std::cout << "BOOL " << op << " FAIL " << since(t0) << " 0 0 0 0 0 nan " << clean(e.what()) << "\n";
+        std::cout << "BOOL " << op << " FAIL " << seconds << " 0 0 0 0 0 nan " << clean(e.what()) << "\n";
         return 0;
     }
-    const double seconds = since(t0);
-    bool valid = false, solid = false;
-    try { valid = r.is_valid(); } catch (...) {}
-    try { solid = r.is_solid(); } catch (...) {}
     std::cout << "BOOL " << op << " ok " << seconds << " " << r.face_count() << " " << r.edge_count() << " " << r.vertex_count() << " "
               << valid << " " << solid << " " << std::flush << volume_text(r, closure) << " " << clean(notes) << "\n" << std::flush;
 #ifdef SCORE_CLOSURE

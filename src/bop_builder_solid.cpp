@@ -219,10 +219,13 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
     std::vector<double> vol(list.size(), 0.0);
     std::vector<bool> hole(list.size(), false);
     std::vector<int> measured(list.size(), 0);
+    std::vector<std::optional<BRep>> parts(list.size());
     const auto measure = [&](size_t k, bool exact = false) {
         if (measured[k] > exact)
             return;
-        const BRep part = subset(result, list[k]);
+        if (!parts[k])
+            parts[k] = subset(result, list[k]);
+        const BRep& part = *parts[k];
         double gross = 0.0;
         const double fast = exact ? std::nan("") : brep_check::solid_volume(part, &gross);
         measured[k] = std::abs(fast) > 0.1 * gross ? 1 : 2;
@@ -239,7 +242,6 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
             measure(a, true), measure(b, true);
     };
     std::vector<int> around(list.size(), -1);
-    std::vector<std::optional<BRep>> parts(list.size());
     std::vector<std::optional<Mesh>> meshes(list.size());
     std::vector<std::optional<brep_classify::Solid>> solids(list.size());
     for (size_t h = 0; h < list.size() && list.size() > 1; ++h) {
@@ -277,15 +279,14 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
                 compared(o, static_cast<size_t>(around[h]));
             if (around[h] >= 0 && enclose_metric(o) >= enclose_metric(static_cast<size_t>(around[h])))
                 continue;
-            // The point classifier reads NURBS: a shell is converted and checked once, however many shells are asked against it.
             if (!parts[o])
-                parts[o] = subset(result, list[o]).as_nurbs();
+                parts[o] = subset(result, list[o]);
             const BRep& part = *parts[o];
             brep_classify::State state = brep_classify::State::Unknown;
             for (size_t i = 0; i < samples.size() && state != brep_classify::State::Inside && state != brep_classify::State::Outside; ++i)
                 try {
                     if (!solids[o])
-                        solids[o].emplace(part, false);
+                        solids[o].emplace(part, 1e-7, true);
                     state = brep_classify::point(*solids[o], samples[i], 1e-7);
                 } catch (const std::exception&) {
                 }

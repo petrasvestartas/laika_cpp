@@ -1,6 +1,7 @@
 #include "brep_measure.h"
 #include "brep_measure_polynomial.h"
 #include "brep_measure_plane.h"
+#include "nurbs_memo.h"
 #include "nurbsknot.h"
 #include <algorithm>
 #include <tuple>
@@ -1017,17 +1018,14 @@ Volume measure_unchecked(const BRep& brep, double tolerance, bool ribbons) {
 }
 
 Volume measure(const BRep& brep, double tolerance, bool ribbons) {
-
-    if (!brep.is_nurbs())
-        return measure(brep.as_nurbs(), tolerance, ribbons);
-
+    const nurbs_memo::Scope memo;
     if (!std::isfinite(tolerance) || tolerance <= 0.0)
         throw std::invalid_argument("Native BRep volume requires positive relative tolerance");
     if (brep.face_count() == 0)
         return {0.0, 0.0};
-    if (!brep.is_valid() || !brep.is_solid())
+    if (!brep.is_solid())
         throw std::invalid_argument("Native BRep volume requires a closed oriented solid");
-    return measure_unchecked(brep, tolerance, ribbons);
+    return measure_unchecked(brep.is_nurbs() ? brep : brep.as_nurbs(), tolerance, ribbons);
 }
 
 BRep single_solid(const BRep& brep, int solid_index) {
@@ -1119,15 +1117,16 @@ Volume volume_closure(const BRep& brep, double tolerance) {
 }
 
 Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance) {
+    const nurbs_memo::Scope memo;
     return measure_unchecked(single_solid(brep, solid_index), tolerance, true);
 }
 
 std::vector<std::array<double, 2>> faces(const BRep& brep, double tolerance) {
-
+    const nurbs_memo::Scope memo;
     if (!brep.is_nurbs())
         return faces(brep.as_nurbs(), tolerance);
 
-    if (!brep.is_valid() || !brep.is_solid())
+    if (!brep.is_solid())
         throw std::invalid_argument("Native BRep face measures require a closed oriented solid");
     const Frame bounds = frame(brep);
     Sums sums;
