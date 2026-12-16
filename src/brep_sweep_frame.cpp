@@ -2305,8 +2305,8 @@ BRep driven_general(const Polytope& p, const std::function<Xform(double)>& motio
                 if (cap < 0.0)
                     cap = def_cap;
                 const P2 u0 = u;
-                const double eps = 1e-4;
-                for (int it = 0; it < 12; ++it) {
+                const double eps = 1e-7;
+                for (int it = 0; it < 16; ++it) {
                     const double f = psi_at(u.x, u.y);
                     if (std::abs(f) < 1e-14)
                         break;
@@ -2327,7 +2327,7 @@ BRep driven_general(const Polytope& p, const std::function<Xform(double)>& motio
                 return u;
             };
             const auto project_clamped = [=](P2 u) {
-                const double cap = def_cap, eps = 1e-4;
+                const double cap = def_cap, eps = 1e-7;
                 if (u.x <= 0.0 || u.x >= 1.0) {
                     u.x = std::clamp(u.x, 0.0, 1.0);
                     const double y0 = u.y;
@@ -2475,17 +2475,59 @@ BRep driven_general(const Polytope& p, const std::function<Xform(double)>& motio
                             continue;
 
                         // Adaptive degree-5 splines for (u1, w1) and (u2, w2) along Psi = 0 to within 0.05 * tolerance in 3D.
-                        const auto sample_rr = [&](double s) {
+                        const auto raw_u = [&](double s) {
                             auto it = std::lower_bound(ch.begin(), ch.end(), s);
                             const size_t idx = it == ch.begin() ? 0 : std::min(sub.size() - 2, static_cast<size_t>(it - ch.begin() - 1));
                             const double f = ch[idx + 1] > ch[idx] ? (s - ch[idx]) / (ch[idx + 1] - ch[idx]) : 0.0;
                             P2 u = sub[idx] + (sub[idx + 1] - sub[idx]) * f;
                             u = (s <= 0.0 || s >= 1.0) ? project_clamped(u) : proj_psi(u);
-                            u.x = std::clamp(u.x, 0.0, 1.0);
-                            u.y = std::clamp(u.y, 0.0, 1.0);
-                            double w1 = 0, w2 = 0;
+                            if (u.x < 0.0 || u.x > 1.0 || u.y < 0.0 || u.y > 1.0)
+                                u = project_clamped(u);
+                            return P2{std::clamp(u.x, 0.0, 1.0), std::clamp(u.y, 0.0, 1.0)};
+                        };
+                        const auto raw_w = [&](const P2& u, double& w1, double& w2, double& l1, double& l2, Point& w3) {
+                            const double t1 = ta1 + (tb1 - ta1) * u.x, t2 = ta2 + (tb2 - ta2) * u.y;
+                            const auto [v10, v11] = vb1(t1);
+                            const auto [v20, v21] = vb2(t2);
+                            const auto [a1, d1] = r1(t1);
+                            const auto [a2, d2] = r2(t2);
+                            l1 = std::abs(v11 - v10) * d1.magnitude();
+                            l2 = std::abs(v21 - v20) * d2.magnitude();
+                            if (same_edge && std::abs(t2 - t1) < 1e-5 * (to - from))
+                                return w12_at(u.x, u.y, w1, w2, w3);
+                            const Vector c = d1.cross(d2);
+                            const double c2 = c.dot(c);
+                            if (c2 < 1e-20 * d1.dot(d1) * d2.dot(d2))
+                                return false;
+                            const Vector delta = a2 - a1;
+                            const double vr1 = delta.cross(d2).dot(c) / c2, vr2 = delta.cross(d1).dot(c) / c2;
+                            w1 = std::abs(v11 - v10) > 1e-14 ? (vr1 - v10) / (v11 - v10) : 0.5;
+                            w2 = std::abs(v21 - v20) > 1e-14 ? (vr2 - v20) / (v21 - v20) : 0.5;
+                            w3 = a1 + d1 * vr1;
+                            return true;
+                        };
+                        const auto sample_rr = [&](double s) {
+                            const P2 u = raw_u(s);
+                            double w1 = 0.5, w2 = 0.5, l1 = 0, l2 = 0;
                             Point w3;
-                            w12_at(u.x, u.y, w1, w2, w3);
+                            const bool ok = raw_w(u, w1, w2, l1, l2, w3);
+                            if (!ok || l1 < 1e-4 || l2 < 1e-4) {
+                                const double ds = 0.01;
+                                const double sa = s < 0.5 ? std::min(0.4, s + ds) : std::max(0.6, s - 2 * ds);
+                                const double sb = s < 0.5 ? std::min(0.5, s + 2 * ds) : std::max(0.5, s - ds);
+                                if (sb > sa + 1e-6) {
+                                    double w1a = w1, w2a = w2, l1a = 0, l2a = 0, w1b = w1, w2b = w2, l1b = 0, l2b = 0;
+                                    Point p3a, p3b;
+                                    if (raw_w(raw_u(sa), w1a, w2a, l1a, l2a, p3a) && raw_w(raw_u(sb), w1b, w2b, l1b, l2b, p3b)) {
+                                        const double t_ext = (s - sa) / (sb - sa);
+                                        if (!ok || l1 < 1e-4)
+                                            w1 = w1a + (w1b - w1a) * t_ext;
+                                        if (!ok || l2 < 1e-4)
+                                            w2 = w2a + (w2b - w2a) * t_ext;
+                                    }
+                                }
+                                w3 = sheets[i].eval(u.x, std::clamp(w1, 0.0, 1.0));
+                            }
                             return std::tuple<P2, P2, Point>{{u.x, std::clamp(w1, 0.0, 1.0)}, {u.y, std::clamp(w2, 0.0, 1.0)}, w3};
                         };
                         int fit_spans = std::clamp(static_cast<int>(sub.size()), 8, 256);

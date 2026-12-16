@@ -2098,6 +2098,17 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
         }
         const double small = std::max(1e-300, std::min(sa.size, sb.size)), size = std::max(sa.size, sb.size);
         const Context c{sa, sb, tol, size, 1e-14 * std::max(1.0, size), 0.02 * small, 1e-9 * small, 0.1 * small, 1e-6, std::vector<xyz>(through.begin(), through.end())};
+        const auto curve_reaches = [](const laika_cpp::Curve& curve, const P3& p, double reach) {
+            if (curve.point_at(bop::parameter(curve, p, curve.domain().first, curve.domain().second)).distance(p) <= reach)
+                return true;
+            if (curve.kind() == laika_cpp::Curve::Kind::Nurbs) {
+                const std::vector<double> sp = curve.nurbs().get_span_vector();
+                for (size_t s = 0; s + 1 < sp.size(); ++s)
+                    if (curve.point_at(0.5 * (sp[s] + sp[s + 1])).distance(p) <= reach)
+                        return true;
+            }
+            return false;
+        };
         if (exact_algebraic(sa, sb, tol)) {
             try {
                 bool whole = closed_form(c, result);
@@ -2107,7 +2118,7 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
                         break;
                     bool on = false;
                     for (const Curve& cv : result.curves)
-                        on = on || cv.curve.point_at(bop::parameter(cv.curve, p, cv.curve.domain().first, cv.curve.domain().second)).distance(p) <= reach;
+                        on = on || curve_reaches(cv.curve, p, reach);
                     for (const Point& pt : result.points)
                         on = on || pt.point.distance(p) <= reach;
                     whole = on;
@@ -2132,11 +2143,10 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
         try {
             bool whole = closed_form(c, result);
             for (size_t i = 0; i < found.size() && whole; i += found.size() / 24 + 1) {
+                const double reach = std::max({100 * c.tol, 1e-6 * c.size, 2.0 * c.tol / std::max(found[i].second, c.flat)});
                 bool on = found[i].second < c.flat;
-                for (size_t k = 0; k < result.curves.size() && !on; ++k) {
-                    const laika_cpp::Curve& curve = result.curves[k].curve;
-                    on = curve.point_at(bop::parameter(curve, P3(found[i].first.p), curve.domain().first, curve.domain().second)).distance(P3(found[i].first.p)) <= std::max(100 * c.tol, 1e-6 * c.size);
-                }
+                for (size_t k = 0; k < result.curves.size() && !on; ++k)
+                    on = curve_reaches(result.curves[k].curve, P3(found[i].first.p), reach);
                 whole = on;
             }
             if (whole)
