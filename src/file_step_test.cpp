@@ -999,8 +999,8 @@ MINI_TEST("FileStep", "BRep Read Unsupported Surface Throws") {
     std::string text = step_fixture("senses_cube.step");
     const size_t at = text.rfind("PLANE('',#");
     const size_t end = text.find(')', at);
-    text.replace(end, 1, ",1.,.F.)");
-    text.replace(at, 5, "OFFSET_SURFACE");
+    text.replace(end, 1, ",#35,.F.,.T.)");
+    text.replace(at, 5, "RECTANGULAR_TRIMMED_SURFACE");
     bool thrown = false;
     try {
         step_read_text(text, "offset_cube.step");
@@ -1638,5 +1638,215 @@ MINI_TEST("FileStep", "PreStandard Degree Cone And Empty Surface Remesh Guard") 
     MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
     MINI_CHECK(std::count_if(read[0].m_surfaces.begin(), read[0].m_surfaces.end(), [](const Surface& s) { return s.kind() == Surface::Kind::Cone; }) == 1);
     MINI_CHECK(std::abs(read[0].volume_exact() - 19.0 * pi / 3.0) < 1e-6);
+}
+MINI_TEST("FileStep", "OffsetSurface Analytic Swept And BSpline") {
+    const double pi = 3.14159265358979323846;
+    auto check_vol = [](const std::string& name, const std::string& body, double expected, double tol) {
+        const std::string path = serialization_path(name);
+        std::ofstream(path)
+            << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+            << body << "ENDSEC;\nEND-ISO-10303-21;\n";
+        const std::vector<BRep> read = file_step::read_file_step_breps(path);
+        std::filesystem::remove(path);
+        MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
+        MINI_CHECK(std::abs(read[0].volume_exact() - expected) < tol);
+    };
+    check_vol("offset_cyl.step",
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(0.,0.,4.));#3=CARTESIAN_POINT('',(3.,0.,0.));#4=CARTESIAN_POINT('',(3.,0.,4.));\n"
+        "#5=DIRECTION('',(0.,0.,1.));#6=DIRECTION('',(1.,0.,0.));#7=AXIS2_PLACEMENT_3D('',#1,#5,#6);#8=AXIS2_PLACEMENT_3D('',#2,#5,#6);\n"
+        "#9=PLANE('',#7);#10=OFFSET_SURFACE('',#9,0.,.F.);#11=OFFSET_SURFACE('',#9,4.,.F.);\n"
+        "#12=CYLINDRICAL_SURFACE('',#7,2.);#13=OFFSET_SURFACE('',#12,1.,.F.);\n"
+        "#14=CIRCLE('',#7,3.);#15=CIRCLE('',#8,3.);#16=VERTEX_POINT('',#3);#17=VERTEX_POINT('',#4);\n"
+        "#18=EDGE_CURVE('',#16,#16,#14,.T.);#19=EDGE_CURVE('',#17,#17,#15,.T.);\n"
+        "#20=ORIENTED_EDGE('',#18,.T.);#21=ORIENTED_EDGE('',#19,.F.);#22=ORIENTED_EDGE('',#18,.F.);#23=ORIENTED_EDGE('',#19,.T.);\n"
+        "#24=EDGE_LOOP('',(#20));#25=EDGE_LOOP('',(#21));#26=EDGE_LOOP('',(#22));#27=EDGE_LOOP('',(#23));\n"
+        "#28=FACE_OUTER_BOUND('',#24,.T.);#29=FACE_BOUND('',#25,.T.);#30=FACE_OUTER_BOUND('',#26,.T.);#31=FACE_OUTER_BOUND('',#27,.T.);\n"
+        "#32=ADVANCED_FACE('',(#28,#29),#13,.T.);#33=ADVANCED_FACE('',(#30),#10,.F.);#34=ADVANCED_FACE('',(#31),#11,.T.);\n"
+        "#35=CLOSED_SHELL('',(#32,#33,#34));#36=MANIFOLD_SOLID_BREP('',#35);\n", 36.0 * pi, 1e-6);
+    check_vol("offset_cone.step",
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(0.,0.,4.));#3=CARTESIAN_POINT('',(3.,0.,0.));#4=CARTESIAN_POINT('',(6.,0.,4.));\n"
+        "#5=DIRECTION('',(0.,0.,1.));#6=DIRECTION('',(1.,0.,0.));#7=AXIS2_PLACEMENT_3D('',#1,#5,#6);#8=AXIS2_PLACEMENT_3D('',#2,#5,#6);\n"
+        "#9=CONICAL_SURFACE('',#7,2.,0.6435011087932844);#10=OFFSET_SURFACE('',#9,0.8,.F.);#11=PLANE('',#7);#12=PLANE('',#8);\n"
+        "#13=CIRCLE('',#7,3.);#14=CIRCLE('',#8,6.);#15=VERTEX_POINT('',#3);#16=VERTEX_POINT('',#4);\n"
+        "#17=EDGE_CURVE('',#15,#15,#13,.T.);#18=EDGE_CURVE('',#16,#16,#14,.T.);\n"
+        "#19=ORIENTED_EDGE('',#17,.T.);#20=ORIENTED_EDGE('',#18,.F.);#21=ORIENTED_EDGE('',#17,.F.);#22=ORIENTED_EDGE('',#18,.T.);\n"
+        "#23=EDGE_LOOP('',(#19));#24=EDGE_LOOP('',(#20));#25=EDGE_LOOP('',(#21));#26=EDGE_LOOP('',(#22));\n"
+        "#27=FACE_OUTER_BOUND('',#23,.T.);#28=FACE_BOUND('',#24,.T.);#29=FACE_OUTER_BOUND('',#25,.T.);#30=FACE_OUTER_BOUND('',#26,.T.);\n"
+        "#31=ADVANCED_FACE('',(#27,#28),#10,.T.);#32=ADVANCED_FACE('',(#29),#11,.F.);#33=ADVANCED_FACE('',(#30),#12,.T.);\n"
+        "#34=CLOSED_SHELL('',(#31,#32,#33));#35=MANIFOLD_SOLID_BREP('',#34);\n", 84.0 * pi, 1e-6);
+    check_vol("offset_sphere.step",
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(0.,0.,-2.5));#3=CARTESIAN_POINT('',(0.,0.,2.5));\n"
+        "#4=DIRECTION('',(0.,0.,1.));#5=DIRECTION('',(1.,0.,0.));#6=AXIS2_PLACEMENT_3D('',#1,#4,#5);\n"
+        "#7=SPHERICAL_SURFACE('',#6,2.);#8=OFFSET_SURFACE('',#7,0.5,.F.);\n"
+        "#9=VERTEX_POINT('',#2);#10=VERTEX_POINT('',#3);#11=VERTEX_LOOP('',#9);#12=VERTEX_LOOP('',#10);\n"
+        "#13=FACE_BOUND('',#11,.T.);#14=FACE_BOUND('',#12,.T.);#15=ADVANCED_FACE('',(#13,#14),#8,.T.);\n"
+        "#16=CLOSED_SHELL('',(#15));#17=MANIFOLD_SOLID_BREP('',#16);\n", 125.0 * pi / 6.0, 1e-6);
+    check_vol("offset_torus.step",
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(5.5,0.,0.));#3=DIRECTION('',(0.,0.,1.));#4=DIRECTION('',(1.,0.,0.));\n"
+        "#5=AXIS2_PLACEMENT_3D('',#1,#3,#4);#6=TOROIDAL_SURFACE('',#5,4.,1.);#7=OFFSET_SURFACE('',#6,0.5,.F.);\n"
+        "#8=VERTEX_POINT('',#2);#9=VERTEX_LOOP('',#8);#10=FACE_BOUND('',#9,.T.);#11=ADVANCED_FACE('',(#10),#7,.T.);\n"
+        "#12=CLOSED_SHELL('',(#11));#13=MANIFOLD_SOLID_BREP('',#12);\n", 18.0 * pi * pi, 1e-6);
+
+    const std::string swept_bs_path = serialization_path("offset_swept_bspline.step");
+    std::ofstream(swept_bs_path)
+        << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        << "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=DIRECTION('',(1.,0.,0.));#3=DIRECTION('',(1.,0.,2.));#4=VECTOR('',#2,1.);#5=VECTOR('',#3,1.);\n"
+        << "#6=LINE('',#1,#4);#7=SURFACE_OF_LINEAR_EXTRUSION('',#6,#5);#8=OFFSET_SURFACE('',#7,1.,.F.);\n"
+        << "#10=CARTESIAN_POINT('',(0.,1.,0.));#11=CARTESIAN_POINT('',(2.,1.,0.));#12=CARTESIAN_POINT('',(3.,1.,2.));#13=CARTESIAN_POINT('',(1.,1.,2.));\n"
+        << "#14=VERTEX_POINT('',#10);#15=VERTEX_POINT('',#11);#16=VERTEX_POINT('',#12);#17=VERTEX_POINT('',#13);\n"
+        << "#18=DIRECTION('',(0.4472135954999579,0.,0.8944271909999159));#20=VECTOR('',#18,1.);\n"
+        << "#21=LINE('',#10,#4);#22=LINE('',#11,#20);#23=LINE('',#13,#4);#24=LINE('',#10,#20);\n"
+        << "#25=EDGE_CURVE('',#14,#15,#21,.T.);#26=EDGE_CURVE('',#15,#16,#22,.T.);#27=EDGE_CURVE('',#17,#16,#23,.T.);#28=EDGE_CURVE('',#14,#17,#24,.T.);\n"
+        << "#29=ORIENTED_EDGE('',*,*,#25,.T.);#30=ORIENTED_EDGE('',*,*,#26,.T.);#31=ORIENTED_EDGE('',*,*,#27,.F.);#32=ORIENTED_EDGE('',*,*,#28,.F.);\n"
+        << "#33=EDGE_LOOP('',(#29,#30,#31,#32));#34=FACE_OUTER_BOUND('',#33,.T.);#35=ADVANCED_FACE('',(#34),#8,.T.);\n"
+        << "#36=OPEN_SHELL('',(#35));#37=SHELL_BASED_SURFACE_MODEL('',(#36));\n"
+        << "#40=CARTESIAN_POINT('',(0.,0.,0.));#41=CARTESIAN_POINT('',(1.,0.,0.2));#42=CARTESIAN_POINT('',(2.,0.,0.));\n"
+        << "#43=CARTESIAN_POINT('',(0.,1.,0.));#44=CARTESIAN_POINT('',(1.,1.,0.2));#45=CARTESIAN_POINT('',(2.,1.,0.));\n"
+        << "#46=CARTESIAN_POINT('',(0.,2.,0.));#47=CARTESIAN_POINT('',(1.,2.,0.2));#48=CARTESIAN_POINT('',(2.,2.,0.));\n"
+        << "#49=B_SPLINE_SURFACE_WITH_KNOTS('',2,2,((#40,#43,#46),(#41,#44,#47),(#42,#45,#48)),.UNSPECIFIED.,.F.,.F.,.F.,(3,3),(3,3),(0.,1.),(0.,1.),.UNSPECIFIED.);\n"
+        << "#50=OFFSET_SURFACE('',#49,0.5,.F.);\n"
+        << "#57=CARTESIAN_POINT('',(0.,0.,0.5));#58=CARTESIAN_POINT('',(2.,0.,0.5));\n"
+        << "#59=CARTESIAN_POINT('',(2.,2.,0.5));#60=CARTESIAN_POINT('',(0.,2.,0.5));\n"
+        << "#61=CARTESIAN_POINT('',(1.,0.,0.6));#62=CARTESIAN_POINT('',(1.,2.,0.6));\n"
+        << "#63=DIRECTION('',(0.,1.,0.));#64=DIRECTION('',(0.,-1.,0.));#65=VECTOR('',#63,1.);#66=VECTOR('',#64,1.);\n"
+        << "#67=LINE('',#58,#65);#68=LINE('',#57,#66);\n"
+        << "#69=B_SPLINE_CURVE_WITH_KNOTS('',2,(#57,#61,#58),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.);\n"
+        << "#70=B_SPLINE_CURVE_WITH_KNOTS('',2,(#59,#62,#60),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.);\n"
+        << "#71=VERTEX_POINT('',#57);#72=VERTEX_POINT('',#58);#73=VERTEX_POINT('',#59);#74=VERTEX_POINT('',#60);\n"
+        << "#75=EDGE_CURVE('',#71,#72,#69,.T.);#76=EDGE_CURVE('',#72,#73,#67,.T.);#77=EDGE_CURVE('',#73,#74,#70,.T.);#78=EDGE_CURVE('',#74,#71,#68,.T.);\n"
+        << "#79=ORIENTED_EDGE('',*,*,#75,.T.);#80=ORIENTED_EDGE('',*,*,#76,.T.);#81=ORIENTED_EDGE('',*,*,#77,.T.);#82=ORIENTED_EDGE('',*,*,#78,.T.);\n"
+        << "#83=EDGE_LOOP('',(#79,#80,#81,#82));#84=FACE_OUTER_BOUND('',#83,.T.);#85=ADVANCED_FACE('',(#84),#50,.T.);\n"
+        << "#86=OPEN_SHELL('',(#85));#87=SHELL_BASED_SURFACE_MODEL('',(#86));\nENDSEC;\nEND-ISO-10303-21;\n";
+    const std::vector<BRep> off_shells = file_step::read_file_step_breps(swept_bs_path);
+    std::filesystem::remove(swept_bs_path);
+    MINI_CHECK(off_shells.size() == 2 && off_shells[0].is_valid() && off_shells[1].is_valid());
+    MINI_CHECK(std::abs(off_shells[0].m_surfaces[0].point_at(1.0, 0.5)[1] + 1.0) < 1e-6);
+    MINI_CHECK(std::abs(off_shells[1].m_surfaces[0].point_at(0.5, 0.5)[2] - 0.6) < 1e-4);
+}
+MINI_TEST("FileStep", "SweptSurface Periodic Seam Unwrap And Shifted PCurve") {
+    const double pi = 3.14159265358979323846;
+    const std::string path = serialization_path("swept_shifted_pcurve.step");
+    std::ofstream(path)
+        << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        << "#1=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-02),$,'','');\n"
+        << "#2=CARTESIAN_POINT('',(0.,0.,0.));#3=CARTESIAN_POINT('',(0.,0.,1.));#4=DIRECTION('',(0.,0.,1.));#5=DIRECTION('',(1.,0.,0.));#6=DIRECTION('',(0.,1.,0.));\n"
+        << "#7=DIRECTION('',(0.999999875,0.0005,0.));#8=AXIS2_PLACEMENT_3D('',#2,#4,#5);#9=AXIS2_PLACEMENT_3D('',#3,#4,#5);#10=AXIS2_PLACEMENT_3D('',#2,#4,#7);\n"
+        << "#11=DIRECTION('',(0.,-1.,0.));#12=DIRECTION('',(-1.,0.,0.));#13=AXIS2_PLACEMENT_3D('',#2,#11,#5);#14=AXIS2_PLACEMENT_3D('',#2,#12,#6);\n"
+        << "#15=AXIS1_PLACEMENT('',#2,#4);#16=CARTESIAN_POINT('',(2.,0.,0.));#17=CARTESIAN_POINT('',(2.3333333333333335,0.,0.3333333333333333));\n"
+        << "#18=CARTESIAN_POINT('',(2.6666666666666665,0.,0.6666666666666666));#19=CARTESIAN_POINT('',(3.,0.,1.));\n"
+        << "#20=B_SPLINE_CURVE_WITH_KNOTS('',3,(#16,#17,#18,#19),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);\n"
+        << "#21=SURFACE_OF_REVOLUTION('',#20,#15);#22=CYLINDRICAL_SURFACE('',#8,1.);#23=PLANE('',#8);#24=PLANE('',#9);#25=PLANE('',#13);#26=PLANE('',#14);\n"
+        << "#30=CARTESIAN_POINT('',(1.,0.,0.));#31=CARTESIAN_POINT('',(0.,1.,0.));#32=CARTESIAN_POINT('',(0.,2.,0.));\n"
+        << "#33=CARTESIAN_POINT('',(1.,0.,1.));#34=CARTESIAN_POINT('',(0.,1.,1.));#35=CARTESIAN_POINT('',(0.,3.,1.));\n"
+        << "#36=VERTEX_POINT('',#30);#37=VERTEX_POINT('',#31);#38=VERTEX_POINT('',#16);#39=VERTEX_POINT('',#32);\n"
+        << "#40=VERTEX_POINT('',#33);#41=VERTEX_POINT('',#34);#42=VERTEX_POINT('',#19);#43=VERTEX_POINT('',#35);\n"
+        << "#44=DIRECTION('',(1.,0.,0.));#45=DIRECTION('',(0.,1.,0.));#46=DIRECTION('',(0.,0.,1.));\n"
+        << "#49=VECTOR('',#44,1.);#50=VECTOR('',#45,1.);#51=VECTOR('',#46,1.);\n"
+        << "#54=CIRCLE('',#8,1.);#55=CIRCLE('',#9,1.);#56=CIRCLE('',#10,2.);#57=CIRCLE('',#9,3.);\n"
+        << "#58=LINE('',#30,#49);#59=LINE('',#31,#50);#60=LINE('',#33,#49);#61=LINE('',#34,#50);#62=LINE('',#30,#51);#63=LINE('',#31,#51);\n"
+        << "#64=B_SPLINE_CURVE_WITH_KNOTS('',3,(#16,#17,#18,#19),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);\n"
+        << "#65=CARTESIAN_POINT('',(0.,2.,0.));#66=CARTESIAN_POINT('',(0.,2.3333333333333335,0.3333333333333333));\n"
+        << "#67=CARTESIAN_POINT('',(0.,2.6666666666666665,0.6666666666666666));#68=CARTESIAN_POINT('',(0.,3.,1.));\n"
+        << "#69=B_SPLINE_CURVE_WITH_KNOTS('',3,(#65,#66,#67,#68),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);\n"
+        << "#70=CARTESIAN_POINT('',(0.,0.));#73=DIRECTION('',(1.,0.));#74=DIRECTION('',(0.,1.));#71=VECTOR('',#73,1.);#72=LINE('',#70,#71);\n"
+        << "#75=GEOMETRIC_REPRESENTATION_CONTEXT(2);\n"
+        << "#76=DEFINITIONAL_REPRESENTATION('',(#72),#75);#77=PCURVE('',#21,#76);\n"
+        << "#78=CARTESIAN_POINT('',(0.,1.));#79=LINE('',#78,#71);#80=DEFINITIONAL_REPRESENTATION('',(#79),#75);#81=PCURVE('',#21,#80);\n"
+        << "#82=VECTOR('',#74,1.);#83=LINE('',#70,#82);#84=DEFINITIONAL_REPRESENTATION('',(#83),#75);#85=PCURVE('',#21,#84);\n"
+        << "#86=CARTESIAN_POINT('',(1.5707963267948966,0.));#87=LINE('',#86,#82);#88=DEFINITIONAL_REPRESENTATION('',(#87),#75);#89=PCURVE('',#21,#88);\n"
+        << "#90=SURFACE_CURVE('',#56,(#77),.PCURVE_S1.);#91=SURFACE_CURVE('',#57,(#81),.PCURVE_S1.);\n"
+        << "#92=SURFACE_CURVE('',#64,(#85),.PCURVE_S1.);#93=SURFACE_CURVE('',#69,(#89),.PCURVE_S1.);\n"
+        << "#100=EDGE_CURVE('',#36,#37,#54,.T.);#101=EDGE_CURVE('',#40,#41,#55,.T.);#102=EDGE_CURVE('',#36,#38,#58,.T.);#103=EDGE_CURVE('',#37,#39,#59,.T.);\n"
+        << "#104=EDGE_CURVE('',#40,#42,#60,.T.);#105=EDGE_CURVE('',#41,#43,#61,.T.);#106=EDGE_CURVE('',#36,#40,#62,.T.);#107=EDGE_CURVE('',#37,#41,#63,.T.);\n"
+        << "#108=EDGE_CURVE('',#38,#39,#90,.T.);#109=EDGE_CURVE('',#42,#43,#91,.T.);#110=EDGE_CURVE('',#38,#42,#92,.T.);#111=EDGE_CURVE('',#39,#43,#93,.T.);\n"
+        << "#120=ORIENTED_EDGE('',*,*,#108,.T.);#121=ORIENTED_EDGE('',*,*,#111,.T.);#122=ORIENTED_EDGE('',*,*,#109,.F.);#123=ORIENTED_EDGE('',*,*,#110,.F.);\n"
+        << "#124=EDGE_LOOP('',(#120,#121,#122,#123));#125=FACE_OUTER_BOUND('',#124,.T.);#126=ADVANCED_FACE('',(#125),#21,.T.);\n"
+        << "#127=ORIENTED_EDGE('',*,*,#100,.F.);#128=ORIENTED_EDGE('',*,*,#106,.T.);#129=ORIENTED_EDGE('',*,*,#101,.T.);#130=ORIENTED_EDGE('',*,*,#107,.F.);\n"
+        << "#131=EDGE_LOOP('',(#127,#128,#129,#130));#132=FACE_OUTER_BOUND('',#131,.T.);#133=ADVANCED_FACE('',(#132),#22,.F.);\n"
+        << "#134=ORIENTED_EDGE('',*,*,#102,.T.);#135=ORIENTED_EDGE('',*,*,#108,.T.);#136=ORIENTED_EDGE('',*,*,#103,.F.);#137=ORIENTED_EDGE('',*,*,#100,.F.);\n"
+        << "#138=EDGE_LOOP('',(#134,#135,#136,#137));#139=FACE_OUTER_BOUND('',#138,.T.);#140=ADVANCED_FACE('',(#139),#23,.F.);\n"
+        << "#141=ORIENTED_EDGE('',*,*,#104,.T.);#142=ORIENTED_EDGE('',*,*,#109,.T.);#143=ORIENTED_EDGE('',*,*,#105,.F.);#144=ORIENTED_EDGE('',*,*,#101,.F.);\n"
+        << "#145=EDGE_LOOP('',(#141,#142,#143,#144));#146=FACE_OUTER_BOUND('',#145,.T.);#147=ADVANCED_FACE('',(#146),#24,.T.);\n"
+        << "#148=ORIENTED_EDGE('',*,*,#106,.F.);#149=ORIENTED_EDGE('',*,*,#102,.T.);#150=ORIENTED_EDGE('',*,*,#110,.T.);#151=ORIENTED_EDGE('',*,*,#104,.F.);\n"
+        << "#152=EDGE_LOOP('',(#148,#149,#150,#151));#153=FACE_OUTER_BOUND('',#152,.T.);#154=ADVANCED_FACE('',(#153),#25,.T.);\n"
+        << "#155=ORIENTED_EDGE('',*,*,#107,.T.);#156=ORIENTED_EDGE('',*,*,#105,.T.);#157=ORIENTED_EDGE('',*,*,#111,.F.);#158=ORIENTED_EDGE('',*,*,#103,.F.);\n"
+        << "#159=EDGE_LOOP('',(#155,#156,#157,#158));#160=FACE_OUTER_BOUND('',#159,.T.);#161=ADVANCED_FACE('',(#160),#26,.T.);\n"
+        << "#162=CLOSED_SHELL('',(#126,#133,#140,#147,#154,#161));#163=MANIFOLD_SOLID_BREP('',#162);\nENDSEC;\nEND-ISO-10303-21;\n";
+    const std::vector<BRep> read = file_step::read_file_step_breps(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
+    MINI_CHECK(std::abs(read[0].volume_exact() - 4.0 * pi / 3.0) < 1e-4);
+    const brep_measure::Volume vm = brep_measure::solid_volume_closure(read[0], 0);
+    MINI_CHECK(vm.closure_error < 0.02);
+    const std::vector<Mesh> meshes = read[0].face_meshes();
+    MINI_CHECK((int)meshes.size() == read[0].face_count());
+    for (const Mesh& m : meshes)
+        MINI_CHECK(m.number_of_faces() > 0);
+}
+MINI_TEST("FileStep", "PoleLune HoleOrientation And BSplineGapClosure") {
+    const double pi = 3.14159265358979323846;
+    const std::string hole_path = serialization_path("cw_outer_and_hole.step");
+    std::ofstream(hole_path)
+        << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        << "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=DIRECTION('',(0.,0.,1.));#3=DIRECTION('',(1.,0.,0.));#4=AXIS2_PLACEMENT_3D('',#1,#2,#3);#5=PLANE('',#4);\n"
+        << "#10=CARTESIAN_POINT('',(0.,0.,0.));#11=CARTESIAN_POINT('',(0.,4.,0.));#12=CARTESIAN_POINT('',(4.,4.,0.));#13=CARTESIAN_POINT('',(4.,0.,0.));\n"
+        << "#14=CARTESIAN_POINT('',(1.,1.,0.));#15=CARTESIAN_POINT('',(2.,1.,0.));#16=CARTESIAN_POINT('',(1.,2.,0.));\n"
+        << "#20=VERTEX_POINT('',#10);#21=VERTEX_POINT('',#11);#22=VERTEX_POINT('',#12);#23=VERTEX_POINT('',#13);\n"
+        << "#24=VERTEX_POINT('',#14);#25=VERTEX_POINT('',#15);#26=VERTEX_POINT('',#16);\n"
+        << "#30=B_SPLINE_CURVE_WITH_KNOTS('',1,(#10,#11),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n"
+        << "#31=B_SPLINE_CURVE_WITH_KNOTS('',1,(#11,#12),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n"
+        << "#32=B_SPLINE_CURVE_WITH_KNOTS('',1,(#12,#13),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n"
+        << "#33=B_SPLINE_CURVE_WITH_KNOTS('',1,(#13,#10),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n"
+        << "#34=B_SPLINE_CURVE_WITH_KNOTS('',1,(#14,#15),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n"
+        << "#35=B_SPLINE_CURVE_WITH_KNOTS('',1,(#15,#16),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n"
+        << "#36=B_SPLINE_CURVE_WITH_KNOTS('',1,(#16,#14),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n"
+        << "#40=EDGE_CURVE('',#20,#21,#30,.T.);#41=EDGE_CURVE('',#21,#22,#31,.T.);#42=EDGE_CURVE('',#22,#23,#32,.T.);#43=EDGE_CURVE('',#23,#20,#33,.T.);\n"
+        << "#44=EDGE_CURVE('',#24,#25,#34,.T.);#45=EDGE_CURVE('',#25,#26,#35,.T.);#46=EDGE_CURVE('',#26,#24,#36,.T.);\n"
+        << "#50=ORIENTED_EDGE('',*,*,#40,.T.);#51=ORIENTED_EDGE('',*,*,#41,.T.);#52=ORIENTED_EDGE('',*,*,#42,.T.);#53=ORIENTED_EDGE('',*,*,#43,.T.);\n"
+        << "#54=ORIENTED_EDGE('',*,*,#44,.F.);#55=ORIENTED_EDGE('',*,*,#46,.F.);#56=ORIENTED_EDGE('',*,*,#45,.F.);\n"
+        << "#60=EDGE_LOOP('',(#50,#51,#52,#53));#61=EDGE_LOOP('',(#54,#55,#56));\n"
+        << "#62=FACE_OUTER_BOUND('',#60,.T.);#63=FACE_BOUND('',#61,.T.);#64=ADVANCED_FACE('',(#62,#63),#5,.T.);\n"
+        << "#65=OPEN_SHELL('',(#64));#66=SHELL_BASED_SURFACE_MODEL('',(#65));\nENDSEC;\nEND-ISO-10303-21;\n";
+    const std::vector<BRep> hole = file_step::read_file_step_breps(hole_path);
+    std::filesystem::remove(hole_path);
+    MINI_CHECK(hole.size() == 1 && hole[0].is_valid());
+    const std::string lune_path = serialization_path("pole_lune_face_bound.step");
+    std::ofstream(lune_path)
+        << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        << "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=DIRECTION('',(0.,0.,1.));#3=DIRECTION('',(1.,0.,0.));#4=DIRECTION('',(0.,1.,0.));#5=DIRECTION('',(0.,-1.,0.));\n"
+        << "#6=AXIS2_PLACEMENT_3D('',#1,#2,#3);#7=AXIS2_PLACEMENT_3D('',#1,#5,#3);#8=AXIS2_PLACEMENT_3D('',#1,#3,#4);\n"
+        << "#9=SPHERICAL_SURFACE('',#6,2.);#10=PLANE('',#7);#11=PLANE('',#8);\n"
+        << "#12=CARTESIAN_POINT('',(0.,0.,2.));#13=CARTESIAN_POINT('',(0.,0.,-2.));#14=VERTEX_POINT('',#12);#15=VERTEX_POINT('',#13);\n"
+        << "#16=CIRCLE('',#7,2.);#17=CIRCLE('',#8,2.);#18=DIRECTION('',(0.,0.,-1.));#19=VECTOR('',#18,1.);#20=LINE('',#12,#19);\n"
+        << "#21=EDGE_CURVE('',#15,#14,#16,.T.);#22=EDGE_CURVE('',#14,#15,#17,.T.);#23=EDGE_CURVE('',#14,#15,#20,.T.);\n"
+        << "#24=ORIENTED_EDGE('',*,*,#21,.T.);#25=ORIENTED_EDGE('',*,*,#22,.T.);#26=EDGE_LOOP('',(#24,#25));\n"
+        << "#27=ORIENTED_EDGE('',*,*,#21,.F.);#28=ORIENTED_EDGE('',*,*,#23,.F.);#29=EDGE_LOOP('',(#27,#28));\n"
+        << "#30=ORIENTED_EDGE('',*,*,#22,.F.);#31=ORIENTED_EDGE('',*,*,#23,.T.);#32=EDGE_LOOP('',(#30,#31));\n"
+        << "#33=FACE_BOUND('',#26,.T.);#34=FACE_BOUND('',#29,.T.);#35=FACE_BOUND('',#32,.T.);\n"
+        << "#36=ADVANCED_FACE('',(#33),#9,.T.);#37=ADVANCED_FACE('',(#34),#10,.T.);#38=ADVANCED_FACE('',(#35),#11,.F.);\n"
+        << "#39=CLOSED_SHELL('',(#36,#37,#38));#40=MANIFOLD_SOLID_BREP('',#39);\nENDSEC;\nEND-ISO-10303-21;\n";
+    const std::vector<BRep> lune = file_step::read_file_step_breps(lune_path);
+    std::filesystem::remove(lune_path);
+    MINI_CHECK(lune.size() == 1 && lune[0].is_valid() && lune[0].is_solid());
+    MINI_CHECK(std::abs(lune[0].volume_exact() - 8.0 * pi / 3.0) < 1e-6);
+
+    const std::string gap_path = serialization_path("bspline_vertex_gap_closure.step");
+    std::ofstream(gap_path)
+        << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        << "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(2.,0.,0.));#3=CARTESIAN_POINT('',(0.,2.,0.));#4=CARTESIAN_POINT('',(2.,2.,0.));\n"
+        << "#5=B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#1,#3),(#2,#4)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);\n"
+        << "#6=CARTESIAN_POINT('',(1.,0.,0.));#7=CARTESIAN_POINT('',(1.,1.,0.));#8=CARTESIAN_POINT('',(0.,1.,0.));\n"
+        << "#9=CARTESIAN_POINT('',(0.998,1.004,0.));#10=CARTESIAN_POINT('',(1.004,0.998,0.));\n"
+        << "#11=VERTEX_POINT('',#1);#12=VERTEX_POINT('',#6);#13=VERTEX_POINT('',#7);#14=VERTEX_POINT('',#8);\n"
+        << "#15=DIRECTION('',(1.,0.,0.));#18=DIRECTION('',(0.,-1.,0.));#19=VECTOR('',#15,1.);#22=VECTOR('',#18,1.);\n"
+        << "#23=LINE('',#1,#19);#24=B_SPLINE_CURVE_WITH_KNOTS('',1,(#6,#9),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n"
+        << "#25=B_SPLINE_CURVE_WITH_KNOTS('',1,(#10,#8),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);#26=LINE('',#8,#22);\n"
+        << "#27=EDGE_CURVE('',#11,#12,#23,.T.);#28=EDGE_CURVE('',#12,#13,#24,.T.);#29=EDGE_CURVE('',#13,#14,#25,.T.);#30=EDGE_CURVE('',#14,#11,#26,.T.);\n"
+        << "#31=ORIENTED_EDGE('',*,*,#27,.T.);#32=ORIENTED_EDGE('',*,*,#28,.T.);#33=ORIENTED_EDGE('',*,*,#29,.T.);#34=ORIENTED_EDGE('',*,*,#30,.T.);\n"
+        << "#35=EDGE_LOOP('',(#31,#32,#33,#34));#36=FACE_OUTER_BOUND('',#35,.T.);#37=ADVANCED_FACE('',(#36),#5,.T.);\n"
+        << "#38=OPEN_SHELL('',(#37));#39=SHELL_BASED_SURFACE_MODEL('',(#38));\nENDSEC;\nEND-ISO-10303-21;\n";
+    const std::vector<BRep> gap = file_step::read_file_step_breps(gap_path);
+    std::filesystem::remove(gap_path);
+    MINI_CHECK(gap.size() == 1 && gap[0].is_valid());
 }
 }
