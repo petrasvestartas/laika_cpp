@@ -23,6 +23,108 @@ Box curve_box(const NurbsCurve& c, double grow) {
     return box;
 }
 
+bool nurbs_spans_overlap(const NurbsCurve& na, const NurbsCurve& nb, double gap) {
+    const int oa = na.order(), ca = na.cv_count(), ob = nb.order(), cb = nb.cv_count();
+    if (oa < 2 || ca < oa || ob < 2 || cb < ob)
+        return true;
+    for (int i = 0; i < ca; ++i)
+        if (!(na.weight(i) > 0.0))
+            return true;
+    for (int i = 0; i < cb; ++i)
+        if (!(nb.weight(i) > 0.0))
+            return true;
+    const auto make_boxes = [](const NurbsCurve& nc, double pad, Box& total, std::vector<Box>& spans) {
+        const int ord = nc.order(), n = nc.cv_count(), ns = n - ord + 1;
+        spans.resize(ns);
+        for (int i = 0; i < n; ++i) {
+            const Point p = nc.get_cv(i);
+            total.add(p, pad);
+            const int s0 = std::max(0, i - ord + 1), s1 = std::min(ns - 1, i);
+            for (int s = s0; s <= s1; ++s)
+                spans[s].add(p, pad);
+        }
+    };
+    Box ta, tb;
+    std::vector<Box> sa, sb;
+    make_boxes(na, gap, ta, sa);
+    make_boxes(nb, 0.0, tb, sb);
+    if (!ta.overlaps(tb))
+        return false;
+    for (const Box& xa : sa)
+        for (const Box& xb : sb)
+            if (xa.overlaps(xb))
+                return true;
+    return false;
+}
+
+Box curve_box(const Curve& c, double t0, double t1, double grow) {
+    const double lo = std::min(t0, t1), hi = std::max(t0, t1);
+    const auto kind = c.kind();
+    if (kind == Curve::Kind::Line) {
+        Box box;
+        box.add(c.point_at(lo), grow);
+        box.add(c.point_at(hi), grow);
+        return box;
+    }
+    if (kind == Curve::Kind::Circle || kind == Curve::Kind::Ellipse) {
+        constexpr double two_pi = 6.28318530717958647692, pi = 3.14159265358979323846;
+        Box box;
+        box.add(c.point_at(lo), grow);
+        box.add(c.point_at(hi), grow);
+        const double a = c.radius(), b = kind == Curve::Kind::Ellipse ? c.minor() : a;
+        const Vector cx = c.x(), cy = c.y();
+        for (int k = 0; k < 3; ++k) {
+            const double ax = a * cx[k], by = b * cy[k];
+            if (std::hypot(ax, by) <= 1e-15)
+                continue;
+            const double th = std::atan2(by, ax);
+            for (double cand : {th, th + pi}) {
+                const double s = lo + std::fmod(std::fmod(cand - lo, two_pi) + two_pi, two_pi);
+                if (s <= hi)
+                    box.add(c.point_at(s), grow);
+            }
+        }
+        return box;
+    }
+    if (kind == Curve::Kind::Nurbs) {
+        const NurbsCurve& nc = c.nurbs();
+        const auto [d0, d1] = nc.domain();
+        const int ord = nc.order(), n = nc.cv_count();
+        if (n >= ord && ord >= 2) {
+            const double a = std::max(d0, lo), b = std::min(d1, hi);
+            int s0 = 0, s1 = n - ord;
+            if (b > a) {
+                s0 = n - ord;
+                for (int m = 0; m < n - ord; ++m)
+                    if (nc.m_nurbsknot[m + ord - 1] > a) {
+                        s0 = m;
+                        break;
+                    }
+                s1 = s0;
+                for (int m = n - ord; m >= s0; --m)
+                    if (nc.m_nurbsknot[m + ord - 2] < b) {
+                        s1 = m;
+                        break;
+                    }
+            }
+            Box box;
+            bool ok = true;
+            for (int i = s0; i <= s1 + ord - 1 && ok; ++i) {
+                ok = nc.weight(i) > 0.0;
+                if (ok)
+                    box.add(nc.get_cv(i), grow);
+            }
+            if (ok)
+                return box;
+        }
+        return curve_box(nc, grow);
+    }
+    Curve piece = c;
+    if (hi > lo && piece.set_domain(lo, hi))
+        return curve_box(piece.nurbs(), grow);
+    return curve_box(c.nurbs(), grow);
+}
+
 Box surface_box(const NurbsSurface& s, double grow) {
     Box box;
     for (int i = 0; i < s.cv_count(0); ++i)
@@ -31,11 +133,51 @@ Box surface_box(const NurbsSurface& s, double grow) {
     return box;
 }
 
+bool nurbs_face_box(const Surface& form, const Region& region, double grow, Box& out) {
+    if (form.kind() != Surface::Kind::Nurbs)
+        return false;
+    const NurbsSurface& s = form.nurbs();
+    if (!s.is_valid())
+        return false;
+    std::array<int, 2> i0{0, 0}, i1{s.cv_count(0) - 1, s.cv_count(1) - 1};
+    for (int d = 0; d < 2; ++d) {
+        const auto [lo, hi] = s.domain(d);
+        const double pad = 0.02 * (region.hi[d] - region.lo[d]) + 1e-9 * (hi - lo);
+        const double a = std::max(lo, region.lo[d] - pad), b = std::min(hi, region.hi[d] + pad);
+        if (region.loops.empty() || region.lo[d] < lo - pad || region.hi[d] > hi + pad || b - a >= (1 - 1e-9) * (hi - lo) || b <= a)
+            continue;
+        const int ord = s.order(d), n = s.cv_count(d);
+        int s0 = n - ord;
+        for (int m = 0; m < n - ord; ++m)
+            if (s.m_nurbsknot[d][m + ord - 1] > a) {
+                s0 = m;
+                break;
+            }
+        int s1 = s0;
+        for (int m = n - ord; m >= s0; --m)
+            if (s.m_nurbsknot[d][m + ord - 2] < b) {
+                s1 = m;
+                break;
+            }
+        i0[d] = s0;
+        i1[d] = s1 + ord - 1;
+    }
+    Box box;
+    for (int i = i0[0]; i <= i1[0]; ++i)
+        for (int j = i0[1]; j <= i1[1]; ++j) {
+            if (!(s.weight(i, j) > 0.0))
+                return false;
+            box.add(s.get_cv(i, j), grow);
+        }
+    out = box;
+    return true;
+}
+
 bool analytic_face_box(const Surface& s, const Region& r, double grow, Box& out) {
     if (r.loops.empty())
         return false;
     const auto kind = s.kind();
-    if (kind != Surface::Kind::Plane && kind != Surface::Kind::Cylinder && kind != Surface::Kind::Cone && kind != Surface::Kind::Sphere)
+    if (kind != Surface::Kind::Plane && kind != Surface::Kind::Cylinder && kind != Surface::Kind::Cone && kind != Surface::Kind::Sphere && kind != Surface::Kind::Torus)
         return false;
     constexpr double two_pi = 6.28318530717958647692, half_pi = 1.57079632679489661923;
     std::array<double, 2> lo, hi;
@@ -80,7 +222,8 @@ bool analytic_face_box(const Surface& s, const Region& r, double grow, Box& out)
             w_lo[d] = std::min(w_lo[d], w[d]), w_hi[d] = std::max(w_hi[d], w[d]);
     }
     const Point o = s.origin();
-    const double R = s.radius();
+    const double major = kind == Surface::Kind::Torus ? s.radius() : 0.0;
+    const double minor = kind == Surface::Kind::Torus ? s.minor() : s.radius();
     Point p_lo(1e300, 1e300, 1e300), p_hi(-1e300, -1e300, -1e300);
     for (int d = 0; d < 3; ++d)
         for (double c : {w_lo[d], w_hi[d]}) {
@@ -91,7 +234,7 @@ bool analytic_face_box(const Surface& s, const Region& r, double grow, Box& out)
                 add_angle(vs, lo[1], hi[1], ang + 0.5 * two_pi);
             }
             for (double v : vs) {
-                const double val = o[d] + R * (c * std::cos(v) + sz[d] * std::sin(v));
+                const double val = o[d] + major * c + minor * (c * std::cos(v) + sz[d] * std::sin(v));
                 p_lo[d] = std::min(p_lo[d], val), p_hi[d] = std::max(p_hi[d], val);
             }
         }
@@ -360,7 +503,7 @@ struct Filler {
                 double grow = face.tolerance;
                 for (int e : face.edges)
                     grow = std::max(grow, ds.edges[e].tolerance);
-                if (!analytic_face_box(ds.surface_of(face), face.region, grow, face.box)) {
+                if (!analytic_face_box(ds.surface_of(face), face.region, grow, face.box) && !nurbs_face_box(ds.surface_of(face), face.region, grow, face.box)) {
                     face.patch = patch(ds.surface_of(face), face.region);
                     face.box = surface_box(face.patch, grow);
                 }
@@ -374,14 +517,8 @@ struct Filler {
                     used_v[ds.vertices[p.vertex].local] = true;
                     ds.vertices[p.vertex].tolerance = std::max(ds.vertices[p.vertex].tolerance, edge.tolerance);
                 }
-                if (!edge.degenerated) {
-                    const Curve& ec = ds.curve_of(edge);
-                    if (ec.kind() == Curve::Kind::Line) {
-                        edge.box.add(ec.point_at(edge.t0), edge.tolerance);
-                        edge.box.add(ec.point_at(edge.t1), edge.tolerance);
-                    } else
-                        edge.box = curve_box(ec.nurbs(), edge.tolerance);
-                }
+                if (!edge.degenerated)
+                    edge.box = curve_box(ds.curve_of(edge), edge.t0, edge.t1, edge.tolerance);
             }
             for (int i = 0; i < brep.vertex_count(); ++i)
                 if (used_v[i])
@@ -1865,6 +2002,7 @@ struct Filler {
     }
 
     void perform_ff() {
+        const std::shared_ptr<bop_ff::FaceCache> ff_cache = bop_ff::make_cache(ds.brep(0), ds.brep(1));
         std::vector<int> hits, ff_points;
         for (int fa : act_f[0]) {
             const int ia = ds.face_offset[0] + fa;
@@ -1877,7 +2015,7 @@ struct Filler {
                     continue;
                 bop_ff::Result r;
                 try {
-                    r = bop_ff::intersect(ds.brep(0), fa, ds.brep(1), fb, ds.fuzzy);
+                    r = bop_ff::intersect(ds.brep(0), fa, ds.brep(1), fb, ds.fuzzy, {}, ff_cache.get());
                 } catch (const std::exception& error) {
                     ds.log.push_back(std::string("FF ") + error.what());
                     continue;
@@ -1929,7 +2067,7 @@ struct Filler {
                         through.push_back(at(v));
                     bop_ff::Result again;
                     try {
-                        again = bop_ff::intersect(ds.brep(0), fa, ds.brep(1), fb, ds.fuzzy, through);
+                        again = bop_ff::intersect(ds.brep(0), fa, ds.brep(1), fb, ds.fuzzy, through, ff_cache.get());
                     } catch (const std::exception&) {
                     }
                     for (bop_ff::Curve& curve : again.curves) {
@@ -2305,7 +2443,8 @@ struct Filler {
                         if (nearest(ds.edges[e], curves[i].curve.point_at(t)).distance(curves[i].curve.point_at(t)) <= reach)
                             return true;
                     try {
-                        if (!curve_intersection::intersect(ds.curve_of(ds.edges[e]).nurbs(), curves[i].curve.nurbs(), ds.edges[e].tolerance + curves[i].tolerance + ds.fuzzy).points.empty())
+                        const NurbsCurve &na = ds.curve_of(ds.edges[e]).nurbs(), &nb = curves[i].curve.nurbs();
+                        if (nurbs_spans_overlap(na, nb, reach) && !curve_intersection::intersect(na, nb, reach).points.empty())
                             return true;
                     } catch (const std::exception&) {
                     }
@@ -2339,7 +2478,7 @@ struct Filler {
         if (ef && !ef->empty())
             std::stable_partition(std::lower_bound(candidates.begin(), candidates.end(), sources), candidates.end(),
                 [&](int v) { return std::find(ef->begin(), ef->end(), ds.real(v)) != ef->end(); });
-        Box box = curve_box(w.nurbs(), c.tolerance);
+        Box box = curve_box(w, t0, t1, c.tolerance);
         // What the vertices put on the curve held before (PutPaveOnCurve's saved tolerances), and those that found a pave of another vertex within the curve's tolerance or their own of where they lie.
         std::map<int, double> before;
         std::vector<std::pair<int, int>> twins;
@@ -2675,28 +2814,7 @@ struct Filler {
 
     Box section_box(int s) const {
         const PaveBlock& b = ds.blocks[s];
-        const Curve& w = ds.block_curve(b);
-        const double grow_by = ds.block_tolerance(b);
-        if (w.kind() == Curve::Kind::Nurbs) {
-            NurbsCurve piece = w.nurbs();
-            if (piece.trim(std::min(b.first.t, b.last.t), std::max(b.first.t, b.last.t)))
-                return curve_box(piece, grow_by);
-            return curve_box(w.nurbs(), grow_by);
-        }
-        Box out;
-        const int n = w.kind() == Curve::Kind::Line ? 1 : 16;
-        Point prev = ds.block_point(b, 0.0);
-        double max_chord = 0.0;
-        out.add(prev, grow_by);
-        for (int i = 1; i <= n; ++i) {
-            const Point p = ds.block_point(b, static_cast<double>(i) / n);
-            max_chord = std::max(max_chord, prev.distance(p));
-            prev = p;
-        }
-        const double sag = w.kind() == Curve::Kind::Line ? 0.0 : 0.25 * max_chord;
-        for (int i = 0; i <= n; ++i)
-            out.add(ds.block_point(b, static_cast<double>(i) / n), grow_by + sag);
-        return out;
+        return curve_box(ds.block_curve(b), b.first.t, b.last.t, ds.block_tolerance(b));
     }
 
     int split_section_block(int s, int v, double t) {
@@ -2799,10 +2917,13 @@ struct Filler {
                     }
                 } else {
                     try {
-                        const curve_intersection::Result found = curve_intersection::intersect(pa.nurbs(), pb.nurbs(), tol_ab);
-                        for (const curve_intersection::Hit& hit : found.points)
-                            if (!hit.tangent)
-                                crossings.push_back({true_parameter(pa, hit.a), true_parameter(pb, hit.b)});
+                        const NurbsCurve &na = pa.nurbs(), &nb = pb.nurbs();
+                        if (nurbs_spans_overlap(na, nb, tol_ab)) {
+                            const curve_intersection::Result found = curve_intersection::intersect(na, nb, tol_ab);
+                            for (const curve_intersection::Hit& hit : found.points)
+                                if (!hit.tangent)
+                                    crossings.push_back({true_parameter(pa, hit.a), true_parameter(pb, hit.b)});
+                        }
                     } catch (const std::exception&) {
                     }
                 }

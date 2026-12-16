@@ -1185,3 +1185,21 @@ MINI_TEST("BRep BOP", "Walked Section Keeps Its Start Beside A Seam") {
             MINI_CHECK(result.face_count() == counts[i][k][0] && result.edge_count() == counts[i][k][1] && result.vertex_count() == counts[i][k][2]);
         }
 }
+
+MINI_TEST("BRep BOP", "Lazy Analytic Patches And Cached FF") {
+    const BRep torus = BRep::create_torus(3.0, 0.8).transformed(Xform::rotation_x(25.0, true));
+    const BRep box = moved(BRep::create_box(4.0, 4.0, 3.0), 1.5, 0.5, -0.2);
+    const bop::DS ds = bop::fill(torus, box, 1e-7);
+    for (const bop::Face& f : ds.faces)
+        MINI_CHECK(!f.patch.is_valid() && f.box.lo[0] < f.box.hi[0]);
+    const auto cache = bop_ff::make_cache(torus, box);
+    const bop_ff::Result cached = bop_ff::intersect(torus, 0, box, 0, 1e-7, {}, cache.get());
+    const bop_ff::Result uncached = bop_ff::intersect(torus, 0, box, 0, 1e-7);
+    MINI_CHECK(cached.curves.size() == uncached.curves.size() && cached.same_domain == uncached.same_domain);
+    bop::Report ri, rd;
+    const BRep inter = bop::apply(torus, box, bop::Operation::Intersection, 1e-7, &ri);
+    const BRep diff = bop::apply(torus, box, bop::Operation::Difference, 1e-7, &rd);
+    MINI_CHECK(ri.solid && ri.failure.empty() && brep_check::check(inter).valid());
+    MINI_CHECK(rd.solid && rd.failure.empty() && brep_check::check(diff).valid());
+    MINI_CHECK(std::abs(inter.volume_exact() + diff.volume_exact() - torus.volume_exact()) < 1e-5);
+}

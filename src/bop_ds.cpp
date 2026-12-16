@@ -97,15 +97,23 @@ int Region::state(const Point& uv) const {
                     const Point& a = loop[k];
                     const Point& b = loop[(k + 1) % loop.size()];
                     // Near a segment that stands for a bulging pcurve, the pcurve itself decides.
-                    if (arcs[l].size() != loop.size() || segment_distance(q, a, b) > 2.0 * arcs[l][k].bulge + eps) {
+                    const bool line_seg = arcs[l].size() == loop.size() && arcs[l][k].curve &&
+                        (arcs[l][k].curve->kind() == Curve::Kind::Line ||
+                         (arcs[l][k].curve->kind() == Curve::Kind::Nurbs && arcs[l][k].curve->nurbs().cv_count() == 2));
+                    if (arcs[l].size() != loop.size() || line_seg || segment_distance(q, a, b) > 2.0 * arcs[l][k].bulge + eps) {
                         visit(a, b);
                         continue;
                     }
                     const Arc& arc = arcs[l][k];
                     const int n = 64;
+                    if (arc.sub.empty()) {
+                        arc.sub.reserve(n - 1);
+                        for (int m = 1; m < n; ++m)
+                            arc.sub.push_back(arc.curve->point_at(arc.t0 + (arc.t1 - arc.t0) * m / n) + arc.turn);
+                    }
                     Point from = a;
-                    for (int i = 1; i <= n && !on; ++i) {
-                        const Point to = i == n ? b : arc.curve->point_at(arc.t0 + (arc.t1 - arc.t0) * i / n) + arc.turn;
+                    for (int m = 1; m <= n && !on; ++m) {
+                        const Point& to = m == n ? b : arc.sub[m - 1];
                         visit(from, to);
                         from = to;
                     }
@@ -263,7 +271,7 @@ Region face_region(const BRep& brep, int face, double tolerance) {
                     for (double k : {0.25, 0.5, 0.75})
                         bulge = std::max(bulge, segment_distance(p.point_at(t0 + (f + k * (g - f)) * span) + turn, a, b));
                 loop.push_back(a);
-                arcs.push_back({&p, t0 + f * span, t0 + g * span, bulge, turn});
+                arcs.push_back({&p, t0 + f * span, t0 + g * span, bulge, turn, {}});
                 last = b;
             }
         }
@@ -571,9 +579,9 @@ std::array<double, 2> surface_period(const Surface& s) {
     if (s.kind() == Surface::Kind::Nurbs)
         return surface_period(s.nurbs());
     std::array<double, 2> p{s.period(0), s.period(1)};
-    if (s.kind() == Surface::Kind::Extrusion && p[0] == 0.0)
+    if (s.kind() == Surface::Kind::Extrusion && p[0] == 0.0 && s.profile().kind() == Curve::Kind::Nurbs)
         p[0] = surface_period(s.nurbs())[0];
-    if (s.kind() == Surface::Kind::Revolution && p[1] == 0.0)
+    if (s.kind() == Surface::Kind::Revolution && p[1] == 0.0 && s.profile().kind() == Curve::Kind::Nurbs)
         p[1] = surface_period(s.nurbs())[1];
     return p;
 }

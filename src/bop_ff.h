@@ -2,9 +2,13 @@
 
 #include "brep.h"
 #include <array>
+#include <memory>
 #include <vector>
 
 namespace laika_cpp::bop_ff {
+
+struct FaceCache;
+std::shared_ptr<FaceCache> make_cache(const BRep& a, const BRep& b);
 
 /// IntTools_Curve: a section curve and its pcurves on both faces over one parameter range, a pcurve in the true parameters of its surface; tolerance bounds its distance to both surfaces. Two analytic surfaces with a closed-form section give the line or conic it is and pcurves as the closed form has them.
 struct Curve {
@@ -34,6 +38,6 @@ struct Result {
 };
 
 /// IntTools_FaceFace::Perform: sections of the two supporting surfaces over the boxes of the faces' pcurves, within the face tolerances plus fuzzy: coincident faces are same_domain, tangent ones give points or curves, every curve carries the tolerance that bounds its distance to both surfaces. `through` are points a section is known to pass (where an edge of one face crosses the other): the walk starts from each as well, and a section through one is kept however short. Never throws.
-Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fuzzy, const std::vector<laika_cpp::Point>& through = {});
+Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fuzzy, const std::vector<laika_cpp::Point>& through = {}, FaceCache* cache = nullptr);
 
 }

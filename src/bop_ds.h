@@ -23,6 +23,7 @@ struct Region {
         const Curve* curve = nullptr;
         double t0 = 0.0, t1 = 0.0, bulge = 0.0;
         Vector turn{0, 0, 0}; // whole periods the piece is moved by
+        mutable std::vector<Point> sub{};
     };
     std::vector<std::vector<Point>> loops;
     std::vector<std::vector<Arc>> arcs; // per loop, one per segment or none

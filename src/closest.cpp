@@ -8,8 +8,10 @@
 #include "spatial_kdtree.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 namespace laika_cpp {
@@ -21,20 +23,32 @@ const int STACK_SIZE = 64;
 // ═══════════════════════════════════════════════════════════════════════════
 /// The grid a closest-point query samples, kept for the geometry last asked: a query on the same curve or surface window reads the points the one before evaluated. Geometry is the same where its layout, knots and control points are, value by value.
 struct SeedGrid {
+    std::uint64_t hash = 0;
     std::array<double, 12> layout{};
     std::vector<double> knots0, knots1, cv;
     std::vector<xyz> points;
 };
 
-template <class Fill>
+template <size_t Slots, class Fill>
 static const std::vector<xyz>& seed_grid(const std::array<double, 12>& layout, const std::vector<double>& knots0, const std::vector<double>& knots1, const std::vector<double>& cv, const Fill& fill) {
-    thread_local std::array<SeedGrid, 8> kept;
+    std::uint64_t hash = 14695981039346656037ull;
+    const auto mix = [&](double v) {
+        hash = (hash ^ std::bit_cast<std::uint64_t>(v == 0.0 ? 0.0 : v)) * 1099511628211ull;
+    };
+    for (double v : layout)
+        mix(v);
+    for (const std::vector<double>* vec : {&knots0, &knots1, &cv}) {
+        hash = (hash ^ static_cast<std::uint64_t>(vec->size())) * 1099511628211ull;
+        for (double v : *vec)
+            mix(v);
+    }
+    thread_local std::array<SeedGrid, Slots> kept;
     thread_local size_t next = 0;
     for (const SeedGrid& grid : kept)
-        if (grid.layout == layout && grid.cv == cv && grid.knots0 == knots0 && grid.knots1 == knots1)
+        if (grid.hash == hash && grid.layout == layout && grid.cv == cv && grid.knots0 == knots0 && grid.knots1 == knots1)
             return grid.points;
     SeedGrid& grid = kept[next++ % kept.size()];
-    grid = {layout, knots0, knots1, cv, {}};
+    grid = {hash, layout, knots0, knots1, cv, {}};
     fill(grid.points);
     return grid.points;
 }
@@ -50,7 +64,7 @@ static double curve_seed(const NurbsCurve& curve, const Point& test_point, doubl
     const double dt = (t1 - t0) / num_samples;
     const std::array<double, 12> key{double(curve.m_dim), double(curve.m_is_rat), double(curve.m_order), double(curve.m_cv_count), double(curve.m_cv_stride), t0, t1};
     static const std::vector<double> no_kv;
-    const std::vector<xyz>& points = seed_grid(key, curve.m_nurbsknot, no_kv, curve.m_cv, [&](std::vector<xyz>& grid) {
+    const std::vector<xyz>& points = seed_grid<256>(key, curve.m_nurbsknot, no_kv, curve.m_cv, [&](std::vector<xyz>& grid) {
         for (int i = 0; i <= num_samples; i++)
             grid.push_back(curve.point(t0 + i * dt));
     });
@@ -223,7 +237,7 @@ static std::vector<std::pair<double, double>> surface_seeds(
         fill(own);
     const std::array<double, 12> key{double(surface.m_dim), double(surface.m_is_rat), double(surface.m_order[0]), double(surface.m_order[1]), double(surface.m_cv_count[0]),
         double(surface.m_cv_count[1]), double(surface.m_cv_stride[0]), double(surface.m_cv_stride[1]), u0, u1, v0, v1};
-    const std::vector<xyz>& points = !whole ? own : seed_grid(key, surface.m_nurbsknot[0], surface.m_nurbsknot[1], surface.m_cv, fill);
+    const std::vector<xyz>& points = !whole ? own : seed_grid<64>(key, surface.m_nurbsknot[0], surface.m_nurbsknot[1], surface.m_cv, fill);
 
     for (size_t k = 0; k < dist.size(); k++)
         dist[k] = points[k].distance(test_point);
