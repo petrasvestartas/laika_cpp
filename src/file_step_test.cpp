@@ -4,6 +4,7 @@
 #include "nurbscurve.h"
 #include "nurbssurface.h"
 #include "nurbssurface_trimmed.h"
+#include "remesh_nurbssurface_grid.h"
 #include "brep.h"
 #include "brep_measure.h"
 #include "brep_acceptance.h"
@@ -1464,5 +1465,178 @@ MINI_TEST("FileStep", "Hollow Solid Writes And Reads Back As BRepWithVoids") {
     MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
     MINI_CHECK(read[0].solid_count() == 1 && read[0].shell_count() == 2 && read[0].face_count() == 12);
     MINI_CHECK(std::abs(read[0].volume_exact() - 784.0) < 1e-8 && std::abs(read[0].volume() - 784.0) < 1e-4);
+}
+MINI_TEST("FileStep", "SurfaceOfRevolution With Circle And Line Profiles") {
+    const double pi = 3.14159265358979323846;
+    const auto read_inline = [](const std::string& name, const std::string& data) {
+        const std::string path = serialization_path(name);
+        std::ofstream(path) << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+                            << data << "ENDSEC;\nEND-ISO-10303-21;\n";
+        const std::vector<BRep> res = file_step::read_file_step_breps(path);
+        std::filesystem::remove(path);
+        return res;
+    };
+    const std::vector<BRep> half_torus = read_inline("rev_circle.step",
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=DIRECTION('',(0.,0.,1.));#3=DIRECTION('',(1.,0.,0.));#4=DIRECTION('',(0.,-1.,0.));\n"
+        "#5=AXIS1_PLACEMENT('',#1,#2);#6=CARTESIAN_POINT('',(3.,0.,0.));#7=AXIS2_PLACEMENT_3D('',#6,#4,#3);#8=CIRCLE('',#7,1.);\n"
+        "#9=SURFACE_OF_REVOLUTION('',#8,#5);#10=AXIS2_PLACEMENT_3D('',#1,#2,#3);#11=PLANE('',#10);\n"
+        "#12=CIRCLE('',#10,4.);#13=CIRCLE('',#10,2.);#14=CARTESIAN_POINT('',(4.,0.,0.));#15=CARTESIAN_POINT('',(2.,0.,0.));\n"
+        "#16=VERTEX_POINT('',#14);#17=VERTEX_POINT('',#15);#18=EDGE_CURVE('',#16,#16,#12,.T.);#19=EDGE_CURVE('',#17,#17,#13,.T.);\n"
+        "#20=ORIENTED_EDGE('',*,*,#18,.T.);#21=ORIENTED_EDGE('',*,*,#19,.F.);#22=ORIENTED_EDGE('',*,*,#18,.F.);#23=ORIENTED_EDGE('',*,*,#19,.T.);\n"
+        "#24=EDGE_LOOP('',(#20));#25=EDGE_LOOP('',(#21));#26=FACE_OUTER_BOUND('',#24,.T.);#27=FACE_BOUND('',#25,.T.);\n"
+        "#28=EDGE_LOOP('',(#22));#29=EDGE_LOOP('',(#23));#30=FACE_OUTER_BOUND('',#28,.T.);#31=FACE_BOUND('',#29,.T.);\n"
+        "#32=ADVANCED_FACE('',(#26,#27),#9,.T.);#33=ADVANCED_FACE('',(#30,#31),#11,.F.);\n"
+        "#34=CLOSED_SHELL('',(#32,#33));#35=MANIFOLD_SOLID_BREP('',#34);\n");
+    MINI_CHECK(half_torus.size() == 1 && half_torus[0].is_valid() && half_torus[0].is_solid());
+    MINI_CHECK(std::any_of(half_torus[0].m_surfaces.begin(), half_torus[0].m_surfaces.end(), [](const Surface& s) {
+        return s.kind() == Surface::Kind::Revolution && s.profile().kind() == Curve::Kind::Circle;
+    }));
+    MINI_CHECK(std::abs(half_torus[0].volume_exact() - 3.0 * pi * pi) < 1e-6);
+
+    const std::vector<BRep> frustum = read_inline("rev_line.step",
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(0.,0.,2.));#3=DIRECTION('',(0.,0.,1.));#4=DIRECTION('',(1.,0.,0.));\n"
+        "#5=AXIS1_PLACEMENT('',#1,#3);#6=CARTESIAN_POINT('',(2.,0.,0.));#7=DIRECTION('',(-0.6,0.,0.8));#8=VECTOR('',#7,5.);#9=LINE('',#6,#8);\n"
+        "#10=SURFACE_OF_REVOLUTION('',#9,#5);#11=AXIS2_PLACEMENT_3D('',#1,#3,#4);#12=AXIS2_PLACEMENT_3D('',#2,#3,#4);\n"
+        "#13=PLANE('',#11);#14=PLANE('',#12);#15=CIRCLE('',#11,2.);#16=CIRCLE('',#12,0.5);\n"
+        "#17=CARTESIAN_POINT('',(0.5,0.,2.));#18=VERTEX_POINT('',#6);#19=VERTEX_POINT('',#17);\n"
+        "#20=EDGE_CURVE('',#18,#18,#15,.T.);#21=EDGE_CURVE('',#19,#19,#16,.T.);\n"
+        "#22=ORIENTED_EDGE('',*,*,#20,.T.);#23=ORIENTED_EDGE('',*,*,#21,.F.);#24=ORIENTED_EDGE('',*,*,#20,.F.);#25=ORIENTED_EDGE('',*,*,#21,.T.);\n"
+        "#26=EDGE_LOOP('',(#22));#27=EDGE_LOOP('',(#23));#28=FACE_OUTER_BOUND('',#26,.T.);#29=FACE_BOUND('',#27,.T.);\n"
+        "#30=EDGE_LOOP('',(#24));#31=EDGE_LOOP('',(#25));#32=FACE_OUTER_BOUND('',#30,.T.);#33=FACE_OUTER_BOUND('',#31,.T.);\n"
+        "#34=ADVANCED_FACE('',(#28,#29),#10,.T.);#35=ADVANCED_FACE('',(#32),#13,.F.);#36=ADVANCED_FACE('',(#33),#14,.T.);\n"
+        "#37=CLOSED_SHELL('',(#34,#35,#36));#38=MANIFOLD_SOLID_BREP('',#37);\n");
+    MINI_CHECK(frustum.size() == 1 && frustum[0].is_valid() && frustum[0].is_solid());
+    MINI_CHECK(std::any_of(frustum[0].m_surfaces.begin(), frustum[0].m_surfaces.end(), [](const Surface& s) {
+        return s.kind() == Surface::Kind::Revolution && s.profile().kind() == Curve::Kind::Line;
+    }));
+    MINI_CHECK(std::abs(frustum[0].volume_exact() - 3.5 * pi) < 1e-6);
+}
+MINI_TEST("FileStep", "Parabola Edge Curve And SurfaceOfLinearExtrusion") {
+    const double pi = 3.14159265358979323846;
+    const auto read_inline = [](const std::string& name, const std::string& data) {
+        const std::string path = serialization_path(name);
+        std::ofstream(path) << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+                            << data << "ENDSEC;\nEND-ISO-10303-21;\n";
+        const std::vector<BRep> res = file_step::read_file_step_breps(path);
+        std::filesystem::remove(path);
+        return res;
+    };
+    const std::vector<BRep> para = read_inline("parabola_prism.step",
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(0.,0.,3.));#3=CARTESIAN_POINT('',(1.,-2.,0.));#4=CARTESIAN_POINT('',(1.,2.,0.));\n"
+        "#5=CARTESIAN_POINT('',(1.,-2.,3.));#6=CARTESIAN_POINT('',(1.,2.,3.));#7=DIRECTION('',(0.,0.,1.));#8=DIRECTION('',(1.,0.,0.));#9=DIRECTION('',(0.,1.,0.));\n"
+        "#10=AXIS2_PLACEMENT_3D('',#1,#7,#8);#11=AXIS2_PLACEMENT_3D('',#2,#7,#8);#12=AXIS2_PLACEMENT_3D('',#3,#8,#9);\n"
+        "#13=PARABOLA('',#10,1.);#14=PARABOLA('',#11,1.);#15=VECTOR('',#7,3.);#16=SURFACE_OF_LINEAR_EXTRUSION('',#13,#15);\n"
+        "#17=PLANE('',#10);#18=PLANE('',#11);#19=PLANE('',#12);\n"
+        "#20=VECTOR('',#9,1.);#21=LINE('',#3,#20);#22=LINE('',#5,#20);#23=LINE('',#3,#15);#24=LINE('',#4,#15);\n"
+        "#25=VERTEX_POINT('',#3);#26=VERTEX_POINT('',#4);#27=VERTEX_POINT('',#5);#28=VERTEX_POINT('',#6);\n"
+        "#30=EDGE_CURVE('',#25,#26,#13,.T.);#31=EDGE_CURVE('',#25,#26,#21,.T.);#32=EDGE_CURVE('',#27,#28,#14,.T.);#33=EDGE_CURVE('',#27,#28,#22,.T.);\n"
+        "#34=EDGE_CURVE('',#25,#27,#23,.T.);#35=EDGE_CURVE('',#26,#28,#24,.T.);\n"
+        "#40=ORIENTED_EDGE('',*,*,#30,.T.);#41=ORIENTED_EDGE('',*,*,#31,.F.);\n"
+        "#42=ORIENTED_EDGE('',*,*,#32,.T.);#43=ORIENTED_EDGE('',*,*,#33,.F.);\n"
+        "#44=ORIENTED_EDGE('',*,*,#30,.F.);#45=ORIENTED_EDGE('',*,*,#34,.T.);#46=ORIENTED_EDGE('',*,*,#32,.T.);#47=ORIENTED_EDGE('',*,*,#35,.F.);\n"
+        "#48=ORIENTED_EDGE('',*,*,#31,.T.);#49=ORIENTED_EDGE('',*,*,#35,.T.);#50=ORIENTED_EDGE('',*,*,#33,.F.);#51=ORIENTED_EDGE('',*,*,#34,.F.);\n"
+        "#60=EDGE_LOOP('',(#40,#41));#61=EDGE_LOOP('',(#42,#43));#62=EDGE_LOOP('',(#44,#45,#46,#47));#63=EDGE_LOOP('',(#48,#49,#50,#51));\n"
+        "#70=FACE_OUTER_BOUND('',#60,.T.);#71=FACE_OUTER_BOUND('',#61,.T.);#72=FACE_OUTER_BOUND('',#62,.T.);#73=FACE_OUTER_BOUND('',#63,.T.);\n"
+        "#80=ADVANCED_FACE('',(#70),#17,.F.);#81=ADVANCED_FACE('',(#71),#18,.T.);#82=ADVANCED_FACE('',(#72),#16,.F.);#83=ADVANCED_FACE('',(#73),#19,.T.);\n"
+        "#90=CLOSED_SHELL('',(#80,#81,#82,#83));#91=MANIFOLD_SOLID_BREP('',#90);\n");
+    MINI_CHECK(para.size() == 1 && para[0].is_valid() && para[0].is_solid());
+    MINI_CHECK(std::count_if(para[0].m_curves_3d.begin(), para[0].m_curves_3d.end(), [](const Curve& c) { return c.kind() == Curve::Kind::Parabola; }) == 2);
+    MINI_CHECK(std::abs(para[0].volume_exact() - 8.0) < 1e-6);
+
+    const std::vector<BRep> ext = read_inline("extrusion_ellipse_mag.step",
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(0.,0.,5.));#3=CARTESIAN_POINT('',(3.,0.,0.));#4=CARTESIAN_POINT('',(3.,0.,5.));\n"
+        "#5=DIRECTION('',(0.,0.,1.));#6=DIRECTION('',(1.,0.,0.));#7=AXIS2_PLACEMENT_3D('',#1,#5,#6);#8=AXIS2_PLACEMENT_3D('',#2,#5,#6);\n"
+        "#9=ELLIPSE('',#7,3.,2.);#10=ELLIPSE('',#8,3.,2.);#11=VECTOR('',#5,5.);#12=SURFACE_OF_LINEAR_EXTRUSION('',#9,#11);\n"
+        "#13=PLANE('',#7);#14=PLANE('',#8);#15=VERTEX_POINT('',#3);#16=VERTEX_POINT('',#4);#17=LINE('',#3,#11);\n"
+        "#18=(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('2D',''));\n"
+        "#19=CARTESIAN_POINT('',(0.,0.));#20=CARTESIAN_POINT('',(6.283185307179586,0.));#21=CARTESIAN_POINT('',(0.,1.));\n"
+        "#22=DIRECTION('',(1.,0.));#23=DIRECTION('',(0.,1.));#24=VECTOR('',#22,1.);#25=VECTOR('',#23,1.);\n"
+        "#26=LINE('',#19,#24);#27=LINE('',#21,#24);#28=LINE('',#19,#25);#29=LINE('',#20,#25);\n"
+        "#30=DEFINITIONAL_REPRESENTATION('',(#26),#18);#31=DEFINITIONAL_REPRESENTATION('',(#27),#18);\n"
+        "#32=DEFINITIONAL_REPRESENTATION('',(#28),#18);#33=DEFINITIONAL_REPRESENTATION('',(#29),#18);\n"
+        "#34=PCURVE('',#12,#30);#35=PCURVE('',#12,#31);#36=PCURVE('',#12,#32);#37=PCURVE('',#12,#33);\n"
+        "#38=SURFACE_CURVE('',#9,(#34),.PCURVE_S1.);#39=SURFACE_CURVE('',#10,(#35),.PCURVE_S1.);#40=SEAM_CURVE('',#17,(#37,#36),.PCURVE_S1.);\n"
+        "#41=EDGE_CURVE('',#15,#15,#38,.T.);#42=EDGE_CURVE('',#16,#16,#39,.T.);#43=EDGE_CURVE('',#15,#16,#40,.T.);\n"
+        "#44=ORIENTED_EDGE('',*,*,#41,.T.);#45=ORIENTED_EDGE('',*,*,#43,.T.);#46=ORIENTED_EDGE('',*,*,#42,.F.);#47=ORIENTED_EDGE('',*,*,#43,.F.);\n"
+        "#48=ORIENTED_EDGE('',*,*,#41,.F.);#49=ORIENTED_EDGE('',*,*,#42,.T.);\n"
+        "#50=EDGE_LOOP('',(#44,#45,#46,#47));#51=EDGE_LOOP('',(#48));#52=EDGE_LOOP('',(#49));\n"
+        "#53=FACE_OUTER_BOUND('',#50,.T.);#54=FACE_OUTER_BOUND('',#51,.T.);#55=FACE_OUTER_BOUND('',#52,.T.);\n"
+        "#56=ADVANCED_FACE('',(#53),#12,.T.);#57=ADVANCED_FACE('',(#54),#13,.F.);#58=ADVANCED_FACE('',(#55),#14,.T.);\n"
+        "#59=CLOSED_SHELL('',(#56,#57,#58));#60=MANIFOLD_SOLID_BREP('',#59);\n");
+    MINI_CHECK(ext.size() == 1 && ext[0].is_valid() && ext[0].is_solid());
+    MINI_CHECK(std::any_of(ext[0].m_surfaces.begin(), ext[0].m_surfaces.end(), [](const Surface& s) {
+        return s.kind() == Surface::Kind::Extrusion && s.profile().kind() == Curve::Kind::Ellipse;
+    }));
+    MINI_CHECK(std::abs(ext[0].volume_exact() - 30.0 * pi) < 1e-6);
+}
+MINI_TEST("FileStep", "VertexLoop Apex Bound On Seamless Cone") {
+    const double pi = 3.14159265358979323846;
+    const std::string path = serialization_path("vertex_loop_cone.step");
+    std::ofstream(path)
+        << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        << "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(3.,0.,0.));#3=CARTESIAN_POINT('',(0.,0.,4.));\n"
+        << "#4=DIRECTION('',(0.,0.,1.));#5=DIRECTION('',(1.,0.,0.));#6=AXIS2_PLACEMENT_3D('',#1,#4,#5);\n"
+        << "#7=CONICAL_SURFACE('',#6,3.,-0.6435011087932844);#8=PLANE('',#6);#9=CIRCLE('',#6,3.);\n"
+        << "#10=VERTEX_POINT('',#2);#11=VERTEX_POINT('',#3);#12=EDGE_CURVE('',#10,#10,#9,.T.);\n"
+        << "#13=ORIENTED_EDGE('',*,*,#12,.T.);#14=ORIENTED_EDGE('',*,*,#12,.F.);\n"
+        << "#15=EDGE_LOOP('',(#13));#16=VERTEX_LOOP('',#11);#17=EDGE_LOOP('',(#14));\n"
+        << "#18=FACE_OUTER_BOUND('',#15,.T.);#19=FACE_BOUND('',#16,.T.);#20=FACE_OUTER_BOUND('',#17,.T.);\n"
+        << "#21=ADVANCED_FACE('',(#18,#19),#7,.T.);#22=ADVANCED_FACE('',(#20),#8,.F.);\n"
+        << "#23=CLOSED_SHELL('',(#21,#22));#24=MANIFOLD_SOLID_BREP('',#23);\nENDSEC;\nEND-ISO-10303-21;\n";
+    const std::vector<BRep> read = file_step::read_file_step_breps(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
+    MINI_CHECK(std::count_if(read[0].m_surfaces.begin(), read[0].m_surfaces.end(), [](const Surface& s) { return s.kind() == Surface::Kind::Cone; }) == 1);
+    MINI_CHECK(std::count_if(read[0].m_edges.begin(), read[0].m_edges.end(), [](const BRepEdge& e) { return e.degenerated; }) == 1);
+    MINI_CHECK(std::abs(read[0].volume_exact() - 12.0 * pi) < 1e-6);
+}
+MINI_TEST("FileStep", "TrimmedTo File Uncertainty Closed And Reversed Open BSpline") {
+    const std::string path = serialization_path("trimmed_to_bspline.step");
+    std::ofstream(path)
+        << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        << "#1=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-04),$,'','');\n"
+        << "#2=CARTESIAN_POINT('',(0.,0.,0.));#3=DIRECTION('',(0.,0.,1.));#4=DIRECTION('',(1.,0.,0.));#5=AXIS2_PLACEMENT_3D('',#2,#3,#4);#6=PLANE('',#5);\n"
+        << "#10=CARTESIAN_POINT('',(1.,0.,0.));#11=CARTESIAN_POINT('',(0.,1.,0.));#12=CARTESIAN_POINT('',(-1.,0.,0.));\n"
+        << "#13=CARTESIAN_POINT('',(0.,-1.,0.));#14=CARTESIAN_POINT('',(1.,5.E-05,0.));\n"
+        << "#15=B_SPLINE_CURVE_WITH_KNOTS('',2,(#10,#11,#12,#13,#14),.UNSPECIFIED.,.F.,.F.,(3,1,1,3),(0.,1.,2.,3.),.UNSPECIFIED.);\n"
+        << "#16=VERTEX_POINT('',#10);#17=EDGE_CURVE('',#16,#16,#15,.T.);#18=ORIENTED_EDGE('',*,*,#17,.T.);#19=EDGE_LOOP('',(#18));\n"
+        << "#20=FACE_OUTER_BOUND('',#19,.T.);#21=ADVANCED_FACE('',(#20),#6,.T.);#22=OPEN_SHELL('',(#21));#23=SHELL_BASED_SURFACE_MODEL('',(#22));\n"
+        << "#30=CARTESIAN_POINT('',(2.,0.,1.));#31=CARTESIAN_POINT('',(-1.,0.,1.));#32=CARTESIAN_POINT('',(0.,0.,1.));\n"
+        << "#33=CARTESIAN_POINT('',(1.,0.,1.));#34=CARTESIAN_POINT('',(0.,1.,1.));#35=AXIS2_PLACEMENT_3D('',#32,#3,#4);#36=PLANE('',#35);\n"
+        << "#37=B_SPLINE_CURVE_WITH_KNOTS('',1,(#30,#31),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n"
+        << "#38=DIRECTION('',(-1.,1.,0.));#39=DIRECTION('',(0.,-1.,0.));#40=VECTOR('',#38,1.);#41=VECTOR('',#39,1.);\n"
+        << "#42=LINE('',#33,#40);#43=LINE('',#34,#41);#44=VERTEX_POINT('',#32);#45=VERTEX_POINT('',#33);#46=VERTEX_POINT('',#34);\n"
+        << "#47=EDGE_CURVE('',#44,#45,#37,.T.);#48=EDGE_CURVE('',#45,#46,#42,.T.);#49=EDGE_CURVE('',#46,#44,#43,.T.);\n"
+        << "#50=ORIENTED_EDGE('',*,*,#47,.T.);#51=ORIENTED_EDGE('',*,*,#48,.T.);#52=ORIENTED_EDGE('',*,*,#49,.T.);\n"
+        << "#53=EDGE_LOOP('',(#50,#51,#52));#54=FACE_OUTER_BOUND('',#53,.T.);#55=ADVANCED_FACE('',(#54),#36,.T.);\n"
+        << "#56=OPEN_SHELL('',(#55));#57=SHELL_BASED_SURFACE_MODEL('',(#56));\nENDSEC;\nEND-ISO-10303-21;\n";
+    const std::vector<BRep> read = file_step::read_file_step_breps(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 2 && read[0].is_valid() && read[1].is_valid() && read[1].edge_count() == 3);
+    const Curve trimmed = read[1].edge_curve(0);
+    MINI_CHECK(trimmed.point_at(trimmed.domain().first).distance(Point(0, 0, 1)) < 1e-12 && trimmed.point_at(trimmed.domain().second).distance(Point(1, 0, 1)) < 1e-12);
+}
+MINI_TEST("FileStep", "PreStandard Degree Cone And Empty Surface Remesh Guard") {
+    const double pi = 3.14159265358979323846;
+    const Mesh empty = RemeshNurbsSurfaceGrid::from_u_v_q(NurbsSurface(), 0, 0, 20.0, 0.005);
+    MINI_CHECK(empty.number_of_vertices() == 0 && empty.number_of_faces() == 0);
+
+    const std::string path = serialization_path("unitless_degree_cone.step");
+    std::ofstream(path)
+        << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));\nENDSEC;\nDATA;\n"
+        << "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(0.,0.,1.));#3=CARTESIAN_POINT('',(2.,0.,0.));#4=CARTESIAN_POINT('',(3.,0.,1.));\n"
+        << "#5=DIRECTION('',(0.,0.,1.));#6=DIRECTION('',(1.,0.,0.));#7=AXIS2_PLACEMENT_3D('',#1,#5,#6);#8=AXIS2_PLACEMENT_3D('',#2,#5,#6);\n"
+        << "#9=CONICAL_SURFACE('',#7,2.,45.);#10=PLANE('',#7);#11=PLANE('',#8);#12=CIRCLE('',#7,2.);#13=CIRCLE('',#8,3.);\n"
+        << "#14=VERTEX_POINT('',#3);#15=VERTEX_POINT('',#4);#16=EDGE_CURVE('',#14,#14,#12,.T.);#17=EDGE_CURVE('',#15,#15,#13,.T.);\n"
+        << "#18=ORIENTED_EDGE('',*,*,#16,.T.);#19=ORIENTED_EDGE('',*,*,#17,.F.);#20=ORIENTED_EDGE('',*,*,#16,.F.);#21=ORIENTED_EDGE('',*,*,#17,.T.);\n"
+        << "#22=EDGE_LOOP('',(#18));#23=EDGE_LOOP('',(#19));#24=FACE_BOUND('',#22,.T.);#25=FACE_BOUND('',#23,.T.);\n"
+        << "#26=EDGE_LOOP('',(#20));#27=EDGE_LOOP('',(#21));#28=FACE_BOUND('',#26,.T.);#29=FACE_BOUND('',#27,.T.);\n"
+        << "#30=FACE_SURFACE('',(#24,#25),#9,.T.);#31=FACE_SURFACE('',(#28),#10,.F.);#32=FACE_SURFACE('',(#29),#11,.T.);\n"
+        << "#33=CLOSED_SHELL('',(#30,#31,#32));#34=MANIFOLD_SOLID_BREP('',#33);\nENDSEC;\nEND-ISO-10303-21;\n";
+    const std::vector<BRep> read = file_step::read_file_step_breps(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
+    MINI_CHECK(std::count_if(read[0].m_surfaces.begin(), read[0].m_surfaces.end(), [](const Surface& s) { return s.kind() == Surface::Kind::Cone; }) == 1);
+    MINI_CHECK(std::abs(read[0].volume_exact() - 19.0 * pi / 3.0) < 1e-6);
 }
 }

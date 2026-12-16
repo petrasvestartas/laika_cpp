@@ -1018,37 +1018,6 @@ static NurbsSurface build_analytic_nurbs(const AnFace& an, int su0, int nsu, dou
     return srf;
 }
 
-/// Rational surface of revolution of a profile about the frame's z axis: four quarter arcs in u from angle phi0, the profile in v.
-static NurbsSurface revolution_nurbs(const Axis2& a, const NurbsCurve& profile, double phi0) {
-
-    std::vector<double> ca;
-    std::vector<double> sa;
-    std::vector<double> cw;
-    std::tie(ca, sa, cw) = arc_nodes(phi0 / PI_2, 4);
-    const int nv = profile.cv_count();
-    NurbsSurface srf(3, true, 3, profile.order(), 9, nv);
-    srf.m_nurbsknot[0] = quarter_knots(4);
-    srf.m_nurbsknot[1] = profile.m_nurbsknot;
-
-    for (int j = 0; j < nv; j++) {
-        const Point p = profile.get_cv(j);
-        const double w = profile.weight(j);
-        const Point o = a.origin + a.az * (p - a.origin).dot(a.az);
-        const Vector r = p - o;
-        const Vector q = a.az.cross(r);
-
-        for (int i = 0; i < 9; i++) {
-            const Point c = o + r * ca[i] + q * sa[i];
-            const double wij = cw[i] * w;
-
-            if (!srf.set_cv_4d(i, j, wij * c[0], wij * c[1], wij * c[2], wij))
-                return NurbsSurface();
-        }
-    }
-
-    return srf.is_valid() ? srf : NurbsSurface();
-}
-
 /// Bilinear patch of the plane with axis a over [u0, u1] x [v0, v1].
 static NurbsSurface plane_surface(const Axis2& a, double u0, double u1, double v0, double v1) {
 
@@ -1222,6 +1191,24 @@ static NurbsCurve circle_nurbs(const Axis2& a, double rad, const Point& vs, cons
     return crv;
 }
 
+/// Exact polynomial arc of the parabola (axis a, focal distance focal) from vs to ve.
+static NurbsCurve parabola_nurbs(const Axis2& a, double focal, const Point& vs, const Point& ve) {
+
+    Curve p = Curve::parabola(a.origin, a.ax, a.ay, focal, -1.0, 1.0);
+    double t0 = p.closest_parameter(vs), t1 = p.closest_parameter(ve);
+
+    if (!std::isfinite(t0 + t1) || t0 == t1)
+        return NurbsCurve();
+
+    if (t0 > t1) {
+        p.reverse();
+        t0 = -t0;
+        t1 = -t1;
+    }
+
+    return p.set_domain(t0, t1) ? p.nurbs() : NurbsCurve();
+}
+
 /// Exact rational arc of the hyperbola (axis a, semi-axes ra, rb) from vs to ve: one conic span, weight cosh of half the parameter span.
 static NurbsCurve hyperbola_nurbs(const Axis2& a, double ra, double rb, const Point& vs, const Point& ve) {
 
@@ -1347,20 +1334,50 @@ public:
     /// Construct over a parsed file.
     explicit StepReader(const StepFile& s) : sf(s) {}
 
-    /// Radians per plane angle unit of the first GLOBAL_UNIT_ASSIGNED_CONTEXT: its CONVERSION_BASED_UNIT factor (degrees), else 1.
+    /// Numeric value of a *_MEASURE_WITH_UNIT parameter, typed or bare.
+    static std::vector<double> measure_nums(const StepSubEntity* sub) {
+
+        if (!sub || sub->params.empty())
+            return {};
+
+        const std::vector<double> direct = nums(sub->params);
+
+        return direct.empty() ? nums(sub->params[0].list) : direct;
+    }
+
+    /// Radians per plane angle unit of the first GLOBAL_UNIT_ASSIGNED_CONTEXT (or standalone PLANE_ANGLE_UNIT, or degree cones in unitless pre-standard files).
     double angle_unit() const {
 
-        for (int id : sf.ids_of_type("GLOBAL_UNIT_ASSIGNED_CONTEXT"))
-            for (int unit : list_refs(get(id)->find("GLOBAL_UNIT_ASSIGNED_CONTEXT")->params)) {
-                const StepEntity* u = get(unit);
-                const StepSubEntity* conversion = u && u->has("PLANE_ANGLE_UNIT") ? u->find("CONVERSION_BASED_UNIT") : nullptr;
-                const StepEntity* measure = conversion ? get(first_ref(conversion->params)) : nullptr;
-                const StepSubEntity* with_unit = measure ? measure->find("PLANE_ANGLE_MEASURE_WITH_UNIT") : nullptr;
-                const std::vector<double> factor = with_unit && !with_unit->params.empty() ? nums(with_unit->params[0].list) : std::vector<double>();
+        const auto unit_factor = [&](int unit) -> std::optional<double> {
+            const StepEntity* u = get(unit);
 
-                if (u && u->has("PLANE_ANGLE_UNIT"))
-                    return factor.empty() ? 1.0 : factor[0];
-            }
+            if (!u || !u->has("PLANE_ANGLE_UNIT"))
+                return std::nullopt;
+
+            const StepSubEntity* conversion = u->find("CONVERSION_BASED_UNIT");
+            const StepEntity* measure = conversion ? get(first_ref(conversion->params)) : nullptr;
+            const StepSubEntity* with_unit = measure ? measure->find("PLANE_ANGLE_MEASURE_WITH_UNIT") : nullptr;
+            const std::vector<double> factor = measure_nums(with_unit);
+
+            return factor.empty() ? 1.0 : factor[0];
+        };
+
+        for (int id : sf.ids_of_type("GLOBAL_UNIT_ASSIGNED_CONTEXT"))
+            for (int unit : list_refs(get(id)->find("GLOBAL_UNIT_ASSIGNED_CONTEXT")->params))
+                if (const auto f = unit_factor(unit))
+                    return *f;
+
+        for (int unit : sf.ids_of_type("PLANE_ANGLE_UNIT"))
+            if (const auto f = unit_factor(unit))
+                return *f;
+
+        for (int id : sf.ids_of_type("CONICAL_SURFACE")) {
+            const StepSubEntity* cone = get(id)->find("CONICAL_SURFACE");
+            const std::vector<double> rr = cone ? nums(cone->params) : std::vector<double>();
+
+            if (rr.size() > 1 && std::abs(rr[1]) >= PI_2 && std::abs(rr[1]) < 90.0)
+                return PI / 180.0;
+        }
 
         return 1.0;
     }
@@ -1369,8 +1386,7 @@ public:
     double uncertainty() const {
 
         for (int id : sf.ids_of_type("UNCERTAINTY_MEASURE_WITH_UNIT")) {
-            const StepSubEntity* u = get(id)->find("UNCERTAINTY_MEASURE_WITH_UNIT");
-            const std::vector<double> value = u && !u->params.empty() ? nums(u->params[0].list) : std::vector<double>();
+            const std::vector<double> value = measure_nums(get(id)->find("UNCERTAINTY_MEASURE_WITH_UNIT"));
 
             if (!value.empty())
                 return value[0];
@@ -1679,36 +1695,125 @@ public:
         return plane_surface(a, u0 - pad_u, u1 + pad_u, v0 - pad_v, v1 + pad_v);
     }
 
-    /// Axis of a SURFACE_OF_REVOLUTION as a frame (origin on the axis, ax toward the swept B-spline's first control point off the axis, az along the axis) with that B-spline; none otherwise.
-    std::optional<std::pair<Axis2, NurbsCurve>> revolution(int id) {
+    /// The file's LINE, CIRCLE, ELLIPSE, PARABOLA or HYPERBOLA behind a curve entity; none otherwise.
+    std::optional<Curve> curve_of(int curve_id, int depth = 0) {
 
-        const StepEntity* e = get(id);
-        const StepSubEntity* sub = e ? e->find("SURFACE_OF_REVOLUTION") : nullptr;
-        const std::vector<int> refs = sub ? all_refs(sub->params) : std::vector<int>();
-        const StepSubEntity* axis = refs.size() > 1 && get(refs[1]) ? get(refs[1])->find("AXIS1_PLACEMENT") : nullptr;
-        const std::vector<int> ax_refs = axis ? all_refs(axis->params) : std::vector<int>();
-        const NurbsCurve profile = ax_refs.size() > 1 ? get_nurbs_curve(refs[0]) : NurbsCurve();
+        const StepEntity* e = get(curve_id);
 
-        if (!profile.is_valid())
+        if (!e || depth > MAX_DEPTH)
             return std::nullopt;
 
-        Axis2 a;
-        a.origin = get_point(ax_refs[0]);
-        a.az = get_direction(ax_refs[1]);
-        a.az = a.az * (1.0 / a.az.magnitude());
+        if (const StepSubEntity* trim = e->find("TRIMMED_CURVE"))
+            return curve_of(basis_curve_of(first_ref(trim->params)), depth + 1);
 
-        for (int j = 0; j < profile.cv_count() && !a.ok; j++) {
-            const Vector r = profile.get_cv(j) - a.origin;
-            const Vector radial = r - a.az * r.dot(a.az);
+        if (const auto line = line_of(curve_id))
+            return line->second.magnitude() > 0.0 ? std::optional<Curve>(Curve::line(line->first, line->second, 0.0, 1.0)) : std::nullopt;
 
-            if (radial.magnitude() > 1e-9 * (1.0 + r.magnitude())) {
-                a.ax = radial * (1.0 / radial.magnitude());
-                a.ay = a.az.cross(a.ax);
-                a.ok = true;
+        for (const char* type : {"CIRCLE", "ELLIPSE", "PARABOLA", "HYPERBOLA"})
+            if (const StepSubEntity* conic = e->find(type)) {
+                const Axis2 a = get_axis2(first_ref(conic->params));
+                const std::vector<double> rr = nums(conic->params);
+                const bool two = e->has("ELLIPSE") || e->has("HYPERBOLA");
+
+                if (!a.ok || rr.empty() || !(rr[0] > 0.0) || (two && (rr.size() < 2 || !(rr[1] > 0.0))))
+                    return std::nullopt;
+
+                if (e->has("PARABOLA"))
+                    return Curve::parabola(a.origin, a.ax, a.ay, rr[0], -1.0, 1.0);
+
+                if (e->has("HYPERBOLA"))
+                    return Curve::hyperbola(a.origin, a.ax, a.ay, rr[0], rr[1], -1.0, 1.0);
+
+                return two ? Curve::ellipse(a.origin, a.ax, a.ay, rr[0], rr[1]) : Curve::circle(a.origin, a.ax, a.ay, rr[0]);
             }
+
+        return std::nullopt;
+    }
+
+    /// Profile curve of a swept surface: B-spline, analytic curve or trimmed curve.
+    std::optional<Curve> swept_curve_of(int curve_id, int depth = 0) {
+
+        const StepEntity* e = get(curve_id);
+
+        if (!e || depth > MAX_DEPTH)
+            return std::nullopt;
+
+        if (const StepSubEntity* trim = e->find("TRIMMED_CURVE")) {
+            const int basis = basis_curve_of(first_ref(trim->params));
+            std::optional<Curve> c = swept_curve_of(basis, depth + 1);
+
+            if (!c || trim->params.size() < 4)
+                return c;
+
+            double t[2] = {NAN, NAN};
+
+            for (int k = 0; k < 2; ++k)
+                for (const StepParam& item : trim->params[2 + k].list)
+                    if (item.str == "PARAMETER_VALUE" && !item.list.empty())
+                        t[k] = item.list[0].num;
+
+            const auto line3 = line_of(basis);
+            const double scale = c->period() > 0.0 ? angle_unit() : line3 ? line3->second.magnitude() : 1.0;
+
+            if (std::isfinite(t[0] + t[1]) && t[0] != t[1] && scale > 0.0)
+                c->set_domain(std::min(t[0] * scale, t[1] * scale), std::max(t[0] * scale, t[1] * scale));
+
+            return c;
         }
 
-        return a.ok ? std::optional<std::pair<Axis2, NurbsCurve>>({a, profile}) : std::nullopt;
+        if (curve_params(*e)) {
+            const NurbsCurve nc = get_nurbs_curve(curve_id);
+
+            return nc.is_valid() ? std::optional<Curve>(Curve(nc)) : std::nullopt;
+        }
+
+        return curve_of(curve_id, depth);
+    }
+
+    /// SURFACE_OF_REVOLUTION or SURFACE_OF_LINEAR_EXTRUSION with its STEP pcurve parameter scales (u_scale, v_scale); none otherwise.
+    std::optional<std::tuple<Surface, double, double>> swept_surface(int id) {
+
+        const StepEntity* e = get(id);
+
+        if (const StepSubEntity* rev = e ? e->find("SURFACE_OF_REVOLUTION") : nullptr) {
+            const std::vector<int> refs = all_refs(rev->params);
+            const StepSubEntity* axis = refs.size() > 1 && get(refs[1]) ? get(refs[1])->find("AXIS1_PLACEMENT") : nullptr;
+            const std::vector<int> ax_refs = axis ? all_refs(axis->params) : std::vector<int>();
+            const std::optional<Curve> profile = !ax_refs.empty() ? swept_curve_of(basis_curve_of(refs[0])) : std::nullopt;
+            const Vector z = ax_refs.size() > 1 ? get_direction(ax_refs[1]) : Vector(0, 0, 1);
+
+            if (!profile || !profile->is_valid() || !(z.magnitude() > 1e-12))
+                return std::nullopt;
+
+            const auto line3 = line_of(basis_curve_of(refs[0]));
+            const double vs = profile->period() > 0.0 ? angle_unit() : line3 && line3->second.magnitude() > 0.0 ? line3->second.magnitude() : 1.0;
+
+            return std::make_tuple(Surface::revolution(get_point(ax_refs[0]), z, *profile, 0.0, 2.0 * PI), angle_unit(), vs);
+        }
+
+        if (const StepSubEntity* ext = e ? e->find("SURFACE_OF_LINEAR_EXTRUSION") : nullptr) {
+            const std::vector<int> refs = all_refs(ext->params);
+            const std::optional<Curve> profile = refs.size() > 1 ? swept_curve_of(basis_curve_of(refs[0])) : std::nullopt;
+            const StepEntity* ve = refs.size() > 1 ? get(refs[1]) : nullptr;
+            const StepSubEntity* vec = ve ? ve->find("VECTOR") : nullptr;
+            const std::vector<double> mag = vec ? nums(vec->params) : std::vector<double>();
+            const Vector dir = vec ? get_direction(first_ref(vec->params)) : Vector(0, 0, 0);
+
+            if (!profile || !profile->is_valid() || mag.empty() || !(std::abs(mag[0]) > 0.0) || !(dir.magnitude() > 1e-12))
+                return std::nullopt;
+
+            const Vector axis = dir.normalized() * mag[0];
+
+            if (profile->kind() == Curve::Kind::Line && profile->x().cross(axis.normalized()).magnitude() <= 1e-12)
+                return std::nullopt;
+
+            const auto line3 = line_of(basis_curve_of(refs[0]));
+            const double us = profile->period() > 0.0 ? angle_unit() : line3 && line3->second.magnitude() > 0.0 ? line3->second.magnitude() : 1.0;
+
+            return std::make_tuple(Surface::extrusion(*profile, axis, 0.0, 1.0), us, std::abs(mag[0]));
+        }
+
+        return std::nullopt;
     }
 
     /// CYLINDRICAL, CONICAL, SPHERICAL or TOROIDAL_SURFACE as an analytic face; kind 0 otherwise.
@@ -1740,9 +1845,22 @@ public:
                 return an;
 
             const std::vector<double> rr = nums(sub->params);
-            an.kind = (int)i + 2;
-            an.radius = rr.empty() ? 0.0 : rr[0];
-            an.r2 = rr.size() > 1 ? rr[1] * (an.kind == 3 ? angle_unit() : 1.0) : 0.0;
+            int kind = (int)i + 2;
+            double radius = rr.empty() ? 0.0 : rr[0];
+            double r2 = rr.size() > 1 ? rr[1] * (kind == 3 ? angle_unit() : 1.0) : 0.0;
+
+            if (kind == 5 && radius == 0.0 && r2 > 0.0) {
+                kind = 4;
+                radius = r2;
+                r2 = 0.0;
+            }
+
+            if (!std::isfinite(radius) || !std::isfinite(r2) || (kind == 3 ? radius < 0.0 : radius <= 0.0) || (kind == 5 && r2 <= 0.0))
+                return AnFace();
+
+            an.kind = kind;
+            an.radius = radius;
+            an.r2 = r2;
 
             return an;
         }
@@ -1806,7 +1924,7 @@ public:
         return result.is_valid() ? result : NurbsCurve();
     }
 
-    /// Point and scaled direction of a LINE (its VECTOR's orientation times magnitude); none otherwise.
+    /// Point and scaled direction of a LINE (its VECTOR's unit orientation times magnitude); none otherwise.
     std::optional<std::pair<Point, Vector>> line_of(int id) {
         const StepEntity* e = get(id);
         const StepSubEntity* line = e ? e->find("LINE") : nullptr;
@@ -1818,21 +1936,43 @@ public:
         const StepEntity* d = get(first_ref(vector->params));
         const std::vector<double> xyz = d && d->find("DIRECTION") ? coords(d->find("DIRECTION")->params) : std::vector<double>();
         if (xyz.size() < 2) return std::nullopt;
-        return std::make_pair(get_point(refs[0]), Vector(xyz[0], xyz[1], xyz.size() > 2 ? xyz[2] : 0.0) * magnitude[0]);
+        const Vector dir(xyz[0], xyz[1], xyz.size() > 2 ? xyz[2] : 0.0);
+        if (!(dir.magnitude() > 0.0)) return std::nullopt;
+        return std::make_pair(get_point(refs[0]), dir.normalized() * magnitude[0]);
     }
 
     /// A 2D LINE pcurve over the parameters its edge's 3D basis takes at the world curve's ends (a SURFACE_CURVE shares one parameter).
     NurbsCurve source_line_pcurve(int geometry_id, int pcurve_id, const NurbsCurve& world) {
         const int basis = basis_curve_of(geometry_id);
         const auto image = line_of(pcurve_id);
-        const auto line3 = line_of(basis);
-        const auto parameter = [&](const Point& p) {
-            if (line3) return (p - line3->first).dot(line3->second) / line3->second.dot(line3->second);
-            const NurbsCurve c = get_nurbs_curve(basis);
-            return c.is_valid() ? c.closest_parameter(p) : NAN;
-        };
-        const double t0 = parameter(world.point_at_start()), t1 = parameter(world.point_at_end());
-        if (!image || !std::isfinite(t0) || !std::isfinite(t1) || t0 == t1) return NurbsCurve();
+        if (!image || !world.is_valid()) return NurbsCurve();
+        double t0 = NAN, t1 = NAN;
+        if (const auto line3 = line_of(basis); line3 && line3->second.dot(line3->second) > 0.0) {
+            t0 = (world.point_at_start() - line3->first).dot(line3->second) / line3->second.dot(line3->second);
+            t1 = (world.point_at_end() - line3->first).dot(line3->second) / line3->second.dot(line3->second);
+        } else if (const NurbsCurve nc = get_nurbs_curve(basis); nc.is_valid()) {
+            t0 = nc.closest_parameter(world.point_at_start());
+            t1 = nc.closest_parameter(world.point_at_end());
+        } else if (const auto c = curve_of(basis)) {
+            t0 = c->closest_parameter(world.point_at_start());
+            t1 = c->closest_parameter(world.point_at_end());
+            if (c->period() > 0.0) {
+                if (std::abs(t0 - c->period()) <= 1e-7)
+                    t0 = 0.0;
+                if (world.point_at_start().distance(world.point_at_end()) <= 1e-7 && world.is_closed())
+                    t1 = t0 + (c->tangent_at(t0).dot(world.tangent_at(world.domain_start())) >= 0.0 ? c->period() : -c->period());
+                else {
+                    const double tm = Curve::wrapped(c->closest_parameter(world.point_at(world.domain_middle())), t0, c->period());
+                    const double fwd = Curve::wrapped(t1, t0, c->period());
+                    t1 = t0 < tm && tm < fwd ? fwd : fwd - c->period();
+                }
+                if (angle_unit() > 0.0) {
+                    t0 /= angle_unit();
+                    t1 /= angle_unit();
+                }
+            }
+        }
+        if (!std::isfinite(t0) || !std::isfinite(t1) || t0 == t1) return NurbsCurve();
         return NurbsCurve::create(false, 1, {image->first + image->second * t0, image->first + image->second * t1});
     }
 
@@ -1911,6 +2051,21 @@ static std::optional<Bound> bound_loop(const StepReader& r, int bid) {
     b.oe_refs = list_refs(loop->params);
 
     return b;
+}
+
+/// VERTEX_POINT id of a FACE_BOUND / FACE_OUTER_BOUND over a VERTEX_LOOP, -1 otherwise.
+static int vertex_loop_ref(const StepReader& r, int bid) {
+
+    const StepEntity* bent = r.get(bid);
+    const StepSubEntity* bsub = bent ? bent->find("FACE_OUTER_BOUND") : nullptr;
+
+    if (bent && !bsub)
+        bsub = bent->find("FACE_BOUND");
+
+    const StepEntity* lent = bsub ? r.get(first_ref(bsub->params)) : nullptr;
+    const StepSubEntity* vl = lent ? lent->find("VERTEX_LOOP") : nullptr;
+
+    return vl ? std::max(0, first_ref(vl->params)) : -1;
 }
 
 /// EDGE_CURVE id (-1 when missing) and orientation of an ORIENTED_EDGE.
@@ -2579,8 +2734,33 @@ static std::vector<std::pair<int, bool>> bound_uses(const StepReader& r, const B
 /// Uv on a surface chart of a world point, on the branch next to a guess.
 using Preimage = std::function<Point(const Point&, const Point&)>;
 
+/// Uniform view over a NurbsSurface or analytic/swept Surface for pcurve fitting.
+struct SupportView {
+    const NurbsSurface* nurbs = nullptr;
+    const Surface* surface = nullptr;
+    SupportView(const NurbsSurface& s) : nurbs(&s) {}
+    SupportView(const Surface& s) : surface(&s) {}
+    Point point(double u, double v) const { return nurbs ? Point(nurbs->point(u, v)) : surface->point_at(u, v); }
+    std::pair<double, double> domain(int d) const { return nurbs ? nurbs->domain(d) : surface->domain(d); }
+    std::pair<double, double> periods() const { return nurbs ? surface_periods(*nurbs) : std::make_pair(surface->period(0), surface->period(1)); }
+    std::vector<Vector> evaluate(double u, double v, int n) const { return nurbs ? nurbs->evaluate(u, v, n) : surface->evaluate(u, v, n); }
+    bool jet(double u, double v, int, std::array<xyz, 6>& out) const {
+        if (nurbs) return nurbs->jet(u, v, 2, out);
+        const std::vector<Vector> d = surface->evaluate(u, v, 2);
+        if (d.size() < 6) return false;
+        for (int k = 0; k < 6; ++k) out[k] = xyz(d[k][0], d[k][1], d[k][2]);
+        return true;
+    }
+    std::vector<double> get_span_vector(int d) const {
+        if (nurbs) return nurbs->get_span_vector(d);
+        if (surface->profile().is_valid() && surface->profile().kind() == Curve::Kind::Nurbs && d == (surface->kind() == Surface::Kind::Extrusion ? 0 : 1))
+            return surface->profile().nurbs().get_span_vector();
+        return {surface->domain(d).first, surface->domain(d).second};
+    }
+};
+
 /// First and second derivatives of the preimage of a world curve at t: the surface jets solved in least squares; false where the chart is singular.
-static bool uv_jets(const NurbsCurve& world, const NurbsSurface& srf, double t, const Point& uv, Vector& d1, Vector& d2) {
+static bool uv_jets(const NurbsCurve& world, const SupportView& srf, double t, const Point& uv, Vector& d1, Vector& d2) {
 
     std::array<xyz, 3> c;
     std::array<xyz, 6> s;
@@ -2713,7 +2893,7 @@ static double control_deviation(const World& world, const Pcurve& pc, const Lift
 }
 
 /// Pcurve of a world curve on a surface in the world's own parameter, its ends at the preimages of first and last: rational linear pieces where the preimage keeps one coordinate (an iso line or circle, exact), else quintic Hermite pieces of the preimage and its jets; both split at the world's knots and at the surface knot lines crossed, the quintic ones halved until within tolerance / 64 of the preimage, or a quarter of the curve's distance from the surface where that is larger (ShapeFix_Edge::FixSameParameter: the tolerance carries the rest). Seeds are uv guesses at equal world parameter steps; error is the deviation from the world curve reached, its distance from the surface included. Invalid, without fitting, when that distance at the breaks already reaches budget.
-static NurbsCurve fit_pcurve(const NurbsCurve& world, const NurbsSurface& srf, const Preimage& pre, const std::vector<Point>& seeds,
+static NurbsCurve fit_pcurve(const NurbsCurve& world, const SupportView& srf, const Preimage& pre, const std::vector<Point>& seeds,
                              const Point& first, const Point& last, double tol, double& error, double budget = INFINITY) {
 
     const double a = world.domain_start();
@@ -3459,22 +3639,62 @@ public:
     /// The part of a basis B-spline between the edge vertices, the whole curve when its ends are already there.
     NurbsCurve trimmed_to(NurbsCurve c, const Point& vs, const Point& ve) const {
 
+        const double tol = std::max(tolerance, r.uncertainty());
         const double t0 = c.closest_parameter(vs);
         const double t1 = c.closest_parameter(ve);
         const double span = c.domain_end() - c.domain_start();
+        double extent = 0.0;
 
-        if ((std::abs(t0 - c.domain_start()) <= 1e-9 * span && std::abs(t1 - c.domain_end()) <= 1e-9 * span) ||
-            (vs.distance(ve) <= tolerance && c.point_at_start().distance(c.point_at_end()) <= tolerance))
+        for (int k = 1; k <= 8; ++k)
+            extent = std::max(extent, c.point_at(c.domain_start() + span * k / 8.0).distance(c.point_at_start()));
+
+        const double loop_tol = extent > 0.0 ? std::max(tol, 1e-2 * extent) : tol;
+
+        if (vs.distance(ve) <= tol && c.point_at_start().distance(c.point_at_end()) <= loop_tol) {
+            if (t0 > c.domain_start() + 1e-9 * span && t0 < c.domain_end() - 1e-9 * span &&
+                c.point_at(t0).distance(vs) + tol < std::min(c.point_at_start().distance(vs), c.point_at_end().distance(vs))) {
+                NurbsCurve head = c, tail = c;
+
+                if (head.trim(t0, c.domain_end()) && tail.trim(c.domain_start(), t0)) {
+                    const NurbsCurve reamed = joined(head, tail);
+
+                    if (reamed.is_valid())
+                        return reamed;
+                }
+            }
+
+            return c;
+        }
+
+        if (std::abs(t0 - c.domain_start()) <= 1e-9 * span && std::abs(t1 - c.domain_end()) <= 1e-9 * span)
             return c;
 
-        const double first = !(t0 < t1) && c.point_at_start().distance(vs) <= tolerance ? c.domain_start() : t0;
-        const double last = !(first < t1) && c.point_at_end().distance(ve) <= tolerance ? c.domain_end() : t1;
+        const double first = !(t0 < t1) && c.point_at_start().distance(vs) <= tol ? c.domain_start() : t0;
+        const double last = !(first < t1) && c.point_at_end().distance(ve) <= tol ? c.domain_end() : t1;
         NurbsCurve head = c;
         NurbsCurve tail = c;
 
-        if (!(first < last) && c.point_at_start().distance(c.point_at_end()) <= tolerance && head.trim(t0, c.domain_end()) &&
-            tail.trim(c.domain_start(), t1))
-            return joined(head, tail);
+        if (!(first < last) && c.point_at_start().distance(c.point_at_end()) <= loop_tol && head.trim(t0, c.domain_end()) &&
+            tail.trim(c.domain_start(), t1)) {
+            const NurbsCurve wrapped = joined(head, tail);
+
+            if (wrapped.is_valid())
+                return wrapped;
+        }
+
+        if (first > last + 1e-12 * span) {
+            NurbsCurve rev = c;
+
+            if (rev.trim(last, first) && rev.reverse())
+                return rev;
+        }
+
+        if (std::abs(first - last) <= 1e-12 * span) {
+            if (c.point_at_end().distance(vs) + c.point_at_start().distance(ve) < c.point_at_start().distance(vs) + c.point_at_end().distance(ve))
+                c.reverse();
+
+            return c;
+        }
 
         if (!(first < last) || !c.trim(first, last))
             throw std::runtime_error("edge vertices do not bound a part of its B-spline curve");
@@ -3520,7 +3740,7 @@ public:
             return trimmed_to(c, vs, ve);
         }
 
-        for (const char* type : {"CIRCLE", "ELLIPSE", "HYPERBOLA"}) {
+        for (const char* type : {"CIRCLE", "ELLIPSE", "PARABOLA", "HYPERBOLA"}) {
             const StepSubEntity* conic = e->find(type);
 
             if (!conic)
@@ -3528,9 +3748,13 @@ public:
 
             const Axis2 a = r.get_axis2(first_ref(conic->params));
             const std::vector<double> rr = nums(conic->params);
+            const bool two = e->has("ELLIPSE") || e->has("HYPERBOLA");
 
-            if (!a.ok || rr.empty() || !(rr[0] > 0.0) || (std::string(type) != "CIRCLE" && (rr.size() < 2 || !(rr[1] > 0.0))))
+            if (!a.ok || rr.empty() || !(rr[0] > 0.0) || (two && (rr.size() < 2 || !(rr[1] > 0.0))))
                 throw std::runtime_error(std::string(type) + " #" + std::to_string(curve_id) + " is invalid");
+
+            if (e->has("PARABOLA"))
+                return parabola_nurbs(a, rr[0], vs, ve);
 
             if (e->has("HYPERBOLA"))
                 return hyperbola_nurbs(a, rr[0], rr[1], vs, ve);
@@ -3575,7 +3799,7 @@ public:
     }
 
     /// Pcurve of an edge use on srf, fitted from uv seeds in the edge direction (its ends at the vertices where the curve reaches them within tolerance), or the file's pcurve with deviation file_error where that is closer; returned in the traversal direction, the edge tolerance carrying the deviation at the control points.
-    NurbsCurve use_pcurve(int edge, bool reversed, const NurbsSurface& srf, const Preimage& pre, const std::vector<Point>& seeds,
+    NurbsCurve use_pcurve(int edge, bool reversed, const SupportView& srf, const Preimage& pre, const std::vector<Point>& seeds,
                           const NurbsCurve& file = NurbsCurve(), double file_error = INFINITY) {
 
         const BRepEdge& be = brep.m_edges[edge];
@@ -3603,7 +3827,7 @@ public:
             throw std::runtime_error("edge pcurve could not be fitted");
 
         // Control points kept in the domain of an open direction, so a pcurve along a boundary does not leave it by rounding.
-        const std::pair<double, double> periods = surface_periods(srf);
+        const std::pair<double, double> periods = srf.periods();
 
         for (int i = 0; i < pc.cv_count(); i++) {
             auto [x, y, z, w] = pc.get_cv_4d(i);
@@ -3767,10 +3991,14 @@ public:
 
     /// Loops of a face on a turned surface that close around the axis with no seam (as some exporters write them; other loops stay holes) joined through a seam (generator or meridian) used both ways, as ShapeFix_Face::FixMissingSeam does:
     /// two such loops at a vertex both have, else at the vertex whose angle lies nearest 0 (the other loop split there), the nearest 0 first; one such loop on a sphere to the pole it turns around, a degenerated edge there; unchanged otherwise.
-    void join_seamless(std::vector<Loop>& loops, const AnFace& an) {
+    void join_seamless(std::vector<Loop>& loops, const AnFace& an, const std::vector<int>& bound_refs = {}) {
 
         const auto start = [&](const LoopEdge& le) { return le.reversed ? brep.m_edges[le.edge_idx].end_vertex : brep.m_edges[le.edge_idx].start_vertex; };
         const auto angle = [&](int v) { return std::remainder(std::get<0>(an_st_of(an, brep.m_vertices[v].point)), 2.0 * PI); };
+        const auto rho_at = [&](int v) {
+            const Vector d = brep.m_vertices[v].point - an.a.origin;
+            return std::max(an.radius, std::hypot(d.dot(an.a.ax), d.dot(an.a.ay)));
+        };
         const auto foot = [&](const LoopEdge& le) {
             const NurbsCurve& w = brep.m_curves_3d[brep.m_edges[le.edge_idx].curve_3d_index].nurbs();
             return le.reversed ? w.point_at_end() : w.point_at_start();
@@ -3796,13 +4024,28 @@ public:
             }
         }
 
-        if (around.size() != 2 && !(around.size() == 1 && an.kind == 4))
+        const bool cone_cap = around.size() == 1 && an.kind == 3 && std::abs(std::sin(an.r2)) > 1e-12;
+
+        if (around.size() != 2 && !(around.size() == 1 && an.kind == 4) && !cone_cap)
             return;
 
         Loop a = loops[around[0]];
         Loop b = around.size() == 2 ? loops[around[1]] : Loop();
+        if (around.size() == 2) {
+            const auto loop_turn = [](const Loop& lp) {
+                return (lp.edges.back().reversed ? lp.edges.back().uv.front() : lp.edges.back().uv.back())[0] -
+                    (lp.edges.front().reversed ? lp.edges.front().uv.back() : lp.edges.front().uv.front())[0];
+            };
+
+            if (loop_turn(a) * loop_turn(b) > 0.0) {
+                std::reverse(b.edges.begin(), b.edges.end());
+                for (LoopEdge& le : b.edges)
+                    le.reversed = !le.reversed;
+            }
+        }
+
         const auto at = [&](const Loop& lp, double s) {
-            return std::any_of(lp.edges.begin(), lp.edges.end(), [&](const LoopEdge& le) { return std::abs(std::remainder(angle(start(le)) - s, 2.0 * PI)) * an.radius <= tolerance; });
+            return std::any_of(lp.edges.begin(), lp.edges.end(), [&](const LoopEdge& le) { return std::abs(std::remainder(angle(start(le)) - s, 2.0 * PI)) * rho_at(start(le)) <= tolerance; });
         };
         double best = INFINITY;
         bool shared = false;
@@ -3824,10 +4067,10 @@ public:
         if (!shared && !b.edges.empty())
             split_at_angle(in_b ? a : b, an, best);
 
-        const auto on_seam = [&](const LoopEdge& le) { return std::abs(std::remainder(angle(start(le)) - best, 2.0 * PI)) * an.radius <= tolerance; };
+        const auto on_seam = [&](const LoopEdge& le) { return std::abs(std::remainder(angle(start(le)) - best, 2.0 * PI)) * rho_at(start(le)) <= tolerance; };
         size_t i = std::find_if(a.edges.begin(), a.edges.end(), on_seam) - a.edges.begin();
         // The material lies left of a loop on the surface, so the cap of a loop turning up in s holds the north pole.
-        const Point pole = an_eval(an, best, turn > 0.0 ? PI_2 : -PI_2);
+        const Point pole = an_eval(an, best, cone_cap ? -an.radius / std::sin(an.r2) : (turn > 0.0 ? PI_2 : -PI_2));
         size_t j = std::find_if(b.edges.begin(), b.edges.end(), on_seam) - b.edges.begin();
 
         if (i == a.edges.size() || (!b.edges.empty() && j == b.edges.size()))
@@ -3846,9 +4089,29 @@ public:
         const auto height = [&](const Point& p) { return std::get<1>(an_st_of(an, p)); };
         const Point pa = foot(a.edges[i]);
         const Point pb = b.edges.empty() ? pole : foot(b.edges[j]);
+        int pole_vertex = -1;
+
+        if (b.edges.empty()) {
+            const double lim = std::max(tolerance, r.uncertainty());
+
+            for (int bid : bound_refs) {
+                const int vref = vertex_loop_ref(r, bid);
+                const auto vpt = vref > 0 ? r.get_vertex_point(vref) : std::nullopt;
+
+                if (vpt && vpt->distance(pole) <= lim) {
+                    pole_vertex = get_vertex(vref);
+                    reach[pole_vertex] = std::max(reach[pole_vertex], brep.m_vertices[pole_vertex].point.distance(pole));
+                    break;
+                }
+            }
+
+            if (pole_vertex < 0)
+                pole_vertex = brep.add_vertex(pole);
+        }
+
         std::vector<LoopEdge> halves[2];
         std::vector<Point> cuts = {pa, pb};
-        std::vector<int> ends = {start(a.edges[i]), b.edges.empty() ? brep.add_vertex(pole) : start(b.edges[j])};
+        std::vector<int> ends = {start(a.edges[i]), b.edges.empty() ? pole_vertex : start(b.edges[j])};
 
         for (size_t k = 0; k < loops.size(); k++) {
             if (std::find(around.begin(), around.end(), k) != around.end())
@@ -3946,6 +4209,9 @@ public:
         std::vector<Loop> loops;
 
         for (int bid : bound_refs) {
+            if (vertex_loop_ref(r, bid) >= 0)
+                continue;
+
             const std::optional<Bound> b = bound_loop(r, bid);
 
             if (!b)
@@ -3968,7 +4234,7 @@ public:
             loops.push_back(lp);
         }
 
-        join_seamless(loops, an);
+        join_seamless(loops, an, bound_refs);
         pick_outer_loop(loops);
         split_seams(loops, 2.0 * PI, an.kind == 5 ? 2.0 * PI : 0.0);
         center_inner_loops(loops, 2.0 * PI);
@@ -4075,8 +4341,13 @@ public:
         if (an.kind == 5)
             return build_analytic_nurbs(an, 0, 4, 0, 0, 0, 4);
 
-        if (an.kind == 0)
-            return r.get_nurbs_surface(surface_ref);
+        if (an.kind == 0) {
+            const NurbsSurface ns = r.get_nurbs_surface(surface_ref);
+            if (ns.is_valid())
+                return ns;
+            if (const auto sw = r.swept_surface(surface_ref))
+                return std::get<0>(*sw).nurbs();
+        }
 
         return NurbsSurface();
     }
@@ -4227,7 +4498,7 @@ public:
     }
 
     /// ShapeFix_EdgeProjAux: the parameter at which a pcurve lifted to its surface is nearest to p.
-    static double nearest_parameter(const NurbsCurve& pc, const NurbsSurface& support, const Point& p) {
+    static double nearest_parameter(const NurbsCurve& pc, const SupportView& support, const Point& p) {
         const auto [first, last] = pc.domain();
         const auto gap = [&](double t) { const Point q = pc.point_at(t); return Point(support.point(q[0], q[1])).distance(p); };
         const int count = 32 * std::max<int>(1, pc.cv_count());
@@ -4246,6 +4517,51 @@ public:
         }
         const double t = 0.5 * (a + b);
         return gap(t) < least ? t : std::lerp(first, last, double(best) / count);
+    }
+
+    /// Local (u, v) preimage on a swept Surface starting from guess (staying on the guess's spindle branch; keeping u at guess[0] on a revolution axis).
+    static Point local_swept_uv(const Surface& s, const Point& p, const Point& guess, bool axial_p) {
+        double u = guess[0], v = guess[1];
+        for (int it = 0; it < 10; ++it) {
+            const std::vector<Vector> d = s.evaluate(u, v, 1);
+            const Vector err(p[0] - d[0][0], p[1] - d[0][1], p[2] - d[0][2]);
+            const double rem = err.magnitude();
+            if (rem <= 1e-14)
+                break;
+            const Vector su = axial_p ? Vector(0, 0, 0) : d[2], sv = d[1];
+            const double guu = su.dot(su), guv = su.dot(sv), gvv = sv.dot(sv);
+            const double ru = su.dot(err), rv = sv.dot(err), det = guu * gvv - guv * guv;
+            double du = 0.0, dv = 0.0;
+            if (std::abs(det) > 1e-24 * (guu * gvv + 1e-30)) {
+                du = (gvv * ru - guv * rv) / det;
+                dv = (guu * rv - guv * ru) / det;
+            } else if (gvv > 1e-24) {
+                dv = rv / gvv;
+            } else if (guu > 1e-24) {
+                du = ru / guu;
+            } else {
+                break;
+            }
+            if (const double step = std::hypot(du, dv); step > 0.5) {
+                du *= 0.5 / step;
+                dv *= 0.5 / step;
+            }
+            double alpha = 1.0;
+            while (alpha > 1.0 / 32.0 && s.point_at(u + alpha * du, v + alpha * dv).distance(p) >= rem)
+                alpha *= 0.5;
+            if (s.point_at(u + alpha * du, v + alpha * dv).distance(p) >= rem)
+                break;
+            u += alpha * du;
+            v += alpha * dv;
+            if (std::hypot(alpha * du, alpha * dv) <= 1e-14)
+                break;
+        }
+        if (s.point_at(u, v).distance(p) > 1e-2 * (1.0 + p.distance(Point(0, 0, 0)))) {
+            auto uv = s.closest_parameters(p);
+            uv = s.adjusted(axial_p ? guess[0] : uv.first, uv.second, {guess[0], guess[0], guess[1], guess[1]});
+            return Point(uv.first, uv.second, 0.0);
+        }
+        return Point(u, v, 0.0);
     }
 
     /// The file's pcurve of an edge on a B-spline surface: one certified against the world curve at the tolerance (error 0), else the one of least deviation (error); the forward or reversed seam alias by the use, a seam the face uses twice on one pcurve given its second alias.
@@ -4339,6 +4655,9 @@ public:
                     ++uses[use.first];
 
         for (int bid : bound_refs) {
+            if (vertex_loop_ref(r, bid) >= 0)
+                continue;
+
             const std::optional<Bound> b = bound_loop(r, bid);
 
             if (!b)
@@ -4404,7 +4723,7 @@ public:
     }
 
     /// ShapeFix_Edge::FixVertexTolerance: the vertices of an edge take the distances of its pcurve's ends on a face; the reader leaves the edge's own tolerance to the end (FixEdgeSameParameterMode is off).
-    void hold(const PendingEdge& use, const NurbsSurface& support) {
+    void hold(const PendingEdge& use, const SupportView& support) {
         const BRepEdge& e = brep.m_edges[use.edge];
         const Point ends[2] = {use.c2d.point_at_start(), use.c2d.point_at_end()};
         for (int k = 0; k < 2; ++k) {
@@ -4490,52 +4809,520 @@ public:
         return result;
     }
 
-    /// Start angle of a revolution's window: the profile's when an edge is used twice (a seam), else the middle of the widest angular gap between samples of the face's edges.
-    double revolution_start(const std::vector<int>& bound_refs, const Axis2& a) {
+    /// Certified or closest original pcurve of an edge on a swept Surface, in the surface's true (u, v) parameters.
+    std::optional<NurbsCurve> swept_source_pcurve(int edge, int geometry_id, int surface_id, const Surface& support, double us, double vs, bool forward, bool seam, bool whole_loop, double& error) {
 
-        std::vector<double> angles;
-        std::vector<int> seen;
+        const NurbsCurve& world = brep.m_curves_3d[brep.m_edges[edge].curve_3d_index].nurbs();
+        const auto deviation = [&](const NurbsCurve& pc) { return control_deviation(world, pc, [&](double u, double v) { return support.point_at(u, v); }); };
+        std::vector<NurbsCurve> accepted, loose;
+        const std::array<std::pair<double, double>, 4> scales = {{{us, vs}, {us, 1.0}, {1.0, vs}, {1.0, 1.0}}};
+
+        for (const NurbsCurve& raw : r.original_pcurves(geometry_id, surface_id, world)) {
+            NurbsCurve best;
+            double best_dev = INFINITY;
+
+            for (const auto& [su, sv] : scales) {
+                NurbsCurve pc = raw;
+
+                for (int i = 0; i < pc.cv_count(); ++i) {
+                    const auto [x, y, z, w] = pc.get_cv_4d(i);
+                    pc.set_cv_4d(i, x * su, y * sv, z, w);
+                }
+
+                NurbsCurve flipped = pc;
+
+                if (flipped.reverse() && deviation(flipped) < deviation(pc))
+                    std::swap(pc, flipped);
+
+                if (const double d = deviation(pc); d < best_dev) {
+                    best_dev = d;
+                    best = std::move(pc);
+                }
+            }
+
+            if (!best.is_valid())
+                continue;
+
+            const auto same = [&](const NurbsCurve& item) { return item.jsondump() == best.jsondump(); };
+
+            if (std::any_of(accepted.begin(), accepted.end(), same) || std::any_of(loose.begin(), loose.end(), same))
+                continue;
+
+            if (best_dev <= tolerance)
+                accepted.push_back(std::move(best));
+            else
+                loose.push_back(std::move(best));
+        }
+
+        std::vector<NurbsCurve>& pick = accepted.empty() ? loose : accepted;
+
+        if (pick.empty())
+            return std::nullopt;
+
+        if (seam && pick.size() == 1)
+            pick.push_back(pick[0]);
+
+        if (pick.size() == 2 && pick[0].point_at(pick[0].domain_middle()).distance(pick[1].point_at(pick[1].domain_middle())) <= 1e-7)
+            for (int d = 0; d < 2; ++d) {
+                const double period = support.period(d);
+
+                if (!(period > 0.0) || std::abs(pick[0].point_at_end()[d] - pick[0].point_at_start()[d]) > 1e-7 * period)
+                    continue;
+
+                const double m = pick[0].point_at(pick[0].domain_middle())[d];
+                const double shift = m <= 0.5 * period ? period : -period;
+
+                for (int i = 0; i < pick[1].cv_count(); ++i) {
+                    const auto [x, y, z, w] = pick[1].get_cv_4d(i);
+                    pick[1].set_cv_4d(i, x + (d == 0 ? shift * w : 0.0), y + (d == 1 ? shift * w : 0.0), z, w);
+                }
+
+                break;
+            }
+
+        if (pick.size() > 1 && deviation(pick[1]) < deviation(pick[0]))
+            std::swap(pick[0], pick[1]);
+
+        const int selected = pick.size() == 2 && deviation(pick[1]) <= 2.0 * deviation(pick[0]) + tolerance ? forward_seam(pick) : -1;
+        NurbsCurve pc = selected < 0 ? pick.front() : pick[forward ? selected : 1 - selected];
+        error = 0.0;
+
+        if (!accepted.empty())
+            return pc;
+
+        BRepEdge& be = brep.m_edges[edge];
+        const double precision = r.uncertainty();
+
+        if (NurbsCurve cut = pc; whole_loop && be.start_vertex != be.end_vertex && support.is_valid()) {
+            const double t0 = nearest_parameter(pc, support, world.point_at_start()), t1 = nearest_parameter(pc, support, world.point_at_end());
+
+            if (t1 - t0 > 1e-9 && cut.trim(t0, t1))
+                pc = cut;
+            else if (t0 - t1 > 1e-9 && cut.trim(t1, t0) && cut.reverse())
+                pc = cut;
+        }
+
+        const auto off = [&](const Point& uv, const Point& p) { return support.point_at(uv[0], uv[1]).distance(p); };
+        error = deviation(pc);
+
+        if (off(pc.point_at_start(), world.point_at_start()) <= precision && off(pc.point_at_end(), world.point_at_end()) <= precision && error <= std::min(1.0, 2.0 * precision)) {
+            be.tolerance = std::max(be.tolerance, error);
+            for (const int vertex : {be.start_vertex, be.end_vertex})
+                reach[vertex] = std::max(reach[vertex], error);
+            error = 0.0;
+        }
+
+        return pc;
+    }
+
+    /// Join two seamless loops turning around the periodic u direction of a swept surface with a generator or meridian seam.
+    void join_seamless_swept(std::vector<Loop>& loops, const Surface& s) {
+
+        if (!(s.period(0) > 0.0))
+            return;
+
+        for (const Loop& lp : loops)
+            if (std::any_of(lp.edges.begin(), lp.edges.end(), [](const LoopEdge& e) { return e.source_pcurve; }))
+                return;
+
+        const auto start = [&](const LoopEdge& le) { return le.reversed ? brep.m_edges[le.edge_idx].end_vertex : brep.m_edges[le.edge_idx].start_vertex; };
+        const auto angle = [&](int v) { return std::remainder(s.closest_parameters(brep.m_vertices[v].point).first, 2.0 * PI); };
+        const auto foot = [&](const LoopEdge& le) {
+            const NurbsCurve& w = brep.m_curves_3d[brep.m_edges[le.edge_idx].curve_3d_index].nurbs();
+            return le.reversed ? w.point_at_end() : w.point_at_start();
+        };
+        std::vector<size_t> around;
+
+        for (size_t k = 0; k < loops.size(); ++k) {
+            const Loop& lp = loops[k];
+            if (lp.edges.empty() || lp.edges.front().uv.empty() || lp.edges.back().uv.empty())
+                continue;
+            const double t = (lp.edges.back().reversed ? lp.edges.back().uv.front() : lp.edges.back().uv.back())[0] -
+                (lp.edges.front().reversed ? lp.edges.front().uv.back() : lp.edges.front().uv.front())[0];
+            const bool seamed = std::any_of(lp.edges.begin(), lp.edges.end(), [&](const LoopEdge& le) {
+                return std::count_if(lp.edges.begin(), lp.edges.end(), [&](const LoopEdge& other) { return other.edge_idx == le.edge_idx; }) > 1;
+            });
+
+            if (std::abs(std::abs(t) - 2.0 * PI) <= 1e-2 && !seamed)
+                around.push_back(k);
+        }
+
+        if (around.size() != 2)
+            return;
+
+        Loop a = loops[around[0]], b = loops[around[1]];
+        const auto loop_turn = [](const Loop& lp) {
+            return (lp.edges.back().reversed ? lp.edges.back().uv.front() : lp.edges.back().uv.back())[0] -
+                (lp.edges.front().reversed ? lp.edges.front().uv.back() : lp.edges.front().uv.front())[0];
+        };
+
+        if (loop_turn(a) * loop_turn(b) > 0.0) {
+            std::reverse(b.edges.begin(), b.edges.end());
+            for (LoopEdge& le : b.edges)
+                le.reversed = !le.reversed;
+        }
+
+        const double scale = std::max(1.0, s.profile().radius());
+        const auto on_angle = [&](int v, double target) { return std::abs(std::remainder(angle(v) - target, 2.0 * PI)) * scale <= std::max(tolerance, r.uncertainty()); };
+        const auto has_angle = [&](const Loop& lp, double target) {
+            return std::any_of(lp.edges.begin(), lp.edges.end(), [&](const LoopEdge& le) { return on_angle(start(le), target); });
+        };
+        double best = INFINITY;
+        bool shared = false, in_b = false;
+
+        for (const Loop* lp : {&a, &b})
+            for (const LoopEdge& le : lp->edges) {
+                const double ang = angle(start(le));
+                const bool both = has_angle(lp == &a ? b : a, ang);
+                if (both > shared || (both == shared && std::abs(ang) < std::abs(best))) {
+                    best = ang;
+                    shared = both;
+                    in_b = lp == &b;
+                }
+            }
+
+        const auto split_loop = [&](Loop& lp) {
+            for (size_t k = 0; k < lp.edges.size(); ++k) {
+                const LoopEdge le = lp.edges[k];
+                const NurbsCurve world = brep.m_curves_3d[brep.m_edges[le.edge_idx].curve_3d_index].nurbs();
+                const auto off = [&](double t) { return std::remainder(s.closest_parameters(world.point_at(t)).first - best, 2.0 * PI); };
+                const int n = std::max(1, (int)le.uv.size() - 1);
+
+                for (int m = 0; m < n; ++m) {
+                    double lo = world.domain_start() + (world.domain_end() - world.domain_start()) * m / n;
+                    double hi = world.domain_start() + (world.domain_end() - world.domain_start()) * (m + 1) / n;
+
+                    if (!(off(lo) * off(hi) < 0.0) || std::abs(off(lo) - off(hi)) > PI || std::min(std::abs(off(lo)), std::abs(off(hi))) <= 1e-12)
+                        continue;
+
+                    for (int it = 0; it < 80 && std::nextafter(lo, hi) < hi; ++it)
+                        (off(0.5 * (lo + hi)) * off(lo) > 0.0 ? lo : hi) = 0.5 * (lo + hi);
+
+                    const double t = 0.5 * (lo + hi);
+                    NurbsCurve head = world, tail = world;
+
+                    if (!(t > world.domain_start()) || !(t < world.domain_end()) || !head.trim(world.domain_start(), t) || !tail.trim(t, world.domain_end()))
+                        return;
+
+                    const BRepEdge e = brep.m_edges[le.edge_idx];
+                    const int p = brep.add_vertex(world.point_at(t));
+                    const int e1 = brep.add_edge(brep.add_curve_3d(head), e.start_vertex, p);
+                    const int e2 = brep.add_edge(brep.add_curve_3d(tail), p, e.end_vertex);
+                    splits[le.edge_idx] = {e1, e2, (t - world.domain_start()) / (world.domain_end() - world.domain_start())};
+                    LoopEdge ea = le, eb = le;
+                    ea.edge_idx = le.reversed ? e2 : e1;
+                    eb.edge_idx = le.reversed ? e1 : e2;
+                    lp.edges[k] = ea;
+                    lp.edges.insert(lp.edges.begin() + k + 1, eb);
+                    return;
+                }
+            }
+        };
+
+        if (!shared)
+            split_loop(in_b ? a : b);
+
+        const auto on_seam = [&](const LoopEdge& le) { return on_angle(start(le), best); };
+        size_t i = std::find_if(a.edges.begin(), a.edges.end(), on_seam) - a.edges.begin();
+        size_t j = std::find_if(b.edges.begin(), b.edges.end(), on_seam) - b.edges.begin();
+
+        if (i == a.edges.size() || j == b.edges.size())
+            return;
+
+        for (size_t ia = 0; ia < a.edges.size(); ++ia)
+            for (size_t jb = 0; jb < b.edges.size(); ++jb)
+                if (on_seam(a.edges[ia]) && on_seam(b.edges[jb]) && foot(a.edges[ia]).distance(foot(b.edges[jb])) < foot(a.edges[i]).distance(foot(b.edges[j]))) {
+                    i = ia;
+                    j = jb;
+                }
+
+        const double va = s.closest_parameters(foot(a.edges[i])).second, vb = s.closest_parameters(foot(b.edges[j])).second;
+        NurbsCurve sc;
+
+        if (s.kind() == Surface::Kind::Extrusion || va == vb) {
+            sc = NurbsCurve::create(false, 1, {s.point_at(best, va), s.point_at(best, vb)});
+        } else {
+            Curve mc = s.profile();
+            mc.set_domain(std::min(va, vb), std::max(va, vb));
+            mc.transform(Xform::translation(s.origin()[0], s.origin()[1], s.origin()[2]) * Xform::rotation(s.z(), best, false) * Xform::translation(-s.origin()[0], -s.origin()[1], -s.origin()[2]));
+            sc = mc.nurbs();
+            if (vb < va)
+                sc.reverse();
+        }
+
+        if (!sc.is_valid())
+            return;
+
+        LoopEdge seam;
+        seam.edge_idx = brep.add_edge(brep.add_curve_3d(sc), start(a.edges[i]), start(b.edges[j]));
+
+        std::vector<LoopEdge> uses(a.edges.begin() + i, a.edges.end());
+        uses.insert(uses.end(), a.edges.begin(), a.edges.begin() + i);
+        uses.push_back(seam);
+        uses.insert(uses.end(), b.edges.begin() + j, b.edges.end());
+        uses.insert(uses.end(), b.edges.begin(), b.edges.begin() + j);
+        seam.reversed = true;
+        uses.push_back(seam);
+
+        Loop joined;
+        joined.is_outer = joined.projected = true;
+        const double tu = s.period(0), tv = s.period(1);
+        Point prev(0, 0, 0);
+        bool have_prev = false;
+
+        for (LoopEdge le : uses) {
+            std::vector<Point> pts = sample_nurbs(brep.m_curves_3d[brep.m_edges[le.edge_idx].curve_3d_index].nurbs(), 48);
+            if (le.reversed)
+                std::reverse(pts.begin(), pts.end());
+            le.uv.clear();
+
+            for (size_t k = 0; k < pts.size(); ++k) {
+                auto [u, v] = s.closest_parameters(pts[k]);
+                const double ru = k > 0 ? le.uv.back()[0] : (have_prev ? prev[0] : u);
+                const double rv = k > 0 ? le.uv.back()[1] : (have_prev ? prev[1] : v);
+                if (tu > 0.0) u -= tu * std::round((u - ru) / tu);
+                if (tv > 0.0) v -= tv * std::round((v - rv) / tv);
+                le.uv.emplace_back(u, v, 0.0);
+            }
+
+            prev = le.uv.back();
+            have_prev = true;
+            if (le.reversed)
+                std::reverse(le.uv.begin(), le.uv.end());
+            joined.edges.push_back(std::move(le));
+        }
+
+        loops[around[1]].edges.clear();
+        loops[around[0]] = std::move(joined);
+        for (Loop& lp : loops)
+            lp.is_outer = &lp == &loops[around[0]];
+        loops.erase(std::remove_if(loops.begin(), loops.end(), [](const Loop& lp) { return lp.edges.empty(); }), loops.end());
+    }
+
+    /// Face on a SURFACE_OF_REVOLUTION or SURFACE_OF_LINEAR_EXTRUSION in the surface's true (u, v) parameters.
+    void add_face_swept(const std::vector<int>& bound_refs, int surface_ref, bool same_sense, Surface s, double u_scale, double v_scale) {
+
+        const bool turned = s.kind() == Surface::Kind::Revolution;
+        const int pdir = turned ? 1 : 0;
+        const Curve prof = s.profile();
+        double reach_3d = 1.0;
+        std::map<int, int> uses;
+
+        for (int bid : bound_refs)
+            if (const std::optional<Bound> b = bound_loop(r, bid))
+                for (const std::pair<int, bool>& use : bound_uses(r, *b, same_sense)) {
+                    ++uses[use.first];
+                    const NurbsCurve& w = brep.m_curves_3d[brep.m_edges[get_edge(use.first)].curve_3d_index].nurbs();
+                    for (double f : {0.0, 0.5, 1.0})
+                        reach_3d = std::max(reach_3d, w.point_at(w.domain_start() + f * (w.domain_end() - w.domain_start())).distance(prof.origin()));
+                }
+
+        reach_3d += turned ? s.origin().distance(prof.origin()) : 0.0;
+
+        if (prof.kind() == Curve::Kind::Line || prof.kind() == Curve::Kind::Parabola || prof.kind() == Curve::Kind::Hyperbola) {
+            double bound = prof.kind() == Curve::Kind::Line
+                ? reach_3d / std::max(1e-3, turned ? 1.0 : prof.x().cross(s.z()).magnitude()) + 10.0
+                : reach_3d * 4.0 + 10.0;
+
+            if (prof.kind() == Curve::Kind::Hyperbola)
+                bound = std::asinh(bound / prof.minor()) + 2.0;
+
+            s.set_domain(pdir, -bound, bound);
+        } else if (turned && (prof.kind() == Curve::Kind::Circle || prof.kind() == Curve::Kind::Ellipse) &&
+                   (prof.origin() - s.origin()).cross(s.z()).magnitude() <= tolerance && std::abs(prof.z().dot(s.z())) <= 1e-7) {
+            const double v0 = prof.closest_parameter(prof.origin() - s.z() * prof.radius());
+            s.set_domain(1, v0, v0 + PI);
+        }
+
+        const auto axial = [&](const Point& p) {
+            return turned && (p - s.origin()).cross(s.z()).magnitude() <= 1e-9 * (1.0 + (p - s.origin()).magnitude());
+        };
+        std::vector<Loop> loops;
 
         for (int bid : bound_refs) {
+            if (vertex_loop_ref(r, bid) >= 0)
+                continue;
+
             const std::optional<Bound> b = bound_loop(r, bid);
 
-            for (int oe_id : b ? b->oe_refs : std::vector<int>()) {
-                const int ec = oriented_edge(r, oe_id).first;
+            if (!b)
+                throw std::runtime_error("bound #" + std::to_string(bid) + " is not an edge loop");
 
-                if (std::find(seen.begin(), seen.end(), ec) != seen.end())
-                    return 0.0;
+            Loop lp;
+            lp.is_outer = b->is_outer;
+            const std::vector<std::pair<int, bool>> chain = bound_uses(r, *b, same_sense);
+            const bool whole_loop = std::all_of(chain.begin(), chain.end(), [&](const std::pair<int, bool>& use) {
+                return !r.original_pcurves(edge_geom_id(r, use.first), surface_ref, brep.m_curves_3d[brep.m_edges[get_edge(use.first)].curve_3d_index].nurbs()).empty();
+            });
 
-                seen.push_back(ec);
+            for (const std::pair<int, bool>& use : chain)
+                for (int edge_idx : pieces(get_edge(use.first), use.second)) {
+                    LoopEdge le;
+                    le.edge_idx = edge_idx;
+                    le.reversed = use.second;
+                    const NurbsCurve& world = brep.m_curves_3d[brep.m_edges[le.edge_idx].curve_3d_index].nurbs();
+                    const std::optional<NurbsCurve> pc =
+                        swept_source_pcurve(le.edge_idx, edge_geom_id(r, use.first), surface_ref, s, u_scale, v_scale, !le.reversed, uses[use.first] == 2, whole_loop, le.error);
 
-                for (const Point& p : sample_nurbs(brep.m_curves_3d[brep.m_edges[get_edge(ec)].curve_3d_index].nurbs(), 16))
-                    angles.push_back(angle_of(a, p));
+                    if (pc) {
+                        le.pc2d = *pc;
+                        le.exact = le.error == 0.0;
+                        le.source_pcurve = true;
+                        le.uv = sample_nurbs(le.pc2d, 48);
+                        lp.edges.push_back(std::move(le));
+                        continue;
+                    }
+
+                    const std::vector<Point> pts = sample_nurbs(world, 48);
+                    const double tu = s.period(0), tv = s.period(1);
+
+                    for (size_t k = 0; k < pts.size(); ++k) {
+                        auto [u, v] = s.closest_parameters(pts[k]);
+                        if (axial(pts[k]) && k > 0)
+                            u = le.uv.back()[0];
+                        if (k > 0 && tu > 0.0)
+                            u += tu * std::round((le.uv.back()[0] - u) / tu);
+                        if (k > 0 && tv > 0.0)
+                            v += tv * std::round((le.uv.back()[1] - v) / tv);
+                        le.uv.emplace_back(u, v, 0.0);
+                    }
+
+                    if (le.uv.size() > 1 && axial(pts[0]))
+                        le.uv[0][0] = le.uv[1][0];
+
+                    lp.edges.push_back(std::move(le));
+                }
+
+            loops.push_back(std::move(lp));
+        }
+
+        const double tau_u = s.period(0), tau_v = s.period(1);
+        chain_loops(loops, tau_u, tau_v);
+        join_seamless_swept(loops, s);
+        pick_outer_loop(loops);
+        split_seams(loops, tau_u, tau_v);
+        center_inner_loops(loops, tau_u);
+
+        double box[4] = {1e300, -1e300, 1e300, -1e300};
+        std::tie(box[0], box[1], box[2], box[3]) = loops_bounds(loops);
+
+        for (const Loop& lp : loops)
+            for (const LoopEdge& le : lp.edges)
+                if (le.pc2d.is_valid())
+                    for (int i = 0; i < le.pc2d.cv_count(); ++i) {
+                        const Point q = le.pc2d.get_cv(i);
+                        box[0] = std::min(box[0], q[0]);
+                        box[1] = std::max(box[1], q[0]);
+                        box[2] = std::min(box[2], q[1]);
+                        box[3] = std::max(box[3], q[1]);
+                    }
+
+        for (int d = 0; d < 2; ++d) {
+            double lo = box[2 * d], hi = box[2 * d + 1];
+
+            if (!(lo <= hi))
+                throw std::runtime_error("swept face has empty loop bounds");
+
+            if (s.profile().kind() == Curve::Kind::Nurbs && d == pdir) {
+                std::tie(lo, hi) = s.profile().domain();
+            } else if (s.period(d) > 0.0 && hi - lo >= 2.0 * PI - 1e-6) {
+                const int q0 = (int)std::floor(lo / PI_2 + 1e-9);
+                const int nq = std::max(4, (int)std::ceil(hi / PI_2 - 1e-9) - q0);
+                lo = q0 * PI_2;
+                hi = (q0 + nq) * PI_2;
+            } else {
+                const double pad = std::max(1e-6, 0.01 * std::max(1e-3, hi - lo));
+                lo -= pad;
+                hi += pad;
+            }
+
+            if (d == pdir && (s.profile().kind() == Curve::Kind::Parabola || s.profile().kind() == Curve::Kind::Hyperbola)) {
+                Curve cp = s.profile();
+                cp.set_domain(lo, hi);
+                s = turned ? Surface::revolution(s.origin(), s.z(), Curve(cp.nurbs()), s.domain(0).first, s.domain(0).second)
+                           : Surface::extrusion(Curve(cp.nurbs()), s.z(), s.domain(1).first, s.domain(1).second);
+            } else {
+                s.set_domain(d, lo, hi);
             }
         }
 
-        std::sort(angles.begin(), angles.end());
+        const Preimage pre = [&](const Point& p, const Point& guess) {
+            return local_swept_uv(s, p, guess, axial(p));
+        };
+        outer_first(loops);
 
-        if (angles.empty())
-            return 0.0;
+        for (Loop& lp : loops) {
+            for (LoopEdge& le : lp.edges) {
+                if (!le.exact)
+                    le.pc2d = use_pcurve(le.edge_idx, false, s, pre, le.uv, le.pc2d, le.error);
 
-        double start = angles.back() + 0.5 * (angles.front() + 2.0 * PI - angles.back());
-        double widest = angles.front() + 2.0 * PI - angles.back();
-
-        for (size_t i = 1; i < angles.size(); i++)
-            if (angles[i] - angles[i - 1] > widest) {
-                widest = angles[i] - angles[i - 1];
-                start = 0.5 * (angles[i] + angles[i - 1]);
+                for (int i = 0; i < le.pc2d.cv_count(); ++i) {
+                    const Point q = le.pc2d.get_cv(i);
+                    for (int d = 0; d < 2; ++d)
+                        if (q[d] < s.domain(d).first || q[d] > s.domain(d).second)
+                            s.set_domain(d, std::min(s.domain(d).first, q[d] - 1e-9), std::max(s.domain(d).second, q[d] + 1e-9));
+                }
             }
 
-        return start;
+            for (const PendingEdge& use : pending_of(lp))
+                hold(use, s);
+        }
+
+        const double precision = face_precision(loops);
+        std::vector<std::vector<PendingEdge>> pending;
+
+        for (const Loop& lp : loops) {
+            const auto original = pending_of(lp);
+            std::vector<PendingEdge> out;
+
+            for (size_t i = 0; i < original.size(); ++i) {
+                const auto& cur = original[i];
+                const auto& nxt = original[(i + 1) % original.size()];
+                out.push_back(cur);
+                const BRepEdge& e1 = brep.m_edges.at(cur.edge);
+                const BRepEdge& e2 = brep.m_edges.at(nxt.edge);
+                const int v1 = cur.reversed ? e1.start_vertex : e1.end_vertex;
+                const int v2 = nxt.reversed ? e2.end_vertex : e2.start_vertex;
+
+                if (v1 != v2 || !cur.c2d.is_valid() || !nxt.c2d.is_valid())
+                    continue;
+
+                const Point a2 = cur.c2d.point_at_end(), b2 = nxt.c2d.point_at_start();
+
+                if (a2.distance(b2) <= 1e-9 * (1.0 + std::abs(a2[0]) + std::abs(a2[1])))
+                    continue;
+
+                const Point pa = s.point_at(a2[0], a2[1]), pb = s.point_at(b2[0], b2[1]), pm = s.point_at(0.5 * (a2[0] + b2[0]), 0.5 * (a2[1] + b2[1]));
+                const double held = vertex_tolerance(v1), lim = std::max(precision, 2.0 * held);
+                const bool pole = turned && s.point_at(a2[0] + 1.0, a2[1]).distance(pa) <= lim;
+
+                if (std::max({pa.distance(pb), pm.distance(pa), pm.distance(pb)}) <= lim && (pole || brep.m_vertices[v1].point.distance(pm) <= held))
+                    out.push_back({brep.add_edge(-1, v1, v1), false, polyline_nurbs({a2, b2}, 2)});
+            }
+
+            pending.push_back(std::move(out));
+        }
+
+        const NurbsSurface ns = s.nurbs();
+
+        if (!ns.is_valid())
+            throw std::runtime_error("swept surface is invalid");
+
+        const int srf_idx = brep.add_surface(ns);
+        forms[srf_idx] = s;
+        finish_face(srf_idx, !same_sense, pending);
     }
 
-    /// Face on a plane, with a padded patch over its loops, on a B-spline surface or on a surface of revolution; pcurves exact, certified from the file or fitted.
+    /// Face on a plane, with a padded patch over its loops, on a B-spline surface or on a swept surface; pcurves exact, certified from the file or fitted.
     void add_face_projected(const std::vector<int>& bound_refs, int surface_ref, bool same_sense) {
 
+        if (const auto sw = r.swept_surface(surface_ref)) {
+            add_face_swept(bound_refs, surface_ref, same_sense, std::get<0>(*sw), std::get<1>(*sw), std::get<2>(*sw));
+            return;
+        }
+
         const Proj proj = r.get_projector(surface_ref);
-        const auto rev = r.revolution(surface_ref);
-        const NurbsSurface proj_srf = rev ? revolution_nurbs(rev->first, rev->second, revolution_start(bound_refs, rev->first))
-            : proj.kind == 0 ? r.fill_surface(surface_ref, 0, 1, 0, 1) : NurbsSurface();
+        const NurbsSurface proj_srf = proj.kind == 0 ? r.fill_surface(surface_ref, 0, 1, 0, 1) : NurbsSurface();
 
         if (proj.kind == 0 && !proj_srf.is_valid()) {
             const StepEntity* e = r.get(surface_ref);
@@ -4605,38 +5392,19 @@ public:
         }
     }
 
-    /// The file's LINE, CIRCLE or ELLIPSE behind an edge curve entity, with its own placement; none for any other curve.
-    std::optional<Curve> curve_of(int curve_id, int depth = 0) {
-
-        const StepEntity* e = r.get(curve_id);
-
-        if (!e || depth > MAX_DEPTH)
-            return std::nullopt;
-
-        if (const StepSubEntity* trim = e->find("TRIMMED_CURVE"))
-            return curve_of(r.basis_curve_of(first_ref(trim->params)), depth + 1);
-
-        if (const auto line = r.line_of(curve_id))
-            return line->second.magnitude() > 0.0 ? std::optional<Curve>(Curve::line(line->first, line->second, 0.0, 1.0)) : std::nullopt;
-
-        for (const char* type : {"CIRCLE", "ELLIPSE"})
-            if (const StepSubEntity* conic = e->find(type)) {
-                const Axis2 a = r.get_axis2(first_ref(conic->params));
-                const std::vector<double> rr = nums(conic->params);
-
-                if (!a.ok || rr.empty() || !(rr[0] > 0.0) || (rr.size() > 1 && !(rr[1] > 0.0)))
-                    return std::nullopt;
-
-                return rr.size() > 1 ? Curve::ellipse(a.origin, a.ax, a.ay, rr[0], rr[1]) : Curve::circle(a.origin, a.ax, a.ay, rr[0]);
-            }
-
-        return std::nullopt;
+    std::optional<Curve> curve_of(int curve_id) {
+        return r.curve_of(curve_id);
     }
 
     /// Geometry as the file has it, after the faces are built on NURBS: each edge on a line, circle or ellipse of the file runs over a range of that curve in its own parameter (the angle from the file's reference direction), any other line or circle is recognised; each face on a plane, cylinder, cone, sphere or torus of the file gets that surface and pcurves in its true parameters.
     void to_analytic(const StepIds& ids) {
 
         std::map<std::pair<int, bool>, int> pool;
+        std::vector<NurbsCurve> orig_3d(brep.m_edges.size());
+
+        for (size_t i = 0; i < brep.m_edges.size(); i++)
+            if (brep.m_edges[i].curve_3d_index >= 0)
+                orig_3d[i] = brep.m_curves_3d[brep.m_edges[i].curve_3d_index].nurbs();
 
         for (size_t i = 0; i < brep.m_edges.size(); i++) {
             BRepEdge& e = brep.m_edges[i];
@@ -4712,9 +5480,10 @@ public:
 
                 const Surface& s = form->second;
                 const bool plane = s.kind() == Surface::Kind::Plane;
+                const bool swept = s.kind() == Surface::Kind::Revolution || s.kind() == Surface::Kind::Extrusion;
 
-                // On a plane the pcurve of a freeform edge is already in the plane's own lengths.
-                if (plane && world && world->kind() == Curve::Kind::Nurbs)
+                // On a plane or swept surface the pcurve of a freeform edge is already in the surface's true parameters.
+                if ((plane || swept) && world && world->kind() == Curve::Kind::Nurbs)
                     continue;
 
                 for (int* index : {&use.curve_2d_index, &use.curve_2d_index_2}) {
@@ -4724,7 +5493,7 @@ public:
                     // The pcurve the face was read with, in quarter turns from the window's start, as true parameters: exact at its ends, a guide between them.
                     const NurbsCurve chart = brep.m_curves_2d[*index].nurbs();
                     const auto truth = [&](const Point& q) {
-                        if (plane)
+                        if (plane || swept)
                             return q;
 
                         const double u = Curve::angle(s.domain(0).first + q[0] * PI_2, s.domain(0).first, s.domain(0).second);
@@ -4743,6 +5512,60 @@ public:
                     }
 
                     const std::pair<double, double> t = world->domain();
+                    if (swept) {
+                        const Point a = chart.point_at_start(), b = chart.point_at_end();
+                        double line_err = 0.0;
+                        for (double f : {0.0, 0.071, 0.137, 0.29, 0.41, 0.5, 0.553, 0.683, 0.79, 0.93, 1.0}) {
+                            const Point q = a + (b - a) * f;
+                            line_err = std::max(line_err, s.point_at(q[0], q[1]).distance(world->point_at(t.first + (t.second - t.first) * f)));
+                        }
+                        if (a.distance(b) > 0.0 && line_err <= std::max(tolerance, 1e-8 * (1.0 + world->radius()))) {
+                            *index = brep.add_curve_2d(Curve2d::line(a[0], a[1], b[0], b[1]));
+                            e.tolerance = std::max(e.tolerance, line_err > 1e-9 ? line_err : e.tolerance);
+                            continue;
+                        }
+                        const auto axial_p = [&](const Point& p) {
+                            return s.kind() == Surface::Kind::Revolution && (p - s.origin()).cross(s.z()).magnitude() <= 1e-9 * (1.0 + (p - s.origin()).magnitude());
+                        };
+                        const NurbsCurve& n0 = orig_3d[i];
+                        const auto value = [&](double at) {
+                            if (at <= t.first) return a;
+                            if (at >= t.second) return b;
+                            const Point p = world->point_at(at);
+                            const double tau = n0.is_valid() ? n0.closest_parameter(p) : chart.domain_start() + (at - t.first) / (t.second - t.first) * (chart.domain_end() - chart.domain_start());
+                            return local_swept_uv(s, p, chart.point_at(tau), axial_p(p));
+                        };
+                        std::vector<Point> pts(33);
+                        pts.front() = a;
+                        pts.back() = b;
+                        for (int k = 1; k < 32; ++k)
+                            pts[k] = value(t.first + (t.second - t.first) * k / 32.0);
+                        std::vector<nurbs_hermite::QuinticSpan> spans;
+                        for (int k = 0; k < 8; ++k) {
+                            const double s0 = t.first + (t.second - t.first) * k / 8.0, s1 = t.first + (t.second - t.first) * (k + 1) / 8.0;
+                            const Point p0 = k == 0 ? a : value(s0), p1 = k == 7 ? b : value(s1);
+                            const auto jets = [&](double base, double dir, Vector& d1, Vector& d2) {
+                                std::array<Point, 5> f;
+                                f[0] = base <= t.first ? a : (base >= t.second ? b : value(base));
+                                for (int m = 1; m < 5; ++m)
+                                    f[m] = value(base + dir * 0.01 * m);
+                                const double step = dir * 0.01;
+                                d1 = ((f[1] - f[0]) * 48.0 - (f[2] - f[0]) * 36.0 + (f[3] - f[0]) * 16.0 - (f[4] - f[0]) * 3.0) * (1.0 / (12.0 * step));
+                                d2 = ((f[1] - f[0]) * -104.0 + (f[2] - f[0]) * 114.0 - (f[3] - f[0]) * 56.0 + (f[4] - f[0]) * 11.0) * (1.0 / (12.0 * step * step));
+                            };
+                            nurbs_hermite::QuinticSpan sp{s0, s1, p0, p1, Vector(), Vector(), Vector(), Vector()};
+                            jets(s0, s1 - s0, sp.start_derivative, sp.start_second);
+                            jets(s1, s0 - s1, sp.end_derivative, sp.end_second);
+                            spans.push_back(sp);
+                        }
+                        NurbsCurve qpc = nurbs_hermite::quintic(spans);
+                        if (!qpc.is_valid())
+                            qpc = NurbsCurve::create(false, 3, pts);
+                        *index = brep.add_curve_2d(Curve2d(qpc));
+                        const double qdev = control_deviation(*world, Curve2d(qpc), [&](double u, double v) { return s.point_at(u, v); });
+                        e.tolerance = std::max(e.tolerance, qdev > 1e-9 ? qdev : e.tolerance);
+                        continue;
+                    }
                     double deviation = 0.0;
                     const Curve2d pc = true_pcurve(s, *world, [&](double at) {
                         return truth(chart.point_at(chart.domain_start() + (at - t.first) / (t.second - t.first) * (chart.domain_end() - chart.domain_start())));
@@ -4763,6 +5586,9 @@ public:
         const double limit = std::max(tolerance, r.uncertainty());
 
         for (int bid : bound_refs) {
+            if (vertex_loop_ref(r, bid) >= 0)
+                continue;
+
             const std::optional<Bound> b = bound_loop(r, bid);
 
             if (!b)
@@ -4790,10 +5616,14 @@ public:
             return;
 
         const double along = rings[1][0] - rings[0][0], out = rings[1][1] - rings[0][1];
-        double off = 0.0;
+        double off = INFINITY;
 
-        for (const std::array<double, 2>& ring : rings)
-            off = std::max(off, std::abs(ring[1] - an.radius - ring[0] * std::tan(an.r2)) * std::cos(an.r2));
+        if (std::abs(an.r2) < PI_2) {
+            off = 0.0;
+
+            for (const std::array<double, 2>& ring : rings)
+                off = std::max(off, std::abs(ring[1] - an.radius - ring[0] * std::tan(an.r2)) * std::cos(an.r2));
+        }
 
         if (std::abs(along) <= limit || off <= 0.5 * std::hypot(along, out))
             return;
@@ -4832,6 +5662,9 @@ public:
 
         if (an.kind == 3)
             cone_through_bounds(bound_refs, an);
+
+        if (an.kind == 3 && (an.radius < 0.0 || !(std::abs(an.r2) < PI_2) || std::abs(an.r2) <= 1e-12))
+            throw std::runtime_error("conical surface #" + std::to_string(surface_ref) + " is invalid");
 
         if (an.kind >= 2)
             add_face_analytic(bound_refs, same_sense, an);
