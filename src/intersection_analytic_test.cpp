@@ -413,3 +413,19 @@ MINI_TEST("Intersection Analytic", "Curve Surface") {
     MINI_CHECK(curve_surface(ellipse, cylinder, 1e-7).points[0].tangent);
     MINI_CHECK(!curve_surface(Curve(NurbsCurve::create(false, 1, {Point(0, 0, 0), Point(1, 1, 1)})), plane, 1e-7).done);
 }
+
+MINI_TEST("Intersection Analytic", "Shifted Quadric And Far Origin") {
+    const Surface cyl = surface(Kind::Cylinder, Point(0, 0, 1e7), Z, 2500.0);
+    const Result line_hits = curve_surface(Curve::line(Point(-5000, 1000, 0), Xv, -1e4, 1e4), cyl, 1e-4);
+    MINI_CHECK(line_hits.done && line_hits.points.size() == 2);
+    for (const Hit& h : line_hits.points)
+        MINI_CHECK(cyl.distance(h.point) < 1e-9);
+    const Result arc_hits = curve_surface(Curve::circle(Point(0, 0, 0), Xv, Zv, 3000.0), cyl, 1e-4);
+    MINI_CHECK(arc_hits.done && arc_hits.points.size() == 4);
+    for (const Hit& h : arc_hits.points)
+        MINI_CHECK(cyl.distance(h.point) < 1e-9);
+    const double s = std::sin(pi / 6), c = std::cos(pi / 6);
+    const Surface cone = Surface::cone(Point(0, 0, 0), Zv, Xv, 100.0, pi / 6, {0, 2 * pi, -200, 200});
+    const Result ruling = curve_surface(Curve::line(Point(100 + 1e5 * s, 0, 1e5 * c), Vector(s, 0, c), -2e5, 2e5), cone, 1e-7);
+    MINI_CHECK(ruling.done && ruling.coincident == 1);
+}

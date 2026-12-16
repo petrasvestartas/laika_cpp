@@ -1702,17 +1702,31 @@ Result curve_surface(const Curve& given, const Surface& on, double tolerance) {
         else
             inside = std::abs(h) <= tolerance;
     } else if (line && quadric_kind) {
-        // IntAna_IntConicQuad: the quadric along the line is A t t + B t + C = 0.
-        const Quadric q = quadric(surface);
-        const xyz w = curve.frame.o - q.c;
-        const double A = curve.frame.x.dot(q.apply(curve.frame.x)), B = 2 * curve.frame.x.dot(q.apply(w)), C = q.value(curve.frame.o);
+        // IntAna_IntConicQuad: shift the line origin to the closest point on the quadric (and cylinder origin axially) to avoid cancellation.
+        Quadric q = quadric(surface);
+        if (surface.kind == FormKind::Cylinder)
+            q.c = q.c + q.z * (curve.frame.o - q.c).dot(q.z);
+        const xyz w0 = curve.frame.o - q.c;
+        const double A = curve.frame.x.dot(q.apply(curve.frame.x));
         if (std::abs(A) <= 1e-14) {
-            if (std::abs(B) > 1e-14 * (1.0 + w.length()))
-                found.push_back({-C / B, false});
-            else
-                inside = std::abs(distance(0.0)) <= tolerance;
+            const double shift = -w0.dot(curve.frame.x);
+            const xyz origin = curve.frame.o + curve.frame.x * shift;
+            if (surface.kind == FormKind::Cylinder)
+                q.c = q.c + q.z * (origin - q.c).dot(q.z);
+            const xyz w = origin - q.c;
+            const double B = 2 * curve.frame.x.dot(q.apply(w)), C = q.value(origin), span = std::max(1.0, w0.length());
+            if (std::abs(distance(shift)) <= tolerance && std::abs(distance(shift - span)) <= tolerance && std::abs(distance(shift + span)) <= tolerance)
+                inside = true;
+            else if (std::abs(B) > 1e-14 * (1.0 + w.length()))
+                found.push_back({shift - C / B, false});
         } else {
-            const double middle = -B / (2 * A), disc = B * B - 4 * A * C;
+            const double shift = -curve.frame.x.dot(q.apply(w0)) / A;
+            const xyz origin = curve.frame.o + curve.frame.x * shift;
+            if (surface.kind == FormKind::Cylinder)
+                q.c = q.c + q.z * (origin - q.c).dot(q.z);
+            const xyz w = origin - q.c;
+            const double B = 2 * curve.frame.x.dot(q.apply(w)), C = q.value(origin);
+            const double middle = shift - B / (2 * A), disc = B * B - 4 * A * C;
             if (std::abs(distance(middle)) <= tolerance)
                 found.push_back({middle, q.apply(curve.point(middle) - q.c).length() > tolerance});
             else if (disc > 0)
@@ -1732,7 +1746,9 @@ Result curve_surface(const Curve& given, const Surface& on, double tolerance) {
     } else if (!line && quadric_kind) {
         // IntAna_IntConicQuad: the quadric along the conic is A cos cos + B cos sin + C sin sin + D cos + E sin + F, a quartic in
         // w = tan(t / 2); where it turns within tolerance of zero the conic touches the surface.
-        const Quadric q = quadric(surface);
+        Quadric q = quadric(surface);
+        if (surface.kind == FormKind::Cylinder)
+            q.c = q.c + q.z * (curve.frame.o - q.c).dot(q.z);
         const xyz w0 = curve.frame.o - q.c, ax = curve.frame.x * curve.radius, by = curve.frame.y * (curve.kind == ConicKind::Circle ? curve.radius : curve.minor);
         const double A = ax.dot(q.apply(ax)), B = 2 * ax.dot(q.apply(by)), C = by.dot(q.apply(by)), D = 2 * ax.dot(q.apply(w0)), E = 2 * by.dot(q.apply(w0)), F = q.value(curve.frame.o);
         std::vector<double> turns;

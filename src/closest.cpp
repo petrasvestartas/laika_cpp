@@ -103,13 +103,14 @@ static double curve_newton(const NurbsCurve& curve, const Point& test_point, dou
         const double ry = pt[1] - test_point[1];
         const double rz = pt[2] - test_point[2];
         const double f = rx * d1[0] + ry * d1[1] + rz * d1[2];
+        const double d1_sq = d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2];
 
-        if (std::abs(f) < step_tolerance)
+        if (!(d1_sq > 0.0) || std::abs(f) <= 1e-14 * d1_sq * (t1 - t0))
             break;
 
-        const double df = d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2] + rx * d2[0] + ry * d2[1] + rz * d2[2];
+        const double df = d1_sq + rx * d2[0] + ry * d2[1] + rz * d2[2];
 
-        if (std::abs(df) < 1e-14)
+        if (std::abs(df) <= 1e-14 * d1_sq)
             break;
 
         double dt_step = -f / df;
@@ -283,7 +284,6 @@ static std::pair<double, double> surface_newton(
     const int max_iterations = 24;
     const double step_tol_u = (u1 - u0) * 1e-10;
     const double step_tol_v = (v1 - v0) * 1e-10;
-    const double grad_tolerance = std::min(step_tol_u, step_tol_v);
     const double max_step_u = (u1 - u0) * 0.5;
     const double max_step_v = (v1 - v0) * 0.5;
 
@@ -299,16 +299,19 @@ static std::pair<double, double> surface_newton(
         const xyz delta = test_point - pt;
         const double fu = -delta.dot(du_vec);
         const double fv = -delta.dot(dv_vec);
-
-        if (std::abs(fu) < grad_tolerance && std::abs(fv) < grad_tolerance)
-            break;
-
         const double duu = du_vec.dot(du_vec);
         const double dvv = dv_vec.dot(dv_vec);
         const double duv = du_vec.dot(dv_vec);
+
+        if (!(duu > 0.0 && dvv > 0.0))
+            break;
+
+        if (std::abs(fu) <= 1e-14 * duu * (u1 - u0) && std::abs(fv) <= 1e-14 * dvv * (v1 - v0))
+            break;
+
         const double det = duu * dvv - duv * duv;
 
-        if (std::abs(det) < 1e-12)
+        if (std::abs(det) <= 1e-14 * duu * dvv)
             break;
 
         double du_step = (dvv * fu - duv * fv) / det;
@@ -1156,8 +1159,10 @@ std::tuple<double, double, double> Closest::curve_curve(const NurbsCurve& curve0
         const double huv = -(c0p[0] * c1p[0] + c0p[1] * c1p[1] + c0p[2] * c1p[2]);
         const double hvv = c1p[0] * c1p[0] + c1p[1] * c1p[1] + c1p[2] * c1p[2] - (rx * c1pp[0] + ry * c1pp[1] + rz * c1pp[2]);
         const double det = huu * hvv - huv * huv;
+        const double c0s = c0p[0] * c0p[0] + c0p[1] * c0p[1] + c0p[2] * c0p[2];
+        const double c1s = c1p[0] * c1p[0] + c1p[1] * c1p[1] + c1p[2] * c1p[2];
 
-        if (std::abs(det) < 1e-14)
+        if (!(c0s > 0.0 && c1s > 0.0) || std::abs(det) <= 1e-14 * c0s * c1s)
             break;
 
         double du = -(hvv * gu - huv * gv) / det;
