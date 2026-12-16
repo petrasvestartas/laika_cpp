@@ -1141,6 +1141,19 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
     }
     if (out.failure.empty())
         out.failure = check().valid() ? "" : "result fails the check: " + check().summary();
+    if (out.failure.empty() && !result.m_solids.empty()) {
+        double gross = 0.0;
+        const double vol = brep_check::solid_volume(result, &gross);
+        if (!std::isfinite(vol))
+            out.failure = "result solid has non-finite volume";
+        else if (vol < 0.0 && std::abs(vol) > 1e-3 * gross)
+            out.failure = "result solid has negative volume";
+        else if (vol > 0.0 && (operation == Operation::Intersection || operation == Operation::Difference || operation == Operation::ReverseDifference)) {
+            const double bound = brep_check::solid_volume(operation == Operation::ReverseDifference ? b : a);
+            if (std::isfinite(bound) && bound > 0.0 && vol > bound * 1.01 + 1e-3 * gross)
+                out.failure = "result volume exceeds operand";
+        }
+    }
     // Where the analytic operands do not give a solid, their NURBS may: the result is then NURBS.
     const auto has_nurbs_face = [](const BRep& m) {
         return std::any_of(m.m_faces.begin(), m.m_faces.end(), [&](const BRepFace& f) {

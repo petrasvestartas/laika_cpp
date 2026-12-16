@@ -1251,3 +1251,55 @@ MINI_TEST("BRep BOP", "Near Coincident Oblique Shift") {
         MINI_CHECK(vd >= 0.0 && vd < 1e-2);
     }
 }
+
+MINI_TEST("BRep BOP", "Volume Sign Guard On Analytic Primitives") {
+    const BRep box = BRep::create_box(4, 4, 4);
+    const BRep cyl = moved(BRep::create_cylinder(1.5, 6), 2, 2, -1);
+    for (auto op : {bop::Operation::Intersection, bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Union}) {
+        bop::Report report;
+        const BRep r = bop::apply(box, cyl, op, 0.0, &report);
+        if (!report.failure.empty())
+            continue;
+        MINI_CHECK(report.solid);
+        const double vol = r.volume_exact();
+        MINI_CHECK(std::isfinite(vol) && vol > 0.0);
+    }
+}
+
+MINI_TEST("BRep BOP", "Intersection Never Exceeds Operand Volume") {
+    const BRep a = BRep::create_box(3, 3, 3);
+    const BRep b = moved(BRep::create_box(5, 5, 5), 1, 1, 1);
+    bop::Report ri;
+    const BRep inter = bop::apply(a, b, bop::Operation::Intersection, 0.0, &ri);
+    MINI_CHECK(ri.failure.empty() && ri.solid);
+    const double vi = inter.volume_exact(), va = a.volume_exact();
+    MINI_CHECK(vi > 0.0 && vi <= va + 1e-9);
+}
+
+MINI_TEST("BRep BOP", "Difference Never Exceeds Operand Volume") {
+    const BRep a = BRep::create_box(3, 3, 3);
+    const BRep b = moved(BRep::create_cylinder(0.8, 5), 1.5, 1.5, -1);
+    bop::Report rd;
+    const BRep diff = bop::apply(a, b, bop::Operation::Difference, 0.0, &rd);
+    MINI_CHECK(rd.failure.empty() && rd.solid);
+    const double vd = diff.volume_exact(), va = a.volume_exact();
+    MINI_CHECK(vd > 0.0 && vd <= va + 1e-9);
+}
+
+MINI_TEST("BRep BOP", "Near Coincident Failure Is Not Silent") {
+    const BRep a = BRep::create_box(2, 2, 2);
+    const BRep b = moved(a, 1e-5, 0, 0);
+    for (auto op : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference}) {
+        bop::Report report;
+        const BRep r = bop::apply(a, b, op, 0.0, &report);
+        if (!report.failure.empty())
+            continue;
+        MINI_CHECK(report.solid);
+        const double vol = r.volume_exact();
+        MINI_CHECK(std::isfinite(vol) && vol >= 0.0);
+        if (op == bop::Operation::Intersection)
+            MINI_CHECK(vol <= a.volume_exact() + 1e-6);
+        if (op == bop::Operation::Difference || op == bop::Operation::ReverseDifference)
+            MINI_CHECK(vol <= a.volume_exact() + 1e-6);
+    }
+}

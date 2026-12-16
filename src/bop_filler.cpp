@@ -319,10 +319,7 @@ struct Filler {
                 const bool match = r.ef
                     ? ((r.s2 == ia && has_edge(ib, r.s1)) || (r.s2 == ib && has_edge(ia, r.s1)))
                     : ((has_edge(ia, r.s1) && has_edge(ib, r.s2)) || (has_edge(ib, r.s1) && has_edge(ia, r.s2)));
-                if (!match || d > 2.0 * (std::max(base_tol, r.reach) + ctol + ds.fuzzy))
-                    continue;
-                const double edge_lim = 2.0 * (ds.edges[r.s1].tolerance + (r.ef ? ds.faces[r.s2].tolerance : ds.edges[r.s2].tolerance) + ctol + ds.fuzzy) + base_tol;
-                if (nearest(ds.edges[r.s1], q).distance(q) <= edge_lim || (!r.ef && nearest(ds.edges[r.s2], q).distance(q) <= edge_lim))
+                if (match && d <= 2.0 * (std::max(base_tol, r.reach) + ctol + ds.fuzzy))
                     return true;
             }
         return false;
@@ -1068,26 +1065,25 @@ struct Filler {
         const Vector na = a.z(), nb = b.z(), between(b.origin()[0] - a.origin()[0], b.origin()[1] - a.origin()[1], b.origin()[2] - a.origin()[2]);
         const double wide = 100.0 * tolerance, height = between.dot(na);
         std::vector<Point> found;
-        if (na.cross(nb).magnitude() > 1e-9 || (std::abs(height) > tolerance && std::abs(height) <= wide))
+        if (na.cross(nb).magnitude() > 1e-9)
             return false;
-        if (std::abs(height) <= tolerance) {
-            Vector along = between - na * height;
-            const double d = along.magnitude(), sum = a.radius() + b.radius(), difference = std::abs(a.radius() - b.radius());
-            if (d <= tolerance && difference <= tolerance)
-                return true;
+        if (std::abs(height) > tolerance)
+            return true;
+        Vector along = between - na * height;
+        const double d = along.magnitude(), sum = a.radius() + b.radius(), difference = std::abs(a.radius() - b.radius());
+        if (d <= tolerance && difference <= tolerance)
+            return true;
+        if (d < sum && d > difference) {
+            along.normalize_self();
+            const Vector across = na.cross(along);
+            const double k = ((a.radius() - b.radius()) * (a.radius() + b.radius()) + d * d) / (2.0 * d), h = std::sqrt(std::max((a.radius() - k) * (a.radius() + k), 0.0));
+            for (double sign : {-1.0, 1.0})
+                found.push_back(Point(a.origin()[0] + along[0] * k + across[0] * sign * h, a.origin()[1] + along[1] * k + across[1] * sign * h, a.origin()[2] + along[2] * k + across[2] * sign * h));
             if (d <= wide && difference <= wide)
-                return false;
-            if (std::abs(d - sum) <= wide || std::abs(d - difference) <= wide) {
                 need_tolerant = true;
-                return true;
-            }
-            if (d < sum && d > difference) {
-                along.normalize_self();
-                const Vector across = na.cross(along);
-                const double k = (a.radius() * a.radius() - b.radius() * b.radius() + d * d) / (2.0 * d), h = std::sqrt(std::max(a.radius() * a.radius() - k * k, 0.0));
-                for (double sign : {-1.0, 1.0})
-                    found.push_back(Point(a.origin()[0] + along[0] * k + across[0] * sign * h, a.origin()[1] + along[1] * k + across[1] * sign * h, a.origin()[2] + along[2] * k + across[2] * sign * h));
-            }
+        } else if (std::abs(d - sum) <= wide || std::abs(d - difference) <= wide) {
+            need_tolerant = true;
+            return true;
         }
         const Edge &x = ds.edges[ea], &y = ds.edges[eb];
         for (const Point& p : found) {
@@ -2752,18 +2748,28 @@ struct Filler {
             put(v, d);
             c.paves.push_back({v, t});
         }
-        // PutClosingPaveOnCurve: a curve that leaves a vertex and comes back to it, a lobe of a section that crosses itself where the surfaces touch, has that vertex at both its ends; two lobes walked as one have it between them as well.
+        // PutClosingPaveOnCurve: a curve that leaves a vertex and comes back to it, or a closed curve with a pave on one end only, has that vertex at both its ends.
+        const double span_p = std::max(1e-300, t1 - t0);
+        const bool has_t0 = std::any_of(c.paves.begin(), c.paves.end(), [&](const Pave& q) { return q.t <= t0 + 1e-9 * span_p; });
+        const bool has_t1 = std::any_of(c.paves.begin(), c.paves.end(), [&](const Pave& q) { return q.t >= t1 - 1e-9 * span_p; });
         for (const Pave& p : std::vector<Pave>(c.paves)) {
             const int v = ds.real(p.vertex);
             const double d0 = at(v).distance(w.point_at(t0)), d1 = at(v).distance(w.point_at(t1)), held = std::max(tol(v), extended_reach(v, ia, ib, 0)) + c.tolerance + ds.fuzzy;
             bool leaves = false;
             for (double k : {0.25, 0.5, 0.75})
                 leaves = leaves || at(v).distance(w.point_at(t0 + k * (t1 - t0))) > held;
-            if (closed || !leaves || std::max(d0, d1) > held)
+            if (!leaves || std::max(d0, d1) > held)
                 continue;
-            put(v, std::max(d0, d1));
-            c.paves.insert(c.paves.end(), {{v, t0}, {v, t1}});
-            break;
+            if (!closed) {
+                put(v, std::max(d0, d1));
+                c.paves.insert(c.paves.end(), {{v, t0}, {v, t1}});
+                break;
+            }
+            if ((p.t <= t0 + 1e-9 * span_p && !has_t1) || (p.t >= t1 - 1e-9 * span_p && !has_t0)) {
+                put(v, std::max(d0, d1));
+                c.paves.push_back({v, p.t <= t0 + 1e-9 * span_p ? t1 : t0});
+                break;
+            }
         }
         const size_t made = ds.vertices.size();
         // PutBoundPaveOnCurve: PerformPlanes clips the line at the faces' own uv boxes, so its end is a vertex wherever it is valid for both.
