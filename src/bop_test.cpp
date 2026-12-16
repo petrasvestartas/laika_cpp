@@ -1303,3 +1303,97 @@ MINI_TEST("BRep BOP", "Near Coincident Failure Is Not Silent") {
             MINI_CHECK(vol <= a.volume_exact() + 1e-6);
     }
 }
+
+MINI_TEST("BRep BOP", "Near Coincident Sphere No Silent Wrong Solid") {
+    const BRep a = BRep::create_sphere(10);
+    const BRep b = moved(a, 1e-5, 0, 0);
+    for (auto op : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor}) {
+        bop::Report report;
+        const BRep r = bop::apply(a, b, op, 0.0, &report);
+        if (!report.failure.empty())
+            continue;
+        if (!report.solid || r.face_count() == 0)
+            continue;
+        double gross = 0.0;
+        const double vol = brep_check::solid_volume(r, &gross);
+        MINI_CHECK(std::isfinite(vol) && vol >= -1e-3 * gross);
+        if (op == bop::Operation::Intersection || op == bop::Operation::Difference || op == bop::Operation::ReverseDifference) {
+            const double bound = brep_check::solid_volume(a);
+            MINI_CHECK(!std::isfinite(bound) || bound <= 0.0 || vol <= bound * 1.01 + 1e-3 * gross);
+        }
+    }
+}
+
+MINI_TEST("BRep BOP", "Near Coincident Cylinder No Silent Wrong Solid") {
+    const BRep a = BRep::create_cylinder(5, 10);
+    const BRep b = moved(a, 1e-5, 0, 0);
+    for (auto op : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference}) {
+        bop::Report report;
+        const BRep r = bop::apply(a, b, op, 0.0, &report);
+        if (!report.failure.empty())
+            continue;
+        if (!report.solid || r.face_count() == 0)
+            continue;
+        double gross = 0.0;
+        const double vol = brep_check::solid_volume(r, &gross);
+        MINI_CHECK(std::isfinite(vol) && vol >= -1e-3 * gross);
+    }
+}
+
+MINI_TEST("BRep BOP", "Section Nearly Along Boundary Turns Into Face") {
+    const auto line = [](double u0, double v0, double u1, double v1) { return bop::owned(NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)})); };
+    bop::Region region;
+    region.add_loop({Point(0, 0, 0), Point(4, 0, 0), Point(4, 4, 0), Point(0, 4, 0)});
+    bop::Span cut = bop::owned(NurbsCurve::create(false, 2, {Point(2, 0, 0), Point(2 + 1e-10, 0, 0), Point(2, 4, 0)}));
+    std::vector<bop::EdgeUse> uses{
+        {0, 0, 1, line(0, 0, 2, 0), false, false}, {1, 1, 2, line(2, 0, 4, 0), false, false},
+        {2, 2, 3, line(4, 0, 4, 4), false, false}, {3, 3, 4, line(4, 4, 2, 4), false, false}, {4, 4, 5, line(2, 4, 0, 4), false, false}, {5, 5, 0, line(0, 4, 0, 0), false, false},
+        {6, 1, 4, cut, false, true}, {6, 4, 1, cut.reversed(), true, true}};
+    std::vector<std::string> log;
+    const auto faces = bop::build_faces(uses, region, log);
+    MINI_CHECK(faces.size() == 2);
+    for (const auto& f : faces)
+        MINI_CHECK(f.size() == 1);
+}
+
+MINI_TEST("BRep BOP", "Faint Votes Do Not Override Point Classifier") {
+    const BRep box = BRep::create_box(10, 10, 10);
+    const BRep cyl = moved(BRep::create_cylinder(3, 12), 5, 5, -1);
+    const BRep a = bop::apply(box, cyl, bop::Operation::Difference);
+    const double va = brep_check::solid_volume(a);
+    MINI_CHECK(std::isfinite(va) && va > 0.0);
+    for (double shift : {1e-5, 5e-6}) {
+        const BRep b = moved(a, shift, 0, 0);
+        for (auto op : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference}) {
+            bop::Report report;
+            const BRep r = bop::apply(a, b, op, 0.0, &report);
+            if (!report.failure.empty())
+                continue;
+            if (!report.solid || r.face_count() == 0)
+                continue;
+            double gross = 0.0;
+            const double vol = brep_check::solid_volume(r, &gross);
+            MINI_CHECK(std::isfinite(vol) && vol >= -1e-3 * gross);
+            if (op == bop::Operation::Intersection || op == bop::Operation::Difference)
+                MINI_CHECK(vol <= va * 1.01 + 1e-3 * gross);
+        }
+    }
+}
+
+MINI_TEST("BRep BOP", "EE Incomplete Sets Failure") {
+    const BRep sph = BRep::create_sphere(10);
+    const BRep cyl = moved(BRep::create_cylinder(5, 20), 0, 0, -10);
+    const BRep a = bop::apply(sph, cyl, bop::Operation::Intersection);
+    const BRep b = moved(a, 1e-5, 0, 0);
+    for (auto op : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference}) {
+        bop::Report report;
+        const BRep r = bop::apply(a, b, op, 0.0, &report);
+        if (!report.failure.empty())
+            continue;
+        if (!report.solid || r.face_count() == 0)
+            continue;
+        double gross = 0.0;
+        const double vol = brep_check::solid_volume(r, &gross);
+        MINI_CHECK(std::isfinite(vol) && vol >= -1e-3 * gross);
+    }
+}

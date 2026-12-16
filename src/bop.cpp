@@ -355,8 +355,10 @@ struct Builder {
                 }
     }
 
+    std::vector<std::array<int, 2>> faint_votes;
+
     /// BOPTools_AlgoTools::IsInternalFace: at an edge shared with the other operand, a piece is inside it when it leaves the edge below the nearest of that operand's faces there; per piece the count of edges that say inside and outside
-    std::vector<std::array<int, 2>> edge_states(std::map<int, int>& operands, std::vector<std::pair<int, std::vector<int>>>& lone_sections) const {
+    std::vector<std::array<int, 2>> edge_states(std::map<int, int>& operands, std::vector<std::pair<int, std::vector<int>>>& lone_sections) {
         struct Side {
             int piece;
             Vector inward, outward;
@@ -410,9 +412,7 @@ struct Builder {
             if (!lone_pieces.empty())
                 lone_sections.push_back({image, std::move(lone_pieces)});
         }
-        for (size_t k = 0; k < votes.size(); ++k)
-            if (votes[k][0] + votes[k][1] == 0 && (faint[k][0] == 0 || faint[k][1] == 0))
-                votes[k] = faint[k];
+        faint_votes = faint;
         return votes;
     }
 
@@ -533,6 +533,19 @@ struct Builder {
                     report.log.push_back(on || std::abs(turns - 0.5) < 0.25 ? "classification undecided: a piece lies on the other operand where it was sampled" : "classified by winding number");
                 } else
                     report.log.push_back("classification undecided: the other operand has no mesh to count turns in");
+            }
+            if (state == 2 && !on) {
+                int faint_in = 0, faint_out = 0;
+                for (int k : group) {
+                    faint_in += faint_votes[k][0];
+                    faint_out += faint_votes[k][1];
+                }
+                if ((faint_in > 0) != (faint_out > 0))
+                    state = faint_in > 0 ? 1 : -1;
+                else if (faint_in > 0 && faint_out > 0) {
+                    in += faint_in;
+                    out += faint_out;
+                }
             }
             if (state == 2)
                 report.log.push_back("classification undecided: a piece without an interior point");
@@ -1148,12 +1161,25 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
             out.failure = "result solid has non-finite volume";
         else if (vol < 0.0 && std::abs(vol) > 1e-3 * gross)
             out.failure = "result solid has negative volume";
-        else if (vol > 0.0 && (operation == Operation::Intersection || operation == Operation::Difference || operation == Operation::ReverseDifference)) {
-            const double bound = brep_check::solid_volume(operation == Operation::ReverseDifference ? b : a);
-            if (std::isfinite(bound) && bound > 0.0 && vol > bound * 1.01 + 1e-3 * gross)
-                out.failure = "result volume exceeds operand";
+        else if (vol > 0.0 && operation != Operation::Xor) {
+            if (operation == Operation::Intersection || operation == Operation::Difference || operation == Operation::ReverseDifference) {
+                const double bound = brep_check::solid_volume(operation == Operation::ReverseDifference ? b : a);
+                if (std::isfinite(bound) && bound > 0.0 && vol > bound * 1.01 + 1e-3 * gross)
+                    out.failure = "result volume exceeds operand";
+            }
+            if (out.failure.empty() && operation == Operation::Union) {
+                const double va = brep_check::solid_volume(a), vb = brep_check::solid_volume(b);
+                if (std::isfinite(va) && std::isfinite(vb) && va > 0.0 && vb > 0.0 && vol > (va + vb) * 1.01 + 1e-3 * gross)
+                    out.failure = "union volume exceeds sum of operands";
+            }
         }
     }
+    if (out.failure.empty() && !result.m_solids.empty())
+        for (const std::string& line : out.log)
+            if (line.rfind("EE incomplete:", 0) == 0) {
+                out.failure = "edge-edge intersection incomplete";
+                break;
+            }
     // Where the analytic operands do not give a solid, their NURBS may: the result is then NURBS.
     const auto has_nurbs_face = [](const BRep& m) {
         return std::any_of(m.m_faces.begin(), m.m_faces.end(), [&](const BRepFace& f) {
