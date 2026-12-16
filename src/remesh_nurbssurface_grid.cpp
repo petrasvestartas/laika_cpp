@@ -647,6 +647,8 @@ Mesh RemeshNurbsSurfaceGrid::from_u_v_q(
     double max_angle_deg,
     double chord_factor
 ) {
+    if (!s.is_valid())
+        return Mesh();
 
     const std::vector<double> u_all = s.get_span_vector(0);
     const std::vector<double> v_all = s.get_span_vector(1);
@@ -654,6 +656,8 @@ Mesh RemeshNurbsSurfaceGrid::from_u_v_q(
     const double chord_tol = bbox_diag * chord_factor;
     const std::vector<double> usp = joined_spans(s, 0, u_all, v_all, max_angle_deg, chord_tol);
     const std::vector<double> vsp = joined_spans(s, 1, v_all, u_all, max_angle_deg, chord_tol);
+    if (usp.size() < 2 || vsp.size() < 2)
+        return Mesh();
 
     std::vector<int> u_subs = span_subs(s, 0, usp, vsp, max_angle_deg, chord_tol);
     std::vector<int> v_subs = span_subs(s, 1, vsp, usp, max_angle_deg, chord_tol);
