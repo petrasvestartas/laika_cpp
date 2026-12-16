@@ -4675,6 +4675,12 @@ void BRep::transform(const Xform& xform) {
 
     // Analytic kinds survive a similarity only. Under one, lengths among the true parameters scale and angles do not: pcurves and the ranges of lines follow.
     const double scale = Curve::similarity(xform);
+    const double lin_scale = scale > 0.0 ? scale : std::max({
+        xform.transform_vector(Vector(1, 0, 0)).magnitude(),
+        xform.transform_vector(Vector(0, 1, 0)).magnitude(),
+        xform.transform_vector(Vector(0, 0, 1)).magnitude()
+    });
+    const auto length_param = [](Curve::Kind k) { return k == Curve::Kind::Line || k == Curve::Kind::Parabola; };
 
     if (!(scale > 0.0) && !is_nurbs())
         *this = as_nurbs();
@@ -4682,13 +4688,17 @@ void BRep::transform(const Xform& xform) {
     std::vector<double> stretch(m_curves_2d.size(), 0.0);
 
     for (BRepEdge& e : m_edges) {
-        if (scale > 0.0 && e.curve_3d_index >= 0 && m_curves_3d[e.curve_3d_index].kind() == Curve::Kind::Line)
+        e.tolerance *= lin_scale;
+        if (scale > 0.0 && e.curve_3d_index >= 0 && length_param(m_curves_3d[e.curve_3d_index].kind()))
             e.range = {e.range[0] * scale, e.range[1] * scale};
 
         for (BRepCurveOnSurface& use : e.pcurves) {
-            const Surface::Kind kind = m_surfaces[use.surface_index].kind();
-            const double su = kind == Surface::Kind::Plane ? scale : 1.0;
-            const double sv = kind == Surface::Kind::Plane || kind == Surface::Kind::Cylinder || kind == Surface::Kind::Cone ? scale : 1.0;
+            const Surface& srf = m_surfaces[use.surface_index];
+            const Surface::Kind kind = srf.kind();
+            const bool sweep_len = (kind == Surface::Kind::Revolution || kind == Surface::Kind::Extrusion) && length_param(srf.profile().kind());
+            const double su = kind == Surface::Kind::Plane || (kind == Surface::Kind::Extrusion && sweep_len) ? scale : 1.0;
+            const double sv = kind == Surface::Kind::Plane || kind == Surface::Kind::Cylinder || kind == Surface::Kind::Cone
+                || kind == Surface::Kind::Extrusion || (kind == Surface::Kind::Revolution && sweep_len) ? scale : 1.0;
 
             if (!(scale > 0.0) || (su == 1.0 && sv == 1.0))
                 continue;
@@ -4701,7 +4711,8 @@ void BRep::transform(const Xform& xform) {
 
                 if (stretch[index] == 0.0) {
                     Curve2d& pc = m_curves_2d[index];
-                    stretch[index] = pc.kind() == Curve::Kind::Line ? std::hypot(su * pc.x()[0], sv * pc.x()[1]) : 1.0;
+                    stretch[index] = pc.kind() == Curve::Kind::Line ? std::hypot(su * pc.x()[0], sv * pc.x()[1])
+                        : (pc.kind() == Curve::Kind::Parabola && su == sv ? su : 1.0);
                     pc.transform(Xform::scale_xyz(su, sv, su == sv ? su : 1.0));
                 }
 
@@ -4711,14 +4722,19 @@ void BRep::transform(const Xform& xform) {
         }
     }
 
+    for (BRepFace& f : m_faces)
+        f.tolerance *= lin_scale;
+
     for (Surface& srf : m_surfaces)
         srf.transform(xform);
 
     for (Curve& crv : m_curves_3d)
         crv.transform(xform);
 
-    for (BRepVertex& v : m_vertices)
+    for (BRepVertex& v : m_vertices) {
         v.point = xform.transform_point(v.point);
+        v.tolerance *= lin_scale;
+    }
 }
 
 BRep BRep::transformed(const Xform& xform) const {

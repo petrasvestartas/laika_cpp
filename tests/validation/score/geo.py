@@ -21,7 +21,7 @@
 #             than chord + MESH_SAG * perimeter (the sagitta such a mesh can have), is wrongly drawn
 #   *_over    the worst distance (area difference) as a multiple of its own bound: above 1 is a difference
 #   bbox      largest difference of a box coordinate (ours from what is drawn, OCCT's exact)
-import concurrent.futures as cf, json, math, os, re, subprocess, sys
+import collections, concurrent.futures as cf, gzip, json, math, os, re, resource, subprocess, sys, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 COLS = ['suite', 'case', 'op', 'status', 'vertices', 'edges', 'faces', 'draws', 'v_worst', 'v_bound', 'v_ours', 'v_occt', 'e_worst_ours', 'e_worst_occt', 'e_bound',
         'e_ours', 'e_occt', 'len_ours', 'len_occt', 'f_worst', 'f_differ', 'f_ours', 'f_occt', 'area_ours', 'area_occt', 'n_faces', 'undrawn', 'wrong',
@@ -134,7 +134,17 @@ def compare(ours_f, brep_f, out_f):
         mesh = {'failed': 'face_meshes() not back'}
     drawn_box = mesh.get('bbox', ours['bbox'])
     shape = TopoDS_Shape()
-    BRepTools.Read_s(shape, brep_f, BRep_Builder())
+    if brep_f.endswith('.gz'):
+        shm_f = f'/dev/shm/geo_cmp_{os.getpid()}.brep'
+        try:
+            with gzip.open(brep_f, 'rb') as gi, open(shm_f, 'wb') as go:
+                go.write(gi.read())
+            BRepTools.Read_s(shape, shm_f, BRep_Builder())
+        finally:
+            if os.path.exists(shm_f):
+                os.remove(shm_f)
+    else:
+        BRepTools.Read_s(shape, brep_f, BRep_Builder())
 
     def mapped(kind):
         m = ShapeMap()
@@ -303,42 +313,137 @@ def compare(ours_f, brep_f, out_f):
                   faces_occt=[{'face': j, 'area': of[j]['area']} for j in f_occt], mesh=mesh_rows,
                   face_area=[f['area'] for f in uf], face_allowed=allowed, face_centroid=[f['c'] for f in uf], face_apart=apart)
     json.dump(detail, open(out_f, 'w'))
-    print(json.dumps(row))
+    return row
+
+
+def worker_loop():
+    for raw in sys.stdin:
+        raw = raw.strip()
+        if not raw:
+            continue
+        ours_f, brep_f, out_f = json.loads(raw)
+        try:
+            row = compare(ours_f, brep_f, out_f)
+            print('RES ' + json.dumps({'ok': True, 'row': row}), flush=True)
+        except BaseException as e:
+            msg = str(e).replace('\n', ' ')[:150]
+            print('RES ' + json.dumps({'ok': False, 'err': msg}), flush=True)
 
 
 def run(run_dir, data, jobs):
     tsv = lambda f: [l.rstrip('\n').split('\t') for l in open(f) if l.strip() and not l.startswith('#')] if os.path.exists(f) else []
     if os.path.exists(run_dir + '/geo.tsv') and open(run_dir + '/geo.tsv').readline() != '#' + '\t'.join(COLS) + '\n':
-        os.replace(run_dir + '/geo.tsv', run_dir + '/geo.tsv.old')  # written with other columns (KeyError 'f_over' in judge.py): measure again
+        os.replace(run_dir + '/geo.tsv', run_dir + '/geo.tsv.old')
     done = {tuple(w[:3]) for w in tsv(run_dir + '/geo.tsv')}
     todo = [tuple(w[:3]) for w in tsv(run_dir + '/results.tsv') if w[3] == 'ok' and tuple(w[:3]) not in done]
-
-    def one(key):
-        n = geo_name(*key)
-        mine, ref, out = '%s/geo/%s.json' % (run_dir, n), '%s/geo/%s.brep' % (data, n), '%s/geo/%s.cmp.json' % (run_dir, n)
-        if not os.path.exists(mine) or not os.path.getsize(mine):
-            return key, {'status': 'ours not measured'}
-        if not os.path.exists(ref):
-            return key, {'status': 'no OCCT shape'}
-        try:
-            p = subprocess.run([sys.executable, '-I', os.path.abspath(__file__), 'cmp', mine, ref, out], capture_output=True, text=True, timeout=600)
-            return key, dict(json.loads(p.stdout.splitlines()[-1]), status='ok')
-        except Exception as e:
-            return key, {'status': 'not compared: ' + (('timeout' if isinstance(e, subprocess.TimeoutExpired) else (p.stderr.strip().splitlines() or ['?'])[-1][:150]))}
-
+    compact = os.environ.get('SCORE_COMPACT_GEO') == '1'
+    q = collections.deque(todo)
+    q_lock, w_lock = threading.Lock(), threading.Lock()
     new = not os.path.exists(run_dir + '/geo.tsv')
-    with open(run_dir + '/geo.tsv', 'a') as f, cf.ThreadPoolExecutor(max_workers=jobs) as ex:
-        if new:
-            f.write('#' + '\t'.join(COLS) + '\n')
-        for r in cf.as_completed([ex.submit(one, k) for k in todo]):
-            key, row = r.result()
-            f.write('\t'.join(list(key) + [('%.6g' % row[c] if isinstance(row[c], float) else str(row[c])) if c in row else '-' for c in COLS[3:]]) + '\n')
-            f.flush()
+    f = open(run_dir + '/geo.tsv', 'a')
+    if new:
+        f.write('#' + '\t'.join(COLS) + '\n')
+        f.flush()
+    if not todo:
+        f.close()
+        return
+
+    def cap():
+        resource.setrlimit(resource.RLIMIT_AS, (8 << 30, 8 << 30))
+        os.nice(5)
+
+    def spawn():
+        return subprocess.Popen([sys.executable, '-I', os.path.abspath(__file__), '--worker'],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, bufsize=1, preexec_fn=cap)
+
+    def readline_timeout(proc, secs):
+        box = [None]
+        def reader():
+            try:
+                box[0] = proc.stdout.readline()
+            except Exception:
+                box[0] = ''
+        th = threading.Thread(target=reader, daemon=True)
+        th.start()
+        th.join(secs)
+        return None if th.is_alive() else box[0]
+
+    def slot():
+        proc = spawn()
+        try:
+            while True:
+                with q_lock:
+                    if not q:
+                        break
+                    key = q.popleft()
+                n = geo_name(*key)
+                mine, out = '%s/geo/%s.json' % (run_dir, n), '%s/geo/%s.cmp.json' % (run_dir, n)
+                ref = '%s/geo/%s.brep' % (data, n)
+                if not os.path.exists(ref) and os.path.exists(ref + '.gz'):
+                    ref = ref + '.gz'
+                if not os.path.exists(mine) or not os.path.getsize(mine):
+                    row = {'status': 'ours not measured'}
+                elif not os.path.exists(ref):
+                    row = {'status': 'no OCCT shape'}
+                else:
+                    msg = json.dumps([mine, ref, out]) + '\n'
+                    try:
+                        proc.stdin.write(msg); proc.stdin.flush()
+                    except Exception:
+                        try: proc.kill(); proc.wait()
+                        except Exception: pass
+                        proc = spawn()
+                        proc.stdin.write(msg); proc.stdin.flush()
+                    line = None
+                    deadline = time.time() + 180.0
+                    while time.time() < deadline:
+                        l = readline_timeout(proc, max(0.1, deadline - time.time()))
+                        if l is None or l == '':
+                            line = l
+                            break
+                        if l.startswith('RES '):
+                            line = l
+                            break
+                    if line and line.startswith('RES '):
+                        res = json.loads(line[4:])
+                        if res.get('ok'):
+                            row = dict(res['row'], status='ok')
+                            if compact and row.get('vertices') == 1 and row.get('edges') == 1 and row.get('faces') == 1 and row.get('draws') == 1:
+                                for pth in (mine, mine + '.mesh', out):
+                                    if os.path.exists(pth):
+                                        try: os.remove(pth)
+                                        except OSError: pass
+                        else:
+                            row = {'status': 'not compared: ' + res.get('err', '?')}
+                    else:
+                        why = 'timeout' if line is None else 'crash'
+                        try: proc.kill(); proc.wait()
+                        except Exception: pass
+                        proc = spawn()
+                        row = {'status': 'not compared: ' + why}
+                with w_lock:
+                    f.write('\t'.join(list(key) + [('%.6g' % row[c] if isinstance(row[c], float) else str(row[c])) if c in row else '-' for c in COLS[3:]]) + '\n')
+                    f.flush()
+        finally:
+            try: proc.stdin.close(); proc.wait(timeout=3)
+            except Exception:
+                try: proc.kill()
+                except Exception: pass
+
+    threads = [threading.Thread(target=slot) for _ in range(min(jobs, len(todo)))]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    f.close()
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == 'cmp':
-        compare(sys.argv[2], sys.argv[3], sys.argv[4])
+    if sys.argv[1] == '--worker':
+        worker_loop()
+    elif sys.argv[1] == 'cmp':
+        print(json.dumps(compare(sys.argv[2], sys.argv[3], sys.argv[4])))
     else:
         opt = dict(zip(sys.argv[4::2], sys.argv[5::2]))
         run(sys.argv[2], sys.argv[3], int(opt.get('--jobs', 2)))

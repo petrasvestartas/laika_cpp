@@ -222,9 +222,10 @@ def geometry(k):
 
 if geo:
     counted = [k for k, v in now.items() if v[1] == 'N']
+    n_timeout = sum(1 for k in counted if now[k][4][0] == 'TIMEOUT')
     same = [k for k in counted if now[k][0] == 'equal' and not geometry(k)]
-    print('equal by counts %d / %d (%.1f %%)%s, volume-only %d, different %d, fail %d' % (t['equal'], n, 100.0 * t['equal'] / max(n, 1),
-          wide_text, t['volume-only'], t['different'], t['fail']))
+    print('equal by counts %d / %d (%.1f %%)%s, volume-only %d, different %d, fail %d, timeout %d' % (t['equal'], n, 100.0 * t['equal'] / max(n, 1),
+          wide_text, t['volume-only'], t['different'], t['fail'], n_timeout))
     drawn = [k for k in counted if geo.get(k, {}).get('draws') == '1']
     print('equal by geometry %d / %d (%.1f %%); draws correctly %d / %d (%.1f %%, %d not measured)' % (len(same), n, 100.0 * len(same) / max(n, 1), len(drawn), n,
           100.0 * len(drawn) / max(n, 1), sum(1 for k in counted if geo.get(k, {}).get('status') != 'ok')))
@@ -257,12 +258,28 @@ if geo:
                 for m in d['mesh']:
                     f.write('\t'.join(list(k) + [str(m['face']), m['what'], '%.9g' % m['area'], '%.9g' % m.get('mesh_area', 0), '%.3g' % m.get('allowed', 0), str(m.get('triangles', 0)), m.get('why', '')]) + '\n')
 else:
-    print('equal %d / %d (%.1f %%)%s, volume-only %d, different %d, fail %d' % (t['equal'], n, 100.0 * t['equal'] / max(n, 1), wide_text, t['volume-only'], t['different'], t['fail']))
+    n_timeout = sum(1 for k, v in now.items() if v[1] == 'N' and v[4][0] == 'TIMEOUT')
+    print('equal %d / %d (%.1f %%)%s, volume-only %d, different %d, fail %d, timeout %d' % (t['equal'], n, 100.0 * t['equal'] / max(n, 1), wide_text, t['volume-only'], t['different'], t['fail'], n_timeout))
 for w, label in (('operands', 'apart, operands differ from OCCT'), ('occt', 'apart, OCCT fails, invalid or inconsistent')):
     print('  %s: %d (%s)' % (label, sum(tally[w].values()), ', '.join('%s %d' % (c, tally[w][c]) for c in CATS)))
-by_identity = collections.Counter(b for k in now for b in occt_bad.get(k[:2], []))
+bad_rows = [k for k in now if k[:2] in occt_bad]
+by_identity = collections.Counter(b for k in bad_rows for b in occt_bad.get(k[:2], []))
 if by_identity:
-    print('    OCCT inconsistent, booleans by identity broken: ' + ', '.join('%s %d' % x for x in by_identity.most_common()))
+    print('    OCCT inconsistent (%d rows across %d cases break a volume identity), booleans by identity broken: ' % (len(bad_rows), len({k[:2] for k in bad_rows})) + ', '.join('%s %d' % x for x in by_identity.most_common()))
+speed_pairs = []
+for k, (cat, where, c, why, r, _, _) in now.items():
+    o = ref.get(k)
+    if r[0] == 'ok' and o and o[0] == 'ok' and len(o) >= 11:
+        bs, os_ = num(r[2]), num(o[10])
+        if bs == bs and os_ == os_ and bs > 0 and os_ > 0:
+            speed_pairs.append((bs, os_))
+if speed_pairs:
+    import math as _m
+    gm_u = 1000.0 * _m.exp(sum(_m.log(max(x, 1e-6)) for x, _ in speed_pairs) / len(speed_pairs))
+    gm_o = 1000.0 * _m.exp(sum(_m.log(max(y, 1e-6)) for _, y in speed_pairs) / len(speed_pairs))
+    sum_u, sum_o = sum(x for x, _ in speed_pairs), sum(y for _, y in speed_pairs)
+    print('  speed against OCCT on %d common ok booleans: geomean %.3f ms vs OCCT %.3f ms (%.2fx), bool sum %.2f s vs OCCT %.2f s (%.2fx)' % (
+        len(speed_pairs), gm_u, gm_o, gm_o / max(gm_u, 1e-9), sum_u, sum_o, sum_o / max(sum_u, 1e-9)))
 unmeasured = sum(1 for v in now.values() if v[3] == 'unmeasured')
 if unmeasured:
     print('  operands unmeasured (counted): %d booleans' % unmeasured)

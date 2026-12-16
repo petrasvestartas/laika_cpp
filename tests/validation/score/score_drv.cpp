@@ -75,9 +75,12 @@ static std::string clean(std::string m) {
 static BRep largest(const std::vector<BRep>& breps) {
     if (breps.empty()) throw std::runtime_error("STEP file holds no BRep");
     if (breps.size() == 1) return breps[0];
+    bool has_solid = false;
+    for (const BRep& x : breps) if (!x.m_solids.empty()) { has_solid = true; break; }
     size_t best = 0;
     double best_volume = -1.0;
     for (size_t i = 0; i < breps.size(); ++i) {
+        if (has_solid && breps[i].m_solids.empty()) continue;
         double v = std::nan("");
         try { v = std::abs(breps[i].volume()); } catch (...) {}
         if (!std::isfinite(v)) {
@@ -92,13 +95,20 @@ static BRep largest(const std::vector<BRep>& breps) {
 }
 
 static BRep build(const std::string& spec) {
+    static std::string cached_path;
+    static std::vector<BRep> cached_breps;
     const std::vector<std::string> parts = split(spec, '|');
     const size_t eq = parts[0].find('=');
     const std::string kind = parts[0].substr(0, eq), arg = parts[0].substr(eq + 1);
     BRep b;
     if (kind == "step") {
         const size_t hash = arg.rfind('#');
-        const std::vector<BRep> breps = file_step::read_file_step_breps(arg.substr(0, hash));
+        const std::string path = arg.substr(0, hash);
+        if (path != cached_path) {
+            cached_breps = file_step::read_file_step_breps(path);
+            cached_path = path;
+        }
+        const std::vector<BRep>& breps = cached_breps;
         if (hash == std::string::npos) b = largest(breps);
         else {
             const size_t index = std::stoul(arg.substr(hash + 1));
@@ -513,31 +523,17 @@ static BRep apply(const BRep& a, const BRep& b, const std::string& op, double to
 #endif
 }
 
-int main(int argc, char** argv) {
-    std::cout.precision(15);
-    if (argc < 5) { std::cerr << "usage: see header\n"; return 2; }
-    const std::string mode = argv[1];
-    if (mode == "operands") {
-        std::ofstream out(argv[4]);
-        std::string da = "null", db = "null";
-        try { da = dump(build(argv[2])); } catch (const std::exception& e) { std::cout << "OPERAND A FAIL " << clean(e.what()) << "\n"; }
-        try { db = dump(build(argv[3])); } catch (const std::exception& e) { std::cout << "OPERAND B FAIL " << clean(e.what()) << "\n"; }
-        out << "[" << da << "," << db << "]";
-        return 0;
-    }
-    if (mode != "bool" || argc < 6) return 2;
-    const std::string op = argv[4];
-    const double tol = std::stod(argv[5]);
+static void run_bool(const std::string& sa, const std::string& sb, const std::string& op, double tol, bool do_ops, const std::string& geo_path, const std::string& dump_path) {
     BRep a, b;
     try {
-        a = build(argv[2]);
-        b = build(argv[3]);
+        a = build(sa);
+        b = build(sb);
     } catch (const std::exception& e) {
-        std::cout << "BOOL " << op << " LOADFAIL 0 0 0 0 0 0 nan " << clean(e.what()) << "\n";
-        return 0;
+        std::cout << "BOOL " << op << " LOADFAIL 0 0 0 0 0 0 nan " << clean(e.what()) << "\n" << std::flush;
+        return;
     }
     double closure = 0.0, closure_b = 0.0;
-    if (std::getenv("SCORE_OPS")) {
+    if (do_ops) {
         const std::string va = volume_text(a, closure), vb = volume_text(b, closure_b);
         std::cout << "OPS " << va << " " << valid_solid(a) << " " << vb << " " << valid_solid(b);
 #ifdef SCORE_CLOSURE
@@ -552,20 +548,48 @@ int main(int argc, char** argv) {
     try {
         r = apply(a, b, op, tol, notes, seconds, valid, solid);
     } catch (const std::exception& e) {
-        std::cout << "BOOL " << op << " FAIL " << seconds << " 0 0 0 0 0 nan " << clean(e.what()) << "\n";
-        return 0;
+        std::cout << "BOOL " << op << " FAIL " << seconds << " 0 0 0 0 0 nan " << clean(e.what()) << "\n" << std::flush;
+        return;
     }
     std::cout << "BOOL " << op << " ok " << seconds << " " << r.face_count() << " " << r.edge_count() << " " << r.vertex_count() << " "
               << valid << " " << solid << " " << std::flush << volume_text(r, closure) << " " << clean(notes) << "\n" << std::flush;
 #ifdef SCORE_CLOSURE
     std::cout << "CLOSURE " << closure << "\n" << std::flush;
 #endif
-    if (argc > 6) {
-        std::ofstream out(argv[6]);
+    if (!dump_path.empty()) {
+        std::ofstream out(dump_path);
         out << dump(r);
     }
-    if (const char* path = std::getenv("SCORE_GEO")) {
-        try { geo(r, path); } catch (const std::exception& e) { std::cout << "GEO FAIL " << clean(e.what()) << "\n"; }
+    if (!geo_path.empty()) {
+        try { geo(r, geo_path); } catch (const std::exception& e) { std::cout << "GEO FAIL " << clean(e.what()) << "\n" << std::flush; }
     }
+}
+
+int main(int argc, char** argv) {
+    std::cout.precision(15);
+    if (argc == 2 && std::string(argv[1]) == "batch") {
+        std::string line;
+        while (std::getline(std::cin, line)) {
+            if (line.empty()) continue;
+            const std::vector<std::string> f = split(line, '\t');
+            if (f.size() < 5) continue;
+            run_bool(f[0], f[1], f[2], std::stod(f[3]), f[4] == "1", f.size() > 5 ? f[5] : "", "");
+            std::cout << "BATCH_DONE\n" << std::flush;
+        }
+        return 0;
+    }
+    if (argc < 5) { std::cerr << "usage: see header\n"; return 2; }
+    const std::string mode = argv[1];
+    if (mode == "operands") {
+        std::ofstream out(argv[4]);
+        std::string da = "null", db = "null";
+        try { da = dump(build(argv[2])); } catch (const std::exception& e) { std::cout << "OPERAND A FAIL " << clean(e.what()) << "\n"; }
+        try { db = dump(build(argv[3])); } catch (const std::exception& e) { std::cout << "OPERAND B FAIL " << clean(e.what()) << "\n"; }
+        out << "[" << da << "," << db << "]";
+        return 0;
+    }
+    if (mode != "bool" || argc < 6) return 2;
+    const char* gp = std::getenv("SCORE_GEO");
+    run_bool(argv[2], argv[3], argv[4], std::stod(argv[5]), std::getenv("SCORE_OPS") != nullptr, gp ? gp : "", argc > 6 ? argv[6] : "");
     return 0;
 }

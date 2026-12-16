@@ -17,7 +17,7 @@ BUILD=$1; OUT=$2; shift 2
 MODE=subset; ENTRY=old; JOBS=2; LIMIT=; PREV=; PICS=
 while [ $# -gt 0 ]; do
   case $1 in
-    key|subset|full) MODE=$1; shift; continue ;;
+    key|subset|full|nist_full|hf_full) MODE=$1; shift; continue ;;
     old|bop) ENTRY=$1; shift; continue ;;
     --entry) ENTRY=$2 ;; --jobs) JOBS=$2 ;; --timeout) LIMIT=$2 ;; --prev) PREV=$2 ;; --pics) PICS=$2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
@@ -29,12 +29,17 @@ case $MODE in
   key) LIMIT=${LIMIT:-20}; SUB=(--subset "$HERE/key.tsv"); WALL=20m ;;
   subset) LIMIT=${LIMIT:-60}; SUB=(--subset "$HERE/subset.tsv"); WALL=60m ;;
   full) LIMIT=${LIMIT:-180}; SUB=(); WALL=16h ;;
-  *) echo "mode must be key, subset or full" >&2; exit 2 ;;
+  nist_full|hf_full) D="${SCORE_DATA_10X:-$D/10x}"; LIMIT=${LIMIT:-60}; SUB=(--subset "$D/$MODE.tsv"); WALL=24h; export SCORE_COMPACT_GEO=1 ;;
+  *) echo "mode must be key, subset, full, nist_full or hf_full" >&2; exit 2 ;;
 esac
 mkdir -p "$OUT" "$D"
-[ -s "$D/ref.tsv" ] || python3 -I "$HERE/prep.py" "$D"
-[ -s "$D/occt_operands.tsv" ] || timeout 90m nice "$PY" -I "$HERE/occt_ref.py" operands "$D/cases.tsv" "$D/occt_operands.tsv"
-[ "$MODE" = full ] || timeout 100m nice "$PY" -I "$HERE/occt_ref.py" geo "$D/cases.tsv" "$D/geo" 0/1 "${SUB[1]}" > /dev/null
+if [ "$MODE" = nist_full ] || [ "$MODE" = hf_full ]; then
+  [ -s "$D/ref.tsv" ] || nice "$PY" -I "$D/gen_occt_10x.py" "$D" --tier "$D/$MODE.tsv" --jobs "$JOBS"
+else
+  [ -s "$D/ref.tsv" ] || python3 -I "$HERE/prep.py" "$D"
+  [ -s "$D/occt_operands.tsv" ] || timeout 90m nice "$PY" -I "$HERE/occt_ref.py" operands "$D/cases.tsv" "$D/occt_operands.tsv"
+  [ "$MODE" = full ] || timeout 100m nice "$PY" -I "$HERE/occt_ref.py" geo "$D/cases.tsv" "$D/geo" 0/1 "${SUB[1]}" > /dev/null
+fi
 INFO="$(cd "$BUILD" && pwd) $ENTRY $MODE"
 if [ -f "$OUT/run.info" ]; then
   [ "$(cat "$OUT/run.info")" = "$INFO" ] || { echo "$OUT holds a run of $(cat "$OUT/run.info"); use another out dir" >&2; exit 2; }

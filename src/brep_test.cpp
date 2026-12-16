@@ -2591,6 +2591,17 @@ namespace laika_cpp {
         MINI_CHECK(plain.is_nurbs() && plain.is_valid() && plain.is_solid() && gap(plain, true) < 1e-12 && std::abs(plain.volume_exact() - pi * 9.0) < 1e-8);
         MINI_CHECK(std::abs(shared.transformed(move).volume_exact() - 8.0 * pi * 9.0) < 1e-7);
         MINI_CHECK(shared.point_at(0, 0.5 * pi, 1.0).distance(Point(0, 1.5, 1)) < 1e-12 && shared.normal_at(0, 0.5 * pi, 1.0).dot(Vector(0, 1, 0)) > 1.0 - 1e-12);
+
+        BRep tol_solid = BRep::create_cylinder(2.0, 5.0);
+        for (BRepVertex& v : tol_solid.m_vertices) v.tolerance = 5e-4;
+        for (BRepEdge& e : tol_solid.m_edges) e.tolerance = 5e-4;
+        for (BRepFace& f : tol_solid.m_faces) f.tolerance = 5e-4;
+        for (double s : {1e-3, 1e3}) {
+            const BRep scaled = tol_solid.transformed(Xform::scale_xyz(s, s, s));
+            MINI_CHECK(scaled.is_valid() && scaled.is_solid());
+            MINI_CHECK(std::abs(scaled.m_edges[0].tolerance - 5e-4 * s) < 1e-15 * s);
+            MINI_CHECK(std::abs(scaled.volume_exact() / (s * s * s) - pi * 20.0) < 1e-6);
+        }
     }
 
 } // namespace laika_cpp
