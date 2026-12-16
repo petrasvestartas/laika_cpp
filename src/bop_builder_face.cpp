@@ -137,12 +137,11 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
                 pruned = true;
             }
     }
-    // ClockWiseAngle: the turn from a use arriving to one leaving, least for the sharpest turn to the left.
     const auto clockwise = [](double arriving, double leaving) {
         double angle = std::fmod(arriving + Tolerance::PI - leaving, 2.0 * Tolerance::PI);
         if (angle < 0.0)
             angle += 2.0 * Tolerance::PI;
-        return angle < 1e-12 ? 2.0 * Tolerance::PI : angle;
+        return angle < 1e-14 ? 2.0 * Tolerance::PI : angle;
     };
     // RefineAngles: at a vertex of two boundary uses an internal use leaves between them. One that leaves along the boundary is measured farther out, by its chord, and the only one there is put just inside.
     for (size_t i = 0; i < n; ++i) {
@@ -166,12 +165,16 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
         const double sector = clockwise(in[arriving], out[leaving]);
         if (clockwise(in[arriving], out[i]) < sector)
             continue;
-        double angle = inner == 1 ? out[leaving] + 1e-12 : out[i];
+        double angle = inner == 1 ? out[leaving] + 1e-14 : out[i];
         for (double f : {0.3, 0.2, 0.1, 0.05, 1e-2, 1e-3}) {
             const Point q = uses[i].pcurve.at(f);
             const double chord = std::atan2(q[1] - p0[i][1], q[0] - p0[i][0]);
             if (clockwise(in[arriving], chord) < sector)
                 angle = chord;
+        }
+        if (angle == out[i] && inner == 2) {
+            const double half = clockwise(in[arriving], out[i]);
+            angle = half <= sector ? out[i] : (clockwise(in[arriving], out[leaving] + 1e-14) < sector ? out[leaving] + 1e-14 : out[leaving] + sector * 0.5);
         }
         if (twin[i] >= 0 && angle != out[i])
             in[twin[i]] = angle + Tolerance::PI;
@@ -221,6 +224,8 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
                     nearest = std::min(nearest, distance(k));
             int best = -1;
             double best_angle = 1e300;
+            int only_inside = -1;
+            int inside_count = 0;
             for (size_t k = 0; k < n; ++k) {
                 if (!alive[k] || (used[k] && static_cast<int>(k) != head) || uses[k].start != uses[cur].end || distance(k) > nearest + near)
                     continue;
@@ -231,7 +236,13 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
                     best_angle = angle;
                     best = static_cast<int>(k);
                 }
+                if (uses[k].internal && static_cast<int>(k) != twin[cur]) {
+                    only_inside = static_cast<int>(k);
+                    ++inside_count;
+                }
             }
+            if (!uses[cur].internal && inside_count == 1 && only_inside != best)
+                best = only_inside;
             if (best < 0)
                 break;
             if (best == head) {
