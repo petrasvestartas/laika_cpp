@@ -1628,7 +1628,7 @@ BRep screw_sheet(const BRep& sheet, const Point& origin, const Vector& w, double
         NurbsCurve rc = trig;
         for (int j = 0; j < trig.cv_count(); ++j) {
             const Point g = trig.get_cv(j);
-            rc.set_cv(j, j == 0 ? p : base + rx * g[0] + ry * g[1] + w * g[2]);
+            rc.set_cv(j, j == 0 ? p : (j + 1 == trig.cv_count() ? end.transform_point(p) : base + rx * g[0] + ry * g[1] + w * g[2]));
         }
         return rails[i] = b.add_edge(b.add_curve_3d(Curve(rc)), vertex(i, 0), vertex(i, 1), tolerance);
     };
@@ -1688,7 +1688,7 @@ BRep screw_sheet(const BRep& sheet, const Point& origin, const Vector& w, double
                     const double wi = uc.weight(i);
                     for (int j = 0; j < trig.cv_count(); ++j) {
                         const Point g = trig.get_cv(j);
-                        const Point q = j == 0 ? pi : base + rx * g[0] + ry * g[1] + w * g[2];
+                        const Point q = j == 0 ? pi : (j + 1 == trig.cv_count() ? end.transform_point(pi) : base + rx * g[0] + ry * g[1] + w * g[2]);
                         surf.set_cv_4d(i, j, q[0] * wi, q[1] * wi, q[2] * wi, wi);
                     }
                 }
@@ -2035,10 +2035,22 @@ BRep screw(const BRep& solid, const Point& origin, const Vector& axis, double pi
         return run_steps(steps);
     } catch (const std::exception&) {
         if (!has_rev && !nonplanar) {
-            const int fine_steps = std::max(2, int(std::ceil(total / (HALF_TURN / 2.0) - 1e-9)));
-            if (fine_steps > steps) {
+            int last_tried = steps;
+            for (double div : {HALF_TURN / 2.0, HALF_TURN / 3.0, HALF_TURN / 4.0}) {
+                const int fine_steps = std::max(2, int(std::ceil(total / div - 1e-9)));
+                if (fine_steps > last_tried) {
+                    last_tried = fine_steps;
+                    try {
+                        return run_steps(fine_steps);
+                    } catch (const std::exception&) {
+                    }
+                }
+            }
+            if (std::all_of(solid.m_faces.begin(), solid.m_faces.end(), [&](const BRepFace& bf) {
+                    return solid.m_surfaces[bf.surface_index].kind() == Surface::Kind::Plane;
+                })) {
                 try {
-                    return run_steps(fine_steps);
+                    return drive(solid, [&](double t) { return screw_xform(origin, w, c, t); }, 0.0, total, tolerance);
                 } catch (const std::exception&) {
                 }
             }

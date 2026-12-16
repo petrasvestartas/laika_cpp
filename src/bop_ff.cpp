@@ -942,13 +942,34 @@ double deviation(const laika_cpp::Curve& c3d, const Curve2d& on, const Side& sid
         return cv.kind() == laika_cpp::Curve::Kind::Line ? 2 : cv.kind() != laika_cpp::Curve::Kind::Nurbs ? 9 : cv.nurbs().cv_count();
     };
     const int n = std::clamp(16 * (c3d.kind() == laika_cpp::Curve::Kind::Nurbs ? cvs(c3d) : std::max(cvs(c3d), cvs(on))), 64, 2048);
-    double worst = -1.0, at = t0;
-    for (int i = 0; i <= n; ++i) {
-        const double t = t0 + (t1 - t0) * i / n, d = gap(t);
+    const double h = (t1 - t0) / n;
+    double worst = -1.0, lo = t0, hi = t1;
+    const auto probe = [&](double t, double a, double b) {
+        const double d = gap(t);
         if (d > worst)
-            worst = d, at = t;
+            worst = d, lo = std::max(t0, a), hi = std::min(t1, b);
+    };
+    for (int i = 0; i <= n; ++i) {
+        const double t = t0 + (t1 - t0) * i / n;
+        probe(t, t - h, t + h);
     }
-    double lo = std::max(t0, at - (t1 - t0) / n), hi = std::min(t1, at + (t1 - t0) / n);
+    const auto probe_spans = [&](const laika_cpp::Curve& cv, double s0, double s1) {
+        if (cv.kind() != laika_cpp::Curve::Kind::Nurbs || s1 == s0)
+            return;
+        const std::vector<double> sp = cv.nurbs().get_span_vector();
+        for (size_t k = 0; k + 1 < sp.size(); ++k) {
+            const double a = t0 + (sp[k] - s0) / (s1 - s0) * (t1 - t0);
+            const double b = t0 + (sp[k + 1] - s0) / (s1 - s0) * (t1 - t0);
+            const double left = std::max(t0, std::min(a, b)), right = std::min(t1, std::max(a, b));
+            if (right <= left)
+                continue;
+            for (double q : {0.25, 0.5, 0.75})
+                probe(left + (right - left) * q, left, right);
+            probe(right, left, right);
+        }
+    };
+    probe_spans(c3d, t0, t1);
+    probe_spans(on, p0, p1);
     const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
     for (int it = 0; it < 40; ++it) {
         const double m1 = hi - golden * (hi - lo), m2 = lo + golden * (hi - lo);
@@ -1960,6 +1981,8 @@ void cut_origins(const Context& c, std::vector<Curve>& curves) {
             }
             piece.closed = false;
             piece.bound = {k > 0 || curve.bound[0], k + 2 < at.size() || curve.bound[1]};
+            for (const auto& [on, side] : {std::pair{&piece.pcurve_a, &c.a}, std::pair{&piece.pcurve_b, &c.b}})
+                piece.tolerance = std::max(piece.tolerance, (1.0 + 1e-5) * deviation(piece.curve, *on, *side));
             result.push_back(std::move(piece));
         }
         if (at.size() <= 2)
