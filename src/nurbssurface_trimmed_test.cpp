@@ -8,6 +8,7 @@
 #include "xform.h"
 #include "tolerance.h"
 #include "primitives.h"
+#include "surface.h"
 #include "mesh.h"
 #include "color.h"
 
@@ -829,6 +830,37 @@ MINI_TEST("NurbsSurfaceTrimmed", "Protobuf Roundtrip") {
     MINI_CHECK(converted.guid() == guid);
     MINI_CHECK(converted.inner_loop_count() == ts.inner_loop_count());
     MINI_CHECK(converted.is_trimmed());
+}
+
+MINI_TEST("NurbsSurfaceTrimmed", "Anisotropic Torus Strip") {
+    const double pi = std::acos(-1.0);
+    const double R = 4927.6, r = 152.4;
+    const double exact = pi * r * (0.5 * pi * R + r);
+    NurbsSurface srf = Surface::torus(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), R, r, {0.0, pi, 0.0, 0.5 * pi}).nurbs();
+    for (double& k : srf.m_nurbsknot[0])
+        k *= R / r;
+    const double u1 = srf.domain(0).second, v1 = srf.domain(1).second;
+
+    TrimLoops seeded;
+    for (int i = 1; i < 24; ++i)
+        for (int j = 1; j < 6; ++j)
+            seeded.interior_uv.push_back(Point(u1 * i / 24.0, v1 * j / 6.0, 0.0));
+    std::vector<Point> ring;
+    for (int i = 0; i < 24; ++i)
+        ring.push_back(Point(u1 * i / 24.0, 0.0, 0.0));
+    for (int i = 0; i < 6; ++i)
+        ring.push_back(Point(u1, v1 * i / 6.0, 0.0));
+    for (int i = 24; i > 0; --i)
+        ring.push_back(Point(u1 * i / 24.0, v1, 0.0));
+    for (int i = 6; i > 0; --i)
+        ring.push_back(Point(0.0, v1 * i / 6.0, 0.0));
+    seeded.uv = {ring};
+
+    NurbsSurfaceTrimmed ts;
+    ts.m_surface = srf;
+    const Mesh m = ts.mesh_loops(seeded, 20.0, 0.005);
+    MINI_CHECK(m.face.size() == 288);
+    MINI_CHECK(std::abs(m.area() - exact) / exact < 0.005);
 }
 
 } // namespace laika_cpp

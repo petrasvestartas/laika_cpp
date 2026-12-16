@@ -204,6 +204,20 @@ MINI_TEST("Intersection Analytic", "Coaxial") {
     MINI_CHECK(kinds(rim, {Shape::Circle}) && rim.curves[0].tangent);
 }
 
+MINI_TEST("Intersection Analytic", "Grazing Coaxial Meridians") {
+    // IntAna_QuadQuadGeo: a meridian cut inside its radius splits into two circles once their chord half-width exceeds the tolerance, even when the normal overlap is far smaller.
+    const Surface torus = surface(Kind::Torus, Point(0, 0, 0), Point(0, 9e-15, 1), 3, 1);
+    const Result split = surface_surface(Surface::plane(Point(0, 500, 1 - 1e-12), Zv, Xv, {-10, 10, -510, -490}), torus, 1e-7);
+    MINI_CHECK(kinds(split, {Shape::Circle, Shape::Circle}) && !split.curves[0].tangent && !split.curves[1].tangent);
+    MINI_CHECK(std::abs(std::abs(split.curves[1].curve.radius() - split.curves[0].curve.radius()) - 2 * std::sqrt(2e-12)) < 1e-9);
+    const Result touch = surface_surface(surface(Kind::Plane, Point(0, 0, 1 - 1e-15), Z), torus, 1e-7);
+    MINI_CHECK(kinds(touch, {Shape::Circle}) && touch.curves[0].tangent);
+    const Result pair = surface_surface(torus, surface(Kind::Torus, Point(0, 0, 2 - 1e-11), Z, 3, 1), 1e-7);
+    MINI_CHECK(kinds(pair, {Shape::Circle, Shape::Circle}) && !pair.curves[0].tangent && !pair.curves[1].tangent);
+    const Result kiss = surface_surface(torus, surface(Kind::Torus, Point(0, 0, 2), Z, 3, 1), 1e-7);
+    MINI_CHECK(kinds(kiss, {Shape::Circle}) && kiss.curves[0].tangent);
+}
+
 MINI_TEST("Intersection Analytic", "Quadric Pairs") {
     const Surface sphere = surface(Kind::Sphere, Point(0, 0, 0), Z, 2), cylinder = surface(Kind::Cylinder, Point(1.2, 0, 0), Z, 0.5);
     const Result loops = surface_surface(sphere, cylinder, 1e-7);
@@ -298,6 +312,16 @@ MINI_TEST("Intersection Analytic", "Light Sections") {
     // An ellipse on a cylinder and a hyperbola on a cone: exact sections, light pcurves.
     const Result ellipse = surface_surface(surface(Kind::Plane, Point(0, 0, 0.3), Point(1, 0, 1)), wide, 1e-7);
     MINI_CHECK(kinds(ellipse, {Shape::Ellipse}) && within(ellipse, 1e-8) && heaviest(ellipse) <= 40);
+}
+
+MINI_TEST("Intersection Analytic", "Torus Loop Through Its Start") {
+    // The loop starts inside a patch of the torus and leaves it on both sides: one piece, not two that meet at the start.
+    for (double side : {-1.0, 1.0}) {
+        const Surface patch = Surface::torus(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 4.8, 0.2, {side < 0 ? -0.4 : 0.1, side < 0 ? -0.1 : 0.4, Tolerance::PI, 1.5 * Tolerance::PI});
+        const Surface plane = Surface::plane(Point(4.6, side * 1.39, -0.1), Vector(-0.17, side * 0.98, 0.09), Vector(0.98, side * 0.17, 0));
+        const Result cut = surface_surface(patch, plane, 1e-7);
+        MINI_CHECK(kinds(cut, {Shape::Nurbs}) && within(cut, 1e-8));
+    }
 }
 
 MINI_TEST("Intersection Analytic", "Exact Sections") {

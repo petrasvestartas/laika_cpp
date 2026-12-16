@@ -1,5 +1,6 @@
 #include "brep_chamfer.h"
 #include "brep_blend.h"
+#include "brep_classify.h"
 #include "brep_sweep.h"
 #include <algorithm>
 #include <cmath>
@@ -64,9 +65,9 @@ brep_blend::Cross cross(const Spine& s, const Edge& c, double t) {
 
 using brep_blend::Tool;
 
-Tool wedge(const BRep& b, const Edge& c, double tolerance) {
+Tool wedge(const BRep& b, const Edge& c, double tolerance, const brep_classify::Solid& classified) {
     const Spine s = brep_edge_frame::spine(b, c.edge, c.face);
-    return brep_blend::wedge(b, s, c.edge, [&](double t) { return cross(s, c, t); }, tolerance);
+    return brep_blend::wedge(b, s, c.edge, [&](double t) { return cross(s, c, t); }, tolerance, &classified);
 }
 
 /// The block past the plane through the corners a vertex's faces are left with, where every edge at the vertex, three or more, is chamfered.
@@ -128,9 +129,10 @@ std::vector<BRep> corners(const BRep& b, const std::vector<Edge>& edges, const s
 BRep chamfer(const BRep& solid, const std::vector<Edge>& edges, Corner corner, double tolerance) {
     require(solid.is_solid(), "A chamfer needs a solid");
     require(!edges.empty(), "A chamfer needs an edge");
+    const brep_classify::Solid classified(solid, false);
     std::vector<Tool> tools;
     for (const Edge& e : edges)
-        tools.push_back(wedge(solid, e, tolerance));
+        tools.push_back(wedge(solid, e, tolerance, classified));
     std::vector<std::pair<BRep, bool>> closing;
     if (corner == Corner::Cut)
         for (const BRep& block : corners(solid, edges, tools, tolerance))

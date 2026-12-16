@@ -162,6 +162,10 @@ bool Region::interior(Point& uv) const {
 }
 
 int samples(const Curve& curve) {
+    if (curve.kind() == Curve::Kind::Line)
+        return 2;
+    if (curve.kind() != Curve::Kind::Nurbs)
+        return 36;
     return std::clamp(4 * curve.nurbs().cv_count(), 8, 256);
 }
 
@@ -191,13 +195,12 @@ double true_parameter(const Curve& curve, double t) {
 Point true_parameters(const Surface& surface, double u, double v) {
     if (surface.kind() == Surface::Kind::Nurbs || surface.kind() == Surface::Kind::Plane)
         return Point(u, v, 0);
-    if (surface.kind() == Surface::Kind::Revolution || surface.kind() == Surface::Kind::Extrusion) {
-        const auto [a, b] = surface.closest_parameters(surface.nurbs().point_at(u, v));
-        const auto [x, y] = surface.adjusted(a, b, {u - 1.0, u + 1.0, v - 1.0, v + 1.0});
-        return Point(x, y, 0);
-    }
     const auto [u0, u1] = surface.domain(0);
     const auto [v0, v1] = surface.domain(1);
+    if (surface.kind() == Surface::Kind::Extrusion)
+        return Point(true_parameter(surface.profile(), u), v, 0);
+    if (surface.kind() == Surface::Kind::Revolution)
+        return Point(Curve::angle(u, u0, u1), true_parameter(surface.profile(), v), 0);
     const bool round = surface.kind() == Surface::Kind::Sphere || surface.kind() == Surface::Kind::Torus;
     return Point(Curve::angle(u, u0, u1), round ? Curve::angle(v, v0, v1) : v, 0);
 }
@@ -232,12 +235,14 @@ Region face_region(const BRep& brep, int face, double tolerance) {
     Region region;
     const Surface& s = brep.m_surfaces[brep.m_faces[face].surface_index];
     region.period = surface_period(s);
-    region.whole = s.kind() != Surface::Kind::Nurbs;
+    region.whole = s.kind() != Surface::Kind::Nurbs && ((s.kind() != Surface::Kind::Extrusion && s.kind() != Surface::Kind::Revolution) || s.period(0) > 0.0 || s.period(1) > 0.0);
     for (const BRepRef& wire : brep.m_faces[face].wires) {
         std::vector<Point> loop;
         std::vector<Region::Arc> arcs;
         Point last;
         for (const BRepRef& use : brep.wire_edges(wire)) {
+            if (use.orientation == BRepOrientation::Internal || use.orientation == BRepOrientation::External)
+                continue;
             const Span whole = pcurve_span(brep, use.index, face, use.orientation);
             if (!whole.curve)
                 continue;
@@ -262,6 +267,8 @@ Region face_region(const BRep& brep, int face, double tolerance) {
                 last = b;
             }
         }
+        if (loop.empty())
+            continue;
         // A wire without a seam edge around a periodic surface does not close in uv: it ends one period from where it began.
         const int winding = loop.empty() ? -1 : region.winding(loop.front(), last);
         if (winding >= 0) {
@@ -561,7 +568,14 @@ Curve Span::copy() const {
 }
 
 std::array<double, 2> surface_period(const Surface& s) {
-    return s.kind() == Surface::Kind::Nurbs ? surface_period(s.nurbs()) : std::array<double, 2>{s.period(0), s.period(1)};
+    if (s.kind() == Surface::Kind::Nurbs)
+        return surface_period(s.nurbs());
+    std::array<double, 2> p{s.period(0), s.period(1)};
+    if (s.kind() == Surface::Kind::Extrusion && p[0] == 0.0)
+        p[0] = surface_period(s.nurbs())[0];
+    if (s.kind() == Surface::Kind::Revolution && p[1] == 0.0)
+        p[1] = surface_period(s.nurbs())[1];
+    return p;
 }
 
 Span DS::edge_pcurve(const Edge& e, int local_face, BRepOrientation orientation, double t0, double t1) const {

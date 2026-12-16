@@ -428,10 +428,10 @@ public:
     BRep boolean_xor(const BRep& other, double tolerance = 1e-7) const;
 
     /// Offset a BRep natively.
-    BRep offset(double distance, double tolerance = 1e-7) const;
+    BRep offset(double distance, double tolerance = 1e-7, bool sharp = false) const;
 
     /// Build a hollow solid with signed wall thickness, removing the specified faces as openings.
-    BRep hollow(const std::vector<int>& openings, double thickness, double tolerance = 1e-7) const;
+    BRep hollow(const std::vector<int>& openings, double thickness, double tolerance = 1e-7, bool sharp = false) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // JSON

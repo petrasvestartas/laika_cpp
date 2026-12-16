@@ -1,5 +1,6 @@
 #include "brep_offset.h"
 #include "brep_offset_join.h"
+#include "nurbs_implicit.h"
 #include "nurbs_offset.h"
 #include "nurbs_normal_sweep_brep.h"
 #include "primitives.h"
@@ -86,13 +87,16 @@ void check_focal_crossings(const BRep& source, int face, const NurbsSurface& sur
     const double trim_tolerance = tolerance / metric;
     if (!(trim_tolerance > 0) || !std::isfinite(trim_tolerance))
         throw std::runtime_error("BRep focal check has an unresolved original trim tolerance");
+    const auto boundary = brep_face_boundary::extract(source, face);
+    if (!boundary.complete)
+        throw std::runtime_error("BRep focal check has an unresolved original trim witness");
     for (size_t i = 0; i + 1 < u.size(); ++i)
         for (size_t j = 0; j + 1 < v.size(); ++j)
             for (int a = 1; a < 4; ++a)
                 for (int b = 1; b < 4; ++b) {
                     const Point uv(u[i] + (u[i + 1] - u[i]) * a / 4.0,
                         v[j] + (v[j + 1] - v[j]) * b / 4.0, 0);
-                    const brep_classify::State state = brep_classify::face_uv(source, face, uv, trim_tolerance);
+                    const brep_classify::State state = brep_classify::face_uv(boundary, uv, trim_tolerance);
                     if (state == brep_classify::State::Unknown)
                         throw std::runtime_error("BRep focal check has an unresolved original trim witness");
                     if (state != brep_classify::State::Outside)
@@ -149,10 +153,85 @@ NurbsSurface framed_torus(const TorusFrame& frame, double minor) {
     return result;
 }
 
-bool torus_offset(const NurbsSurface& source, double distance, NurbsSurface& result) {
-    TorusFrame frame;
-    if (!torus_frame(source, frame))
+bool partial_torus_offset(const NurbsSurface& source, double distance, NurbsSurface& result, bool& fold_free) {
+    fold_free = false;
+    if (!source.is_rational() || source.degree(0) != 2 || source.degree(1) != 2)
         return false;
+    const nurbs_implicit::Implicit f = nurbs_implicit::recognize(source, 1e-10);
+    if (f.kind != 5 || !(f.radius > f.minor && f.minor > 0.0))
+        return false;
+    const Point center(f.point[0], f.point[1], f.point[2]);
+    const Vector axis = Vector(f.axis[0], f.axis[1], f.axis[2]).normalized();
+    const auto [u0, u1] = source.domain(0);
+    const auto [v0, v1] = source.domain(1);
+    const double um = 0.5 * (u0 + u1), vm = 0.5 * (v0 + v1);
+    const double scale = f.radius + f.minor;
+    const bool u_major = std::abs((source.point_at(u0, v0) - source.point_at(um, v0)).dot(axis)) <= 1e-11 * scale
+        && std::abs((source.point_at(u0, v1) - source.point_at(u1, v1)).dot(axis)) <= 1e-11 * scale;
+    const bool v_major = !u_major
+        && std::abs((source.point_at(u0, v0) - source.point_at(u0, vm)).dot(axis)) <= 1e-11 * scale
+        && std::abs((source.point_at(u1, v0) - source.point_at(u1, v1)).dot(axis)) <= 1e-11 * scale;
+    if (!u_major && !v_major)
+        return false;
+    const Point pm = source.point_at(um, vm);
+    const Vector rm = (pm - center) - axis * (pm - center).dot(axis);
+    if (!(rm.magnitude() > 1e-9 * scale))
+        return false;
+    const Point tube = center + rm.normalized() * f.radius;
+    const double sign = source.normal_at(um, vm).dot(pm - tube) > 0.0 ? 1.0 : -1.0;
+    const double minor = f.minor + sign * distance;
+    const double limit = 1024.0 * std::numeric_limits<double>::epsilon() * scale;
+    if (minor <= limit)
+        throw std::runtime_error("BRep offset proves a focal collapse in the original trimmed face");
+    const int n_maj = u_major ? source.cv_count(0) : source.cv_count(1);
+    const int n_min = u_major ? source.cv_count(1) : source.cv_count(0);
+    const auto get = [&](int imaj, int imin) { return u_major ? source.get_cv(imaj, imin) : source.get_cv(imin, imaj); };
+    int ref = 0;
+    double rho = ((get(0, 0) - center) - axis * (get(0, 0) - center).dot(axis)).magnitude();
+    if (rho < 0.5 * (f.radius - f.minor) && n_min > 1) {
+        ref = n_min - 1;
+        rho = ((get(0, ref) - center) - axis * (get(0, ref) - center).dot(axis)).magnitude();
+    }
+    if (!(rho > 1e-6 * scale))
+        return false;
+    NurbsSurface cand = source;
+    cand.m_mesh.clear();
+    for (int i = 0; i < n_maj; ++i) {
+        const Point p0 = get(i, ref);
+        const Vector e = ((p0 - center) - axis * (p0 - center).dot(axis)) * (1.0 / rho);
+        const Point ring = center + e * f.radius;
+        for (int j = 0; j < n_min; ++j) {
+            const int iu = u_major ? i : j, iv = u_major ? j : i;
+            const Point next = ring + (source.get_cv(iu, iv) - ring) * (minor / f.minor);
+            const double w = cand.weight(iu, iv);
+            double* c = cand.cv(iu, iv);
+            for (int d = 0; d < 3; ++d)
+                c[d] = next[d] * w;
+        }
+    }
+    for (int a = 0; a < 4; ++a)
+        for (int b = 0; b < 4; ++b) {
+            const double u = u0 + (u1 - u0) * a / 3.0, v = v0 + (v1 - v0) * b / 3.0;
+            if (cand.point_at(u, v).distance(source.point_at(u, v) + source.normal_at(u, v) * distance) > 1e-11 * scale)
+                return false;
+        }
+    fold_free = minor < f.radius - limit;
+    result = std::move(cand);
+    return true;
+}
+
+bool torus_offset(const NurbsSurface& source, double distance, NurbsSurface& result, bool* fold_free = nullptr) {
+    if (fold_free)
+        *fold_free = false;
+    TorusFrame frame;
+    if (!torus_frame(source, frame)) {
+        bool ok_fold = false;
+        if (!partial_torus_offset(source, distance, result, ok_fold))
+            return false;
+        if (fold_free)
+            *fold_free = ok_fold;
+        return true;
+    }
     NurbsSurface reference = framed_torus(frame, frame.minor);
     for (int d = 0; d < 2; ++d) {
         const std::pair<double, double> domain = source.domain(d);
@@ -175,6 +254,8 @@ bool torus_offset(const NurbsSurface& source, double distance, NurbsSurface& res
     result = framed_torus(frame, minor);
     result.m_nurbsknot[0] = source.m_nurbsknot[0];
     result.m_nurbsknot[1] = source.m_nurbsknot[1];
+    if (fold_free)
+        *fold_free = true;
     return true;
 }
 
@@ -398,20 +479,192 @@ struct FaceBuilder {
     }
 };
 
+bool analytic_surface_offset(const BRep* source, int face, const NurbsSurface& surface, double distance, NurbsSurface& result, bool& fold_free) {
+    if (torus_offset(surface, distance, result, &fold_free))
+        return true;
+    fold_free = false;
+    const nurbs_implicit::Implicit f = nurbs_implicit::recognize(surface, 1e-10);
+    if (f.kind < 1 || f.kind > 4)
+        return false;
+    const auto [u0, u1] = surface.domain(0);
+    const auto [v0, v1] = surface.domain(1);
+    const double um = 0.5 * (u0 + u1), vm = 0.5 * (v0 + v1);
+    const Point pm = surface.point_at(um, vm);
+    const Vector nm = surface.normal_at(um, vm);
+    if (!(nm.magnitude() > 0.5))
+        return false;
+    const auto set_shifted_cv = [](NurbsSurface& cand, int i, int j, const Point& next) {
+        if (cand.is_rational()) {
+            const double w = cand.weight(i, j);
+            double* c = cand.cv(i, j);
+            for (int d = 0; d < 3; ++d)
+                c[d] = next[d] * w;
+        } else {
+            cand.set_cv(i, j, next);
+        }
+    };
+    const auto verify_grid = [&](const NurbsSurface& cand, double scale) {
+        for (int a = 0; a < 4; ++a)
+            for (int b = 0; b < 4; ++b) {
+                const double u = u0 + (u1 - u0) * (a + 0.5) / 4.0;
+                const double v = v0 + (v1 - v0) * (b + 0.5) / 4.0;
+                const Vector n = surface.normal_at(u, v);
+                if (!(n.magnitude() > 0.5))
+                    return false;
+                if (cand.point_at(u, v).distance(surface.point_at(u, v) + n * distance) > 1e-11 * scale)
+                    return false;
+            }
+        return true;
+    };
+    if (f.kind == 1) {
+        double span = std::abs(distance) + 1.0;
+        for (int i = 0; i < surface.cv_count(0); ++i)
+            for (int j = 0; j < surface.cv_count(1); ++j)
+                span = std::max(span, surface.get_cv(i, j).distance(pm) + std::abs(distance));
+        for (int a = 0; a < 4; ++a)
+            for (int b = 0; b < 4; ++b) {
+                const Vector n = surface.normal_at(u0 + (u1 - u0) * (a + 0.5) / 4.0, v0 + (v1 - v0) * (b + 0.5) / 4.0);
+                if (!(n.magnitude() > 0.5) || n.dot(nm) < 1.0 - 1e-12)
+                    return false;
+            }
+        NurbsSurface cand = surface;
+        cand.m_mesh.clear();
+        const Vector shift = nm * distance;
+        for (int i = 0; i < surface.cv_count(0); ++i)
+            for (int j = 0; j < surface.cv_count(1); ++j)
+                set_shifted_cv(cand, i, j, surface.get_cv(i, j) + shift);
+        if (!verify_grid(cand, span))
+            return false;
+        fold_free = true;
+        result = std::move(cand);
+        return true;
+    }
+    if (f.kind == 2 && f.radius > 0.0) {
+        const Point center(f.point[0], f.point[1], f.point[2]);
+        const double sign = nm.dot(pm - center) > 0.0 ? 1.0 : -1.0;
+        const double radius = f.radius + sign * distance;
+        const double limit = 1024.0 * std::numeric_limits<double>::epsilon() * (f.radius + std::abs(distance));
+        if (radius <= limit)
+            throw std::runtime_error("BRep offset proves a focal collapse in the original trimmed face");
+        NurbsSurface cand = surface;
+        cand.m_mesh.clear();
+        const double k = radius / f.radius;
+        for (int i = 0; i < surface.cv_count(0); ++i)
+            for (int j = 0; j < surface.cv_count(1); ++j)
+                set_shifted_cv(cand, i, j, center + (surface.get_cv(i, j) - center) * k);
+        if (!verify_grid(cand, f.radius + std::abs(distance)))
+            return false;
+        fold_free = true;
+        result = std::move(cand);
+        return true;
+    }
+    if (f.kind == 3 && f.radius > 0.0) {
+        const Point center(f.point[0], f.point[1], f.point[2]);
+        const Vector axis = Vector(f.axis[0], f.axis[1], f.axis[2]).normalized();
+        const Vector rm = (pm - center) - axis * (pm - center).dot(axis);
+        if (!(rm.magnitude() > 1e-9 * f.radius))
+            return false;
+        const double sign = nm.dot(rm) > 0.0 ? 1.0 : -1.0;
+        const double radius = f.radius + sign * distance;
+        const double limit = 1024.0 * std::numeric_limits<double>::epsilon() * (f.radius + std::abs(distance));
+        if (radius <= limit)
+            throw std::runtime_error("BRep offset proves a focal collapse in the original trimmed face");
+        NurbsSurface cand = surface;
+        cand.m_mesh.clear();
+        const double k = radius / f.radius;
+        for (int i = 0; i < surface.cv_count(0); ++i)
+            for (int j = 0; j < surface.cv_count(1); ++j) {
+                const Point p = surface.get_cv(i, j);
+                const double z = (p - center).dot(axis);
+                set_shifted_cv(cand, i, j, center + axis * z + ((p - center) - axis * z) * k);
+            }
+        if (!verify_grid(cand, f.radius + std::abs(distance)))
+            return false;
+        fold_free = true;
+        result = std::move(cand);
+        return true;
+    }
+    if (f.kind == 4 && f.minor > 0.0 && f.minor < 0.5 * 3.14159265358979323846) {
+        if (source && face >= 0) {
+            for (const BRepRef& w : source->m_faces[face].wires)
+                for (const BRepRef& u : source->m_wires[w.index].edges)
+                    if (source->m_edges[u.index].degenerated)
+                        throw std::runtime_error("BRep cone apex offset requires topology reconstruction");
+        }
+        const Point apex(f.point[0], f.point[1], f.point[2]);
+        const Vector axis = Vector(f.axis[0], f.axis[1], f.axis[2]).normalized();
+        const double dz = (pm - apex).dot(axis);
+        const Vector rm = (pm - apex) - axis * dz;
+        if (!(rm.magnitude() > 1e-12) || !(std::abs(dz) > 1e-12))
+            return false;
+        const double sz = dz >= 0.0 ? 1.0 : -1.0;
+        const Vector nout = rm.normalized() * std::cos(f.minor) - axis * (sz * std::sin(f.minor));
+        const double sign = nm.dot(nout) > 0.0 ? 1.0 : -1.0;
+        const double delta = sign * distance;
+        const double scale = rm.magnitude() + std::abs(dz) + std::abs(distance);
+        const bool u_ang = std::abs((surface.point_at(u0, vm) - pm).dot(axis)) <= 1e-10 * scale
+            && std::abs((surface.point_at(u1, vm) - pm).dot(axis)) <= 1e-10 * scale;
+        const bool v_ang = !u_ang
+            && std::abs((surface.point_at(um, v0) - pm).dot(axis)) <= 1e-10 * scale
+            && std::abs((surface.point_at(um, v1) - pm).dot(axis)) <= 1e-10 * scale;
+        if (!u_ang && !v_ang)
+            return false;
+        const int n_ang = u_ang ? surface.cv_count(0) : surface.cv_count(1);
+        const int n_gen = u_ang ? surface.cv_count(1) : surface.cv_count(0);
+        const auto get = [&](int iang, int igen) { return u_ang ? surface.get_cv(iang, igen) : surface.get_cv(igen, iang); };
+        int ref = 0;
+        double rho_ref = 0.0, rho_min = std::numeric_limits<double>::infinity();
+        for (int j = 0; j < n_gen; ++j) {
+            const Vector rj = (get(0, j) - apex) - axis * (get(0, j) - apex).dot(axis);
+            const double rho = rj.magnitude();
+            rho_min = std::min(rho_min, rho);
+            if (rho > rho_ref) {
+                rho_ref = rho;
+                ref = j;
+            }
+        }
+        const double limit = 1024.0 * std::numeric_limits<double>::epsilon() * scale;
+        if (!(rho_ref > 1e-6 * scale))
+            return false;
+        if (rho_min <= limit || rho_min + delta * std::cos(f.minor) <= limit)
+            throw std::runtime_error("BRep offset proves a focal collapse in the original trimmed face");
+        NurbsSurface cand = surface;
+        cand.m_mesh.clear();
+        for (int i = 0; i < n_ang; ++i) {
+            const Point p0 = get(i, ref);
+            const Vector e = ((p0 - apex) - axis * (p0 - apex).dot(axis)) * (1.0 / rho_ref);
+            const Vector shift = e * (delta * std::cos(f.minor)) - axis * (delta * sz * std::sin(f.minor));
+            for (int j = 0; j < n_gen; ++j) {
+                const int iu = u_ang ? i : j, iv = u_ang ? j : i;
+                set_shifted_cv(cand, iu, iv, surface.get_cv(iu, iv) + shift);
+            }
+        }
+        if (!verify_grid(cand, scale))
+            return false;
+        fold_free = true;
+        result = std::move(cand);
+        return true;
+    }
+    return false;
+}
+
 OffsetFace offset_face(const BRep& source, int face, double distance, double tolerance) {
     const NurbsSurface surface = nurbs_offset::surface(
         source.m_surfaces[source.m_faces[face].surface_index].nurbs(), 0.0, tolerance * 0.5
     );
     const double signed_distance = source.face_orientation(face) == Reversed ? -distance : distance;
-    const normal_sweep::FaceResult sweep = normal_sweep::original_face(source, face,
-        signed_distance, tolerance, 4096);
-    if (sweep.proof.state == normal_sweep::State::Fold)
-        throw std::runtime_error("BRep offset proves a focal collapse in the original trimmed face");
-    // Unknown retains the numerical approximation path; it is not certified regular.
-    if (!source.m_solids.empty())
-        check_focal_crossings(source, face, surface, signed_distance, tolerance);
     NurbsSurface shifted;
-    if (!torus_offset(surface, signed_distance, shifted))
+    bool fold_free = false;
+    const bool is_analytic = analytic_surface_offset(&source, face, surface, signed_distance, shifted, fold_free);
+    if (!fold_free) {
+        const normal_sweep::FaceResult sweep = normal_sweep::original_face(source, face,
+            signed_distance, tolerance, 4096);
+        if (sweep.proof.state == normal_sweep::State::Fold)
+            throw std::runtime_error("BRep offset proves a focal collapse in the original trimmed face");
+        if (!source.m_solids.empty())
+            check_focal_crossings(source, face, surface, signed_distance, tolerance);
+    }
+    if (!is_analytic)
         shifted = nurbs_offset::surface_sweep(surface, signed_distance, tolerance * 0.5);
     FaceBuilder builder{source, face, {}, tolerance, {}, {}};
     builder.result.add_surface(shifted);
@@ -468,7 +721,10 @@ OffsetFace displaced_working_face(const BRep& original, int face, const OffsetFa
     if (working.brep.face_orientation(0) != original.face_orientation(face))
         throw std::runtime_error("Displaced working face changed original support orientation");
     const NurbsSurface& support = working.brep.m_surfaces[working.brep.m_faces[0].surface_index].nurbs();
-    const NurbsSurface shifted = nurbs_offset::surface_sweep(support, signed_distance, tolerance * .5);
+    NurbsSurface shifted;
+    bool fold_free = false;
+    if (!analytic_surface_offset(&working.brep, 0, support, signed_distance, shifted, fold_free))
+        shifted = nurbs_offset::surface_sweep(support, signed_distance, tolerance * .5);
     FaceBuilder builder{working.brep, 0, {}, tolerance, {}, {}};
     builder.result.add_surface(shifted);
     builder.topology();

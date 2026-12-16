@@ -91,6 +91,7 @@ std::array<double, 2> kronrod(const Function& function, double first, double las
 constexpr size_t budget = 5000000;
 
 struct Work {
+    size_t limit = budget;
     size_t total = 0;
     size_t inner = 0;
     size_t outer = 0;
@@ -117,7 +118,7 @@ double integrate(const Function& function, double first, double last,
     ++(inner ? work.inner : work.outer);
     int& maximum_depth = inner ? work.inner_depth : work.outer_depth;
     maximum_depth = std::max(maximum_depth, depth);
-    if (++work.total > budget)
+    if (++work.total > work.limit)
         throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
     std::array<double, 3>* known = sums ? &sums->found.try_emplace({sums->line[0], sums->line[1], std::bit_cast<std::uint64_t>(first),
         std::bit_cast<std::uint64_t>(last)}, std::array<double, 3>{NAN, NAN, NAN}).first->second : nullptr;
@@ -136,7 +137,7 @@ double integrate(const Function& function, double first, double last,
     if (inner) {
         // This is an additional quadrature pass, not free work or a larger budget.
         ++work.inner;
-        if (++work.total > budget)
+        if (++work.total > work.limit)
             throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
         const double higher = known && !std::isnan((*known)[2]) ? (*known)[2] : gauss(function, first, last, higher_nodes, higher_weights);
         if (known)
@@ -176,7 +177,7 @@ double integrate_polynomial(const Function& function,
         return 0.0;
     ++work.outer;
     work.outer_depth = std::max(work.outer_depth, depth);
-    if (++work.total > budget)
+    if (++work.total > work.limit)
         throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
     const nurbs_interval::Interval fine_box = enclosed_gauss(function, first, last, nodes, weights);
     const nurbs_interval::Interval coarse_box = enclosed_gauss(function, first, last, coarse_nodes, coarse_weights);
@@ -592,7 +593,7 @@ double polynomial_volume(SurfaceEvaluator& surface, int orientation, Work& work)
     double compensation = 0;
     for (size_t i = 1; i < u.size(); ++i)
         for (size_t j = 1; j < v.size(); ++j) {
-            if (++work.total > budget)
+            if (++work.total > work.limit)
                 throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
             const double du = (u[i] - u[i - 1]) * 0.5;
             const double dv = (v[j] - v[j - 1]) * 0.5;
@@ -657,7 +658,7 @@ double gauge_error(const BRep& brep, int face, const NurbsSurface& surface, doub
                     // Charge every certified integration rectangle, as with an
                     // adaptive integration interval; never hide new work.
                     ++work.inner;
-                    if (++work.total > budget)
+                    if (++work.total > work.limit)
                         throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
                     // Bound the flux on a FULL original V knot cell. Dividing
                     // restricted control differences by an ULP-sized gap would
@@ -771,17 +772,17 @@ double face_volume(const BRep& brep, int face, const Frame& frame, double tolera
     } else {
         double residual = NAN;
         auto built = std::make_shared<const plane::Primitive>(
-            surface, trim_hull(brep, face, surface), cached ? budget - work.total : 0,
+            surface, trim_hull(brep, face, surface), cached && work.total < work.limit ? work.limit - work.total : 0,
             [&]() {
                 ++work.polynomial_coefficients;
-                if (++work.total > budget)
+                if (++work.total > work.limit)
                     throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
             },
             [&](double anchor, size_t required) {
                 // Check the gauge BEFORE spending the coefficient budget. Every
                 // certificate rectangle is charged, even if this cache is declined.
                 residual = gauge_error(brep, face, surface, anchor, work);
-                return required <= budget - work.total && reserve(residual);
+                return work.total < work.limit && required <= work.limit - work.total && reserve(residual);
             });
         if (!built->cells.empty()) {
             cache = built;
@@ -853,6 +854,7 @@ double face_volume(const BRep& brep, int face, const Frame& frame, double tolera
 
 double sum_volume(const BRep& brep, const Frame& frame, double tolerance, Sums& sums, std::vector<double>* shares = nullptr) {
     Work work;
+    work.limit = std::max(budget, size_t(30000) * static_cast<size_t>(std::max(0, brep.face_count())));
     PrimitiveMemo memo;
     double volume = 0.0;
     for (const BRepSolid& solid : brep.m_solids)
@@ -979,17 +981,15 @@ Gaps gaps(const BRep& brep, const Frame& frame, bool ribbons) {
 
 namespace {
 
-Volume measure(const BRep& brep, double tolerance, bool ribbons) {
+Volume measure_unchecked(const BRep& brep, double tolerance, bool ribbons) {
 
     if (!brep.is_nurbs())
-        return measure(brep.as_nurbs(), tolerance, ribbons);
+        return measure_unchecked(brep.as_nurbs(), tolerance, ribbons);
 
     if (!std::isfinite(tolerance) || tolerance <= 0.0)
         throw std::invalid_argument("Native BRep volume requires positive relative tolerance");
     if (brep.face_count() == 0)
         return {0.0, 0.0};
-    if (!brep.is_valid() || !brep.is_solid())
-        throw std::invalid_argument("Native BRep volume requires a closed oriented solid");
     const Frame bounds = frame(brep);
     Sums sums;
     // The estimate only sizes the requested accuracy to within a percent: coarse passes in the unit frame, each tighter one only while
@@ -1001,9 +1001,9 @@ Volume measure(const BRep& brep, double tolerance, bool ribbons) {
         estimate = sum_volume(brep, bounds, coarse, sums);
     }
     const double requested = tolerance * std::abs(estimate) * 0.1;
-    if (requested < 64 * std::numeric_limits<double>::epsilon() * std::abs(estimate))
+    if (estimate != 0.0 && requested < 64 * std::numeric_limits<double>::epsilon() * std::abs(estimate))
         throw std::runtime_error("Native BRep volume tolerance is below numerical resolution");
-    double refined = sum_volume(brep, bounds, requested, sums);
+    double refined = estimate == 0.0 ? 0.0 : sum_volume(brep, bounds, requested, sums);
     // Where the faces do not close (net vector area A), the volume about the box centre c moves with c: beyond the requested accuracy
     // it is taken about the mean of the control points p instead, V(p) = V(c) + (c - p).A / 3, the same as the solid turns.
     const Gaps open = gaps(brep, bounds, ribbons);
@@ -1016,6 +1016,98 @@ Volume measure(const BRep& brep, double tolerance, bool ribbons) {
     return {refined * cube, (std::sqrt(area.dot(area)) + open.ribbon) * bounds.reach / 3.0 * bounds.scale * bounds.scale};
 }
 
+Volume measure(const BRep& brep, double tolerance, bool ribbons) {
+
+    if (!brep.is_nurbs())
+        return measure(brep.as_nurbs(), tolerance, ribbons);
+
+    if (!std::isfinite(tolerance) || tolerance <= 0.0)
+        throw std::invalid_argument("Native BRep volume requires positive relative tolerance");
+    if (brep.face_count() == 0)
+        return {0.0, 0.0};
+    if (!brep.is_valid() || !brep.is_solid())
+        throw std::invalid_argument("Native BRep volume requires a closed oriented solid");
+    return measure_unchecked(brep, tolerance, ribbons);
+}
+
+BRep single_solid(const BRep& brep, int solid_index) {
+    BRep part;
+    if (solid_index < 0 || solid_index >= static_cast<int>(brep.m_solids.size()))
+        return part;
+    std::map<int, int> surf_map, c3_map, c2_map, v_map, e_map, f_map;
+    const auto map_v = [&](int v) {
+        if (v < 0)
+            return -1;
+        auto [it, added] = v_map.emplace(v, static_cast<int>(part.m_vertices.size()));
+        if (added)
+            part.m_vertices.push_back(brep.m_vertices[v]);
+        return it->second;
+    };
+    const auto map_s = [&](int s) {
+        auto [it, added] = surf_map.emplace(s, static_cast<int>(part.m_surfaces.size()));
+        if (added)
+            part.m_surfaces.push_back(brep.m_surfaces[s]);
+        return it->second;
+    };
+    const auto map_c2 = [&](int c) {
+        if (c < 0)
+            return -1;
+        auto [it, added] = c2_map.emplace(c, static_cast<int>(part.m_curves_2d.size()));
+        if (added)
+            part.m_curves_2d.push_back(brep.m_curves_2d[c]);
+        return it->second;
+    };
+    for (const BRepRef& shell : brep.m_solids[solid_index].shells)
+        for (const BRepRef& face : brep.m_shells[shell.index].faces)
+            map_s(brep.m_faces[face.index].surface_index);
+    std::vector<BRepRef> shells;
+    for (const BRepRef& shell : brep.m_solids[solid_index].shells) {
+        std::vector<BRepRef> faces;
+        for (const BRepRef& face : brep.m_shells[shell.index].faces) {
+            auto [fit, fadd] = f_map.emplace(face.index, part.face_count());
+            if (fadd) {
+                BRepFace copy = brep.m_faces[face.index];
+                copy.surface_index = map_s(copy.surface_index);
+                for (BRepRef& wire : copy.wires) {
+                    BRepWire w = brep.m_wires[wire.index];
+                    for (BRepRef& use : w.edges) {
+                        auto [eit, added] = e_map.emplace(use.index, static_cast<int>(part.m_edges.size()));
+                        if (added) {
+                            BRepEdge e = brep.m_edges[use.index];
+                            if (e.curve_3d_index >= 0) {
+                                auto [cit, cadd] = c3_map.emplace(e.curve_3d_index, static_cast<int>(part.m_curves_3d.size()));
+                                if (cadd)
+                                    part.m_curves_3d.push_back(brep.m_curves_3d[e.curve_3d_index]);
+                                e.curve_3d_index = cit->second;
+                            }
+                            e.start_vertex = map_v(e.start_vertex);
+                            e.end_vertex = map_v(e.end_vertex);
+                            std::vector<BRepCurveOnSurface> pcs;
+                            for (BRepCurveOnSurface pc : e.pcurves)
+                                if (const auto sit = surf_map.find(pc.surface_index); sit != surf_map.end()) {
+                                    pc.surface_index = sit->second;
+                                    pc.curve_2d_index = map_c2(pc.curve_2d_index);
+                                    pc.curve_2d_index_2 = map_c2(pc.curve_2d_index_2);
+                                    pcs.push_back(pc);
+                                }
+                            e.pcurves = std::move(pcs);
+                            part.m_edges.push_back(std::move(e));
+                        }
+                        use.index = eit->second;
+                    }
+                    wire.index = static_cast<int>(part.m_wires.size());
+                    part.m_wires.push_back(std::move(w));
+                }
+                part.m_faces.push_back(std::move(copy));
+            }
+            faces.push_back({fit->second, face.orientation});
+        }
+        shells.push_back({part.add_shell(faces), shell.orientation});
+    }
+    part.add_solid(shells);
+    return part;
+}
+
 }
 
 double volume(const BRep& brep, double tolerance) {
@@ -1024,6 +1116,10 @@ double volume(const BRep& brep, double tolerance) {
 
 Volume volume_closure(const BRep& brep, double tolerance) {
     return measure(brep, tolerance, true);
+}
+
+Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance) {
+    return measure_unchecked(single_solid(brep, solid_index), tolerance, true);
 }
 
 std::vector<std::array<double, 2>> faces(const BRep& brep, double tolerance) {

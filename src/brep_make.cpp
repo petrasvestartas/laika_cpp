@@ -25,7 +25,9 @@ BRepRef face(BRep& b, int surface, std::vector<std::vector<Use>> loops, double t
             const bool forward = use.orientation == F;
             const Point &a = forward ? use.from : use.to, &c = forward ? use.to : use.from;
             Curve2d pc;
-            if (b.m_edges[use.edge].curve_3d_index < 0 || (use.straight && !plane))
+            if (use.given)
+                pc = *use.given;
+            else if (b.m_edges[use.edge].curve_3d_index < 0 || (use.straight && !plane))
                 // On a NURBS surface as a NURBS, which file_step writes beside the edge: a surface that folds onto itself is read by it.
                 pc = s.kind() == Surface::Kind::Nurbs ? Curve2d(NurbsCurve::create(false, 1, {a, c})) : Curve2d::line(a[0], a[1], c[0], c[1]);
             else if (plane)
@@ -84,9 +86,7 @@ BRepRef face(BRep& b, int surface, std::vector<std::vector<Use>> loops, double t
 
 void checked(const BRep& b, const std::string& what) {
     const brep_check::Report report = brep_check::check(b);
-    // The check reads a volume off samples of the faces, which a thin curved solid can turn negative: one read as inside out is measured exactly before it is believed.
-    const bool only_inside_out = std::all_of(report.issues.begin(), report.issues.end(), [](const brep_check::Issue& i) { return i.status == brep_check::Status::SolidInsideOut; });
-    if (!report.valid() && !(only_inside_out && b.volume_exact() > 0.0))
+    if (!report.valid())
         throw std::runtime_error(what + " is not valid: " + report.summary());
 }
 

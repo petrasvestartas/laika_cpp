@@ -1,4 +1,5 @@
 #include "mini_test.h"
+#include "bop.h"
 #include "file_step.h"
 #include "nurbscurve.h"
 #include "nurbssurface.h"
@@ -559,8 +560,12 @@ MINI_TEST("FileStep", "Oblique Affine Support Preserves Raw Chart") {
         BRep source = BRep::create_box(2.0, 2.0, 2.0).as_nurbs();
         for (auto& vertex : source.m_vertices)
             vertex.point = shear(vertex.point);
-        for (Curve& curve_ : source.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
-                MINI_CHECK(curve.set_cv(i, shear(curve.get_cv(i)))); curve_ = curve; }
+        for (Curve& curve_ : source.m_curves_3d) {
+            NurbsCurve curve = curve_.nurbs();
+            for (int i = 0; i < curve.cv_count(); ++i)
+                MINI_CHECK(curve.set_cv(i, shear(curve.get_cv(i))));
+            curve_ = curve;
+        }
         for (Surface& surface_ : source.m_surfaces) { NurbsSurface surface = surface_.nurbs();
             MINI_CHECK(surface.domain(0) == std::make_pair(0.0, 1.0));
             MINI_CHECK(surface.domain(1) == std::make_pair(0.0, 1.0));
@@ -1091,13 +1096,28 @@ MINI_TEST("FileStep", "BRep Read Hole Across The Seam Joins The Loop") {
     MINI_CHECK(wire == std::vector<int>({-64, -64, -53, -53, -16, -16, 0, 0, 0, 0, 8, 58, 69}));
 }
 MINI_TEST("FileStep", "BRep Read Loose Circle On Cone Carries Its Distance") {
-    // a circle 1e-4 wider than the cone is 1e-4 cos(semi-angle) from it along the normal
+    // a circle 1e-4 wider than the cone is 1e-4 cos(semi-angle) from it along the normal, enlarged by BRepLib_ValidateEdge::UpdateTolerance
     const auto shapes = step_read_text(step_fixture("loose_cone.step"), "loose_cone.step");
     MINI_CHECK(shapes.size() == 1 && shapes[0].is_solid());
     double edge = 0.0;
     for (const auto& e : shapes[0].m_edges)
         edge = std::max(edge, e.tolerance);
-    MINI_CHECK(std::abs(edge - 1e-4 * std::cos(std::atan(0.5))) < 1e-12);
+    MINI_CHECK(std::abs(edge - 1.00001 * 1e-4 * std::cos(std::atan(0.5))) < 1e-12);
+}
+MINI_TEST("FileStep", "BRep Read Cone Through Its Circles Where They Miss It Out Of Proportion") {
+    // a semi-angle of atan(-0.75) turned to radians twice: the top circle is 0.74 from that cone, over half of the 1.25 between the circles
+    std::string text = step_fixture("loose_cone.step");
+    for (const auto& [from, to] : {std::pair<std::string, std::string>{"0.5001", "0.25"}, {"-0.4636476090008061", "-0.011231213"}})
+        for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size()))
+            text.replace(at, from.size(), to);
+    const auto shapes = step_read_text(text, "unit_cone.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].is_solid());
+    double edge = 0.0;
+    for (const auto& e : shapes[0].m_edges)
+        edge = std::max(edge, e.tolerance);
+    MINI_CHECK(edge < 1e-9);
+    const auto [volume, leak] = brep_measure::volume_closure(shapes[0]);
+    MINI_CHECK(leak < 1e-8 && std::abs(volume - Tolerance::PI * 1.3125 / 3.0) < 1e-12 + leak);
 }
 MINI_TEST("FileStep", "BRep Read Entity Ids And Counts") {
     const std::string path = serialization_path("ids_cube.step");
@@ -1205,13 +1225,41 @@ MINI_TEST("FileStep", "BRep Read Degenerated Edge Only Where A Gap Spans No Leng
             }
     MINI_CHECK(edges[0] == 4 && degenerated[0] == 1 && edges[1] == 3 && degenerated[1] == 0);
 }
-MINI_TEST("FileStep", "BRep Read No Degenerated Edge Under The Vertex Tolerance") {
-    // the apex 0.6 off its edges' ends: the gap of 1 at the collapsed row is under twice the uv image of that reach (ShapeAnalysis_Wire::CheckLacking)
+MINI_TEST("FileStep", "BRep Read Degenerated Edge At A Pole Off Its Vertex") {
+    // the apex 0.6 off its edges' ends: the side of the surface that shrinks to a point takes its edge whatever the vertex's tolerance, as in OCCT's read
+    // (ShapeFix_Wire::FixDegenerated)
     std::string text = step_fixture("lacking_gaps.step");
     text.replace(text.find("#10=CARTESIAN_POINT('',(0.5,1.0,0.0));"), 38, "#10=CARTESIAN_POINT('',(0.5,1.6,0.0));");
     const auto shapes = step_read_text(text, "lacking_reach.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].edge_count() == 7);
+    MINI_CHECK(std::count_if(shapes[0].m_edges.begin(), shapes[0].m_edges.end(), [](const auto& edge) { return edge.degenerated; }) == 1);
+}
+MINI_TEST("FileStep", "BRep Read Degenerated Edges Where The Surface's Resolution Opens A Gap") {
+    // a face of screw_driver1.stp, a rational surface: BSplSLib::Resolution closes the gaps of 6e-9 in uv at two vertices and opens those of 7e-6 and 2e-5 at two others
+    const auto shapes = step_read_text(step_fixture("collapsed_corners.step"), "collapsed_corners.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].edge_count() == 8);
+    std::vector<double> z;
+    for (const auto& edge : shapes[0].m_edges)
+        if (edge.degenerated)
+            z.push_back(shapes[0].m_vertices[edge.start_vertex].point[2]);
+    MINI_CHECK(z.size() == 2 && std::abs(z[0] - 101.93) < 0.01 && std::abs(z[1] - 101.93) < 0.01);
+}
+MINI_TEST("FileStep", "BRep Read File Pcurves Cut At The Ends Of Their Curves") {
+    // a face of 00290572_chamfer_12.step, its pcurves up to 0.05 off their curves: cut at the points nearest to the curves' ends (ShapeFix_EdgeProjAux) they leave
+    // a gap at each of its three vertices, the uv of the ends as OCCT reads them
+    const auto shapes = step_read_text(step_fixture("collapsed_chamfer.step"), "collapsed_chamfer.step");
     MINI_CHECK(shapes.size() == 1 && shapes[0].edge_count() == 6);
-    MINI_CHECK(std::none_of(shapes[0].m_edges.begin(), shapes[0].m_edges.end(), [](const auto& edge) { return edge.degenerated; }));
+    const std::array<std::array<double, 4>, 3> occt = {{{0.703158, 0.736711, 0.697465, 0.741793}, {-2.68748, -0.842798, 0.2513, -0.235003}, {0.650671, -0.965542, 0.650722, -0.964195}}};
+    size_t found = 0;
+    for (const auto& edge : shapes[0].m_edges)
+        if (edge.degenerated) {
+            const Curve2d& c = shapes[0].m_curves_2d[edge.pcurves[0].curve_2d_index];
+            const Point a = c.point_at(c.domain().first), b = c.point_at(c.domain().second);
+            found += std::any_of(occt.begin(), occt.end(), [&](const auto& g) {
+                return std::max({std::abs(a[0] - g[0]), std::abs(a[1] - g[1]), std::abs(b[0] - g[2]), std::abs(b[1] - g[3])}) < 1e-5;
+            });
+        }
+    MINI_CHECK(found == 3);
 }
 MINI_TEST("FileStep", "BRep Read Uv Gap On A Cylinder Closed By Tolerance") {
     // a vertex 7e-10 off the arc it starts, read at tolerance 1e-12: the line and the arc meet 7e-10 apart in uv on a surface without a pole or an apex,
@@ -1370,5 +1418,51 @@ MINI_TEST("FileStep", "BRep Read Loop Of A Plane Edge Cut Out") {
         MINI_CHECK(n.point_at(0.5).distance(Point(2, 9 * t1 * (1 - t1), 0)) < 1e-9 && n.point_at(0.1).distance(Point(1.408, 0.81, 0)) < 1e-9);
     }
     MINI_CHECK(cubics == 1);
+}
+MINI_TEST("FileStep", "BRep Read Edge Tolerance At Twenty Three Control Points") {
+    NurbsSurface srf(3, false, 2, 2, 45, 2);
+    srf.m_nurbsknot[1] = {0.0, 1.0};
+    for (int j = 0; j <= 44; ++j) {
+        const double u = j / 44.0;
+        srf.m_nurbsknot[0][j] = u;
+        srf.set_cv(j, 0, Point(u, 0.0, (j % 2) * 0.02));
+        srf.set_cv(j, 1, Point(u, 1.0, 0.1 * u));
+    }
+    BRep b;
+    const auto F = BRepOrientation::Forward;
+    const int v0 = b.add_vertex(Point(0, 0, 0)), v1 = b.add_vertex(Point(1, 0, 0)), v2 = b.add_vertex(Point(1, 1, 0.1)), v3 = b.add_vertex(Point(0, 1, 0));
+    const int e0 = b.add_edge(b.add_curve_3d(Curve::line(Point(0, 0, 0), Vector(1, 0, 0), 0.0, 1.0)), v0, v1);
+    const int e1 = b.add_edge(b.add_curve_3d(Curve::line(Point(1, 0, 0), Vector(0, 1, 0.1), 0.0, 1.0)), v1, v2);
+    const int e2 = b.add_edge(b.add_curve_3d(Curve::line(Point(1, 1, 0.1), Vector(-1, 0, -0.1), 0.0, 1.0)), v2, v3);
+    const int e3 = b.add_edge(b.add_curve_3d(Curve::line(Point(0, 1, 0), Vector(0, -1, 0), 0.0, 1.0)), v3, v0);
+    const int si = b.add_surface(Surface(srf));
+    b.add_pcurve(e0, si, b.add_curve_2d(Curve2d::line(0, 0, 1, 0)));
+    b.add_pcurve(e1, si, b.add_curve_2d(Curve2d::line(1, 0, 1, 1)));
+    b.add_pcurve(e2, si, b.add_curve_2d(Curve2d::line(1, 1, 0, 1)));
+    b.add_pcurve(e3, si, b.add_curve_2d(Curve2d::line(0, 1, 0, 0)));
+    b.add_shell({{b.add_face(si, {{b.add_wire({{e0, F}, {e1, F}, {e2, F}, {e3, F}}), F}}), F}});
+    const std::string path = serialization_path("control_23_fold.step");
+    MINI_CHECK(file_step::write_file_step_brep(b, path));
+    const std::vector<BRep> read = file_step::read_file_step_breps(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 1 && read[0].edge_count() == 4);
+    for (const BRepEdge& e : read[0].m_edges)
+        MINI_CHECK(e.tolerance < 1e-6);
+}
+MINI_TEST("FileStep", "Hollow Solid Writes And Reads Back As BRepWithVoids") {
+    const BRep hollow = bop::apply(BRep::create_box(10, 10, 10), BRep::create_box(6, 6, 6), bop::Operation::Difference);
+    MINI_CHECK(hollow.is_valid() && hollow.is_solid() && hollow.solid_count() == 1 && hollow.shell_count() == 2);
+    MINI_CHECK(std::abs(hollow.volume_exact() - 784.0) < 1e-8);
+    const std::string path = serialization_path("hollow_box_voids.step");
+    MINI_CHECK(file_step::write_file_step_brep(hollow, path));
+    const auto counts = file_step::read_file_step_entity_counts(path);
+    MINI_CHECK(counts.count("BREP_WITH_VOIDS") && counts.at("BREP_WITH_VOIDS") == 1);
+    MINI_CHECK(counts.count("ORIENTED_CLOSED_SHELL") && counts.at("ORIENTED_CLOSED_SHELL") == 1);
+    MINI_CHECK(!counts.count("MANIFOLD_SOLID_BREP"));
+    const std::vector<BRep> read = file_step::read_file_step_breps(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
+    MINI_CHECK(read[0].solid_count() == 1 && read[0].shell_count() == 2 && read[0].face_count() == 12);
+    MINI_CHECK(std::abs(read[0].volume_exact() - 784.0) < 1e-8 && std::abs(read[0].volume() - 784.0) < 1e-4);
 }
 }

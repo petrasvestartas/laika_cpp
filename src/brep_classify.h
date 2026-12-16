@@ -2,6 +2,7 @@
 
 #include "brep.h"
 #include "brep_face_boundary.h"
+#include "flat_bvh.h"
 #include "surface_ray.h"
 #include <array>
 #include <optional>
@@ -48,8 +49,9 @@ struct Solid {
     const BRep& brep;
     bool solid; // BRep::is_solid
     bool valid; // BRep::is_valid
-    std::vector<Face> faces;
+    mutable std::vector<Face> faces;
     std::vector<std::array<xyz, 2>> boxes; // Lowest and highest control point of each surface.
+    FlatBvh bvh;
     mutable std::vector<std::optional<surface_ray::Form>> forms; // Each surface's recognised form, made when a ray first needs it.
     explicit Solid(const BRep& model, bool boundaries = true);
 };

@@ -80,6 +80,11 @@ MINI_TEST("BRep Fillet", "Edge Between Planes") {
     const BRep slab = box(10, 4, 6);
     const BRep half = fillet(slab, {{edge_at(slab, Point(5, 0, 6)), 2}, {edge_at(slab, Point(5, 4, 6)), 2}});
     MINI_CHECK(measures(half, 10 * (4 * 4 + 2 * pi), 2 * (16 + 2 * pi) + 10 * (4 + 4 + 4 + 2 * pi)));
+    // Two rounds two ten-thousandths short of meeting leave a narrow strip between them.
+    const BRep plate = box(20, 10, 2);
+    const double r = 0.9999;
+    const BRep strip = fillet(plate, {{edge_at(plate, Point(10, 10, 0)), r}, {edge_at(plate, Point(10, 10, 2)), r}});
+    MINI_CHECK(measures(strip, 20 * (20 - 2 * (1 - pi / 4) * r * r), 40 * (10 - r) + 20 * (2 - 2 * r) + 40 + 2 * (20 - 2 * (1 - pi / 4) * r * r) + 20 * pi * r) && strip.face_count() == 8);
 }
 
 MINI_TEST("BRep Fillet", "Concave Edge") {
@@ -114,12 +119,34 @@ MINI_TEST("BRep Fillet", "Rounds Meeting At Vertices") {
     const BRep notched = bop::apply(box(20, 20, 20), box(11, 11, 11).transformed(Xform::translation(10, 10, 10)), bop::Operation::Difference, 0.0, &report);
     const BRep inside = fillet(notched, {{edge_at(notched, Point(15, 10, 10)), 3}, {edge_at(notched, Point(10, 15, 10)), 3}, {edge_at(notched, Point(10, 10, 15)), 3}});
     MINI_CHECK(measures(inside, 8000 - 784 - 51.75 * pi, 2274 + 29.25 * pi));
-    // A corner where no one ball touches every face: a pyramid's apex over a rectangle.
+    // A corner where no one ball touches every face: a pyramid's apex over a rectangle splits into a short ridge.
     const std::array<Point, 4> base{Point(10, -6, 0), Point(10, 6, 0), Point(-10, 6, 0), Point(-10, -6, 0)};
     std::vector<BRep> sheets{brep_sweep::face(brep_sweep::polygon({base[0], base[1], base[2], base[3]}))};
     for (int i = 0; i < 4; ++i)
         sheets.push_back(brep_sweep::face(brep_sweep::polygon({base[i], base[(i + 1) % 4], Point(0, 0, 12)})));
-    MINI_CHECK(throws([&] { return all_edges(brep_sew::solid(sheets), 1.5); }));
+    const BRep pyr = brep_sew::solid(sheets);
+    const double pr = 1.5, ap = (35.0 - std::sqrt(61.0)) / 4.0, bp = (21.0 - 3.0 * std::sqrt(5.0)) / 4.0;
+    const double xp = (5.0 * std::sqrt(5.0) - std::sqrt(61.0)) / 4.0, hp = (21.0 - 3.0 * std::sqrt(5.0)) / 2.0;
+    const double vp = (2.0 / 3.0) * hp * bp * (2.0 * ap + xp);
+    const double sp = 4.0 * ap * bp + 2.0 * bp * std::hypot(ap - xp, hp) + 2.0 * (ap + xp) * std::hypot(bp, hp);
+    const double mp = 2.0 * ap * std::acos(-1.0 / std::sqrt(5.0)) + 2.0 * bp * std::acos(-5.0 / std::sqrt(61.0))
+        + 2.0 * std::hypot(std::hypot(ap - xp, bp), hp) * std::acos(5.0 / std::sqrt(305.0)) + xp * std::acos(-0.6);
+    MINI_CHECK(measures(all_edges(pyr, pr), vp + sp * pr + mp * pr * pr + 4.0 * pi * pr * pr * pr / 3.0, sp + 2.0 * mp * pr + 4.0 * pi * pr * pr));
+    MINI_CHECK(throws([&] { return all_edges(pyr, 6.0); }));
+
+    // A narrow broken-edge flat swallowed by two equal fillets of radius 1.
+    const double flat = 0.0001;
+    const BRep pent = brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon({Point(0, 0, 0), Point(10, 0, 0), Point(10, 10 - flat, 0), Point(10 - flat, 10, 0), Point(0, 10, 0)})), Vector(0, 0, 5));
+    const BRep swallowed = fillet(pent, {{edge_at(pent, Point(10, 10 - flat, 2.5)), 1.0}, {edge_at(pent, Point(10 - flat, 10, 2.5)), 1.0}});
+    MINI_CHECK(measures(swallowed, 5.0 * (100.0 - (1.0 - pi / 4.0)), 2.0 * (100.0 - (1.0 - pi / 4.0)) + 5.0 * (38.0 + pi / 2.0)));
+
+    // Half-cylinder with every sharp edge rounded to radius 1.
+    const BRep hcyl = bop::apply(BRep::create_cylinder(5, 10).transformed(Xform::rotation_z(-pi / 2)),
+        BRep::create_box(6, 12, 12).transformed(Xform::translation(3, 0, 5)), bop::Operation::Intersection);
+    const double rho = 4.0, hc_h = 8.0, hc_a = rho * rho * std::acos(1.0 / rho) - std::sqrt(15.0), hc_p = 2.0 * rho * std::acos(1.0 / rho) + 2.0 * std::sqrt(15.0);
+    const BRep hcyl_round = all_edges(hcyl, 1.0);
+    MINI_CHECK(brep_check::check(hcyl_round).valid() && hcyl_round.is_solid()
+        && std::abs(hcyl_round.volume_exact(1e-7) - (hc_h * (hc_a + hc_p + pi) + 2.0 * (hc_a + 0.25 * pi * hc_p + 2.0 * pi / 3.0))) < 1e-4);
 }
 
 MINI_TEST("BRep Fillet", "Chain Of Tangent Edges") {
@@ -148,6 +175,9 @@ MINI_TEST("BRep Fillet", "Radius Running Along An Edge") {
     MINI_CHECK(measures(growing, 1000 - (1 - pi / 4) * 70 / 3));
     const BRep vanishing = fillet(cube, {{edge, up ? 2.0 : 0.0, up ? 0.0 : 2.0}});
     MINI_CHECK(measures(vanishing, 1000 - (1 - pi / 4) * 40 / 3));
+    for (const BRepFace& f : vanishing.m_faces)
+        if (vanishing.m_surfaces[f.surface_index].kind() == Surface::Kind::Nurbs)
+            MINI_CHECK(vanishing.m_surfaces[f.surface_index].nurbs().cv_count(0) == 2);
 }
 
 MINI_TEST("BRep Fillet", "Conic Section") {
@@ -168,6 +198,11 @@ MINI_TEST("BRep Fillet", "Conic Section") {
 }
 
 MINI_TEST("BRep Fillet", "Faces That Are Not Planes") {
+    // A post on a pipe, radius 3 on radius 6: their saddle runs smooth across its knots, and its round is two faces, not one a knot.
+    const BRep pipe = BRep::create_cylinder(6, 40).transformed(Xform::translation(-20, 0, 0) * Xform::rotation_y(pi / 2));
+    const BRep tee = bop::apply(pipe, BRep::create_cylinder(3, 15), bop::Operation::Union);
+    const BRep saddle = fillet(tee, {{edge_at(tee, Point(-3, 0, 6)), 1}});
+    MINI_CHECK(brep_check::check(saddle).valid() && saddle.is_solid() && saddle.volume_exact(1e-9) > tee.volume_exact(1e-9) && count(saddle, Surface::Kind::Nurbs) <= 2);
     // A ball on a post, radius 10 on radius 4: the root rounded to 2 is a torus about the post, tangent to both.
     bop::Report report;
     BRep post = BRep::create_cylinder(4, 15);
@@ -186,4 +221,75 @@ MINI_TEST("BRep Fillet", "Faces That Are Not Planes") {
         added += ring(zs + (h - zs) * (i + 0.5) / n) * (h - zs) / n;
     MINI_CHECK(brep_check::check(rounded).valid() && std::abs(rounded.volume_exact(1e-9) - part.volume_exact(1e-9) - added) < 1e-6);
     MINI_CHECK(count(rounded, Surface::Kind::Torus) == 1);
+}
+
+MINI_TEST("BRep Fillet", "Open Edge Trimmed By Side Planes") {
+    // A sloped ramp edge (0, 0, 4) -> (10, 0, 7) rounded to radius 1: trimmed obliquely by the vertical side walls x = 0 and x = 10.
+    const std::vector<Point> ramp_xz{Point(0, 0, 0), Point(10, 0, 0), Point(10, 0, 7), Point(0, 0, 4)};
+    const BRep ramp = brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon(ramp_xz)), Vector(0, 10, 0));
+    const BRep ramp_round = fillet(ramp, {{edge_at(ramp, Point(5, 0, 5.5)), 1.0}});
+    const double s = std::sqrt(1.09);
+    MINI_CHECK(measures(ramp_round, 550.0 - 10.0 * s * (1.0 - pi / 4.0)));
+
+    // Bicubic Bezier dome block [0, 20] x [0, 20] with its single cubic top edge at y = 0 rounded to radius 1 and trimmed by x = 0 and x = 20.
+    const double z[4][4] = {{4, 6, 7, 5}, {6, 14, 12, 7}, {5, 13, 16, 8}, {3, 6, 8, 6}};
+    std::vector<Point> pts;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            pts.push_back(Point(20.0 * i / 3.0, 20.0 * j / 3.0, z[i][j]));
+    const NurbsSurface top_srf = NurbsSurface::create(false, false, 3, 3, 4, 4, pts);
+    const auto [u0, u1] = top_srf.domain(0);
+    const auto [v0, v1] = top_srf.domain(1);
+    const std::array<Point, 4> corners{Point(0, 0, 0), Point(20, 0, 0), Point(20, 20, 0), Point(0, 20, 0)};
+    const std::array<NurbsCurve, 4> rims{
+        top_srf.iso_curve(0, v0), top_srf.iso_curve(1, u1),
+        [&] { NurbsCurve c = top_srf.iso_curve(0, v1); c.reverse(); return c; }(),
+        [&] { NurbsCurve c = top_srf.iso_curve(1, u0); c.reverse(); return c; }()
+    };
+    std::vector<BRep> dome_sheets{brep_sew::face(top_srf), brep_sweep::face(brep_sweep::polygon({corners[0], corners[3], corners[2], corners[1]}))};
+    for (int i = 0; i < 4; ++i) {
+        const int j = (i + 1) % 4;
+        const Point ti = top_srf.point_at(i == 1 || i == 2 ? u1 : u0, i >= 2 ? v1 : v0);
+        const Point tj = top_srf.point_at(j == 1 || j == 2 ? u1 : u0, j >= 2 ? v1 : v0);
+        NurbsCurve rev_rim = rims[i];
+        rev_rim.reverse();
+        dome_sheets.push_back(brep_sweep::face({Curve::line(corners[i], corners[j]), Curve::line(corners[j], tj), Curve(rev_rim), Curve::line(ti, corners[i])}));
+    }
+    const BRep dome_block = brep_sew::solid(dome_sheets);
+    const BRep dome_round = fillet(dome_block, {{edge_at(dome_block, Point(10, 0, 5)), 1.0}});
+    MINI_CHECK(brep_check::check(dome_round).valid() && dome_round.is_solid() && dome_round.face_count() == 7);
+    MINI_CHECK(std::abs(dome_round.volume_exact(1e-8) - 3149.1707131597) < 1e-5);
+}
+
+MINI_TEST("BRep Fillet", "Closed Tangent Loop On Sloped Sphere") {
+    // An upright obround vane united with a spherical crown (R = 800): the 4-part G1 concave foot loop rounded to radius 2.
+    const double R = 800.0, cz = 3.0 - std::sqrt(R * R - 100.0 * 100.0), peak = cz + R;
+    const BRep section = brep_sweep::face({
+        Curve::line(Point(0, 0, 0), Point(100, 0, 0)),
+        Curve::line(Point(100, 0, 0), Point(100, 0, 3)),
+        brep_sweep::arc(Point(100, 0, 3), Point(50, 0, cz + std::sqrt(R * R - 2500.0)), Point(0, 0, peak)),
+        Curve::line(Point(0, 0, peak), Point(0, 0, 0))
+    });
+    const BRep disc = brep_sweep::revolve(section, Point(0, 0, 0), Vector(0, 0, 1), 2.0 * pi);
+    const BRep vane = brep_sweep::extrude(brep_sweep::face({
+        Curve::line(Point(22, -2, 1), Point(88, -2, 1)),
+        brep_sweep::arc(Point(88, -2, 1), Point(90, 0, 1), Point(88, 2, 1)),
+        Curve::line(Point(88, 2, 1), Point(22, 2, 1)),
+        brep_sweep::arc(Point(22, 2, 1), Point(20, 0, 1), Point(22, -2, 1))
+    }), Vector(0, 0, 30));
+    const BRep body = bop::apply(disc, vane, bop::Operation::Union);
+    std::vector<brep_fillet::Edge> foot;
+    for (int e = 0; e < body.edge_count(); ++e) {
+        if (body.m_edges[e].curve_3d_index < 0 || body.m_edges[e].degenerated)
+            continue;
+        const Curve c = body.edge_curve(e);
+        const auto [t0, t1] = c.domain();
+        const Point p = c.point_at(0.5 * (t0 + t1));
+        const double along = std::clamp(p[0], 22.0, 88.0);
+        if (std::abs(p.distance(Point(0, 0, cz)) - R) < 1e-6 && std::abs(std::hypot(p[0] - along, p[1]) - 2.0) < 1e-6)
+            foot.push_back({e, 2.0});
+    }
+    const BRep rounded = fillet(body, foot);
+    MINI_CHECK(brep_check::check(rounded).valid() && rounded.is_solid());
+    MINI_CHECK(std::abs(rounded.volume_exact(1e-7) - 199664.87595429) < 1e-3);
 }

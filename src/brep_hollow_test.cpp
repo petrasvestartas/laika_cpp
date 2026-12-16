@@ -1,4 +1,5 @@
 #include "brep.h"
+#include "brep_check.h"
 #include <cstdlib>
 #include "brep_hollow_affine.h"
 #include "brep_hollow_source_extension.h"
@@ -551,4 +552,32 @@ MINI_TEST("BRep Native Hollow Context", "Bilinear Working Patch Keeps Prescribed
     for (double u : {rectangle[0],0.0,rectangle[1]})
         for (double v : {rectangle[2],0.5,rectangle[3]})
             MINI_CHECK(extended.point_at(u,v).distance(Point(.8,1+u,2*v)) < 1e-12);
+}
+
+MINI_TEST("BRep Native Hollow", "Outward Sharp And Cone Open Base") {
+    using namespace laika_cpp;
+    const BRep box = BRep::create_box(10.0, 8.0, 6.0);
+    int top = -1;
+    for (int f = 0; f < box.face_count(); ++f) {
+        const Surface& s = box.m_surfaces[box.m_faces[f].surface_index];
+        if (s.point_at(0.5, 0.5)[2] > 2.9)
+            top = f;
+    }
+    MINI_CHECK(top >= 0);
+    const BRep out_sharp = box.hollow({top}, 1.0, 1e-7, true);
+    MINI_CHECK(out_sharp.is_solid() && brep_check::check(out_sharp).valid());
+    MINI_CHECK(std::abs(out_sharp.volume_exact() - (12.0 * 10.0 * 7.0 - 10.0 * 8.0 * 6.0)) <= 1e-6);
+
+    const BRep cone = BRep::create_cone(3.0, 4.0);
+    int base = -1;
+    for (int f = 0; f < cone.face_count(); ++f)
+        if (cone.m_surfaces[cone.m_faces[f].surface_index].kind() == Surface::Kind::Plane)
+            base = f;
+    MINI_CHECK(base >= 0);
+    const BRep cone_shell = cone.hollow({base}, -1.0, 1e-7, true);
+    MINI_CHECK(cone_shell.is_solid() && brep_check::check(cone_shell).valid());
+    constexpr double pi = 3.14159265358979323846;
+    const double h_in = 4.0 - 5.0 / 3.0, r_in = 0.75 * h_in;
+    const double expected = (pi / 3.0) * (9.0 * 4.0 - r_in * r_in * h_in);
+    MINI_CHECK(std::abs(cone_shell.volume_exact() - expected) <= 1e-4);
 }

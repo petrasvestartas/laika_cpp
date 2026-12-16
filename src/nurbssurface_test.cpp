@@ -1562,5 +1562,26 @@ MINI_TEST("NurbsSurface", "Validation At Entry") {
         MINI_CHECK(!bad.split(0, 0.5).first.is_valid());
         MINI_CHECK(!trimmed.trim(0, {0.25, 0.75}));
     }
+    // An evaluation keeps the validity it found only until the surface changes, and a copy asks again.
+    NurbsSurface changed = surface;
+    const Point before = changed.point_at(0.5, 0.5);
+    MINI_CHECK(!(before == Point(0, 0, 0)) && changed.evaluate(0.5, 0.5, 1).size() == 3);
+    changed.set_cv(1, 1, Point(std::numeric_limits<double>::quiet_NaN(), 0, 0));
+    MINI_CHECK(changed.point_at(0.5, 0.5) == Point(0, 0, 0) && changed.evaluate(0.5, 0.5, 1).empty());
+    changed.set_cv(1, 1, surface.get_cv(1, 1));
+    MINI_CHECK(changed.point_at(0.5, 0.5) == before && !changed.is_closed(0));
+    changed.set_nurbsknot(1, 0, 9.0);
+    MINI_CHECK(changed.point_at(0.5, 0.5) == Point(0, 0, 0) && changed.get_span_vector(1).empty());
+    changed = surface;
+    MINI_CHECK(changed.point_at(0.5, 0.5) == before);
+    NurbsSurface poked = changed;
+    poked.m_cv[5] = std::numeric_limits<double>::quiet_NaN();
+    MINI_CHECK(poked.point_at(0.5, 0.5) == Point(0, 0, 0) && changed.point_at(0.5, 0.5) == before);
+    changed = poked;
+    MINI_CHECK(changed.point_at(0.5, 0.5) == Point(0, 0, 0));
+    changed = NurbsSurface(surface);
+    MINI_CHECK(changed.point_at(0.5, 0.5) == before && changed.reverse(0) && changed.transpose() && changed.point_at(0.5, 0.5) == before);
+    changed = NurbsSurface(unsorted);
+    MINI_CHECK(changed.point_at(0.5, 0.5) == Point(0, 0, 0) && changed.evaluate(0.5, 0.5, 1).empty());
 }
 } // namespace laika_cpp

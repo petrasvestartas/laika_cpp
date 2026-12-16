@@ -21,4 +21,7 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy = 0.0
 /// BOPTools_AlgoTools::CorrectWires: a vertex covers where the pcurves of two of its edges cross on a face, no farther off than 0.3 of the shorter edge
 void cover_crossings(BRep& brep);
 
+/// The projection of PutPaveOnCurve, done again for straight section edges between plane faces whose vertex moved when it was merged: an end farther from its vertex than the tolerance, the operands' own, goes to the foot of the vertex on the line, on the edge and all its pcurves alike
+void settle_ends(BRep& brep, const std::vector<int>& sections, double tolerance);
+
 }

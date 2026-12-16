@@ -1,6 +1,6 @@
 # occt_bool.py <case> <op>: OCCT's result: counts, volume, largest tolerances
 import sys, os
-sys.path.insert(0, '/home/user/laika_cpp/tests/validation/score')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../score'))
 import occt_ref as R
 from OCP.BRep import BRep_Tool
 from OCP.TopoDS import TopoDS

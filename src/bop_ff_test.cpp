@@ -1,3 +1,4 @@
+#include "bop_ds.h"
 #include "bop_ff.h"
 #include "closest.h"
 #include "mini_test.h"
@@ -51,8 +52,7 @@ double length(const bop_ff::Result& r) {
     return total;
 }
 
-BRep patch(const NurbsSurface& s) {
-    BRep brep;
+BRep patch(const NurbsSurface& s, BRep brep = {}) {
     const int surface = brep.add_surface(s);
     const auto [u0, u1] = s.domain(0);
     const auto [v0, v1] = s.domain(1);
@@ -94,6 +94,68 @@ BRep face(int degree_u, int degree_v, const std::vector<double>& knots_u, const 
             s.set_cv_4d(i, j, q[0] * q[3], q[1] * q[3], q[2] * q[3], q[3]);
         }
     return patch(s);
+}
+
+// The pcurve of a straight edge on a surface: the line between two uv points over the edge's own parameters.
+void on(BRep& b, int e, int surface, double u0, double v0, double u1, double v1) {
+    NurbsCurve line = NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)});
+    const NurbsCurve& world = b.m_curves_3d[b.m_edges[e].curve_3d_index].nurbs();
+    line.set_domain(world.domain_start(), world.domain_end());
+    b.add_pcurve(e, surface, b.add_curve_2d(line));
+}
+
+// A wall over a floor that lies a gap below the wall's bottom edge, on either side of it: the edge they share is that loose.
+BRep wall_on_floor(double gap, double side) {
+    const double ux = 0.01583, uy = 0.02551, h = 0.045, nx = side * 0.03 * uy / std::hypot(ux, uy), ny = -side * 0.03 * ux / std::hypot(ux, uy);
+    const std::vector<Point> at = {Point(0, 0, 0), Point(ux, uy, 0), Point(ux, uy, -h), Point(0, 0, -h), Point(ux + nx, uy + ny, -h), Point(nx, ny, -h)};
+    const Vector down(0, 0, -gap);
+    BRep b;
+    const int wall = b.add_surface(NurbsSurface::create(false, false, 1, 1, 2, 2, {at[0], at[3], at[1], at[2]}));
+    const int floor = b.add_surface(NurbsSurface::create(false, false, 1, 1, 2, 2, {at[3] + down, at[5] + down, at[2] + down, at[4] + down}));
+    std::vector<int> v;
+    for (size_t i = 0; i < at.size(); ++i)
+        v.push_back(b.add_vertex(at[i], i < 2 ? 0.0 : gap));
+    const auto edge = [&](int from, int to, double tolerance) { return b.add_edge(b.add_curve_3d(NurbsCurve::create(false, 1, {at[from], at[to]})), v[from], v[to], tolerance); };
+    const int top = edge(0, 1, 0.0), right = edge(1, 2, 0.0), loose = edge(2, 3, gap), left = edge(3, 0, 0.0);
+    const int back = edge(2, 4, gap), far = edge(4, 5, gap), front = edge(5, 3, gap);
+    on(b, top, wall, 0, 0, 1, 0), on(b, right, wall, 1, 0, 1, 1), on(b, loose, wall, 1, 1, 0, 1), on(b, left, wall, 0, 1, 0, 0);
+    on(b, loose, floor, 1, 0, 0, 0), on(b, back, floor, 1, 0, 1, 1), on(b, far, floor, 1, 1, 0, 1), on(b, front, floor, 0, 1, 0, 0);
+    const BRepOrientation F = BRepOrientation::Forward;
+    const int f0 = b.add_face(wall, {{b.add_wire({{top, F}, {right, F}, {loose, F}, {left, F}}), F}});
+    const int f1 = b.add_face(floor, {{b.add_wire({{loose, BRepOrientation::Reversed}, {back, F}, {far, F}, {front, F}}), F}});
+    b.add_solid({{b.add_shell({{f0, F}, {f1, F}}), F}});
+    return b;
+}
+
+// Two walls that meet at an angle, each overshooting the other by a gap: the upright edge they share lies that far off both.
+BRep corner(double gap, double tolerance, double angle) {
+    const double phi = angle * Tolerance::PI / 180, l = 0.03, h = 0.045, sy = -gap / std::tan(phi / 2), ux = std::sin(phi), uy = std::cos(phi);
+    const std::vector<Point> at = {Point(-gap, sy, 0), Point(-gap, sy, h), Point(0, l, 0), Point(0, l, h), Point(l * ux, l * uy, 0), Point(l * ux, l * uy, h)};
+    BRep b;
+    const int first = b.add_surface(NurbsSurface::create(false, false, 1, 1, 2, 2, {Point(0, sy, 0), Point(0, sy, h), at[2], at[3]}));
+    const int second = b.add_surface(NurbsSurface::create(false, false, 1, 1, 2, 2, {Point(sy * ux, sy * uy, h), Point(sy * ux, sy * uy, 0), at[5], at[4]}));
+    std::vector<int> v;
+    for (size_t i = 0; i < at.size(); ++i)
+        v.push_back(b.add_vertex(at[i], i < 2 ? tolerance : 0.0));
+    const auto edge = [&](int from, int to, double loose) { return b.add_edge(b.add_curve_3d(NurbsCurve::create(false, 1, {at[from], at[to]})), v[from], v[to], loose); };
+    const int shared = edge(0, 1, tolerance), low1 = edge(0, 2, tolerance), far1 = edge(2, 3, 0.0), top1 = edge(1, 3, tolerance);
+    const int low2 = edge(0, 4, tolerance), far2 = edge(4, 5, 0.0), top2 = edge(1, 5, tolerance);
+    on(b, shared, first, 0, 0, 0, 1), on(b, low1, first, 0, 0, 1, 0), on(b, far1, first, 1, 0, 1, 1), on(b, top1, first, 0, 1, 1, 1);
+    on(b, shared, second, 0, 1, 0, 0), on(b, low2, second, 0, 1, 1, 1), on(b, far2, second, 1, 1, 1, 0), on(b, top2, second, 0, 0, 1, 0);
+    const BRepOrientation F = BRepOrientation::Forward, R = BRepOrientation::Reversed;
+    const int f0 = b.add_face(first, {{b.add_wire({{low1, F}, {far1, F}, {top1, R}, {shared, R}}), F}});
+    const int f1 = b.add_face(second, {{b.add_wire({{top2, F}, {far2, R}, {low2, R}, {shared, F}}), F}});
+    b.add_solid({{b.add_shell({{f0, F}, {f1, F}}), F}});
+    return b;
+}
+
+// What cuts a corner's walls at height 0.02: a level face, or a cylinder lying along the walls' bisector with its top there.
+BRep cutter(double angle, bool round) {
+    const double half = angle * Tolerance::PI / 360;
+    BRep b = round ? patch(Surface::cylinder(Point(0, 0, -0.03), Vector(std::sin(half), std::cos(half), 0), Vector(0, 0, 1), 0.05, {-1.0, 1.0, -0.02, 0.06}).nurbs())
+                   : patch(NurbsSurface::create(false, false, 1, 1, 2, 2, {Point(-0.01, -0.01, 0.02), Point(-0.01, 0.04, 0.02), Point(0.04, -0.01, 0.02), Point(0.04, 0.04, 0.02)}));
+    b.add_solid({{b.add_shell({{0, BRepOrientation::Forward}}), BRepOrientation::Forward}});
+    return b;
 }
 
 NurbsSurface bump() {
@@ -334,4 +396,134 @@ MINI_TEST("Bop FF", "Rippled Domes Start No Line") {
     const bop_ff::Result along = bop_ff::intersect(a, 0, b, 0, 0.0), across = bop_ff::intersect(a, 0, c, 0, 0.0);
     MINI_CHECK(!along.same_domain && along.curves.empty());
     MINI_CHECK(!across.same_domain && across.curves.size() == 1 && nearest_on_curves(across, Point(2, 0, -0.08)) < 0.05);
+}
+
+MINI_TEST("Bop FF", "Plane Across Grazing Envelope End") {
+    // A half-cylinder turned about a parallel axis has S_u nearly collinear with S_v at u -> 0 (r = 11 - 5/11 u^2), so an axial plane cuts a curve with du/ds -> infinity at that bound and needs end-span refinement past eight rounds.
+    std::vector<Point> pts;
+    for (int i = 0; i <= 16; ++i) {
+        const double u = 0.01 + 3.12 * i / 16.0;
+        for (int j = 0; j <= 16; ++j) {
+            const double v = 1.5 * j / 16.0, x = 10.0 + std::cos(u), y = std::sin(u);
+            pts.push_back(Point(x * std::cos(v) - y * std::sin(v), x * std::sin(v) + y * std::cos(v), 0.3 * v));
+        }
+    }
+    const BRep env = patch(NurbsSurface::create(false, false, 3, 3, 17, 17, pts));
+    const double c60 = 0.5, s60 = 0.5 * std::sqrt(3.0);
+    const BRep axial = patch(NurbsSurface::create(false, false, 1, 1, 2, 2,
+        {Point(8 * c60, 8 * s60, -1), Point(8 * c60, 8 * s60, 1), Point(12 * c60, 12 * s60, -1), Point(12 * c60, 12 * s60, 1)}));
+    const bop_ff::Result r = bop_ff::intersect(axial, 0, env, 0, 0.0);
+    MINI_CHECK(r.curves.size() == 1 && r.curves[0].tolerance < 1e-6 && worst_fit(axial, 0, env, 0, r) <= 1.0);
+}
+
+MINI_TEST("Bop FF", "Line Along A Box Side") {
+    // ClassifyLin2d: a line leaving the uv box at mid-side keeps the whole side while both its corners are within TolTang of it.
+    const BRep a = face(1, 1, {0, 1}, {0, 1}, {{0, 0, 0, 1}, {0, 1, 0, 1}, {1, 0, 0, 1}, {1, 1, 0, 1}});
+    const auto skewed = [](double d) { return face(1, 1, {0, 1}, {0, 1}, {{-d, 0, -1, 1}, {-d, 0, 1, 1}, {d, 1, -1, 1}, {d, 1, 1, 1}}); };
+    const BRep within = skewed(1e-8), beyond = skewed(1e-6);
+    const bop_ff::Result whole = bop_ff::intersect(a, 0, within, 0, 0.0), half = bop_ff::intersect(a, 0, beyond, 0, 0.0);
+    MINI_CHECK(whole.curves.size() == 1 && std::abs(length(whole) - 1.0) < 1e-9);
+    MINI_CHECK(half.curves.size() == 1 && std::abs(length(half) - 0.5) < 1e-9);
+}
+
+MINI_TEST("Bop FF", "Section Ending On A Loose Edge That Lies In The Other Face") {
+    // PutBoundPaveOnCurve after PerformEF's myVertsToAvoidExtension, and the VE of PostTreatFF: the walls' section starts on the loose edge
+    // 6.3e-3 from where the loose edges cross; the crossing vertex stays where it is, the start is a vertex of its own that cuts the edge.
+    // The end of the floor's line, which no edge of a section ends at, cuts nothing (the floor's front edge on one side, the loose edge again on the other).
+    for (double side : {-1.0, 1.0}) {
+        const BRep a = wall_on_floor(5e-4, side);
+        const BRep b = a.transformed(Xform::translation(-0.009159, -0.016017, -0.006071) * Xform::rotation(Vector(0.78168, -0.5549, 0.2847), 15, true));
+        const bop::DS ds = bop::fill(a, b, 0.0);
+        const std::vector<int>& loose = ds.edges[2].blocks;
+        MINI_CHECK(loose.size() == 3 && ds.edges[6].blocks.size() == 1);
+        const int cut = loose.size() == 3 ? ds.blocks[loose[1]].last.vertex : 0;
+        int sections = 0, from_cut = 0;
+        for (const bop::PaveBlock& k : ds.blocks)
+            if (k.curve >= 0 && ds.curves[k.curve].face_a == 0 && ds.curves[k.curve].face_b == 2)
+                ++sections, from_cut += k.first.vertex == cut || k.last.vertex == cut;
+        MINI_CHECK(sections == 1 && from_cut == 1);
+        MINI_CHECK(ds.vertices[cut].point.distance(Point(0.00218408398, 0.00351964513, -0.045)) < 1e-9 && ds.vertices[cut].tolerance < 5.1e-4);
+    }
+}
+
+MINI_TEST("Bop FF", "Sections Crossing Beside A Vertex They Share") {
+    // PostTreatFF: the sections of a corner's walls end at the vertex of the walls' loose edge and cross at the corner beside it, 1.2 tolerances off at a right angle and 16 at 6 degrees.
+    // Two lines that share a vertex cross nowhere else (IntTools_EdgeEdge::ComputeLineLine); other curves make no vertex within ten times the tolerances of the shared one (PerformEE), and one past that.
+    const auto crossings = [](double angle, bool round) {
+        const bop::DS ds = bop::fill(corner(1e-4, 1.2e-4, angle), cutter(angle, round), 0.0);
+        int at_corner = 0, sections = 0;
+        for (int i = 0; i < static_cast<int>(ds.vertices.size()); ++i)
+            at_corner += ds.real(i) == i && ds.vertices[i].point.distance(Point(0, 0, 0.02)) < 1e-9;
+        for (const bop::PaveBlock& k : ds.blocks)
+            sections += k.curve >= 0;
+        return at_corner == 1 && sections == 4 ? 1 : at_corner == 0 && sections == 2 ? 0 : -1;
+    };
+    MINI_CHECK(crossings(90, false) == 0 && crossings(6, false) == 0);
+    MINI_CHECK(crossings(90, true) == 0 && crossings(6, true) == 1);
+}
+
+MINI_TEST("Bop FF", "Vertex Of Two Crossings Reaches Its Section") {
+    // PerformEF: a corner's loose edge crosses two faces at one point, the first at a sine of 0.25 and a level one. The vertex is of both crossings (TreatNewVertices),
+    // no pave the second one found (myVertsToAvoidExtension), and extends (ExtendedTolerance) to the end of a wall's section with the first face, 4e-4 off.
+    const double h = 0.02, nz = 0.25, nx = std::sqrt(1 - nz * nz);
+    const auto at = [&](double u, double v) { return Point(v * nz - 1e-4, u - 1e-4, h - v * nx); };
+    BRep b = patch(NurbsSurface::create(false, false, 1, 1, 2, 2, {Point(-0.01, -0.01, h), Point(-0.01, 0.04, h), Point(0.04, -0.01, h), Point(0.04, 0.04, h)}),
+                   patch(NurbsSurface::create(false, false, 1, 1, 2, 2, {at(-0.02, -0.02), at(-0.02, 0.02), at(0.05, -0.02), at(0.05, 0.02)})));
+    b.add_solid({{b.add_shell({{0, BRepOrientation::Forward}, {1, BRepOrientation::Forward}}), BRepOrientation::Forward}});
+    const bop::DS ds = bop::fill(corner(1e-4, 1.2e-4, 90), b, 0.0);
+    const int cut = ds.edges[0].blocks.size() == 2 ? ds.blocks[ds.edges[0].blocks[0]].last.vertex : 0;
+    int sections = 0, from_cut = 0;
+    for (const bop::PaveBlock& k : ds.blocks)
+        if (k.curve >= 0)
+            ++sections, from_cut += k.first.vertex == cut || k.last.vertex == cut;
+    MINI_CHECK(sections == 4 && from_cut == 4);
+    MINI_CHECK(ds.vertices[cut].point.distance(Point(-1e-4, -1e-4, h)) < 1e-9 && std::abs(ds.vertices[cut].tolerance - 4e-4) < 1e-8);
+}
+
+MINI_TEST("Bop FF", "Quadrics Swept Through The Angle Origin") {
+    // IntAna_IntQuadQuad: a section that is not there at every angle starts at a root of its discriminant and has no vertex at angle 0; nor has one at the origin of the surface it is not swept over.
+    const auto face = [](const Surface& s) {
+        BRep b = patch(s.nurbs());
+        b.m_surfaces[0] = s;
+        return b;
+    };
+    const double pi = Tolerance::PI;
+    const BRep part = face(Surface::cylinder(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 1, {-1, 1, -1, 1}));
+    const BRep ball = face(Surface::sphere(Point(1, 0.05, 0), Vector(0, 0, 1), Vector(1, 0, 0), 0.3));
+    const BRep cone = face(Surface::cone(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 1, 0.25 * pi, {pi, 3 * pi, -0.8, 0.8}));
+    const BRep drill = face(Surface::cylinder(Point(0.5, 0.05, 0), Vector(1, 0, 0), Vector(0, 1, 0), 0.2, {0, 2 * pi, 0, 1}));
+    for (const auto& [a, b] : {std::pair(part, ball), std::pair(cone, drill), std::pair(drill, cone)}) {
+        const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 0.0);
+        MINI_CHECK(r.curves.size() == 1 && r.curves[0].curve.nurbs().point_at_start().distance(r.curves[0].curve.nurbs().point_at_end()) < 1e-6);
+        MINI_CHECK(worst_fit(a, 0, b, 0, r) <= 1.0);
+    }
+}
+
+MINI_TEST("Bop FF", "Equal Cylinders Whose Axes Miss") {
+    // IntAna_QuadQuadGeo: ellipses that cross where the axes are within 1e-7 and the radii equal, else two branches that pass each other.
+    const auto crossing = [](double gap, double radius) {
+        const BRep a = BRep::create_cylinder(10, 60).transformed(Xform::translation(0, 0, -30));
+        const BRep b = BRep::create_cylinder(radius, 60).transformed(Xform::translation(gap, 0, 0) * Xform::rotation_x(90, true) * Xform::translation(0, 0, -30));
+        const int fa = face_near(a, Point(0, 10, 20)), fb = face_near(b, Point(0, 20, 10));
+        const bop_ff::Result r = bop_ff::intersect(a, fa, b, fb, 0.0);
+        return worst_fit(a, fa, b, fb, r) <= 1.0 ? nearest_on_curves(r, Point(10, 0, 0)) : -1.0;
+    };
+    const double met = crossing(5e-8, 10), missed = crossing(2e-7, 10), wider = crossing(0, 10 + 1e-7);
+    MINI_CHECK(met >= 0 && met < 1e-6);
+    MINI_CHECK(missed > 1e-4 && wider > 1e-4);
+}
+
+MINI_TEST("Bop FF", "Torus Patch Grazed Past Its Crest") {
+    // IntAna_QuadQuadGeo Perform(gp_Pln, gp_Torus): a plane 1.7e-12 inside a torus tube of minor radius 12.7 cuts two circles 6.6e-6 from the crest, so the one inside a patch ending on the crest is no boundary restriction.
+    const auto analytic_face = [](const Surface& s) {
+        BRep b = patch(s.nurbs());
+        b.m_surfaces[0] = s;
+        return b;
+    };
+    const double pi = Tolerance::PI;
+    const BRep torus = analytic_face(Surface::torus(Point(1.73e-12, 0, 0), Vector(1, 0, -9e-15), Vector(0, 1, 0), 177.8, 12.7, {0, 0.5 * pi, 0, 0.5 * pi}));
+    const BRep plane = analytic_face(Surface::plane(Point(12.7, 500, -250), Vector(1, 0, 0), Vector(0, 1, 0), {-700, -300, 50, 450}));
+    const bop_ff::Result r = bop_ff::intersect(torus, 0, plane, 0, 1e-7);
+    MINI_CHECK(!r.same_domain && r.curves.size() == 1 && r.curves[0].curve.kind() == Curve::Kind::Circle);
+    MINI_CHECK(r.curves.size() == 1 && r.curves[0].curve.radius() > 177.8 + 6e-6 && worst_fit(torus, 0, plane, 0, r) <= 1.0);
 }

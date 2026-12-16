@@ -1,6 +1,8 @@
 #include "bop_builder_solid.h"
 #include "bop_ds.h"
+#include "brep_check.h"
 #include "brep_classify.h"
+#include "brep_measure.h"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -12,16 +14,70 @@ namespace laika_cpp::bop {
 
 BRep subset(const BRep& brep, const std::vector<BRepRef>& faces) {
     BRep part;
-    part.m_surfaces = brep.m_surfaces;
-    part.m_curves_3d = brep.m_curves_3d;
-    part.m_curves_2d = brep.m_curves_2d;
-    part.m_vertices = brep.m_vertices;
-    part.m_edges = brep.m_edges;
-    part.m_wires = brep.m_wires;
+    std::map<int, int> surf_map, c3_map, c2_map, v_map, e_map, f_map;
+    const auto map_v = [&](int v) {
+        if (v < 0)
+            return -1;
+        auto [it, added] = v_map.emplace(v, static_cast<int>(part.m_vertices.size()));
+        if (added)
+            part.m_vertices.push_back(brep.m_vertices[v]);
+        return it->second;
+    };
+    const auto map_s = [&](int s) {
+        auto [it, added] = surf_map.emplace(s, static_cast<int>(part.m_surfaces.size()));
+        if (added)
+            part.m_surfaces.push_back(brep.m_surfaces[s]);
+        return it->second;
+    };
+    const auto map_c2 = [&](int c) {
+        if (c < 0)
+            return -1;
+        auto [it, added] = c2_map.emplace(c, static_cast<int>(part.m_curves_2d.size()));
+        if (added)
+            part.m_curves_2d.push_back(brep.m_curves_2d[c]);
+        return it->second;
+    };
+    for (const BRepRef& face : faces)
+        map_s(brep.m_faces[face.index].surface_index);
     std::vector<BRepRef> refs;
     for (const BRepRef& face : faces) {
-        refs.push_back({part.face_count(), face.orientation});
-        part.m_faces.push_back(brep.m_faces[face.index]);
+        auto [fit, fadd] = f_map.emplace(face.index, part.face_count());
+        if (fadd) {
+            BRepFace f = brep.m_faces[face.index];
+            f.surface_index = map_s(f.surface_index);
+            for (BRepRef& wire : f.wires) {
+                BRepWire w = brep.m_wires[wire.index];
+                for (BRepRef& use : w.edges) {
+                    auto [eit, added] = e_map.emplace(use.index, static_cast<int>(part.m_edges.size()));
+                    if (added) {
+                        BRepEdge e = brep.m_edges[use.index];
+                        if (e.curve_3d_index >= 0) {
+                            auto [cit, cadd] = c3_map.emplace(e.curve_3d_index, static_cast<int>(part.m_curves_3d.size()));
+                            if (cadd)
+                                part.m_curves_3d.push_back(brep.m_curves_3d[e.curve_3d_index]);
+                            e.curve_3d_index = cit->second;
+                        }
+                        e.start_vertex = map_v(e.start_vertex);
+                        e.end_vertex = map_v(e.end_vertex);
+                        std::vector<BRepCurveOnSurface> pcs;
+                        for (BRepCurveOnSurface pc : e.pcurves)
+                            if (const auto sit = surf_map.find(pc.surface_index); sit != surf_map.end()) {
+                                pc.surface_index = sit->second;
+                                pc.curve_2d_index = map_c2(pc.curve_2d_index);
+                                pc.curve_2d_index_2 = map_c2(pc.curve_2d_index_2);
+                                pcs.push_back(pc);
+                            }
+                        e.pcurves = std::move(pcs);
+                        part.m_edges.push_back(std::move(e));
+                    }
+                    use.index = eit->second;
+                }
+                wire.index = static_cast<int>(part.m_wires.size());
+                part.m_wires.push_back(std::move(w));
+            }
+            part.m_faces.push_back(std::move(f));
+        }
+        refs.push_back({fit->second, face.orientation});
     }
     part.add_solid({{part.add_shell(refs), BRepOrientation::Forward}});
     return part;
@@ -57,7 +113,7 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
     for (size_t k = 0; k < n; ++k)
         for (const BRepRef& wire : result.m_faces[faces[k].index].wires)
             for (const BRepRef& use : result.m_wires[wire.index].edges)
-                if (!result.m_edges[use.index].degenerated)
+                if (!result.m_edges[use.index].degenerated && use.orientation != BRepOrientation::Internal && use.orientation != BRepOrientation::External)
                     by_edge[use.index].push_back({static_cast<int>(k), brep_compose(faces[k].orientation, use.orientation), use.orientation});
     for (const auto& [edge, uses] : by_edge) {
         if (uses.size() <= 2) {
@@ -115,14 +171,23 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
         list.push_back(shell);
         Box box;
         for (const BRepRef& face : shell) {
+            if (shells.size() == 1)
+                break;
             for (const BRepRef& wire : result.m_faces[face.index].wires)
                 for (const BRepRef& use : result.m_wires[wire.index].edges)
                     for (int v : {result.m_edges[use.index].start_vertex, result.m_edges[use.index].end_vertex})
                         box.add(result.m_vertices[v].point);
             // A round face has few vertices, or one: its surface over the box of its pcurves tells where it reaches.
             const Surface& s = result.m_surfaces[result.m_faces[face.index].surface_index];
-            if (s.kind() == Surface::Kind::Nurbs || s.kind() == Surface::Kind::Plane)
+            if (s.kind() == Surface::Kind::Plane)
                 continue;
+            if (s.kind() == Surface::Kind::Nurbs) {
+                const NurbsSurface& ns = s.nurbs();
+                for (int i = 0; i < ns.cv_count(0); ++i)
+                    for (int j = 0; j < ns.cv_count(1); ++j)
+                        box.add(ns.get_cv(i, j));
+                continue;
+            }
             const Region region = face_region(result, face.index, 1e-7);
             for (int i = 0; i <= 8 && !region.loops.empty(); ++i)
                 for (int j = 0; j <= 8; ++j)
@@ -131,10 +196,9 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
         boxes.push_back(box);
     }
     const auto size = [](const Box& b) { return (b.hi[0] - b.lo[0]) * (b.hi[1] - b.lo[1]) * (b.hi[2] - b.lo[2]); };
-    // A cavity may touch the shell around it: its box reaches as far, to rounding.
-    const auto inside = [](const Box& in, const Box& out) {
+    const auto has_point = [](const Box& out, const Point& p, double pad = 1e-4) {
         for (int d = 0; d < 3; ++d)
-            if (in.lo[d] < out.lo[d] - 1e-7 || in.hi[d] > out.hi[d] + 1e-7)
+            if (p[d] < out.lo[d] - pad || p[d] > out.hi[d] + pad)
                 return false;
         return true;
     };
@@ -145,16 +209,45 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
         for (const BRepRef& face : shell)
             for (const BRepRef& wire : result.m_faces[face.index].wires)
                 for (const BRepRef& use : result.m_wires[wire.index].edges)
-                    if (!result.m_edges[use.index].degenerated)
+                    if (!result.m_edges[use.index].degenerated && use.orientation != BRepOrientation::Internal && use.orientation != BRepOrientation::External)
                         ++count[use.index];
         closed.push_back(std::all_of(count.begin(), count.end(), [](const auto& c) { return c.second == 2; }));
     }
+    // PerformAreas (IsHole): only a shell with negative signed volume bounds a cavity; an outer shell is a solid of its own.
+    // A volume is asked only of a shell with a point in another closed shell's box, and of that shell: no other can be or hold a cavity.
+    // It is the fast one where that is well clear of nothing against its faces' shares, and the exact one where two within a factor of two are compared.
+    std::vector<double> vol(list.size(), 0.0);
+    std::vector<bool> hole(list.size(), false);
+    std::vector<int> measured(list.size(), 0);
+    const auto measure = [&](size_t k, bool exact = false) {
+        if (measured[k] > exact)
+            return;
+        const BRep part = subset(result, list[k]);
+        double gross = 0.0;
+        const double fast = exact ? std::nan("") : brep_check::solid_volume(part, &gross);
+        measured[k] = std::abs(fast) > 0.1 * gross ? 1 : 2;
+        vol[k] = measured[k] == 1 ? fast : 0.0;
+        try {
+            if (measured[k] == 2)
+                vol[k] = brep_measure::solid_volume_closure(part, 0, 1e-2).value;
+        } catch (const std::exception&) {
+        }
+        hole[k] = std::isfinite(vol[k]) && vol[k] < 0.0;
+    };
+    const auto compared = [&](size_t a, size_t b) {
+        if (2.0 * std::min(std::abs(vol[a]), std::abs(vol[b])) > std::max(std::abs(vol[a]), std::abs(vol[b])))
+            measure(a, true), measure(b, true);
+    };
     std::vector<int> around(list.size(), -1);
     std::vector<std::optional<BRep>> parts(list.size());
-    for (size_t h = 0; h < list.size(); ++h) {
+    std::vector<std::optional<Mesh>> meshes(list.size());
+    std::vector<std::optional<brep_classify::Solid>> solids(list.size());
+    for (size_t h = 0; h < list.size() && list.size() > 1; ++h) {
+        if (!closed[h])
+            continue;
         // A point the classifier cannot decide is no answer: the next face's is tried before the mesh; one on the other shell is not inside it.
         std::vector<Point> samples;
-        for (size_t i = 0; i < list[h].size() && samples.size() < 4 && closed[h]; ++i) {
+        for (size_t i = 0; i < list[h].size() && samples.size() < 4; ++i) {
             Point uv;
             const Region region = face_region(result, list[h][i].index, 1e-7);
             const Surface& s = result.m_surfaces[result.m_faces[list[h][i].index].surface_index];
@@ -165,22 +258,42 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
                 if (const Point q(region.lo[0] + u * (region.hi[0] - region.lo[0]), region.lo[1] + v * (region.hi[1] - region.lo[1]), 0); samples.size() < 4 && list[h].size() < 4 && region.state(q) == 1)
                     samples.push_back(s.point_at(q[0], q[1]));
         }
+        const auto enclose_metric = [&](size_t o) { return (std::isfinite(vol[o]) && vol[o] > 0.0) ? vol[o] : size(boxes[o]); };
         for (size_t o = 0; o < list.size() && !samples.empty(); ++o) {
-            if (o == h || !closed[o] || around[o] == static_cast<int>(h) || !inside(boxes[h], boxes[o]) || size(boxes[o]) < (1.0 - 1e-9) * size(boxes[h]) || (around[h] >= 0 && size(boxes[o]) >= size(boxes[around[h]])))
+            if (o == h || !closed[o] || !has_point(boxes[o], samples[0]))
                 continue;
-            // The point classifier reads NURBS: a shell is converted once, however many shells are asked against it.
+            measure(h);
+            if (!hole[h])
+                break;
+            measure(o);
+            compared(o, h);
+            if (!hole[h])
+                break;
+            if (hole[o])
+                continue;
+            if (std::isfinite(vol[o]) && std::isfinite(vol[h]) && vol[o] < (1.0 - 1e-6) * std::abs(vol[h]))
+                continue;
+            if (around[h] >= 0)
+                compared(o, static_cast<size_t>(around[h]));
+            if (around[h] >= 0 && enclose_metric(o) >= enclose_metric(static_cast<size_t>(around[h])))
+                continue;
+            // The point classifier reads NURBS: a shell is converted and checked once, however many shells are asked against it.
             if (!parts[o])
                 parts[o] = subset(result, list[o]).as_nurbs();
             const BRep& part = *parts[o];
             brep_classify::State state = brep_classify::State::Unknown;
             for (size_t i = 0; i < samples.size() && state != brep_classify::State::Inside && state != brep_classify::State::Outside; ++i)
                 try {
-                    state = brep_classify::point(part, samples[i], 1e-7);
+                    if (!solids[o])
+                        solids[o].emplace(part, false);
+                    state = brep_classify::point(*solids[o], samples[i], 1e-7);
                 } catch (const std::exception&) {
                 }
             if (state == brep_classify::State::Unknown)
                 try {
-                    state = std::abs(winding(part.tessellate(1e-2 * std::cbrt(size(boxes[o])), 0.8), samples[0])) > 0.5 ? brep_classify::State::Inside : brep_classify::State::Outside;
+                    if (!meshes[o])
+                        meshes[o] = part.tessellate(1e-2 * std::cbrt(size(boxes[o])), 0.8);
+                    state = std::abs(winding(*meshes[o], samples[0])) > 0.5 ? brep_classify::State::Inside : brep_classify::State::Outside;
                 } catch (const std::exception&) {
                 }
             if (state == brep_classify::State::Inside)
@@ -190,15 +303,8 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
     std::vector<std::vector<BRepRef>> outer;
     std::vector<std::vector<int>> inner;
     std::vector<int> slot(list.size(), -1);
-    // A shell an even number of shells deep is a solid's own: a solid may lie in the cavity of another.
-    const auto deep = [&](int k) {
-        int depth = 0;
-        for (; around[k] >= 0 && depth < static_cast<int>(around.size()); k = around[k])
-            ++depth;
-        return depth;
-    };
     for (size_t k = 0; k < list.size(); ++k)
-        if (deep(static_cast<int>(k)) % 2 == 0) {
+        if (!hole[k] || around[k] < 0) {
             slot[k] = static_cast<int>(outer.size());
             outer.push_back(list[k]);
             inner.push_back({});

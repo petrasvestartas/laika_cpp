@@ -62,6 +62,9 @@ set(UNITY_BUILD_EXCLUDE
     src/brep_offset.cpp
     src/brep_offset_inward.cpp
     src/brep_offset_join.cpp
+    src/brep_near.cpp
+    src/brep_thicken.cpp
+    src/brep_tweak.cpp
     src/intersection.cpp
     src/graph.cpp
     src/tree.cpp
@@ -418,6 +421,9 @@ set(MINITEST_SOURCES
     src/bop_test.cpp
     src/brep_check_test.cpp
     src/brep_sweep_test.cpp
+    src/brep_sweep_gear_test.cpp
+    src/brep_sweep_frame_test.cpp
+    src/brep_sweep_char_test.cpp
     src/brep_chamfer_test.cpp
     src/brep_draft_test.cpp
     src/brep_fillet_test.cpp

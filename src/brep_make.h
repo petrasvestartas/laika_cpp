@@ -12,6 +12,7 @@ struct Use {
     BRepOrientation orientation = BRepOrientation::Forward;
     Point from, to;
     bool straight = false;
+    const Curve2d* given = nullptr; // the pcurve itself, in the edge's own parameter, where the caller has it
 };
 
 /// A face on a surface of `b` from loops walked with the solid's outside toward the viewer and the face on the left. Every pcurve is made here: the exact image on a plane, the straight line of a straight use, true_pcurve elsewhere; an edge used both ways is a seam. The domain of a plane, cylinder, cone, sphere or torus becomes the loops' extent and the outer loop comes first. The reference carries the orientation under which the surface normal points out. Throws where an edge lies off the surface by more than the tolerance.

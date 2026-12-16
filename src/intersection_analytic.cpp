@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <span>
 
 namespace laika_cpp::intersection_analytic {
 namespace {
@@ -411,8 +412,12 @@ NurbsCurve spline(const std::vector<double>& t, const std::vector<Jet>& jets) {
     return NurbsCurve::create_from_parameters(points, std::vector<double>(points.size(), 1.0), t, mults, 2 * contact - 1);
 }
 
-xyz bezier(std::vector<xyz> c, double f) {
-    for (size_t n = c.size(); n > 1; --n)
+xyz bezier(std::span<const xyz> given, double f) {
+    std::array<xyz, 16> held;
+    std::vector<xyz> more(given.size() > held.size() ? given.size() : 0);
+    xyz* c = more.empty() ? held.data() : more.data();
+    std::copy(given.begin(), given.end(), c);
+    for (size_t n = given.size(); n > 1; --n)
         for (size_t i = 0; i + 1 < n; ++i)
             c[i] = c[i] * (1 - f) + c[i + 1] * f;
     return c[0];
@@ -638,6 +643,13 @@ Curve2d pcurve(const Curve& curve, const Conic* conic, const Surface& surface, d
     std::vector<double> t;
     for (int i = 0; i <= 8; ++i)
         t.push_back(i < 8 ? t0 + (t1 - t0) * i / 8 : t1);
+    // No pcurve is nearer the section than the section is to the surface.
+    double target = 0.0;
+    for (int i = 0; i <= 32; ++i) {
+        const xyz p(curve.point_at(t0 + (t1 - t0) * i / 32)), uv = mapped(surface, s, {p}, 1, -1.0)[0];
+        target = std::max(target, surface.point_at(uv.x, uv.y).distance(Point(p)));
+    }
+    target += 0.07 * tol;
     const auto pieces = [&](const std::vector<double>& keys) {
         nodes.clear();
         for (double key : keys)
@@ -653,7 +665,7 @@ Curve2d pcurve(const Curve& curve, const Conic* conic, const Surface& surface, d
         }
         return e;
     };
-    t = refine(t, pieces, 0.07 * tol, 2 * contact);
+    t = refine(t, pieces, target, 2 * contact);
     pieces(t);
     const NurbsCurve guide = laid(nodes, t, surface, s, tol);
     return Curve2d(lightened(t, [&](double v) {
@@ -662,7 +674,7 @@ Curve2d pcurve(const Curve& curve, const Conic* conic, const Surface& surface, d
     }, [&](const Fit& fit, double v) {
         const Point uv = fit.on[0].point_at(v);
         return surface.point_at(uv[0], uv[1]).distance(curve.point_at(v));
-    }, 0.07 * tol).on[0]);
+    }, target).on[0]);
 }
 
 // IntAna_IntQuadQuad's parametrisation: one surface swept by an angle (the rulings of a cylinder or cone, the tube circles of
@@ -776,6 +788,29 @@ struct Builder {
     void curve(const Conic& c, bool tangent = false) {
         if (collect)
             return collect->push_back(c);
+        if (c.closed()) {
+            const AABB ba = sa.aabb(), bb = sb.aabb();
+            const xyz lo{std::max(ba.cx - 1.01 * ba.hx, bb.cx - 1.01 * bb.hx) - tol, std::max(ba.cy - 1.01 * ba.hy, bb.cy - 1.01 * bb.hy) - tol, std::max(ba.cz - 1.01 * ba.hz, bb.cz - 1.01 * bb.hz) - tol};
+            const xyz hi{std::min(ba.cx + 1.01 * ba.hx, bb.cx + 1.01 * bb.hx) + tol, std::min(ba.cy + 1.01 * ba.hy, bb.cy + 1.01 * bb.hy) + tol, std::min(ba.cz + 1.01 * ba.hz, bb.cz + 1.01 * bb.hz) + tol};
+            if (lo.x > hi.x || lo.y > hi.y || lo.z > hi.z)
+                return;
+            const double r1 = c.radius, r2 = c.kind == ConicKind::Circle ? c.radius : c.minor;
+            const xyz mid = (lo + hi) * 0.5, half = (hi - lo) * 0.5;
+            if (std::abs((mid - c.frame.o).dot(c.frame.z)) > std::abs(c.frame.z.x) * half.x + std::abs(c.frame.z.y) * half.y + std::abs(c.frame.z.z) * half.z)
+                return;
+            const xyz span{std::hypot(r1 * c.frame.x.x, r2 * c.frame.y.x), std::hypot(r1 * c.frame.x.y, r2 * c.frame.y.y), std::hypot(r1 * c.frame.x.z, r2 * c.frame.y.z)};
+            if (c.frame.o.x + span.x < lo.x || c.frame.o.x - span.x > hi.x || c.frame.o.y + span.y < lo.y || c.frame.o.y - span.y > hi.y || c.frame.o.z + span.z < lo.z || c.frame.o.z - span.z > hi.z)
+                return;
+            if (r1 > tol && r2 > tol) {
+                double far = 0.0;
+                for (int i = 0; i < 8; ++i) {
+                    const xyz d = xyz{i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z} - c.frame.o;
+                    far = std::max(far, std::hypot(d.dot(c.frame.x) / r1, d.dot(c.frame.y) / r2));
+                }
+                if (far < 1.0 - tol / std::min(r1, r2))
+                    return;
+            }
+        }
         std::pair<double, double> range = c.closed() ? std::pair{0.0, two_pi} : reach(c);
         if (!(range.second > range.first))
             return;
@@ -865,6 +900,14 @@ struct Builder {
             return specks.push_back(samples[0]);
         if (!std::all_of(samples.begin(), samples.end(), [](const xyz& p) { return std::isfinite(p.x + p.y + p.z); }))
             return;
+        const auto lies_on = [&](const Conic& c, const xyz& p) { return (c.point(c.parameter(p)) - p).length() <= tol; };
+        for (const Conic& c : conics) {
+            bool on = true;
+            for (int i = 0; i <= m && on; i += 8)
+                on = lies_on(c, samples[i]);
+            if (on)
+                return;
+        }
         // Three points give the plane only where the piece bends between them: one that runs nearly straight (a hyperbola far out) is fitted.
         const xyz p0 = samples[m / 6], chord = samples[5 * m / 6] - p0, lift = (samples[m / 2] - p0).cross(chord), normal = unit(lift);
         bool planar = lift.length() > 1e-2 * chord.dot(chord) && a.kind != FormKind::Plane && a.kind != FormKind::Torus && b.kind != FormKind::Plane && b.kind != FormKind::Torus;
@@ -878,7 +921,7 @@ struct Builder {
                 bool on = true;
                 for (int i = 0; i <= m && on; i += 8) {
                     const xyz q = c.point(c.closed() ? two_pi * i / m : c.parameter(samples[i]));
-                    on = std::abs(b.distance(q)) <= 0.1 * tol && (c.point(c.parameter(samples[i])) - samples[i]).length() <= tol;
+                    on = std::abs(b.distance(q)) <= 0.1 * tol && lies_on(c, samples[i]);
                 }
                 if (!on)
                     continue;
@@ -888,8 +931,19 @@ struct Builder {
                     return k.kind == c.kind && std::abs(k.radius - c.radius) <= tol && std::abs(k.minor - c.minor) <= tol && (line ? d.cross(k.frame.x) : d).length() <= tol
                         && (line || k.frame.z.cross(c.frame.z).length() <= 1e-9) && (round || (turned.length() <= 1e-9 && (!open || line || k.frame.x.dot(c.frame.x) > 0)));
                 });
-                if (!known)
-                    conics.push_back(c), curve(c);
+                if (!known) {
+                    result.curves.erase(std::remove_if(result.curves.begin(), result.curves.end(), [&](const Section& s) {
+                        if (s.curve.kind() != Curve::Kind::Nurbs)
+                            return false;
+                        const auto [t0, t1] = s.curve.domain();
+                        for (int i = 0; i <= 8; ++i)
+                            if (!lies_on(c, xyz(s.curve.point_at(t0 + (t1 - t0) * i / 8))))
+                                return false;
+                        return true;
+                    }), result.curves.end());
+                    conics.push_back(c);
+                    curve(c);
+                }
                 return;
             }
         }
@@ -1140,7 +1194,16 @@ struct Builder {
                     (inside(at(0.5 * (within + out))) ? within : out) = 0.5 * (within + out);
                 return within;
             };
-            for (size_t i = 0; i < key.size(); ++i)
+            // IntPatch walks a section of a torus, which has no end where the sweep starts: the piece that arrives there and the one that leaves are one.
+            size_t head = 0, tail = key.size();
+            if ((a.kind == FormKind::Torus || b.kind == FormKind::Torus) && in.front() && in.back() && (at(k0) - last).length() <= tol) {
+                while (in[head])
+                    ++head;
+                while (in[tail - 1])
+                    --tail;
+                fitted(at, edge(key[tail], key[tail - 1]) - (k1 - k0), edge(key[head - 1], key[head]));
+            }
+            for (size_t i = head; i < tail; ++i)
                 if (in[i] && (i == 0 || !in[i - 1])) {
                     size_t j = i;
                     while (j + 1 < key.size() && in[j + 1])
@@ -1364,7 +1427,7 @@ bool meridians(const Form& s, const xyz& origin, const xyz& z, double tol, std::
         return false;
     for (double side : {-1.0, 1.0})
         switch (s.kind) {
-        case FormKind::Plane: out.push_back({false, {0, h}, {1, 0}, 0}); break;
+        case FormKind::Plane: out.push_back({false, {0, d.dot(s.frame.z) / s.frame.z.dot(z)}, {1, 0}, 0}); break;
         case FormKind::Cylinder: out.push_back({false, {side * s.radius, h}, {0, 1}, 0}); break;
         case FormKind::Cone: out.push_back({false, {side * s.radius, h}, {side * std::sin(s.angle), sense * std::cos(s.angle)}, 0}); break;
         case FormKind::Sphere: out.push_back({true, {0, h}, {}, s.radius}); break;
@@ -1386,22 +1449,24 @@ void meet(const Meridian& m, const Meridian& k, double tol, std::vector<std::pai
         const double f = (round.p[0] - line.p[0]) * line.d[0] + (round.p[1] - line.p[1]) * line.d[1];
         const P2 foot = {line.p[0] + f * line.d[0], line.p[1] + f * line.d[1]};
         const double gap = std::hypot(foot[0] - round.p[0], foot[1] - round.p[1]);
-        if (std::abs(gap - round.r) <= tol)
+        if (gap > round.r + tol)
+            return;
+        const double half = round.r - gap > 1e-13 ? std::sqrt(round.r * round.r - gap * gap) : 0.0;
+        if (half <= tol)
             out.push_back({foot, true});
-        else if (gap < round.r)
-            for (double side : {-1.0, 1.0}) {
-                const double half = side * std::sqrt(round.r * round.r - gap * gap);
-                out.push_back({{foot[0] + half * line.d[0], foot[1] + half * line.d[1]}, false});
-            }
+        else
+            for (double side : {-1.0, 1.0})
+                out.push_back({{foot[0] + side * half * line.d[0], foot[1] + side * half * line.d[1]}, false});
     } else {
         const double dx = k.p[0] - m.p[0], dy = k.p[1] - m.p[1], apart = std::hypot(dx, dy);
         if (apart <= tol || apart > m.r + k.r + tol || apart < std::abs(m.r - k.r) - tol)
             return;
-        const bool touch = std::abs(apart - m.r - k.r) <= tol || std::abs(apart - std::abs(m.r - k.r)) <= tol;
-        const double f = touch ? (apart > std::max(m.r, k.r) ? m.r : (m.r > k.r ? m.r : -m.r)) : (apart * apart + m.r * m.r - k.r * k.r) / (2 * apart);
-        const double half = touch ? 0.0 : std::sqrt(std::max(m.r * m.r - f * f, 0.0));
+        const bool clamped = apart >= m.r + k.r - 1e-13 || apart <= std::abs(m.r - k.r) + 1e-13;
+        const double f = clamped ? (apart > std::max(m.r, k.r) ? m.r : (m.r > k.r ? m.r : -m.r)) : (apart * apart + m.r * m.r - k.r * k.r) / (2 * apart);
+        const double half = clamped ? 0.0 : std::sqrt(std::max(m.r * m.r - f * f, 0.0));
+        const bool touch = half <= tol;
         for (double side : {-1.0, 1.0}) {
-            out.push_back({{m.p[0] + (f * dx - side * half * dy) / apart, m.p[1] + (f * dy + side * half * dx) / apart}, touch});
+            out.push_back({{m.p[0] + (f * dx - (touch ? 0.0 : side * half) * dy) / apart, m.p[1] + (f * dy + (touch ? 0.0 : side * half) * dx) / apart}, touch});
             if (touch)
                 break;
         }
@@ -1565,6 +1630,8 @@ Result sections(const Surface& first, const Surface& second, double tolerance) {
             return r;
         const xyz cross = a.frame.z.cross(b.frame.z);
         const bool cylinders = a.kind == FormKind::Cylinder && b.kind == FormKind::Cylinder;
+        // IntAna_QuadQuadGeo: axes that miss each other by more than 1e-7 do not cross, whatever the tolerance: the two branches pass each other.
+        const bool crossing = cylinders && cross.length() > angular && std::abs(a.radius - b.radius) <= 1e-13 * std::max(a.radius, b.radius) && std::abs(d.dot(unit(cross))) <= std::min(tolerance, 1e-7);
         const xyz apex = singular(first).empty() ? a.frame.o : singular(first)[0];
         if (a.kind == FormKind::Cone && b.kind == FormKind::Cone && (singular(second)[0] - apex).length() <= tolerance) {
             // Cones from one apex meet in the rulings they share: directions at the two semi-angles from the two axes, on either
@@ -1580,7 +1647,7 @@ Result sections(const Surface& first, const Surface& second, double tolerance) {
                         out.curve(Conic{ConicKind::Line, {apex, along, about.x, about.y}}, out2 <= 1e-14);
                     }
             }
-        } else if (!cylinders || (cross.length() > angular && !(std::abs(a.radius - b.radius) <= tolerance && std::abs(d.dot(unit(cross))) <= tolerance))) {
+        } else if (!cylinders || (cross.length() > angular && !crossing)) {
             // Two quadrics in general position: swept over the angle of a cylinder, else of a cone.
             const bool first = a.kind == FormKind::Cylinder || (ruled_a && b.kind != FormKind::Cylinder);
             out.sweep(first ? ruled(a, b) : ruled(b, a));
@@ -1592,7 +1659,7 @@ Result sections(const Surface& first, const Surface& second, double tolerance) {
             for (const auto& [p, tangent] : found)
                 out.curve(make(ConicKind::Line, a.frame.o + unit(offset) * p[0] + a.frame.z.cross(unit(offset)) * p[1], a.frame.z, unit(offset)), tangent);
             r.done = true;
-        } else if (std::abs(a.radius - b.radius) <= tolerance && std::abs(d.dot(unit(cross))) <= tolerance) {
+        } else if (crossing) {
             // Equal cylinders whose axes cross: an ellipse in each plane that halves the angle between the axes.
             const double k = a.frame.z.dot(b.frame.z), f = (d.dot(a.frame.z) - d.dot(b.frame.z) * k) / (1 - k * k);
             const Form half{FormKind::Plane, Axes::about(a.frame.o + a.frame.z * f, a.frame.z + b.frame.z)}, other_half{FormKind::Plane, Axes::about(half.frame.o, a.frame.z - b.frame.z)};

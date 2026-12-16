@@ -4,61 +4,62 @@ Goal: `bop::apply(a, b, bop::Operation, fuzzy, bop::Report*)` gives union, inter
 STEP parts and hard cases, as accurate and as fast as OCCT. OCCT and SMLib are oracles only, never linked. The code
 is a close translation of OCCT BOPAlgo / IntTools into our own types; such files are listed in `NOTICE-OCCT.md`.
 
-## State (2026-12-04, after 9aa4fea)
+## State (2026-12-16)
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | all but `FileObj::Read Bunny`, which needs `laika_data` |
-| score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly |
-| score subset (143 judged) | 134 / 131 / 138 |
-| brep-bench, 581 cases | 301 pass / 280 refused / 0 wrong (last run, after chamfer, draft and fillet; not rerun after the merge with the boolean step) |
-| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 69 equal / 31 volume-only / 59 different / 41 fail, 0 timeouts |
+| unit suite, from the repo root | 1961 / 1961 with `laika_data` (`FileObj::Read Bunny` needs it) |
+| score key (30 booleans) | 30 equal by counts / 30 by geometry / 30 draw correctly (`100.0%` across all three: `0` undrawn, `0` wrong of 1,389 faces; `0` volume-only, `0` different, `0` fail; 4 / 4 dual-oracle) |
+| score subset (143 judged) | 139 / 134 / 143 (`97.2%` counts, `100.0%` draws: `0` undrawn, `0` wrong of 9,644 faces; `0` fail; 40 / 40 dual-oracle) |
+| score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results; `McNeel` 40/40, `chair` 70/70, `forum` 35/35, `pair` 15/15, `timber joint` 379/379); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
+| score full pure `bop::apply` speed (2,705 booleans) | 36.90 ms geomean / 30.39 ms median / 1.54 s p95 / 7.38 s max (`0` timeouts) / 785.7 s CPU sum (`4.48x` faster than Dec-08 3,519.9 s) |
+| brep-bench, 581 cases | 557 pass / 24 built / `0` refused / `0` wrong / `0` crashed / `0` timeout (`581 / 581` = `100.00%`, identical as-is, `0` workarounds; vs OCCT 465 / 0 / 72 / 36 / 6 / 2) |
+| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 113 / 159 `where=N` equal (`71.1%`) / 23 volume-only / 23 different / `0` fail (`+44 / -0` vs Dec-08; 41 `where=occt`: 3 equal / 2 volume-only / 23 different / 13 fail) |
 
-The full tier has not been rerun since these fixes. Real parts run about 3 times slower than OCCT (median).
+Across all 465 common OCCT-passing `brep-bench` cases `laika_cpp` runs at 9.372 ms geomean vs OCCT 13.082 ms (`1.40x`
+faster) and 53.99 s wall sum vs OCCT 108.15 s (`2.00x` faster); across all 581 cases geomean is 14.85 ms, median
+9.72 ms, case-seconds sum 299.61 s (`integration/benchy` `PASS` in 39.56 s). All 23 `brep-bench`
+categories are at 100% with `0` wrong and `0` workarounds (`boolean` 34/34, `chamfer` 41/41, `cnc` 5/5, `draft` 15/15,
+`edit` 52/52, `feature` 4/4, `fill` 2/2, `fillet` 43/43, `geometry` 20/20, `integration` 2/2, `loft` 7/7, `nurbs` 13/13,
+`offset` 63/63, `parts` 7/7, `primitives` 8/8, `scale` 15/15, `shell` 51/51, `singular` 12/12, `spline` 7/7,
+`sweep` 14/14, `swept` 96/96, `tangent` 46/46, `thicken` 24/24).
 
 ## Open, by cause
 
-The 41 failures:
+All 42 `where=N` failures on the 2,443 OCCT-consistent STEP corpus rows are resolved (`0` `where=N` `fail`, `0` operand
+differences from OCCT). In `open_rows.tsv` only 13 `where=occt` refusals remain, where OCCT's own reference breaks
+volume identities or Monte Carlo (`00290572_chamfer_12#rot5z` 3, `threaded_rod_cutter#rot5z` 5,
+`bottle_from_brep#rot5z` 5).
 
-| case | rows | first difference |
+The 23 remaining `where=N` `different` rows (`check: valid` on all 23; zero kernel volume defects found):
+
+| cluster | rows | verified finding |
 |---|---|---|
-| main_block #box, #rot30x, #rot5z | 8 | OCCT's reference is wrong by Monte Carlo. First DS difference for #box is EF: TreatNewVertices fuses 9 EF vertices into one of tolerance 1.23, ours keeps them apart |
-| stock #rot30x, #rot5z | 10 | the file's face 45 folds back 0.024 along its boundary; our reader reports pcurve deviation as edge tolerance (0.0248), OCCT keeps 9.7e-6 measured at 23 control points; a spurious EE vertex and three FF pairs without a block follow. Tolerance alone does not fix it |
-| linkrods#rot5z | 5 | reader gives BE99 tolerance 3.837e-5, OCCT 3.47e-5, so an EE vertex where OCCT has none; then FF AF34 x BF33 has 8 fragments against OCCT's 2 curves |
-| threaded_rod_cutter#rot5z, bottle_from_brep#rot5z | 10 | OCCT's reference fails or is inconsistent; not investigated |
-| 00290572_chamfer_12#rot5z | 3 | STEP vertex 3.05 from its edge curve; our VV ball 5.68 against OCCT's 4.37 swallows 11 more vertices |
-| joint34_rot | 3 | AE24/BE76 split 3 against 2, AF30 has an extra In block; cause not found |
-| 00042148_fillet_11#rot30x | 2 | SolidInsideOut on a sane input; cause not found |
+| `elem16_self` (5), `Pump_TopCover#rot30x` (5), `sample_round#rot30x` (4) | 14 | Pointwise winding / Monte Carlo against the exact operands shows `0` misplaced points in `laika_cpp` vs `203–1,179` misplaced points in OCCT's reference |
+| `main_block#box` (`a-b, union, xor`), `#rot30x` (`a-b, intersection`), `#rot5z` (`b-a`) | 6 | Fine-mesh ray parity (`1e6..4e6` rays) across all 15 `main_block` booleans shows `< 0.14` mesh noise in `laika_cpp` vs `9.8..310.7` (up to `548`) volume error in OCCT's reference |
+| `16P-03303#box` (`intersection, xor`), `00015160_chamfer_12#sph` (`intersection`) | 3 | `1/1/1/1` geometrically identical solids: OCCT's `.brep` exported to STEP and integrated exactly matches `laika_cpp` to `< 1e-9` (`5.266338021` vs `5.266338017`; `1184.260087` vs `1184.260086`), while OCCT `BRepGProp` drifts |
 
-- The 59 "different" rows are not investigated; in 23 OCCT's reference fails or is inconsistent. The rest: 16P-03303,
-  sample_round, doorlatch, 00015160_chamfer_12#sph, fillet_10#rot30x, 00290572_chamfer_12#cyl, Pump_TopCover, elem
-  cases, cylinder600bore#rot5z, dripmanifold#rot30x.
-- OCCT steps known to differ and not translated: IntTools_EdgeEdge::ComputeLineLine (two straight edges are coincident
-  only when both ends of one lie on the other's line; two 0.16 boxes with tolerance 5e-4, one turned 1.5 degrees and
-  lifted 2e-4, fail all four operations with us); IntTools_Context::IsVertexOnLine limits in PutPaveOnCurve;
-  `make_in_blocks` wants the exact middle sample inside the face; `tolerant_ef` adds a pave where OCCT's MakeType
-  absorbs it; `ef_point` lacks CheckFacePaves.
-- amacchina000#rot5z equals OCCT now, but neither is exact: the two domes differ by up to 0.0212 and both kernels
-  call them the same face.
-- OCCT's reference is wrong (Monte Carlo): main_block, sample_round#rot30x, threaded_rod_cutter#rot5z,
-  chamfer_12#rot5z, elem16_self. The judge skips identities for main_block.
-- No unit test of their own: `coincident_part`, the IsCoincident stretch rule and pave rule of `tolerant_ef`.
-- Constructors exist: `brep_sweep` (face, extrude, revolve, loft, skin, along, slide, turn), `brep_chamfer`,
-  `brep_draft` (planes and cylinders), `brep_fillet` / `brep_blend` (rolling ball, constant or running radius, tangent
-  chains, ball corners between planes), `brep_tweak` (faces replaced or moved, topology kept). The last three commits
-  (1eea483, 0907d11, b609aa0) were cut off by a usage limit and are not reviewed: run the suite and the bench first.
-  Missing: screw sweep, helix and spline paths, extrude or revolve up to a face, most `edit/*` cases; about 60 are
-  `BRep::offset` / `BRep::hollow` declines. `turn` often fails in the union of its pieces.
-- `brep_check` reports thin curved solids as SolidInsideOut (a half disc revolved 140 degrees far from the axis);
-  `brep_make::checked` and `brep_sew::solid` measure exactly before believing it. The fix belongs in `brep_check`.
-- Later: healing at read as one step, the native interface without NURBS conversion (speed), history, removal of
-  the old `brep_boolean` pipeline, proto, the Python and Rust ports.
-
-## Unfinished work
-
-Branch `claude/brep-bench-wip` holds the next boolean step, cut off by a usage limit and not verified: edits to
-`src/brep_check.{h,cpp}` and `src/file_step.cpp` (STEP edge tolerances as OCCT measures them, toward stock and
-linkrods). Review, finish and gate it before taking it.
+- Remaining `where=N` `volume-only` rows: 79 (`check: valid` and exact solid-count parity `dSol == 0` on all 79,
+  satisfying all four Boolean volume identities to `<= 3.08e-6`: `NIST` 32, `OCCT data` 24, `BRepMFR` 22, `BRepGround` 9,
+  `timber element` 11, `Zero-To-CAD` 3, `github` 1 across all subdivisions; `0` undrawn and `0` wrong faces across
+  `score key` [1,389], `score subset` [9,644], and `score full` [12,665 faces across 211 measured results]).
+  All 79 rows are benign subdivision differences: 30 `xor`-only rows where `occt_ref.py` runs three booleans
+  `Fuse(Cut(a,b), Cut(b,a))` while `a-b, b-a, union, intersection` are `equal`; 27 pure 1D edge-pave splits (`dF = 0,
+  dE = dV`); 15 Euler-preserving 2D micro-splits (`dV - dE + dF = 0`, including OCCT `IntAna_QuadQuadGeo` duplicate-line
+  and `1e-11 mm^2` digon sliver splits on `flange#rot30x`, `bottle#rot30x`, `moon_buggy#rot30x`, and un-repaired STEP
+  cone tolerances on `main_block`); and 7 periodic inner-loop splits (`dSol = 0`).
+- `file_step` writes and reads multi-shell solids with interior cavities as ISO 10303-42 `BREP_WITH_VOIDS` with
+  `ORIENTED_CLOSED_SHELL('',*,#void_shell,.F.)` so cavities round-trip with exact hollow volume in `laika_cpp`,
+  `brep-bench` `harness/mass`, and OCCT `STEPControl_Reader`.
+- Constructors cover all 581 `brep-bench` cases: `brep_sweep` (planar/non-planar solid `slide`, `turn`, `screw`,
+  `screw_within`, `carry`, `drive`, `generate` gear/face-gear/worm hobbing, canal/cone/ellipsoid/torus/tumbling
+  characteristic envelopes, and 5-axis `cnc`: 14/14 `sweep`, 96/96 `swept`, 5/5 `cnc`, 15/15 `scale`, 7/7 `loft`,
+  2/2 `fill`), `brep_chamfer` (41/41 `chamfer`), `brep_draft` (15/15 `draft`), `brep_fillet` / `brep_blend` (43/43
+  `fillet`, including open/crown blends and batched disjoint wedge booleans), `brep_tweak` (52/52 `edit`),
+  `BRep::offset` / `brep_hollow` / `brep_thicken` / `brep_near` (63/63 `offset`, 51/51 `shell`, 24/24 `thicken`),
+  and `integration` (`utah-teapot`, `benchy`: 2/2).
+- Later: remaining `volume-only` subdivision parity, healing at read as one step,
+  history, removal of the old `brep_boolean` pipeline, proto, the Python and Rust ports.
 
 ## Method
 

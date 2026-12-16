@@ -11,6 +11,7 @@
 #include "vector.h"
 #include "xform.h"
 #include <array>
+#include <atomic>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -508,6 +509,32 @@ private:
 
     /// Array sizes an evaluation reads, in constant time: unlike is_valid() it leaves the values to the caller.
     bool has_evaluation_tables() const;
+
+    /// is_valid() asked in full once and kept until a member changes the surface: what an evaluation asks at every parameter.
+    bool still_valid() const;
+
+    /// The kept answer: a copy starts unasked, the arrays being public.
+    struct Kept {
+        std::atomic<bool> valid{false};
+        Kept() = default;
+        Kept(const Kept&) noexcept {}
+        Kept& operator=(const Kept&) noexcept {
+
+            valid.store(false, std::memory_order_relaxed);
+
+            return *this;
+        }
+    };
+
+    /// Drops the kept answer as a member that writes the layout, the knots or the control points returns.
+    struct Changing {
+        Kept& kept;
+        ~Changing() {
+            kept.valid.store(false, std::memory_order_relaxed);
+        }
+    };
+
+    mutable Kept m_kept; // Whether is_valid() held when still_valid() last asked, no member having changed the surface since.
 
     /// Return the span index in dir containing t.
     int find_span(int dir, double t) const;

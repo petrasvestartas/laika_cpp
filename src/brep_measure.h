@@ -18,6 +18,9 @@ struct Volume {
 /// ribbons between the lifts of each edge's pcurves, and R the largest distance of a control point from their mean.
 Volume volume_closure(const BRep& brep, double tolerance = 1e-7);
 
+/// Signed volume and closure error of one solid without re-running brep_check.
+Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance = 1e-3);
+
 /// Per face, to find where a solid's measure goes wrong: the area of its tessellation and its signed share of volume(), which add up to the volume.
 std::vector<std::array<double, 2>> faces(const BRep& brep, double tolerance = 1e-7);
 

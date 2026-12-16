@@ -326,9 +326,13 @@ void intersect_face(RayResult& result, const Solid& solid, int face, const RayFr
 RayResult cast(const Solid& solid, const RayFrame& frame, const std::vector<std::pair<int, Vector>>& grazed = {}) {
     RayResult result;
     SurfaceRoots met;
-    for (int face = 0; face < static_cast<int>(solid.faces.size()); ++face) {
-        if (!solid.faces[face].active)
-            continue;
+    std::vector<int> candidates;
+    solid.bvh.query_ray(frame.origin, frame.direction, 64.0 * frame.tolerance, [&](int face) {
+        if (solid.faces[face].active)
+            candidates.push_back(face);
+    });
+    std::sort(candidates.begin(), candidates.end());
+    for (int face : candidates) {
         const auto found = std::find_if(grazed.begin(), grazed.end(), [face](const auto& item) { return item.first == face; });
         intersect_face(result, solid, face, frame, met, found == grazed.end() ? nullptr : &found->second);
     }
@@ -402,13 +406,15 @@ bool near_edge(const BRep& brep, int face, const Point& query, double tolerance)
 State boundary_state(const Solid& solid, const Point& query, double tolerance, std::vector<std::pair<int, Vector>>& grazed) {
     const BRep& brep = solid.brep;
     const xyz q = query;
-    for (int face = 0; face < brep.face_count(); ++face) {
+    const std::array<double, 3> qp{q[0], q[1], q[2]};
+    std::vector<int> candidates;
+    solid.bvh.query_box(qp, qp, tolerance, [&](int face) {
+        if (solid.faces[face].active)
+            candidates.push_back(face);
+    });
+    std::sort(candidates.begin(), candidates.end());
+    for (int face : candidates) {
         const int support = brep.m_faces[face].surface_index;
-        const std::array<xyz, 2>& box = solid.boxes[support];
-        if (!solid.faces[face].active || q[0] < box[0][0] - tolerance || q[0] > box[1][0] + tolerance ||
-            q[1] < box[0][1] - tolerance || q[1] > box[1][1] + tolerance ||
-            q[2] < box[0][2] - tolerance || q[2] > box[1][2] + tolerance)
-            continue;
         const NurbsSurface& surface = brep.m_surfaces[support].nurbs();
         const std::tuple<double, double, double> nearest = Closest::surface_point(surface, query);
         const double u = std::get<0>(nearest);
@@ -471,12 +477,17 @@ Solid::Solid(const BRep& model, bool boundaries) : brep(model), solid(model.is_s
             }
         boxes[k] = {lo, hi};
     }
+    std::vector<FlatBvh::Item> items;
+    items.reserve(brep.face_count());
     for (int i = 0; i < brep.face_count(); ++i) {
         Face& face = faces[i];
         face.active = face.active || brep.m_solids.empty();
         if (boundaries)
             lay_out(brep, i, face);
+        const auto& b = boxes[brep.m_faces[i].surface_index];
+        items.push_back({{b[0][0], b[0][1], b[0][2]}, {b[1][0], b[1][1], b[1][2]}, i});
     }
+    bvh.build(std::move(items));
 }
 
 double clear_ray_height(const std::vector<const NurbsCurve*>& loop, double height, double tolerance) {
@@ -504,10 +515,9 @@ State face_uv(const Solid& solid, int face, const Point& uv, double tolerance) {
     check_tolerance(tolerance);
     if (face < 0 || face >= static_cast<int>(solid.faces.size()) || !finite(uv))
         throw std::invalid_argument("BRep classification requires a valid face and finite UV point");
-    Face found;
-    if (!solid.faces[face].boundary.owner)
-        lay_out(solid.brep, face, found);
-    const Face& prepared = solid.faces[face].boundary.owner ? solid.faces[face] : found;
+    Face& prepared = solid.faces[face];
+    if (!prepared.boundary.owner)
+        lay_out(solid.brep, face, prepared);
     if (!prepared.boundary.complete)
         return State::Unknown;
     return face_state(prepared.boundary, &prepared.ends, uv, tolerance);

@@ -251,11 +251,19 @@ MINI_TEST("BRep Native Tessellate", "Shared C0 Boundary Nodes Precede Face Trian
     };
     for (BRepVertex& vertex : shape.m_vertices)
         vertex.point = warped(vertex.point);
-    for (Curve& curve_ : shape.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
-            MINI_CHECK(curve.set_cv(i, warped(curve.get_cv(i)))); curve_ = curve; }
-    for (Surface& surface_ : shape.m_surfaces) { NurbsSurface surface = surface_.nurbs(); for (int i = 0; i < surface.cv_count(0); ++i)
+    for (Curve& curve_ : shape.m_curves_3d) {
+        NurbsCurve curve = curve_.nurbs();
+        for (int i = 0; i < curve.cv_count(); ++i)
+            MINI_CHECK(curve.set_cv(i, warped(curve.get_cv(i))));
+        curve_ = curve;
+    }
+    for (Surface& surface_ : shape.m_surfaces) {
+        NurbsSurface surface = surface_.nurbs();
+        for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j)
-                MINI_CHECK(surface.set_cv(i, j, warped(surface.get_cv(i, j)))); surface_ = surface; }
+                MINI_CHECK(surface.set_cv(i, j, warped(surface.get_cv(i, j))));
+        surface_ = surface;
+    }
     int cap = -1;
     for (int face = 0; face < shape.face_count(); ++face)
         if (!shape.m_surfaces[shape.m_faces[face].surface_index].nurbs().is_planar()) {

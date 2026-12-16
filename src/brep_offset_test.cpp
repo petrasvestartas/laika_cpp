@@ -1,4 +1,6 @@
 #include "brep_offset.h"
+#include "brep_check.h"
+#include "brep_sweep.h"
 #include "brep_assemble.h"
 #include "brep_classify.h"
 #include "brep_measure.h"
@@ -565,6 +567,27 @@ MINI_TEST("BRepOffset", "Active Topology Orientation And Input Validation") {
     }
     MINI_CHECK(invalid.m_curves_2d[0].nurbs().is_rational());
     MINI_CHECK(offset_rejected(invalid, 0.1));
+}
+
+MINI_TEST("BRepOffset", "Horn Torus Sharp Polyhedron And Multi-Body Split") {
+    constexpr double pi = 3.14159265358979323846;
+    const BRep horn = BRep::create_torus(3.0, 1.0).offset(2.0, 1e-7);
+    MINI_CHECK(horn.is_solid() && brep_check::check(horn).valid());
+    MINI_CHECK(std::abs(horn.volume_exact() - 54.0 * pi * pi) <= 1e-5);
+
+    const BRep sharp_box = BRep::create_box(4.0, 6.0, 8.0).offset(1.0, 1e-7, true);
+    MINI_CHECK(sharp_box.is_solid() && brep_check::check(sharp_box).valid());
+    MINI_CHECK(std::abs(sharp_box.volume_exact() - 6.0 * 8.0 * 10.0) <= 1e-6);
+
+    const std::vector<Point> poly = {
+        {0, 0, 0}, {10, 0, 0}, {10, 4, 0}, {14, 4, 0}, {14, 0, 0}, {24, 0, 0},
+        {24, 10, 0}, {14, 10, 0}, {14, 6, 0}, {10, 6, 0}, {10, 10, 0}, {0, 10, 0}
+    };
+    const BRep dumbbell = brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon(poly)), Vector(0, 0, 6));
+    const BRep split = dumbbell.offset(-1.5, 1e-7);
+    MINI_CHECK(split.solid_count() == 2 && brep_check::check(split).valid());
+    const double bulge = 3.0 - 0.5 * std::sqrt(5.0) - 2.25 * std::asin(2.0 / 3.0);
+    MINI_CHECK(std::abs(split.volume_exact() - 6.0 * (49.0 + bulge)) <= 1e-4);
 }
 
 }

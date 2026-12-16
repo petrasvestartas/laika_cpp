@@ -320,6 +320,58 @@ std::vector<double> parameters(int count) {
     return result;
 }
 
+bool exact_corner(const Point& center, const Point& pole, const NurbsCurve& base, NurbsSurface& result) {
+    if (base.order() != 3 || base.cv_count() != 3 || base.m_nurbsknot != std::vector<double>{0, 0, 1, 1})
+        return false;
+    const double R = pole.distance(center);
+    if (!(R > 0.0))
+        return false;
+    const Vector e3 = (pole - center) * (1.0 / R);
+    const Vector e1 = (std::abs(e3[0]) < 0.9 ? Vector(1, 0, 0) : Vector(0, 1, 0)).cross(e3).normalized(), e2 = e3.cross(e1);
+    double X[3][2]{}, Y[3][2]{}, W[3][2]{}, b3[3]{};
+    for (int i = 0; i < 3; ++i) {
+        const Vector bi = (base.get_cv(i) - center) * (1.0 / R);
+        const double om = base.weight(i);
+        b3[i] = bi.dot(e3);
+        if (1.0 + b3[i] <= 1e-4)
+            return false;
+        X[i][1] = om * bi.dot(e1);
+        Y[i][1] = om * bi.dot(e2);
+        W[i][1] = om * (1.0 + b3[i]);
+    }
+    if (std::abs(base.get_cv(0).distance(center) - R) > 1e-7 * R || std::abs(base.get_cv(2).distance(center) - R) > 1e-7 * R)
+        return false;
+    const double wL = std::sqrt(0.5 * (1.0 + b3[0])), wR = std::sqrt(0.5 * (1.0 + b3[2]));
+    W[0][0] = W[0][1] / wL;
+    W[2][0] = W[2][1] / wR;
+    W[1][0] = 0.5 * (W[0][0] + W[2][0]) * base.weight(1);
+    const double cu[3] = {1, 2, 1}, cu4[5] = {1, 4, 6, 4, 1}, cv2[3] = {1, 2, 1};
+    auto mul = [&](const double A[3][2], const double B[3][2], double H[5][3]) {
+        for (int I = 0; I < 5; ++I)
+            for (int J = 0; J < 3; ++J)
+                H[I][J] = 0.0;
+        for (int i1 = 0; i1 < 3; ++i1)
+            for (int i2 = 0; i2 < 3; ++i2)
+                for (int j1 = 0; j1 < 2; ++j1)
+                    for (int j2 = 0; j2 < 2; ++j2)
+                        H[i1 + i2][j1 + j2] += (cu[i1] * cu[i2] / cu4[i1 + i2]) * (1.0 / cv2[j1 + j2]) * A[i1][j1] * B[i2][j2];
+    };
+    double XX[5][3], YY[5][3], WW[5][3], XW[5][3], YW[5][3];
+    mul(X, X, XX), mul(Y, Y, YY), mul(W, W, WW), mul(X, W, XW), mul(Y, W, YW);
+    result = NurbsSurface(3, true, 5, 3, 5, 3);
+    result.m_nurbsknot[0] = {0, 0, 0, 0, 1, 1, 1, 1};
+    result.m_nurbsknot[1] = {0, 0, 1, 1};
+    for (int I = 0; I < 5; ++I)
+        for (int J = 0; J < 3; ++J) {
+            const double wt = WW[I][J] + XX[I][J] + YY[I][J];
+            if (!(wt > 0.0))
+                return false;
+            const Vector off = (e1 * (2.0 * XW[I][J]) + e2 * (2.0 * YW[I][J]) + e3 * (WW[I][J] - XX[I][J] - YY[I][J])) * R;
+            result.set_cv_4d(I, J, center[0] * wt + off[0], center[1] * wt + off[1], center[2] * wt + off[2], wt);
+        }
+    return true;
+}
+
 NurbsSurface interpolate(const Field& field, const std::vector<double>& u, const std::vector<double>& v) {
     std::vector<NurbsCurve> rows;
     for (double x : u) {
@@ -497,7 +549,10 @@ void corners(Parts& parts, const BRep& source, const std::vector<End>& ends, dou
             const NurbsCurve left = arc(center, pole, base.point_at_start());
             const NurbsCurve right = arc(center, pole, base.point_at_end());
             const NurbsCurve collapsed = NurbsCurve::create(false, 1, {pole, pole});
-            append_patch(parts, approximate(field, tolerance), {collapsed, right, base, left}, center, tolerance, true);
+            NurbsSurface surface;
+            if (!exact_corner(center, pole, base, surface))
+                surface = approximate(field, tolerance);
+            append_patch(parts, surface, {collapsed, right, base, left}, center, tolerance, true);
         }
     }
 }
