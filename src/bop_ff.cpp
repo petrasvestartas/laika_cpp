@@ -876,6 +876,7 @@ double segment_gap(const xyz& p, const xyz& a, const xyz& b) {
 struct MarchedLine {
     std::vector<Node> nodes;
     mutable std::vector<std::optional<xyz>> mids{};
+    bool bridge = false;
 };
 
 bool on_lines(const Context& c, const std::vector<MarchedLine>& lines, const xyz& p, double reach = infinity) {
@@ -883,7 +884,7 @@ bool on_lines(const Context& c, const std::vector<MarchedLine>& lines, const xyz
         const std::vector<Node>& line = ml.nodes;
         for (size_t i = 1; i < line.size(); ++i) {
             const xyz a = line[i - 1].p, ab = line[i].p - a;
-            const double length = ab.length(), gap = segment_gap(p, a, line[i].p), near = 0.05 * std::min(length, reach) + 2 * c.tol;
+            const double length = ab.length(), gap = segment_gap(p, a, line[i].p), near = 0.05 * std::min(length, reach) + std::min(2 * c.tol, 0.25 * reach);
             if (gap <= near)
                 return true;
             // A bent step's chord is off the line by more than that: the parabola through the line's own point between the two nodes instead.
@@ -1207,8 +1208,9 @@ void perform_planes(const std::array<double, 4>& box_a, bool analytic_a, const P
         result.same_domain = std::abs((pb.o - pa.o).dot(pa.n)) <= tol_tang;
         return;
     }
-    const double cosine = pa.n.dot(pb.n), h1 = pa.n.dot(pa.o), h2 = pb.n.dot(pb.o), det = 1.0 - cosine * cosine;
-    const xyz dir = unit(cross), origin = pa.n * ((h1 - h2 * cosine) / det) + pb.n * ((h2 - h1 * cosine) / det);
+    const xyz ref = pa.o + pa.u * (0.5 * (box_a[0] + box_a[1])) + pa.v * (0.5 * (box_a[2] + box_a[3]));
+    const double cosine = pa.n.dot(pb.n), h1 = pa.n.dot(pa.o - ref), h2 = pb.n.dot(pb.o - ref), det = 1.0 - cosine * cosine;
+    const xyz dir = unit(cross), origin = ref + pa.n * ((h1 - h2 * cosine) / det) + pb.n * ((h2 - h1 * cosine) / det);
     const std::array<double, 2> ua = plane_uv(pa, origin - pa.o), da = plane_uv(pa, dir), ub = plane_uv(pb, origin - pb.o), db = plane_uv(pb, dir);
     double p11 = 0, p12 = 0, p21 = 0, p22 = 0;
     if (!classify_lin2d(box_a, pa, ua, da, tol_tang, p11, p12) || !classify_lin2d(box_b, pb, ub, db, tol_tang, p21, p22) || p21 >= p12 || p22 <= p11)
@@ -1511,7 +1513,8 @@ void march(const Context& c, const std::vector<std::pair<Node, double>>& found, 
             if (nodes.size() < 2 || (nodes.size() < 5 ? on_lines(c, lines, midpoint(c, nodes[(nodes.size() - 1) / 2], nodes[(nodes.size() - 1) / 2 + 1]).p, (nodes.back().p - nodes.front().p).length())
                 : on_lines(c, lines, nodes[nodes.size() / 2].p) && on_lines(c, lines, nodes[nodes.size() / 4].p)))
                 continue;
-            lines.push_back({std::move(nodes), {}});
+            const bool bridge = sf == Stop::Exit && (!start.both || sb == Stop::Exit);
+            lines.push_back({std::move(nodes), {}, bridge});
             if (sf == Stop::Exit)
                 wrap(forward.back(), kf, lf);
             if (sb == Stop::Exit)
@@ -1526,12 +1529,12 @@ void march(const Context& c, const std::vector<std::pair<Node, double>>& found, 
             length += (line[i].p - line[i - 1].p).length();
         const bool edge = restriction(c, line);
         Curve curve;
-        // A line shorter than a touch can be told from is one where it is known to pass.
+        // A line shorter than a touch can be told from is one where it is known to pass, or a seam-to-bound bridge.
         bool known = false;
         for (const xyz& p : c.through)
             for (const Node& n : line)
                 known = known || (n.p - p).length() <= std::max(10 * c.tol, 1e-5 * c.size);
-        if (length < std::max(10 * c.tol, 1e-5 * c.size) && !(known && length > 2 * c.tol)) {
+        if (length < std::max(10 * c.tol, 1e-5 * c.size) && !((known || ml.bridge) && length > 2 * c.tol)) {
             if (!edge)
                 touching.push_back(line[line.size() / 2]);
             continue;

@@ -5,6 +5,7 @@
 #include "brep_area.h"
 #include "brep_check.h"
 #include "brep_fillet.h"
+#include "brep_measure.h"
 #include "brep_sweep.h"
 #include "mini_test.h"
 #include "xform.h"
@@ -1202,4 +1203,51 @@ MINI_TEST("BRep BOP", "Lazy Analytic Patches And Cached FF") {
     MINI_CHECK(ri.solid && ri.failure.empty() && brep_check::check(inter).valid());
     MINI_CHECK(rd.solid && rd.failure.empty() && brep_check::check(diff).valid());
     MINI_CHECK(std::abs(inter.volume_exact() + diff.volume_exact() - torus.volume_exact()) < 1e-5);
+}
+
+MINI_TEST("BRep BOP", "Translated Far And Scaled") {
+    const BRep box = BRep::create_box(20, 20, 20);
+    const BRep tilted = box.transformed(Xform::translation(2.0, 1.0, -1.0) * Xform::rotation(Vector(1, 1, 1), 2.0, true));
+    bop::Report r0;
+    const double v_ref = bop::apply(box, tilted, bop::Operation::Intersection, 1e-7, &r0).volume_exact();
+    MINI_CHECK(r0.solid && r0.failure.empty() && v_ref > 100.0);
+
+    const Xform far = Xform::translation(1e6, -1e6, 1e6);
+    bop::Report r_far;
+    const BRep i_far = bop::apply(box.transformed(far), tilted.transformed(far), bop::Operation::Intersection, 1e-7, &r_far);
+    MINI_CHECK(r_far.solid && r_far.failure.empty() && brep_check::check(i_far).valid());
+    MINI_CHECK(std::abs(i_far.volume_exact() - v_ref) < 1e-3 * v_ref);
+
+    const BRep cyl = moved(BRep::create_cylinder(6.0, 40.0), 3.0, 2.0, -20.0);
+    const BRep cyl_nurbs = cyl.as_nurbs(false);
+    bop::Report r_nref, r_small, r_big;
+    const double v_cyl = bop::apply(box, cyl_nurbs, bop::Operation::Intersection, 1e-7, &r_nref).volume_exact();
+    MINI_CHECK(r_nref.solid && r_nref.failure.empty());
+    const Xform small = Xform::scale_uniform(Point(0, 0, 0), 1e-3), big = Xform::scale_uniform(Point(0, 0, 0), 1e3);
+    const BRep i_small = bop::apply(box.transformed(small), cyl_nurbs.transformed(small), bop::Operation::Intersection, 1e-10, &r_small);
+    MINI_CHECK(r_small.solid && r_small.failure.empty() && std::abs(i_small.volume_exact() - 1e-9 * v_cyl) < 1e-4 * 1e-9 * v_cyl);
+    const BRep i_big = bop::apply(box.transformed(big), cyl.transformed(big), bop::Operation::Intersection, 1e-4, &r_big);
+    MINI_CHECK(r_big.solid && r_big.failure.empty() && std::abs(i_big.volume_exact() - 1e9 * v_cyl) < 1e-4 * 1e9 * v_cyl);
+}
+
+MINI_TEST("BRep BOP", "Near Coincident Oblique Shift") {
+    const BRep a = BRep::create_torus(10.0, 2.5);
+    const BRep b = moved(a, 1e-5, 0.5e-5, -0.25e-5);
+    const bop::DS ds = bop::fill(a, b, 1e-7);
+    double max_vtol = 0.0;
+    for (const bop::Vertex& v : ds.vertices)
+        max_vtol = std::max(max_vtol, v.tolerance);
+    MINI_CHECK(max_vtol < 1e-2);
+    bop::Report ri, ra;
+    const BRep inter = bop::apply(a, b, bop::Operation::Intersection, 1e-7, &ri);
+    const BRep diff = bop::apply(a, b, bop::Operation::Difference, 1e-7, &ra);
+    if (ri.failure.empty()) {
+        MINI_CHECK(ri.solid && brep_check::check(inter).valid());
+        MINI_CHECK(std::abs(brep_measure::volume_closure(inter, 1e-3).value - brep_measure::volume_closure(a, 1e-4).value) < 1e-2);
+    }
+    if (ra.failure.empty()) {
+        MINI_CHECK(ra.solid && brep_check::check(diff).valid());
+        const double vd = brep_measure::volume_closure(diff, 1e-3).value;
+        MINI_CHECK(vd >= 0.0 && vd < 1e-2);
+    }
 }

@@ -510,4 +510,36 @@ MINI_TEST("Closest", "Closed Curve Near Seam End") {
     MINI_CHECK(std::abs(t - target) < 1e-6 * (t1 - t0));
 }
 
+MINI_TEST("Closest", "Scaled Surface And Curve Curve") {
+    NurbsSurface cyl = Primitives::cylinder_surface(0.0, 0.0, 0.0, 1.0, 2.0);
+    cyl.set_domain(0, 0.0, 80.0);
+    cyl.set_domain(1, -3.0, 76.0);
+    cyl.transform(Xform::scale_uniform(Point(0, 0, 0), 1e-3));
+    const double a = 0.713;
+    const Point q(1.5e-3 * std::cos(a), 1.5e-3 * std::sin(a), 0.7e-3);
+    const auto [u, v, ds] = Closest::surface_point(cyl, q);
+    MINI_CHECK(std::abs(ds - 0.5e-3) < 1e-12);
+    MINI_CHECK(cyl.point_at(u, v).distance(Point(1e-3 * std::cos(a), 1e-3 * std::sin(a), 0.7e-3)) < 1e-11);
+
+    std::vector<Point> pts0, pts1, ref0, ref1;
+    for (int i = -4; i <= 4; ++i) {
+        const double t = 0.25 * i;
+        pts0.push_back(Point(t * 1e-3, 0.0, 0.2e-3 * t * t * t));
+        pts1.push_back(Point(0.0, t * 1e-3, 0.5e-3 + 0.2e-3 * t * t * t));
+        ref0.push_back(Point(t, 0.0, 0.2 * t * t * t));
+        ref1.push_back(Point(0.0, t, 0.5 + 0.2 * t * t * t));
+    }
+    NurbsCurve c0 = NurbsCurve::create(false, 3, pts0), c1 = NurbsCurve::create(false, 3, pts1);
+    NurbsCurve r0 = NurbsCurve::create(false, 3, ref0), r1 = NurbsCurve::create(false, 3, ref1);
+    c0.set_domain(0.0, 100.0);
+    c1.set_domain(0.0, 100.0);
+    r0.set_domain(0.0, 100.0);
+    r1.set_domain(0.0, 100.0);
+    const auto [u0, u1, dcc] = Closest::curve_curve(c0, c1);
+    const auto [ru0, ru1, rdcc] = Closest::curve_curve(r0, r1);
+    MINI_CHECK(dcc > 0.4e-3 && dcc < 0.5e-3);
+    MINI_CHECK(std::abs(dcc - 1e-3 * rdcc) < 1e-13);
+    MINI_CHECK(std::abs(u0 - ru0) < 1e-8 && std::abs(u1 - ru1) < 1e-8);
+}
+
 } // namespace laika_cpp
