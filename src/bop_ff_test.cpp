@@ -479,3 +479,36 @@ MINI_TEST("Bop FF", "Vertex Of Two Crossings Reaches Its Section") {
     MINI_CHECK(sections == 4 && from_cut == 4);
     MINI_CHECK(ds.vertices[cut].point.distance(Point(-1e-4, -1e-4, h)) < 1e-9 && std::abs(ds.vertices[cut].tolerance - 4e-4) < 1e-8);
 }
+
+MINI_TEST("Bop FF", "Quadrics Swept Through The Angle Origin") {
+    // IntAna_IntQuadQuad: a section that is not there at every angle starts at a root of its discriminant and has no vertex at angle 0; nor has one at the origin of the surface it is not swept over.
+    const auto face = [](const Surface& s) {
+        BRep b = patch(s.nurbs());
+        b.m_surfaces[0] = s;
+        return b;
+    };
+    const double pi = Tolerance::PI;
+    const BRep part = face(Surface::cylinder(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 1, {-1, 1, -1, 1}));
+    const BRep ball = face(Surface::sphere(Point(1, 0.05, 0), Vector(0, 0, 1), Vector(1, 0, 0), 0.3));
+    const BRep cone = face(Surface::cone(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 1, 0.25 * pi, {pi, 3 * pi, -0.8, 0.8}));
+    const BRep drill = face(Surface::cylinder(Point(0.5, 0.05, 0), Vector(1, 0, 0), Vector(0, 1, 0), 0.2, {0, 2 * pi, 0, 1}));
+    for (const auto& [a, b] : {std::pair(part, ball), std::pair(cone, drill), std::pair(drill, cone)}) {
+        const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 0.0);
+        MINI_CHECK(r.curves.size() == 1 && r.curves[0].curve.nurbs().point_at_start().distance(r.curves[0].curve.nurbs().point_at_end()) < 1e-6);
+        MINI_CHECK(worst_fit(a, 0, b, 0, r) <= 1.0);
+    }
+}
+
+MINI_TEST("Bop FF", "Equal Cylinders Whose Axes Miss") {
+    // IntAna_QuadQuadGeo: ellipses that cross where the axes are within 1e-7 and the radii equal, else two branches that pass each other.
+    const auto crossing = [](double gap, double radius) {
+        const BRep a = BRep::create_cylinder(10, 60).transformed(Xform::translation(0, 0, -30));
+        const BRep b = BRep::create_cylinder(radius, 60).transformed(Xform::translation(gap, 0, 0) * Xform::rotation_x(90, true) * Xform::translation(0, 0, -30));
+        const int fa = face_near(a, Point(0, 10, 20)), fb = face_near(b, Point(0, 20, 10));
+        const bop_ff::Result r = bop_ff::intersect(a, fa, b, fb, 0.0);
+        return worst_fit(a, fa, b, fb, r) <= 1.0 ? nearest_on_curves(r, Point(10, 0, 0)) : -1.0;
+    };
+    const double met = crossing(5e-8, 10), missed = crossing(2e-7, 10), wider = crossing(0, 10 + 1e-7);
+    MINI_CHECK(met >= 0 && met < 1e-6);
+    MINI_CHECK(missed > 1e-4 && wider > 1e-4);
+}

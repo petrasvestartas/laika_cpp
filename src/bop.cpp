@@ -829,6 +829,72 @@ void grow_tolerances(BRep& b) {
 
 }
 
+void settle_ends(BRep& b, const std::vector<int>& sections, double tolerance) {
+    const auto settles_corner = [&](int edge, bool end, const Point& before, const Point& after) {
+        const int vtx = end ? b.m_edges[edge].end_vertex : b.m_edges[edge].start_vertex;
+        double max_before = 0.0, max_after = 0.0;
+        int seen = 0;
+        for (const BRepWire& w : b.m_wires) {
+            std::vector<BRepRef> ring;
+            for (const BRepRef& r : w.edges)
+                if ((r.orientation == BRepOrientation::Forward || r.orientation == BRepOrientation::Reversed)
+                    && !b.m_edges[r.index].degenerated && b.m_edges[r.index].curve_3d_index >= 0)
+                    ring.push_back(r);
+            const size_t n = ring.size();
+            if (n < 2)
+                continue;
+            for (size_t k = 0; k < n; ++k) {
+                if (ring[k].index != edge)
+                    continue;
+                const bool leave = (ring[k].orientation == BRepOrientation::Forward) == end;
+                const BRepRef& nb = ring[leave ? (k + 1) % n : (k + n - 1) % n];
+                if (nb.index == edge)
+                    continue;
+                const BRepEdge& ej = b.m_edges[nb.index];
+                const auto [r0, r1] = b.edge_range(nb.index);
+                const bool nb_end = ej.start_vertex != ej.end_vertex
+                    ? ej.end_vertex == vtx
+                    : ((nb.orientation == BRepOrientation::Forward) != leave);
+                const Point q = b.m_curves_3d[ej.curve_3d_index].point_at(nb_end ? r1 : r0);
+                const double db = before.distance(q), da = after.distance(q);
+                if (db <= tolerance && da > std::max(tolerance, db))
+                    return false;
+                max_before = std::max(max_before, db);
+                max_after = std::max(max_after, da);
+                ++seen;
+            }
+        }
+        return seen > 0 && max_before > tolerance && max_after < max_before;
+    };
+    for (int i : sections) {
+        BRepEdge& e = b.m_edges[i];
+        if (e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex || b.m_curves_3d[e.curve_3d_index].kind() != Curve::Kind::Line
+            || std::any_of(e.pcurves.begin(), e.pcurves.end(), [&](const BRepCurveOnSurface& pc) {
+                return pc.curve_2d_index_2 >= 0 || b.m_curves_2d[pc.curve_2d_index].kind() != Curve::Kind::Line || b.m_surfaces[pc.surface_index].kind() != Surface::Kind::Plane;
+            }))
+            continue;
+        const Curve& line = b.m_curves_3d[e.curve_3d_index];
+        const auto [t0, t1] = b.edge_range(i);
+        const auto foot = [&](double t, bool end, const BRepVertex& v) {
+            const Point before = line.point_at(t);
+            const Vector off = v.point - before;
+            const double move = off.dot(line.x());
+            if (!(off.magnitude() > tolerance && std::abs(move) <= std::min(v.tolerance, 0.3 * (t1 - t0))))
+                return t;
+            return settles_corner(i, end, before, line.point_at(t + move)) ? t + move : t;
+        };
+        const double s0 = foot(t0, false, b.m_vertices[e.start_vertex]), s1 = foot(t1, true, b.m_vertices[e.end_vertex]);
+        if (s0 == t0 && s1 == t1)
+            continue;
+        for (BRepCurveOnSurface& pc : e.pcurves) {
+            const auto [p0, p1] = b.pcurve_range(pc, false);
+            const double scale = (p1 - p0) / (t1 - t0);
+            pc.range = {p0 + (s0 - t0) * scale, p1 + (s1 - t1) * scale};
+        }
+        e.range = {s0, s1};
+    }
+}
+
 void cover_crossings(BRep& b) {
     struct End {
         int vertex, edge;
@@ -907,15 +973,21 @@ void cover_crossings(BRep& b) {
 
 namespace {
 
+/// The loosest of the operands' vertices, their edges and the fuzzy value
+double operand_tolerance(const DS& ds) {
+    double tolerance = std::max(ds.fuzzy, 1e-7);
+    for (const Edge& e : ds.edges)
+        tolerance = std::max(tolerance, e.tolerance);
+    for (const BRep* o : ds.operands)
+        for (const BRepVertex& v : o->m_vertices)
+            tolerance = std::max(tolerance, v.tolerance);
+    return tolerance;
+}
+
 /// The check of a result, once for closes() and for what makes it untrustworthy although it closes: brep_check's statuses, an edge far looser than the operands allow (their vertices, and their edges as far as they run from their faces) among them
 brep_check::Report checked(const DS& ds, const BRep& result) {
     brep_check::Options options;
-    options.reference_tolerance = std::max(ds.fuzzy, 1e-7);
-    for (const Edge& e : ds.edges)
-        options.reference_tolerance = std::max(options.reference_tolerance, e.tolerance);
-    for (const BRep* o : ds.operands)
-        for (const BRepVertex& v : o->m_vertices)
-            options.reference_tolerance = std::max(options.reference_tolerance, v.tolerance);
+    options.reference_tolerance = operand_tolerance(ds);
     return brep_check::check(result, options);
 }
 
@@ -966,6 +1038,13 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
     builder.classify();
     builder.build(operation);
     BRep result = builder.result;
+    std::vector<int> sections;
+    for (const auto& [block, edge] : builder.edge_image) {
+        const std::vector<int> family = ds.family(block);
+        if (std::all_of(family.begin(), family.end(), [&](int f) { return ds.blocks[f].edge < 0; }))
+            sections.push_back(edge);
+    }
+    settle_ends(result, sections, operand_tolerance(ds));
     try {
         // Joining refits curves, so it runs only where pieces of one section met: any other result keeps its shared curves and ranges.
         std::vector<bool> keep(result.vertex_count(), false);

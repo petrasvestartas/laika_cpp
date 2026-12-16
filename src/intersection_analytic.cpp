@@ -1194,7 +1194,16 @@ struct Builder {
                     (inside(at(0.5 * (within + out))) ? within : out) = 0.5 * (within + out);
                 return within;
             };
-            for (size_t i = 0; i < key.size(); ++i)
+            // IntPatch walks a section of a torus, which has no end where the sweep starts: the piece that arrives there and the one that leaves are one.
+            size_t head = 0, tail = key.size();
+            if ((a.kind == FormKind::Torus || b.kind == FormKind::Torus) && in.front() && in.back() && (at(k0) - last).length() <= tol) {
+                while (in[head])
+                    ++head;
+                while (in[tail - 1])
+                    --tail;
+                fitted(at, edge(key[tail], key[tail - 1]) - (k1 - k0), edge(key[head - 1], key[head]));
+            }
+            for (size_t i = head; i < tail; ++i)
                 if (in[i] && (i == 0 || !in[i - 1])) {
                     size_t j = i;
                     while (j + 1 < key.size() && in[j + 1])
@@ -1619,6 +1628,8 @@ Result sections(const Surface& first, const Surface& second, double tolerance) {
             return r;
         const xyz cross = a.frame.z.cross(b.frame.z);
         const bool cylinders = a.kind == FormKind::Cylinder && b.kind == FormKind::Cylinder;
+        // IntAna_QuadQuadGeo: axes that miss each other by more than 1e-7 do not cross, whatever the tolerance: the two branches pass each other.
+        const bool crossing = cylinders && cross.length() > angular && std::abs(a.radius - b.radius) <= 1e-13 * std::max(a.radius, b.radius) && std::abs(d.dot(unit(cross))) <= std::min(tolerance, 1e-7);
         const xyz apex = singular(first).empty() ? a.frame.o : singular(first)[0];
         if (a.kind == FormKind::Cone && b.kind == FormKind::Cone && (singular(second)[0] - apex).length() <= tolerance) {
             // Cones from one apex meet in the rulings they share: directions at the two semi-angles from the two axes, on either
@@ -1634,7 +1645,7 @@ Result sections(const Surface& first, const Surface& second, double tolerance) {
                         out.curve(Conic{ConicKind::Line, {apex, along, about.x, about.y}}, out2 <= 1e-14);
                     }
             }
-        } else if (!cylinders || (cross.length() > angular && !(std::abs(a.radius - b.radius) <= tolerance && std::abs(d.dot(unit(cross))) <= tolerance))) {
+        } else if (!cylinders || (cross.length() > angular && !crossing)) {
             // Two quadrics in general position: swept over the angle of a cylinder, else of a cone.
             const bool first = a.kind == FormKind::Cylinder || (ruled_a && b.kind != FormKind::Cylinder);
             out.sweep(first ? ruled(a, b) : ruled(b, a));
@@ -1646,7 +1657,7 @@ Result sections(const Surface& first, const Surface& second, double tolerance) {
             for (const auto& [p, tangent] : found)
                 out.curve(make(ConicKind::Line, a.frame.o + unit(offset) * p[0] + a.frame.z.cross(unit(offset)) * p[1], a.frame.z, unit(offset)), tangent);
             r.done = true;
-        } else if (std::abs(a.radius - b.radius) <= tolerance && std::abs(d.dot(unit(cross))) <= tolerance) {
+        } else if (crossing) {
             // Equal cylinders whose axes cross: an ellipse in each plane that halves the angle between the axes.
             const double k = a.frame.z.dot(b.frame.z), f = (d.dot(a.frame.z) - d.dot(b.frame.z) * k) / (1 - k * k);
             const Form half{FormKind::Plane, Axes::about(a.frame.o + a.frame.z * f, a.frame.z + b.frame.z)}, other_half{FormKind::Plane, Axes::about(half.frame.o, a.frame.z - b.frame.z)};

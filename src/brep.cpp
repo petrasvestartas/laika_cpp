@@ -1559,6 +1559,28 @@ void lift_canonical(
         }
     }
 
+    // where an edge runs farther from its pcurve than its points are apart, their closest points fold back on each other:
+    // the edge and its pcurve share their parameter, so each point takes the one it has on the edge
+    const auto folded = [](const std::vector<double>& t) {
+        for (size_t k = 1; k < t.size(); ++k)
+            if ((t[k] - t[k - 1]) * (t.back() - t.front()) <= 0.0)
+                return true;
+        return false;
+    };
+
+    if (!closed && !cached && edge.curve_3d_index >= 0 && folded(lifted)) {
+        const NurbsCurve& world = b.m_curves_3d[edge.curve_3d_index].nurbs();
+        const std::pair<double, double> domain = world.domain();
+        std::vector<double> along;
+
+        for (const Point& p : points)
+            along.push_back(ends.first + (world.closest_parameter(p) - domain.first) / (domain.second - domain.first) * (ends.second - ends.first));
+
+        if (!folded(along))
+            for (size_t k = 0; k < samples.size(); ++k)
+                samples[k] = {along[k], crv.point_at(along[k]), points[k]};
+    }
+
     // a pcurve may run against the edge: then the whole sequence turns round, never point by point
     const size_t inner = closed && samples.size() > 3 ? 1 : 0;
 

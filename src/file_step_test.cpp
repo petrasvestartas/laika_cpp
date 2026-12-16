@@ -560,8 +560,12 @@ MINI_TEST("FileStep", "Oblique Affine Support Preserves Raw Chart") {
         BRep source = BRep::create_box(2.0, 2.0, 2.0).as_nurbs();
         for (auto& vertex : source.m_vertices)
             vertex.point = shear(vertex.point);
-        for (Curve& curve_ : source.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
-                MINI_CHECK(curve.set_cv(i, shear(curve.get_cv(i)))); curve_ = curve; }
+        for (Curve& curve_ : source.m_curves_3d) {
+            NurbsCurve curve = curve_.nurbs();
+            for (int i = 0; i < curve.cv_count(); ++i)
+                MINI_CHECK(curve.set_cv(i, shear(curve.get_cv(i))));
+            curve_ = curve;
+        }
         for (Surface& surface_ : source.m_surfaces) { NurbsSurface surface = surface_.nurbs();
             MINI_CHECK(surface.domain(0) == std::make_pair(0.0, 1.0));
             MINI_CHECK(surface.domain(1) == std::make_pair(0.0, 1.0));

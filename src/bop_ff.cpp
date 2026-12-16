@@ -1518,14 +1518,38 @@ bool exact_curve(const Context& c, const laika_cpp::Curve& c3d, const std::array
     return true;
 }
 
-// Whether a walked section is cut at the angle origin of a side's face where it passes it: a face that runs all the way around (IntPatch cuts a walking line at u = 0 and v = 0 of a periodic surface), and the quadric over whose angle the section is found, however far its face runs: both cylinders of a pair (IntPatch_ImpImpIntersection_6), the cylinder against a cone or sphere, the first of two cones, the cone against a sphere (IntAna_IntQuadQuad). Any other face that only straddles its origin has no bound there.
-bool origin_cut(const Side& side, Surface::Kind other, int s, int d) {
+// IntAna_IntQuadQuad: whether the section of a cylinder or cone with a quadric is there at every angle of it, the discriminant of the line at an angle against the quadric nowhere negative. Only then does the sweep start and end at the angle origin; else it starts at a root and runs on through it.
+bool all_around(const Surface& own, const nurbs_implicit::Implicit& f) {
+    const xyz centre{f.point[0], f.point[1], f.point[2]}, axis{f.axis[0], f.axis[1], f.axis[2]};
+    const double c2 = f.kind == 4 ? std::cos(f.radius) * std::cos(f.radius) : 0.0;
+    const auto discriminant = [&](double angle) {
+        const xyz p(own.point_at(angle, 0.0)), d = xyz(own.point_at(angle, 1.0)) - p, w = p - centre;
+        if (f.kind == 2)
+            return w.dot(d) * w.dot(d) - d.dot(d) * (w.dot(w) - f.radius * f.radius);
+        const double a = d.dot(axis) * d.dot(axis) - c2 * d.dot(d), b = w.dot(axis) * d.dot(axis) - c2 * w.dot(d), c = w.dot(axis) * w.dot(axis) - c2 * w.dot(w);
+        return b * b - a * c;
+    };
+    const int n = 360;
+    for (int k = 0; k < n; ++k) {
+        const double h = 2.0 * Tolerance::PI / n, y0 = discriminant((k - 1) * h), y1 = discriminant(k * h), y2 = discriminant((k + 1) * h);
+        if (y1 < 0.0 || (y1 <= y0 && y1 <= y2 && y0 + y2 > 2.0 * y1 && y1 < (y2 - y0) * (y2 - y0) / (8.0 * (y0 + y2 - 2.0 * y1)) - 1e-12 * std::max(y0, y2)))
+            return false;
+    }
+    return true;
+}
+
+// Whether a walked section is cut at the angle origin of a side's face where it passes it. Two quadrics (IntAna_IntQuadQuad, IntPatch_ALineToWLine): only where the sweep over the angle of the cylinder, of the first of two cones or of the cone beside a sphere starts there (all_around), wherever the faces' own domains start. Two cylinders (IntPatch_ImpImpIntersection_6): both. Any other pair: a face that runs all the way around (IntPatch cuts a walking line at u = 0 and v = 0 of a periodic surface).
+bool origin_cut(const Side& side, const Surface& other, int s, int d) {
     const double period = side.analytic ? side.form.period(d) : 0.0;
     if (!(period > 0) || std::floor((side.form.domain(d).second - 1e-9) / period) < std::ceil((side.form.domain(d).first + 1e-9) / period))
         return false;
-    const Surface::Kind own = side.form.kind();
-    return side.closed[d] || (d == 0 && ((own == Surface::Kind::Cylinder && (other == Surface::Kind::Cylinder || other == Surface::Kind::Cone || other == Surface::Kind::Sphere))
-        || (own == Surface::Kind::Cone && ((other == Surface::Kind::Cone && s == 0) || other == Surface::Kind::Sphere))));
+    const Surface::Kind own = side.form.kind(), kind = other.kind();
+    const auto quadric = [](Surface::Kind k) { return k == Surface::Kind::Sphere || k == Surface::Kind::Cylinder || k == Surface::Kind::Cone; };
+    if (!quadric(own) || !quadric(kind))
+        return side.closed[d];
+    if (own == Surface::Kind::Cylinder && kind == Surface::Kind::Cylinder)
+        return d == 0;
+    return d == 0 && (own == Surface::Kind::Cylinder || (own == Surface::Kind::Cone && (kind == Surface::Kind::Sphere || (kind == Surface::Kind::Cone && s == 0)))) && all_around(side.form, analytic_implicit(other));
 }
 
 std::vector<P3> conic_hits(const laika_cpp::Curve& a, const laika_cpp::Curve& b, double tol) {
@@ -1609,7 +1633,7 @@ bool closed_form(const Context& c, Result& result) {
             const double period = form[s].period(d);
             if (period > 0 && hi - lo > 0.9 * period && !(sides[s]->analytic && !sides[s]->closed[d]))
                 seams.push_back({s, d, lo, false});
-            if (origin_cut(*sides[s], form[1 - s].kind(), s, d))
+            if (origin_cut(*sides[s], form[1 - s], s, d))
                 seams.push_back({s, d, 0.0, true});
         }
     const intersection_analytic::Result exact = intersection_analytic::surface_surface(form[0], form[1], c.tol);
@@ -1909,7 +1933,7 @@ void cut_origins(const Context& c, std::vector<Curve>& curves) {
         for (int s = 0; s < 2; ++s)
             for (int d = 0; d < 2; ++d) {
                 const Side &side = s ? c.b : c.a, &other = s ? c.a : c.b;
-                if (!origin_cut(side, other.analytic ? other.form.kind() : Surface::Kind::Nurbs, s, d))
+                if (!origin_cut(side, other.form, s, d))
                     continue;
                 const double period = side.form.period(d);
                 const auto off = [&](double t) { return std::remainder((s ? curve.pcurve_b : curve.pcurve_a).point_at(t)[d], period); };
@@ -1973,7 +1997,7 @@ bool exact_algebraic(const Side& sa, const Side& sb, double tol) {
         return (d - za * d.dot(za)).magnitude() <= 1e-9 * (1.0 + d.magnitude());
     }
     return ka == Surface::Kind::Cylinder && kb == Surface::Kind::Cylinder
-        && std::abs(a.radius() - b.radius()) <= 0.5 * tol && std::abs(d.dot(cr.normalized())) <= 0.5 * tol;
+        && std::abs(a.radius() - b.radius()) <= 1e-13 * std::max(a.radius(), b.radius()) && std::abs(d.dot(cr.normalized())) <= std::min(0.5 * tol, 1e-7);
 }
 
 // Certified: two analytic patches stay farther apart than tol, so no start of seeds() can close. A cell of a box is a ball about its

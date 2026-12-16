@@ -4,21 +4,21 @@ Goal: `bop::apply(a, b, bop::Operation, fuzzy, bop::Report*)` gives union, inter
 STEP parts and hard cases, as accurate and as fast as OCCT. OCCT and SMLib are oracles only, never linked. The code
 is a close translation of OCCT BOPAlgo / IntTools into our own types; such files are listed in `NOTICE-OCCT.md`.
 
-## State (2026-12-15)
+## State (2026-12-16)
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 1946 / 1946 with `laika_data` (`FileObj::Read Bunny` needs it) |
-| score key (30 booleans) | 28 equal by counts / 28 by geometry / 29 draw correctly (`0` different, `0` fail; 4 / 4 dual-oracle) |
-| score subset (143 judged) | 136 / 132 / 142 (`0` fail; `0` undrawn and `1` wrong of 9,644 faces = `99.3%` draws; 40 / 40 dual-oracle) |
-| score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,246 equal (`91.9%`, `+101 / -0` vs Dec-08) / 174 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
-| score full pure `bop::apply` speed (2,705 booleans) | 40.99 ms geomean / 33.87 ms median / 1.74 s p95 / 12.45 s max (`0` timeouts) / 883.2 s CPU sum (`3.99x` faster than Dec-08 3,519.9 s) |
+| unit suite, from the repo root | 1955 / 1955 with `laika_data` (`FileObj::Read Bunny` needs it) |
+| score key (30 booleans) | 28 equal by counts / 28 by geometry / 30 draw correctly (`100.0%` draws: `0` undrawn, `0` wrong of 1,389 faces; `0` different, `0` fail; 4 / 4 dual-oracle) |
+| score subset (143 judged) | 136 / 132 / 143 (`100.0%` draws: `0` undrawn, `0` wrong of 9,644 faces; `0` fail; 40 / 40 dual-oracle) |
+| score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,271 equal (`93.0%`, `+126 / -0` vs Dec-08) / 149 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `McNeel` 40/40, `chair` 70/70, `forum` 35/35, `pair` 15/15, `timber joint` 379/379); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
+| score full pure `bop::apply` speed (2,705 booleans) | 36.78 ms geomean / 30.24 ms median / 1.62 s p95 / 7.46 s max (`0` timeouts) / 788.6 s CPU sum (`4.46x` faster than Dec-08 3,519.9 s) |
 | brep-bench, 581 cases | 557 pass / 24 built / `0` refused / `0` wrong / `0` crashed / `0` timeout (`581 / 581` = `100.00%`, identical as-is, `0` workarounds; vs OCCT 465 / 0 / 72 / 36 / 6 / 2) |
-| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 98 / 159 `where=N` equal (`61.6%`) / 38 volume-only / 23 different / `0` fail (`+29 / -0` vs Dec-08; 41 `where=occt`: 3 equal / 2 volume-only / 23 different / 13 fail) |
+| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 101 / 159 `where=N` equal (`63.5%`) / 35 volume-only / 23 different / `0` fail (`+32 / -0` vs Dec-08; 41 `where=occt`: 3 equal / 2 volume-only / 23 different / 13 fail) |
 
-Across all 465 common OCCT-passing `brep-bench` cases `laika_cpp` runs at 9.658 ms geomean vs OCCT 13.082 ms (`1.35x`
-faster) and 55.49 s wall sum vs OCCT 108.15 s (`1.95x` faster); across all 581 cases geomean is 15.27 ms, median
-10.37 ms, case-seconds sum 286.83 s (`integration/benchy` `PASS` in 38.99 s, 38.96 s `--one-core`). All 23 `brep-bench`
+Across all 465 common OCCT-passing `brep-bench` cases `laika_cpp` runs at 9.511 ms geomean vs OCCT 13.082 ms (`1.38x`
+faster) and 54.20 s wall sum vs OCCT 108.15 s (`2.00x` faster); across all 581 cases geomean is 15.05 ms, median
+10.15 ms, case-seconds sum 299.61 s (`integration/benchy` `PASS` in 39.05 s, 39.01 s `--one-core`). All 23 `brep-bench`
 categories are at 100% with `0` wrong and `0` workarounds (`boolean` 34/34, `chamfer` 41/41, `cnc` 5/5, `draft` 15/15,
 `edit` 52/52, `feature` 4/4, `fill` 2/2, `fillet` 43/43, `geometry` 20/20, `integration` 2/2, `loft` 7/7, `nurbs` 13/13,
 `offset` 63/63, `parts` 7/7, `primitives` 8/8, `scale` 15/15, `shell` 51/51, `singular` 12/12, `spline` 7/7,
@@ -39,9 +39,14 @@ The 23 remaining `where=N` `different` rows (`check: valid` on all 23; zero kern
 | `main_block#box` (`a-b, union, xor`), `#rot30x` (`a-b, intersection`), `#rot5z` (`b-a`) | 6 | Fine-mesh ray parity (`1e6..4e6` rays) across all 15 `main_block` booleans shows `< 0.14` mesh noise in `laika_cpp` vs `9.8..310.7` (up to `548`) volume error in OCCT's reference |
 | `16P-03303#box` (`intersection, xor`), `00015160_chamfer_12#sph` (`intersection`) | 3 | `1/1/1/1` geometrically identical solids: OCCT's `.brep` exported to STEP and integrated exactly matches `laika_cpp` to `< 1e-9` (`5.266338021` vs `5.266338017`; `1184.260087` vs `1184.260086`), while OCCT `BRepGProp` drifts |
 
-- Remaining `where=N` `volume-only` rows: 174 (`check: valid`, exact volume parity with OCCT, differing in edge/face
-  subdivision or seam-split counts: `NIST` 62, `OCCT data` 33, `BRepGround` 31, `BRepMFR` 25, `timber element` 11,
-  `Zero-To-CAD` 8, `timber joint` 3, `github` 1), plus 1 wrongly-drawn face out of 9,644 on `score subset`.
+- Remaining `where=N` `volume-only` rows: 149 (`check: valid`, exact volume parity with OCCT, differing in edge/face
+  subdivision or seam-split counts: `NIST` 45, `OCCT data` 33, `BRepGround` 31, `BRepMFR` 25, `Zero-To-CAD` 8,
+  `timber element` 6, `github` 1; `0` undrawn and `0` wrong faces on `score key` and `score subset`, `0` undrawn and
+  `6` wrong of 12,653 faces across the 209 geometry-measured `score full` rows).
+  Verified OCCT subdivision / tolerance artifacts among the remaining `volume-only` rows include `BRepMFR` fillet-blend
+  seam splits where OCCT leaves unmerged G1 seam paves or asymmetric `PutPavesOnCurve` orderings, `BRepGround` / `NIST`
+  grazing NURBS-on-quadric split-count differences where `5/149` already match `equal by geometry`, and `OCCT data`
+  coincident-tolerance paves where both solids enclose identical volume.
 - `file_step` writes and reads multi-shell solids with interior cavities as ISO 10303-42 `BREP_WITH_VOIDS` with
   `ORIENTED_CLOSED_SHELL('',*,#void_shell,.F.)` so cavities round-trip with exact hollow volume in `laika_cpp`,
   `brep-bench` `harness/mass`, and OCCT `STEPControl_Reader`.
@@ -52,7 +57,7 @@ The 23 remaining `where=N` `different` rows (`check: valid` on all 23; zero kern
   `fillet`, including open/crown blends and batched disjoint wedge booleans), `brep_tweak` (52/52 `edit`),
   `BRep::offset` / `brep_hollow` / `brep_thicken` / `brep_near` (63/63 `offset`, 51/51 `shell`, 24/24 `thicken`),
   and `integration` (`utah-teapot`, `benchy`: 2/2).
-- Later: remaining `volume-only` subdivision parity and the 1 remaining `subset` mesh face, healing at read as one step,
+- Later: remaining `volume-only` subdivision parity, healing at read as one step,
   history, removal of the old `brep_boolean` pipeline, proto, the Python and Rust ports.
 
 ## Method

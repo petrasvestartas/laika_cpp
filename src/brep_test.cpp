@@ -2036,6 +2036,53 @@ namespace laika_cpp {
         MINI_CHECK(std::abs(sheet.face_meshes()[0].area() - 1.0) < 1e-3);
     }
 
+    MINI_TEST("BRep", "Face Meshes Loose Edge") {
+        // using laika_cpp::BRep;
+        // using laika_cpp::Curve2d;
+        // using laika_cpp::Mesh;
+        // using laika_cpp::NurbsCurve;
+        // using laika_cpp::NurbsSurface;
+
+        // An edge that runs to and fro beside its straight pcurve on a curved face, inside its tolerance: the closest points
+        // of its samples fold back along the pcurve, their parameters do not.
+        std::vector<Point> flat, bumped;
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) {
+                flat.push_back(Point(1.5 * i - 1.0, 1.5 * j - 1.5, 0.0));
+                bumped.push_back(Point(1.5 * i - 1.0, 1.5 * j - 1.5, i == 1 && j == 1 ? 0.2 : 0.0));
+            }
+        BRep b;
+        const std::array<int, 2> surfaces = {b.add_surface(NurbsSurface::create(false, false, 2, 2, 3, 3, flat)), b.add_surface(NurbsSurface::create(false, false, 2, 2, 3, 3, bumped))};
+        const NurbsSurface surface = b.m_surfaces[surfaces[1]].nurbs();
+        const auto uv = [&](const Point& p) {
+            const auto [u0, u1] = surface.domain(0);
+            const auto [v0, v1] = surface.domain(1);
+            return Point(u0 + (u1 - u0) * (p[0] + 1.0) / 3.0, v0 + (v1 - v0) * (p[1] + 1.5) / 3.0, 0.0);
+        };
+        const std::vector<Point> wave = {Point(0, 0, 0), Point(1.5, 0.6, 0), Point(-0.5, -0.6, 0), Point(1, 0, 0)};
+        const std::vector<Point> corners = {Point(0, 0, 0), Point(1, 0, 0), Point(1, 1, 0), Point(0, 1, 0), Point(0, -1, 0), Point(1, -1, 0)};
+        for (const Point& p : corners)
+            b.add_vertex(p, 0.2);
+        const int shared = b.add_edge(b.add_curve_3d(NurbsCurve::create(false, 3, wave)), 0, 1, 0.5);
+        const std::vector<Point> wave_uv = {uv(wave[0]), uv(wave[1]), uv(wave[2]), uv(wave[3])};
+        b.add_pcurve(shared, surfaces[0], b.add_curve_2d(Curve2d(NurbsCurve::create(false, 3, wave_uv))));
+        b.add_pcurve(shared, surfaces[1], b.add_curve_2d(Curve2d::line(uv(wave[0])[0], uv(wave[0])[1], uv(wave[3])[0], uv(wave[3])[1])));
+        const std::array<std::array<int, 4>, 2> rings = {{{1, 2, 3, 0}, {0, 4, 5, 1}}};
+        for (int f = 0; f < 2; ++f) {
+            std::vector<BRepRef> wire = {{shared, f ? BRepOrientation::Reversed : BRepOrientation::Forward}};
+            for (int k = 0; k < 3; ++k) {
+                const Point &p = corners[rings[f][k]], &q = corners[rings[f][k + 1]];
+                wire.push_back({b.add_edge(b.add_curve_3d(Curve::line(p, q)), rings[f][k], rings[f][k + 1], 0.2), BRepOrientation::Forward});
+                b.add_pcurve(wire.back().index, surfaces[f], b.add_curve_2d(Curve2d::line(uv(p)[0], uv(p)[1], uv(q)[0], uv(q)[1])));
+            }
+            b.add_face(surfaces[f], {{b.add_wire(wire), BRepOrientation::Forward}});
+        }
+
+        const std::vector<Mesh> meshes = b.face_meshes();
+        MINI_CHECK(std::abs(meshes[0].area() - 1.0) < 1e-2);
+        MINI_CHECK(std::abs(meshes[1].area() - 1.0) < 0.25);
+    }
+
     MINI_TEST("BRep", "Face Polylines Box") {
         // using laika_cpp::BRep;
         // using laika_cpp::Polyline;

@@ -1993,8 +1993,8 @@ BRep screw(const BRep& solid, const Point& origin, const Vector& axis, double pi
     const double max_unit_step = clear_turns ? HALF_TURN : (2.0 * HALF_TURN / 3.0);
     const int steps = single_pass ? 1 : std::max(1, int(std::ceil(total / max_unit_step - 1e-9)));
     const double fuzzy = 0.0;
-    const double step = total / steps;
-    try {
+    const auto run_steps = [&](int n_steps) {
+        const double step = total / n_steps;
         bool whole = false;
         const BRep unit_span = through(
             solid, velocity, screw_contact,
@@ -2013,7 +2013,7 @@ BRep screw(const BRep& solid, const Point& origin, const Vector& axis, double pi
 
         BRep acc, block = unit_span;
         double block_span = step, placed = 0.0;
-        for (int rem = steps; rem > 0; rem >>= 1) {
+        for (int rem = n_steps; rem > 0; rem >>= 1) {
             if (rem & 1) {
                 BRep piece = block;
                 if (placed > 0.0)
@@ -2030,12 +2030,23 @@ BRep screw(const BRep& solid, const Point& origin, const Vector& axis, double pi
         }
         brep_make::checked(acc, "The screwed solid");
         return acc;
+    };
+    try {
+        return run_steps(steps);
     } catch (const std::exception&) {
-        if (!has_rev && !nonplanar)
+        if (!has_rev && !nonplanar) {
+            const int fine_steps = std::max(2, int(std::ceil(total / (HALF_TURN / 2.0) - 1e-9)));
+            if (fine_steps > steps) {
+                try {
+                    return run_steps(fine_steps);
+                } catch (const std::exception&) {
+                }
+            }
             return contour_detail::through_contact(
                 solid, velocity,
                 [&](const BRep& sheet) { return make_screw_spans(sheet, total, true); },
                 0.0, tol, false, true);
+        }
         throw;
     }
 }

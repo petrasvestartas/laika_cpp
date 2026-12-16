@@ -4,6 +4,7 @@
 #include "bop_ff.h"
 #include "brep_area.h"
 #include "brep_check.h"
+#include "brep_fillet.h"
 #include "brep_sweep.h"
 #include "mini_test.h"
 #include "xform.h"
@@ -559,6 +560,63 @@ MINI_TEST("BRep BOP", "Vertex Covering Where Its Pcurves Cross") {
     MINI_CHECK(beside.m_vertices[v].tolerance == b.m_vertices[v].tolerance);
 }
 
+MINI_TEST("BRep BOP", "Section End Settled On Its Merged Vertex") {
+    // PutPaveOnCurve: a straight section edge stopping short of the vertex its end was merged into ends at the vertex's foot on its line, on both faces; one within the operands' tolerance of its vertex stays.
+    for (double tolerance : {1e-7, 0.06}) {
+        BRep b = BRep::create_box(2, 2, 2);
+        BRepEdge& e = b.m_edges[0];
+        const auto [t0, t1] = b.edge_range(0);
+        for (BRepCurveOnSurface& pc : e.pcurves) {
+            const auto [p0, p1] = b.pcurve_range(pc, false);
+            pc.range = {p0, p1 - 0.05 * (p1 - p0) / (t1 - t0)};
+        }
+        e.range = {t0, t1 - 0.05};
+        b.m_vertices[e.end_vertex].tolerance = 0.1;
+        bop::settle_ends(b, {0}, tolerance);
+        const double end = tolerance < 0.05 ? t1 : t1 - 0.05;
+        MINI_CHECK(std::abs(b.edge_range(0).second - end) < 1e-12 && b.edge_range(0).first == t0);
+        MINI_CHECK(brep_check::deviation(b, 0) < 1e-12 && b.is_valid());
+    }
+    BRep closed = BRep::create_box(2, 2, 2);
+    const auto [c0, c1] = closed.edge_range(0);
+    BRepVertex& cv = closed.m_vertices[closed.m_edges[0].end_vertex];
+    cv.point = cv.point - closed.m_curves_3d[closed.m_edges[0].curve_3d_index].x() * 0.05;
+    cv.tolerance = 0.1;
+    bop::settle_ends(closed, {0}, 1e-7);
+    MINI_CHECK(closed.edge_range(0).first == c0 && closed.edge_range(0).second == c1);
+}
+
+MINI_TEST("BRep BOP", "Face Area Of An Open Loop") {
+    // Pcurves that end a vertex tolerance apart: the area is the one of the loop closed between them, wherever the plane has its origin and axes.
+    const std::array<std::array<Point, 2>, 4> lines = {{{Point(0, 0, 0), Point(0.97, 0, 0)}, {Point(1, 0.04, 0), Point(1, 1, 0)}, {Point(0.98, 1.01, 0), Point(0, 1, 0)}, {Point(-0.02, 0.96, 0), Point(0, 0.01, 0)}}};
+    double exact = 0.0;
+    for (int k = 0; k < 8; ++k) {
+        const Point &p = lines[k / 2][k % 2], &q = lines[(k + 1) / 2 % 4][(k + 1) % 2];
+        exact += 0.5 * (p[0] * q[1] - q[0] * p[1]);
+    }
+    for (double shift : {0.0, 7.0, -300.0})
+        for (int turn = 0; turn < 4; ++turn) {
+            const double c = std::cos(0.5 * turn * Tolerance::PI + 0.3), n = std::sin(0.5 * turn * Tolerance::PI + 0.3);
+            const Point origin(shift, 0.5 * shift, 0.0);
+            const Vector x(c, n, 0.0), y(-n, c, 0.0);
+            BRep b;
+            const int plane = b.add_surface(Surface::plane(origin, Vector(0, 0, 1), x));
+            const auto uv = [&](const Point& p) { return Point((p - origin).dot(x), (p - origin).dot(y), 0.0); };
+            std::vector<BRepRef> wire;
+            for (const Point& corner : {Point(0, 0, 0), Point(1, 0, 0), Point(1, 1, 0), Point(0, 1, 0)})
+                b.add_vertex(corner, 0.05);
+            for (int k = 0; k < 4; ++k) {
+                const Point p = uv(lines[k][0]), q = uv(lines[k][1]);
+                wire.push_back({b.add_edge(b.add_curve_3d(Curve::line(lines[k][0], lines[k][1])), k, (k + 1) % 4, 1e-7), BRepOrientation::Forward});
+                b.add_pcurve(wire.back().index, plane, b.add_curve_2d(Curve2d::line(p[0], p[1], q[0], q[1])));
+            }
+            b.add_face(plane, {{b.add_wire(wire), BRepOrientation::Forward}});
+            MINI_CHECK(std::abs(brep_area::face(b, 0) - exact) < 1e-9);
+        }
+    // A loop round a cylinder ends a whole period from where it starts: nothing to close.
+    MINI_CHECK(std::abs(brep_area::area(BRep::create_cylinder(1, 2)) - 6 * Tolerance::PI) < 1e-8);
+}
+
 MINI_TEST("BRep BOP", "Same Domain Faces Within Their Edges' Tolerances") {
     // AreFacesSameDomain: faces between the same edges are one where a point of the first is on the second within the tolerances of the faces and of those edges. A cylinder and one five millionths wider with edges loose by a hundred thousandth.
     const BRep a = BRep::create_cylinder(1, 2);
@@ -1030,4 +1088,83 @@ MINI_TEST("BRep BOP", "Inscribed Grazing Solid Subtracted Leaves Empty Solid") {
     const BRep cut = bop::apply(a, b, bop::Operation::Difference, 0.0, &rep_cut);
     MINI_CHECK(rep_empty.failure.empty() && empty.face_count() == 0);
     MINI_CHECK(rep_cut.solid && rep_cut.failure.empty() && std::abs(cut.volume_exact() + b.volume_exact() - a.volume_exact()) < 1e-6);
+}
+
+MINI_TEST("BRep BOP", "Rim Touching A Tilted Face") {
+    // PerformEF (IsPointInFace): the rim has a vertex where the face is within the tolerances of both, none where only the fuzzy value reaches it.
+    BRep drum = BRep::create_cylinder(1, 1);
+    drum.transform(Xform::rotation_z(1));
+    for (double gap : {1e-7, 2.5e-7}) {
+        const BRep box = BRep::create_box(1, 4, 4).transformed(Xform::translation(1, 0, 1) * Xform::rotation_y(-0.2) * Xform::translation(0.5 + gap, 0.1, 0.3));
+        bop::Report ru, rd;
+        const BRep sum = bop::apply(drum, box, bop::Operation::Union, 1e-7, &ru), rest = bop::apply(drum, box, bop::Operation::Difference, 1e-7, &rd);
+        const int touch = gap < 2e-7;
+        MINI_CHECK(ru.solid && sum.face_count() == 9 && sum.edge_count() == 15 + touch && sum.vertex_count() == 10 + touch);
+        MINI_CHECK(rd.solid && rest.face_count() == 3 && rest.edge_count() == 3 + touch && rest.vertex_count() == 2 + touch);
+    }
+}
+
+MINI_TEST("BRep BOP", "Turned Nurbs Rounds Without Extra Vertices") {
+    // PerformEF: an edge running from a vertex of a face along it, or along a round it is all but tangent to, ends there however far it runs; analytic and NURBS operands split alike.
+    const BRep block = brep_fillet::fillet(BRep::create_box(4, 4, 1), {{4, 0.5}, {5, 0.5}, {6, 0.5}, {7, 0.5}});
+    const std::array<bop::Operation, 3> operations = {bop::Operation::Union, bop::Operation::Intersection, bop::Operation::Difference};
+    const std::array<std::array<int, 3>, 3> counts = {{{50, 96, 48}, {18, 40, 24}, {32, 60, 36}}};
+    for (const BRep& a : {block, block.as_nurbs(false)})
+        for (int i = 0; i < 3; ++i) {
+            bop::Report report;
+            const BRep result = bop::apply(a, a.transformed(Xform::rotation_z(5, true)), operations[i], 1e-7, &report);
+            MINI_CHECK(report.solid && report.failure.empty());
+            MINI_CHECK(result.face_count() == counts[i][0] && result.edge_count() == counts[i][1] && result.vertex_count() == counts[i][2]);
+        }
+}
+
+MINI_TEST("BRep BOP", "FindSolutions Box Reach And UpdatePaveBlocks") {
+    BRep a = BRep::create_cylinder(0.10, 0.20).transformed(Xform::translation(0, 0, -0.20));
+    for (int i = 0; i < a.edge_count(); ++i) {
+        BRepEdge& e = a.m_edges[i];
+        if (e.degenerated)
+            continue;
+        const Curve& c = a.m_curves_3d[e.curve_3d_index];
+        const auto [t0, t1] = c.domain();
+        if (std::abs(c.point_at(0.5 * (t0 + t1))[2]) < 1e-9 && c.kind() == Curve::Kind::Circle) {
+            e.curve_3d_index = a.add_curve_3d(Curve(c.nurbs()));
+            e.range = {0.0, 0.0};
+            e.tolerance = 8e-4;
+            a.m_vertices[e.start_vertex].tolerance = 8e-4;
+            a.m_vertices[e.end_vertex].tolerance = 8e-4;
+        }
+    }
+    const BRep b = BRep::create_cylinder(0.09, 0.10).transformed(
+        Xform::translation(0.10, 0.0, -6e-5) * Xform::rotation_y(2.3, true) * Xform::rotation_x(-1.8, true) * Xform::translation(-0.09, 0, -0.10));
+    const bop::DS ds = bop::fill(a, b, 1e-7);
+    int top_in = -1, rim_splits = 0;
+    for (const bop::Face& f : ds.faces)
+        if (f.operand == 0 && ds.surface_of(f).kind() == Surface::Kind::Plane && std::abs(ds.surface_of(f).origin()[2]) < 1e-9)
+            top_in = static_cast<int>(f.in_blocks.size());
+    for (const bop::Edge& e : ds.edges)
+        if (e.operand == 1 && !e.degenerated)
+            rim_splits = std::max(rim_splits, static_cast<int>(e.blocks.size()));
+    MINI_CHECK(top_in == 0 && rim_splits == 2);
+
+    bop::Report ri, rd, ru;
+    const BRep inter = bop::apply(a, b, bop::Operation::Intersection, 1e-7, &ri);
+    const BRep diff = bop::apply(a, b, bop::Operation::Difference, 1e-7, &rd);
+    const BRep uni = bop::apply(a, b, bop::Operation::Union, 1e-7, &ru);
+    MINI_CHECK(ri.solid && ri.failure.empty() && brep_check::check(inter).valid());
+    MINI_CHECK(rd.solid && rd.failure.empty() && brep_check::check(diff).valid());
+    MINI_CHECK(ru.solid && ru.failure.empty() && brep_check::check(uni).valid());
+    MINI_CHECK(inter.face_count() == 4 && inter.edge_count() == 5 && inter.vertex_count() == 3);
+    MINI_CHECK(diff.face_count() == 6 && diff.edge_count() == 8 && diff.vertex_count() == 4);
+    MINI_CHECK(uni.face_count() == 5 && uni.edge_count() == 6 && uni.vertex_count() == 3);
+    double max_z = -1e9;
+    for (int i = 0; i < inter.edge_count(); ++i) {
+        if (inter.m_edges[i].degenerated)
+            continue;
+        const Curve& c = inter.m_curves_3d[inter.m_edges[i].curve_3d_index];
+        const auto [d0, d1] = inter.edge_range(i);
+        max_z = std::max({max_z, c.point_at(d0)[2], c.point_at(0.5 * (d0 + d1))[2], c.point_at(d1)[2]});
+    }
+    MINI_CHECK(max_z < 1e-6);
+    MINI_CHECK(std::abs(inter.volume_exact() + diff.volume_exact() - a.volume_exact()) < 1e-6);
+    MINI_CHECK(std::abs(uni.volume_exact() + inter.volume_exact() - (a.volume_exact() + b.volume_exact())) < 1e-6);
 }

@@ -334,6 +334,7 @@ struct Fold {
     /// Newton on two of theta, t, phi with the third held; `slope` takes the two's derivatives by the held one.
     bool cut(double x[3], int held, double slope[2] = nullptr) const {
         const int p = held == 0 ? 1 : 0, q = held == 2 ? 1 : 2;
+        double last = 1.0;
         for (int it = 0; it < 40; ++it) {
             double f[2], j[2][3];
             on_torus(x, f, j);
@@ -343,13 +344,16 @@ struct Fold {
             const double dp = -(f[0] * j[1][q] - j[0][q] * f[1]) / det, dq = -(j[0][p] * f[1] - j[1][p] * f[0]) / det;
             if (slope)
                 slope[0] = -(j[0][held] * j[1][q] - j[0][q] * j[1][held]) / det, slope[1] = -(j[0][p] * j[1][held] - j[1][p] * j[0][held]) / det;
-            if (std::abs(dp) + std::abs(dq) < 1e-11)
+            last = std::abs(dp) + std::abs(dq);
+            if (last < 1e-11)
                 return true;
             if (!(std::abs(dp) < 1.0 && std::abs(dq) < 1.0))
                 return false;
             x[p] += dp, x[q] += dq;
         }
-        return false;
+        double f[2], j[2][3];
+        on_torus(x, f, j);
+        return last < 1e-8 && std::abs(f[0]) + std::abs(f[1]) < 1e-12;
     }
 
     /// The angle round the tube, from the + offset through the outside of the end, of the offset's point (theta, t) seen from the torus's circle at phi; less the angle of this offset's own rim.
@@ -404,6 +408,7 @@ struct Fold {
                         (i + k == 1 ? first : third) = (i + k == 1 ? first : third) + (part(f.s, i, k) + part(f.n, i, k) * sigma) * (std::pow(e[0], i) * std::pow(e[1], k));
             out[0] = dot(first, part(f.s, 1, 0)), out[1] = dot(first, part(f.s, 0, 1)), out[2] = dot(third, value(f.n));
         };
+        double last = 1.0;
         for (int it = 0; it < 30; ++it) {
             double base[3], m[3][4], step[3];
             g(x, base);
@@ -416,14 +421,19 @@ struct Fold {
             }
             for (int i = 0; i < 3; ++i)
                 m[i][3] = -base[i];
-            if (!solve(m, step) || !(std::abs(step[0]) + std::abs(step[1]) + std::abs(step[2]) < 0.1))
+            if (!solve(m, step))
+                return false;
+            last = std::abs(step[0]) + std::abs(step[1]) + std::abs(step[2]);
+            if (!(last < 0.1))
                 return false;
             for (int i = 0; i < 3; ++i)
                 x[i] += step[i];
-            if (std::abs(step[0]) + std::abs(step[1]) + std::abs(step[2]) < 1e-12)
+            if (last < 1e-12)
                 return true;
         }
-        return false;
+        double base[3];
+        g(x, base);
+        return last < 1e-9 && std::abs(base[0]) + std::abs(base[1]) + std::abs(base[2]) < 1e-11;
     }
 };
 
@@ -548,10 +558,12 @@ std::vector<Notch> notches(const Carried& c, double r, int end, int side, double
             double m[3][4], step[3];
             for (int i = 0; i < 3; ++i)
                 m[i][0] = -da[0][i], m[i][1] = db[0][i], m[i][2] = db[1][i], m[i][3] = -gap[i];
-            require(solve(m, step) && std::abs(step[0]) + std::abs(step[1]) + std::abs(step[2]) < 0.1, FOLDED);
+            const bool solve_ok = solve(m, step);
+            const double sn = solve_ok ? std::abs(step[0]) + std::abs(step[1]) + std::abs(step[2]) : 1.0;
+            require(solve_ok && sn < 0.1, FOLDED);
             for (int i = 0; i < 3; ++i)
                 q[i] += step[i];
-            if (std::abs(step[0]) + std::abs(step[1]) + std::abs(step[2]) < 1e-13)
+            if (sn < 1e-13 || (it == 29 && sn < 1e-10 && norm(gap) < 1e-12))
                 break;
         }
         // The kept part of the cut lies on the half of the tube that closes the end: from Q to the end W of the loop on that side.
@@ -2514,6 +2526,7 @@ bool swallowtail_exact(const Fold& fold, double x[3]) {
                     (i + k == 1 ? first : third) = (i + k == 1 ? first : third) + (part(f.s, i, k) + part(f.n, i, k) * fold.sigma) * (std::pow(e[0], i) * std::pow(e[1], k));
         out[0] = dot(first, part(f.s, 1, 0)), out[1] = dot(first, part(f.s, 0, 1)), out[2] = dot(third, value(f.n));
     };
+    double last = 1.0;
     for (int it = 0; it < 35; ++it) {
         double base[3], m[3][4], step[3];
         g(x, base);
@@ -2523,11 +2536,15 @@ bool swallowtail_exact(const Fold& fold, double x[3]) {
             for (int i = 0; i < 3; ++i) m[i][k] = (moved[i] - base[i]) / 1e-6;
         }
         for (int i = 0; i < 3; ++i) m[i][3] = -base[i];
-        if (!solve3(m, step) || !(std::abs(step[0]) + std::abs(step[1]) + std::abs(step[2]) < 0.25)) return false;
+        if (!solve3(m, step)) return false;
+        last = std::abs(step[0]) + std::abs(step[1]) + std::abs(step[2]);
+        if (!(last < 0.25)) return false;
         for (int i = 0; i < 3; ++i) x[i] += step[i];
-        if (std::abs(step[0]) + std::abs(step[1]) + std::abs(step[2]) < 1e-13) return true;
+        if (last < 1e-13) return true;
     }
-    return false;
+    double base[3];
+    g(x, base);
+    return last < 1e-9 && std::abs(base[0]) + std::abs(base[1]) + std::abs(base[2]) < 1e-11;
 }
 
 struct CrossedBuilder {
@@ -2673,7 +2690,7 @@ struct CrossedBuilder {
             const double dt  = -(jab[0][0] * f1 - jab[1][0] * f0) / det;
             if (std::hypot(dth, dt) > 0.35) return false;
             th += dth; t += dt;
-            if (std::hypot(f0, f1) < 1e-13 && std::hypot(dth, dt) < 1e-12) {
+            if ((std::hypot(f0, f1) < 1e-13 && std::hypot(dth, dt) < 1e-12) || (it == 24 && std::hypot(f0, f1) < 1e-11 && std::hypot(dth, dt) < 1e-10)) {
                 if (std::hypot(th - uz, t - tz) > 0.65) return false;
                 th_out = th; t_out = t;
                 if (dth_dps) {
@@ -2725,7 +2742,7 @@ struct CrossedBuilder {
             const double dth = -(f0 * jab[1][1] - jab[0][1] * f1) / det;
             const double dt  = -(jab[0][0] * f1 - jab[1][0] * f0) / det;
             th += dth; t += dt;
-            if (std::hypot(f0, f1) < 1e-14 && std::hypot(dth, dt) < 1e-13) {
+            if ((std::hypot(f0, f1) < 1e-14 && std::hypot(dth, dt) < 1e-13) || (it == 24 && std::hypot(f0, f1) < 1e-11 && std::hypot(dth, dt) < 1e-10)) {
                 th_out = th; t_out = t;
                 if (dth_dps) {
                     const double r_p0 = -s * std::cos(phi), r_p1 = -s * std::sin(phi);
@@ -2862,7 +2879,7 @@ struct CrossedBuilder {
             for (int d = 0; d < 3; ++d) {
                 m[d][0] = pbu[d]; m[d][1] = -pwu[d]; m[d][2] = -pwv[d]; m[d][3] = -gap[d];
             }
-            if (norm(gap) < 1e-13) {
+            if (norm(gap) < 1e-13 || (it == 24 && norm(gap) < 1e-11)) {
                 if (slope) {
                     double ms[3][4];
                     for (int d = 0; d < 3; ++d) {
@@ -4158,11 +4175,15 @@ struct CrossedBuilder {
                     if (i == 0) { x[0] = xp.front()[0]; x[1] = xp.front()[1]; x[2] = xp.front()[2]; }
                     if (i == n) { x[0] = xp.back()[0];  x[1] = xp.back()[1];  x[2] = xp.back()[2]; }
                     double sl[3]{};
-                    if ((i == 0 || i == n) && !solve_xi(xi, x, sl)) {
-                        q[i] = i == 0 ? xp.front() : xp.back();
-                        has_d[i] = 0;
+                    const bool ok = solve_xi(xi, x, sl);
+                    if (i == 0 || i == n) {
+                        const auto& end = i == 0 ? xp.front() : xp.back();
+                        const bool drifted = !ok || norm(fold.offset(x[0], x[1]) - fold.offset(end[0], end[1])) > 1e-9;
+                        q[i] = drifted ? end : std::array<double, 3>{x[0], x[1], x[2]};
+                        if (drifted) has_d[i] = 0;
+                        else d1[i] = {{sl[0], sl[1], sl[2]}};
                     } else {
-                        require(solve_xi(xi, x, sl), "CapCut node solve");
+                        require(ok, "CapCut node solve");
                         q[i] = {x[0], x[1], x[2]}; d1[i] = {{sl[0], sl[1], sl[2]}};
                     }
                 }
@@ -4327,11 +4348,15 @@ struct CrossedBuilder {
                 double y[4];
                 for (int d = 0; d < 4; ++d) y[d] = i == 0 ? yp.front()[d] : (i == n ? yp.back()[d] : yp[kz][d] + af * (yp[kz + 1][d] - yp[kz][d]));
                 double sl[4]{};
-                if ((i == 0 || i == n) && !solve_xi(xi, y, sl)) {
-                    q[i] = i == 0 ? yp.front() : yp.back();
-                    has_d[i] = 0;
+                const bool ok = solve_xi(xi, y, sl);
+                if (i == 0 || i == n) {
+                    const auto& end = i == 0 ? yp.front() : yp.back();
+                    const bool drifted = !ok || norm(foldA.offset(y[0], y[1]) - foldA.offset(end[0], end[1])) > 1e-9;
+                    q[i] = drifted ? end : std::array<double, 4>{y[0], y[1], y[2], y[3]};
+                    if (drifted) has_d[i] = 0;
+                    else d1[i] = {{sl[0], sl[1], sl[2], sl[3]}};
                 } else {
-                    require(solve_xi(xi, y, sl), "SideSide node solve");
+                    require(ok, "SideSide node solve");
                     q[i] = {y[0], y[1], y[2], y[3]};
                     d1[i] = {{sl[0], sl[1], sl[2], sl[3]}};
                 }
@@ -4472,14 +4497,14 @@ struct CrossedBuilder {
                     const double h = un[a + 1] - un[a], um = 0.5 * (un[a] + un[a + 1]);
                     if (skip_pt(un[a], tn[bq]) && skip_pt(um, tn[bq]) && skip_pt(un[a + 1], tn[bq])) continue;
                     const V3 mid = (jet(a, bq, 0, 0) + jet(a + 1, bq, 0, 0)) * 0.5 + (jet(a, bq, 1, 0) - jet(a + 1, bq, 1, 0)) * (5.0 * h / 32.0) + (jet(a, bq, 2, 0) + jet(a + 1, bq, 2, 0)) * (h * h / 32.0);
-                    su[a] = norm(mid - offset(um, tn[bq])) > 0.5 * tolerance;
+                    su[a] = norm(mid - offset(um, tn[bq])) > 0.25 * tolerance;
                 }
             for (int bq = 0; bq < nv; ++bq)
                 for (int a = 0; a <= na && !st[bq]; ++a) {
                     const double h = tn[bq + 1] - tn[bq], vm = 0.5 * (tn[bq] + tn[bq + 1]);
                     if (skip_pt(un[a], tn[bq]) && skip_pt(un[a], vm) && skip_pt(un[a], tn[bq + 1])) continue;
                     const V3 mid = (jet(a, bq, 0, 0) + jet(a, bq + 1, 0, 0)) * 0.5 + (jet(a, bq, 0, 1) - jet(a, bq + 1, 0, 1)) * (5.0 * h / 32.0) + (jet(a, bq, 0, 2) + jet(a, bq + 1, 0, 2)) * (h * h / 32.0);
-                    st[bq] = norm(mid - offset(un[a], vm)) > 0.5 * tolerance;
+                    st[bq] = norm(mid - offset(un[a], vm)) > 0.25 * tolerance;
                 }
             if (std::find(su.begin(), su.end(), 1) == su.end() && std::find(st.begin(), st.end(), 1) == st.end())
                 break;
@@ -4677,7 +4702,7 @@ struct CrossedBuilder {
                     const V3 mid = (g0[0][0] + g1[0][0]) * 0.5 + (g0[1][0] - g1[1][0]) * (5 * h / 32) + (g0[2][0] + g1[2][0]) * (h * h / 64);
                     V3 pe, pu, pv;
                     require(eval_umbilic_pt(uz, tz, um, vn[bq], pe, pu, pv), "polar mid u");
-                    su[a] = norm(mid - pe) > 0.35 * tolerance;
+                    su[a] = norm(mid - pe) > 0.2 * tolerance;
                 }
             for (int bq = 0; bq < nv; ++bq)
                 for (int a = 0; a <= na && !sv_sp[bq]; ++a) {
@@ -4686,7 +4711,7 @@ struct CrossedBuilder {
                     const V3 mid = (g0[0][0] + g1[0][0]) * 0.5 + (g0[0][1] - g1[0][1]) * (5 * h / 32) + (g0[0][2] + g1[0][2]) * (h * h / 64);
                     V3 pe, pu, pv;
                     require(eval_umbilic_pt(uz, tz, un[a], vm, pe, pu, pv), "polar mid v");
-                    sv_sp[bq] = norm(mid - pe) > 0.35 * tolerance;
+                    sv_sp[bq] = norm(mid - pe) > 0.2 * tolerance;
                 }
             if (std::find(su.begin(), su.end(), 1) == su.end() && std::find(sv_sp.begin(), sv_sp.end(), 1) == sv_sp.end())
                 break;
@@ -5786,7 +5811,7 @@ struct CrossedBuilder {
                                             const V3 mid = (g0[0][0] + g1[0][0]) * 0.5 + (g0[1][0] - g1[1][0]) * (5 * h / 32) + (g0[2][0] + g1[2][0]) * (h * h / 64);
                                             V3 pe, pu, pv;
                                             if (!eval_warp_jet1(um, vn_w[bq], pe, pu, pv)) return false;
-                                            su[a] = norm(mid - pe) > 0.45 * tolerance;
+                                            su[a] = norm(mid - pe) > 0.2 * tolerance;
                                         }
                                     for (int bq = 0; bq < nb; ++bq)
                                         for (int a = 0; a <= na && !sv_sp[bq]; ++a) {
@@ -5795,7 +5820,7 @@ struct CrossedBuilder {
                                             const V3 mid = (g0[0][0] + g1[0][0]) * 0.5 + (g0[0][1] - g1[0][1]) * (5 * h / 32) + (g0[0][2] + g1[0][2]) * (h * h / 64);
                                             V3 pe, pu, pv;
                                             if (!eval_warp_jet1(un_w[a], vm, pe, pu, pv)) return false;
-                                            sv_sp[bq] = norm(mid - pe) > 0.45 * tolerance;
+                                            sv_sp[bq] = norm(mid - pe) > 0.2 * tolerance;
                                         }
                                     if (std::find(su.begin(), su.end(), 1) == su.end() && std::find(sv_sp.begin(), sv_sp.end(), 1) == sv_sp.end())
                                         break;
@@ -5859,7 +5884,7 @@ struct CrossedBuilder {
                                         const double f = (xv - dom0) / (dom1 - dom0);
                                         return to_warp_uv(uv_st[0] + (uv_en[0] - uv_st[0]) * f, uv_st[1] + (uv_en[1] - uv_st[1]) * f);
                                     }, dev);
-                                    if (dev > 0.8 * tolerance) return false;
+                                    if (dev > 0.5 * tolerance) return false;
                                 }
                                 const int sid = b.add_surface(surf_w);
                                 std::vector<brep_make::Use> loop;
@@ -6009,7 +6034,7 @@ struct CrossedBuilder {
                                         worst = std::max(worst, patch.point_at(psm[0], psm[1]).distance(world.point_at(xm), 0.0));
                                         worst_2d = std::max(worst_2d, psm.distance(ps_ex, 0.0));
                                     }
-                                    if (worst <= 0.8 * tolerance && worst_2d <= 3e-6) break;
+                                    if (worst <= 0.5 * tolerance && worst_2d <= 1e-6) break;
                                 }
                                 require(pc_nurbs.is_valid(), "polar pcurve invalid");
                                 custom_pcs[k] = Curve2d(pc_nurbs);
@@ -6337,7 +6362,7 @@ struct CrossedBuilder {
                         for (int i = 0; i <= na0; ++i) an.push_back(i == na0 ? a1 : a0 + (a1 - a0) * i / na0);
                         for (int j = 0; j <= nb0; ++j) bn.push_back(j == nb0 ? b1 : b0 + (b1 - b0) * j / nb0);
                         std::vector<std::array<std::array<V3, 3>, 3>> grid;
-                        const double s_tol = has_sw ? (0.2 * tolerance) : (0.45 * tolerance);
+                        const double s_tol = 0.2 * tolerance;
                         auto skip_sh = [&](double al, double be) {
                             const double uq = mode == 0 ? (env.lo.at(be) + al * (env.hi.at(be) - env.lo.at(be))) : al;
                             const double tq = mode == 0 ? be : (env.lo.at(al) + be * (env.hi.at(al) - env.lo.at(al)));
@@ -6483,7 +6508,7 @@ struct CrossedBuilder {
                                 }
                             };
                             NurbsCurve pc_nurbs;
-                            for (int n = 2; n <= 128; n *= 2) {
+                            for (int n = 4; n <= 128; n *= 2) {
                                 const double hs = (dom1 - dom0) / n;
                                 std::vector<nurbs_hermite::QuinticSpan> sp(n);
                                 for (int i = 0; i < n; ++i) {
@@ -6509,7 +6534,7 @@ struct CrossedBuilder {
                                     worst = std::max(worst, ps.distance(pw, 0.0));
                                     worst_2d = std::max(worst_2d, abm.distance(psi_inv(um, tm), 0.0));
                                 }
-                                if (worst <= std::min(0.8 * tolerance, 2.0 * s_tol + 0.1 * tolerance) && worst_2d <= (has_sw ? 1e-6 : 3e-6)) break;
+                                if (worst <= std::min(0.5 * tolerance, 2.0 * s_tol + 0.08 * tolerance) && worst_2d <= 1e-6) break;
                             }
                             require(pc_nurbs.is_valid(), "sheared pcurve invalid");
                             custom_pcs[k] = Curve2d(pc_nurbs);

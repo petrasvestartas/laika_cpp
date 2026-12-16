@@ -300,6 +300,16 @@ MINI_TEST("Intersection Analytic", "Light Sections") {
     MINI_CHECK(kinds(ellipse, {Shape::Ellipse}) && within(ellipse, 1e-8) && heaviest(ellipse) <= 40);
 }
 
+MINI_TEST("Intersection Analytic", "Torus Loop Through Its Start") {
+    // The loop starts inside a patch of the torus and leaves it on both sides: one piece, not two that meet at the start.
+    for (double side : {-1.0, 1.0}) {
+        const Surface patch = Surface::torus(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 4.8, 0.2, {side < 0 ? -0.4 : 0.1, side < 0 ? -0.1 : 0.4, Tolerance::PI, 1.5 * Tolerance::PI});
+        const Surface plane = Surface::plane(Point(4.6, side * 1.39, -0.1), Vector(-0.17, side * 0.98, 0.09), Vector(0.98, side * 0.17, 0));
+        const Result cut = surface_surface(patch, plane, 1e-7);
+        MINI_CHECK(kinds(cut, {Shape::Nurbs}) && within(cut, 1e-8));
+    }
+}
+
 MINI_TEST("Intersection Analytic", "Exact Sections") {
     // A cylinder and a cone about one sphere meet in two ellipses.
     const double a = pi / 6;

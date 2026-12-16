@@ -37,20 +37,47 @@ double face(const BRep& b, int face_index, double tolerance) {
     };
     std::vector<Piece> pieces;
     double left = 1e300, scale = 0.0;
-    for (const BRepRef& w : f.wires)
+    // Pcurves that end a vertex tolerance apart leave the loop open, and the area would depend on where the integral along u
+    // starts: the segment between them closes it where it lies at their vertex, not where it would cross a whole period.
+    const auto close = [&](const Point& from, const Point& to, int vertex) {
+        const BRepVertex& v = b.m_vertices[vertex];
+        const double gap = from.distance(to);
+        if (gap <= 1e-14 * std::max({1.0, std::abs(to[0]), std::abs(to[1])}))
+            return;
+        const auto off = [&](const Point& q) { return s.point_at(q[0], q[1]).distance(v.point); };
+        if (off(Point(0.5 * (from[0] + to[0]), 0.5 * (from[1] + to[1]), 0.0)) <= 2.0 * std::max({v.tolerance, off(from), off(to)}) + 1e-7)
+            pieces.push_back({Curve2d::line(from[0], from[1], to[0], to[1]), 1.0});
+    };
+    for (const BRepRef& w : f.wires) {
+        Point first, last;
+        int first_vertex = -1, last_vertex = -1;
         for (const BRepRef& r : b.wire_edges(w)) {
             if (r.orientation == BRepOrientation::Internal || r.orientation == BRepOrientation::External)
                 continue;
-            for (const BRepCurveOnSurface& use : b.m_edges[r.index].pcurves) {
+            const BRepEdge& e = b.m_edges[r.index];
+            const bool reversed = r.orientation == BRepOrientation::Reversed;
+            for (const BRepCurveOnSurface& use : e.pcurves) {
                 if (use.surface_index != f.surface_index)
                     continue;
-                const bool second = use.curve_2d_index_2 >= 0 && r.orientation == BRepOrientation::Reversed;
-                pieces.push_back({b.pcurve(use, second), r.orientation == BRepOrientation::Forward ? 1.0 : -1.0});
-                const AABB box = pieces.back().curve.aabb();
+                const Curve2d curve = b.pcurve(use, use.curve_2d_index_2 >= 0 && reversed);
+                const auto [t0, t1] = curve.domain();
+                const Point start = curve.point_at(reversed ? t1 : t0);
+                const int vertex = reversed ? e.end_vertex : e.start_vertex;
+                if (last_vertex < 0)
+                    first = start, first_vertex = vertex;
+                else if (last_vertex == vertex)
+                    close(last, start, vertex);
+                last = curve.point_at(reversed ? t0 : t1);
+                last_vertex = reversed ? e.start_vertex : e.end_vertex;
+                pieces.push_back({curve, reversed ? -1.0 : 1.0});
+                const AABB box = curve.aabb();
                 left = std::min(left, box.cx - box.hx);
                 scale = std::max({scale, box.hx, box.hy});
             }
         }
+        if (last_vertex >= 0 && last_vertex == first_vertex)
+            close(last, first, first_vertex);
+    }
     const auto density = [&](double u, double v) {
         const std::vector<Vector> d = s.evaluate(u, v, 1);
         return d[2].cross(d[1]).magnitude();
