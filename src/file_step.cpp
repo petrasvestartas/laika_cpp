@@ -1342,6 +1342,7 @@ class StepReader {
     std::unordered_map<int, Vector> dir_cache; // Directions by id.
     std::unordered_map<int, Axis2> ax_cache; // Frames by id.
     std::unordered_map<int, NurbsSurface> offset_srf_cache; // Offset B-spline surfaces by id.
+    mutable std::optional<double> file_uncertainty; // uncertainty(), found once.
 
 public:
 
@@ -1399,11 +1400,16 @@ public:
     /// Length of the first UNCERTAINTY_MEASURE_WITH_UNIT, else 0.
     double uncertainty() const {
 
+        if (file_uncertainty)
+            return *file_uncertainty;
+
+        file_uncertainty = 0.0;
+
         for (int id : sf.ids_of_type("UNCERTAINTY_MEASURE_WITH_UNIT")) {
             const std::vector<double> value = measure_nums(get(id)->find("UNCERTAINTY_MEASURE_WITH_UNIT"));
 
             if (!value.empty())
-                return value[0];
+                return *(file_uncertainty = value[0]);
         }
 
         return 0.0;
