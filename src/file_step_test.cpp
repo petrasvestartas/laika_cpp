@@ -1235,6 +1235,32 @@ MINI_TEST("FileStep", "BRep Read Degenerated Edge At A Pole Off Its Vertex") {
     MINI_CHECK(shapes.size() == 1 && shapes[0].edge_count() == 7);
     MINI_CHECK(std::count_if(shapes[0].m_edges.begin(), shapes[0].m_edges.end(), [](const auto& edge) { return edge.degenerated; }) == 1);
 }
+MINI_TEST("FileStep", "BRep Read Degenerated Edge At The Apex Of A Spindle Torus") {
+    // The upper half of a torus that crosses its axis, cut by two planes through it: the meridians meet at the apex 120 degrees up the tube, half a turn apart in u.
+    const auto shapes = step_read_text(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(3.,0.,0.));#3=CARTESIAN_POINT('',(-3.,0.,0.));\n"
+        "#4=CARTESIAN_POINT('',(0.,0.,1.7320508075688772));#5=CARTESIAN_POINT('',(-1.,0.,0.));#6=CARTESIAN_POINT('',(1.,0.,0.));\n"
+        "#7=DIRECTION('',(0.,0.,1.));#8=DIRECTION('',(1.,0.,0.));#9=DIRECTION('',(-1.,0.,0.));#10=DIRECTION('',(0.,1.,0.));#11=DIRECTION('',(0.,-1.,0.));\n"
+        "#12=AXIS2_PLACEMENT_3D('',#1,#7,#8);#13=AXIS2_PLACEMENT_3D('',#5,#10,#9);#14=AXIS2_PLACEMENT_3D('',#6,#11,#8);#15=AXIS2_PLACEMENT_3D('',#1,#11,#8);\n"
+        "#16=TOROIDAL_SURFACE('',#12,1.,2.);#17=PLANE('',#12);#18=PLANE('',#15);\n"
+        "#19=CIRCLE('',#12,3.);#20=CIRCLE('',#13,2.);#21=CIRCLE('',#14,2.);#22=VECTOR('',#9,1.);#23=LINE('',#2,#22);\n"
+        "#24=VERTEX_POINT('',#2);#25=VERTEX_POINT('',#3);#26=VERTEX_POINT('',#4);\n"
+        "#27=EDGE_CURVE('',#24,#25,#19,.T.);#28=EDGE_CURVE('',#25,#26,#20,.T.);#29=EDGE_CURVE('',#24,#26,#21,.T.);#30=EDGE_CURVE('',#24,#25,#23,.T.);\n"
+        "#31=ORIENTED_EDGE('',*,*,#27,.T.);#32=ORIENTED_EDGE('',*,*,#28,.T.);#33=ORIENTED_EDGE('',*,*,#29,.F.);#34=ORIENTED_EDGE('',*,*,#27,.F.);\n"
+        "#35=ORIENTED_EDGE('',*,*,#30,.T.);#36=ORIENTED_EDGE('',*,*,#30,.F.);#37=ORIENTED_EDGE('',*,*,#29,.T.);#38=ORIENTED_EDGE('',*,*,#28,.F.);\n"
+        "#39=EDGE_LOOP('',(#31,#32,#33));#40=EDGE_LOOP('',(#34,#35));#41=EDGE_LOOP('',(#36,#37,#38));\n"
+        "#42=FACE_OUTER_BOUND('',#39,.T.);#43=FACE_OUTER_BOUND('',#40,.T.);#44=FACE_OUTER_BOUND('',#41,.T.);\n"
+        "#45=ADVANCED_FACE('',(#42),#16,.T.);#46=ADVANCED_FACE('',(#43),#17,.F.);#47=ADVANCED_FACE('',(#44),#18,.T.);\n"
+        "#48=CLOSED_SHELL('',(#45,#46,#47));#49=MANIFOLD_SOLID_BREP('',#48);\nENDSEC;\nEND-ISO-10303-21;\n", "spindle_torus.step");
+    const double pi = std::numbers::pi;
+    MINI_CHECK(shapes.size() == 1 && shapes[0].is_solid());
+    MINI_CHECK(std::count_if(shapes[0].m_edges.begin(), shapes[0].m_edges.end(), [](const auto& edge) { return edge.degenerated; }) == 1);
+    MINI_CHECK(std::abs(shapes[0].volume_exact() - (4.0 * pi * pi / 3.0 + 1.5 * std::sqrt(3.0) * pi)) < 1e-6);
+    // The half of the torus the face covers is the one its meridians bound: a drill through it ends on the dome. The volume is the dome's height integrated over the drill's disc.
+    const BRep drill = BRep::create_cylinder(0.4, 4.0).transformed(Xform::translation(0.1, 0.5, -1.0));
+    MINI_CHECK(std::abs(brep_measure::volume(bop::apply(shapes[0], drill, bop::Operation::Intersection)) - 0.974457025083) < 1e-6);
+}
 MINI_TEST("FileStep", "BRep Read Degenerated Edges Where The Surface's Resolution Opens A Gap") {
     // a face of screw_driver1.stp, a rational surface: BSplSLib::Resolution closes the gaps of 6e-9 in uv at two vertices and opens those of 7e-6 and 2e-5 at two others
     const auto shapes = step_read_text(step_fixture("collapsed_corners.step"), "collapsed_corners.step");

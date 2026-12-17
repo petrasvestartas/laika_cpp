@@ -864,6 +864,16 @@ static double chart_u_of_angle(double ang, int q0) {
     return spanf + arc_param_of_angle((q - spanf) * PI_2);
 }
 
+/// Angle of a chart coordinate, the inverse of chart_u_of_angle.
+static double angle_of_chart_u(double u, int q0) {
+
+    const double spanf = std::floor(u);
+    const double t = u - spanf;
+    const double side = std::sqrt(2.0) * t * (1.0 - t);
+
+    return (q0 + spanf) * PI_2 + std::atan2(t * t + side, (1.0 - t) * (1.0 - t) + side);
+}
+
 /// Cos, sin and weight of the quarter-arc chart nodes from quarter q0: even nodes on the arc, odd nodes at the tangent corners.
 static std::tuple<std::vector<double>, std::vector<double>, std::vector<double>> arc_nodes(double q0, int nspans) {
 
@@ -3026,7 +3036,7 @@ static Point chart_eval(const AnFace& an, const Window& w, const Point& q) {
 
     const bool angular = an.kind == 4 || an.kind == 5;
 
-    return an_eval(an, (w.su0 + q[0]) * PI_2, angular ? (w.sv0 + q[1]) * PI_2 : q[1]);
+    return an_eval(an, angle_of_chart_u(q[0], w.su0), angular ? angle_of_chart_u(q[1], w.sv0) : q[1]);
 }
 
 /// Edges of a loop shifted by whole turns so each meets the one before, from an edge leaving a pole or apex on: the angle is free there, so the loop closes through it.
