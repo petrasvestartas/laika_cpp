@@ -3244,7 +3244,8 @@ struct Filler {
                     if (gone[sb])
                         continue;
                     const PaveBlock &a = ds.blocks[sa], &b = ds.blocks[sb];
-                    const double lim = ds.block_tolerance(a) + ds.block_tolerance(b) + ds.fuzzy + (alike(a, b) ? 2.0 * std::max(tol(ends.first), tol(ends.second)) : 0.0);
+                    // Two pieces of one closed section have the same ends however far they run from each other.
+                    const double lim = ds.block_tolerance(a) + ds.block_tolerance(b) + ds.fuzzy + (a.curve != b.curve && alike(a, b) ? 2.0 * std::max(tol(ends.first), tol(ends.second)) : 0.0);
                     if (!coincide(a, b, lim))
                         continue;
                     gone[sb] = true;

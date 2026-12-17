@@ -1465,3 +1465,18 @@ MINI_TEST("BRep BOP", "Rounded Ring Minus Its Turned Copy As NURBS") {
         }
     }
 }
+
+MINI_TEST("BRep BOP", "Closed Section Beside A Loose Corner") {
+    // ForceInterfEE: the circle of the ball on the top passes 1.54 beside a corner that reaches 2, and is cut where it is nearest: its two arcs between the corner and the seam are not one edge.
+    BRep box = BRep::create_box(10, 10, 10);
+    for (BRepVertex& v : box.m_vertices)
+        if (v.point.distance(Point(5, 5, 5)) < 1e-9)
+            v.tolerance = 2.0;
+    const double half = 16.0 / 3.0 * Tolerance::PI;
+    for (const auto& [op, volume] : {std::pair{bop::Operation::Intersection, half}, std::pair{bop::Operation::Union, 1000.0 + half}, std::pair{bop::Operation::Difference, 1000.0 - half}}) {
+        bop::Report report;
+        const BRep result = bop::apply(box, moved(BRep::create_sphere(2), 2.5, 2.5, 5), op, 1e-7, &report);
+        MINI_CHECK(report.solid && report.failure.empty());
+        MINI_CHECK(std::abs(brep_check::solid_volume(result) - volume) < 1e-6);
+    }
+}
