@@ -316,7 +316,7 @@ struct Filler {
             return std::find(edges.begin(), edges.end(), e) != edges.end();
         };
         for (const Extent& r : extents)
-            if (ds.real(r.vertex) == rv && (mode == 0 || r.ef == (mode == 2))) {
+            if (ds.real(r.vertex) == rv && (mode != 2 || r.ef)) {
                 const bool match = r.ef
                     ? ((r.s2 == ia && has_edge(ib, r.s1)) || (r.s2 == ib && has_edge(ia, r.s1)))
                     : ((has_edge(ia, r.s1) && has_edge(ib, r.s2)) || (has_edge(ib, r.s1) && has_edge(ia, r.s2)));
@@ -336,7 +336,7 @@ struct Filler {
         };
         double out = 0.0;
         for (const Extent& r : extents)
-            if (ds.real(r.vertex) == rv && (mode == 0 || r.ef == (mode == 2))) {
+            if (ds.real(r.vertex) == rv && (mode != 2 || r.ef)) {
                 const bool match = r.ef
                     ? ((r.s2 == ia && has_edge(ib, r.s1)) || (r.s2 == ib && has_edge(ia, r.s1)))
                     : ((has_edge(ia, r.s1) && has_edge(ib, r.s2)) || (has_edge(ib, r.s1) && has_edge(ia, r.s2)));
@@ -1626,11 +1626,14 @@ struct Filler {
             }
             if (!in_face)
                 continue;
+            // The sections of the edge's faces with this one leave them within the common part: there they end at the vertex.
+            if (d <= tol(v))
+                extents.push_back({e, fid, v, reach, true});
             if (d < limit && s.point_at(uv[0], uv[1]).distance(p) < std::max(1e-9, 1e-11 * extent(c, pb))) {
-                grow(v, d);
-                // PerformEF meets the paves as it found them: a vertex of its own making is fused there instead (TreatNewVertices) and extends still.
-                if (std::any_of(extents.begin(), extents.end(), [&](const Extent& r) { return !r.ef && ds.real(r.vertex) == ds.real(v); }))
+                // PerformEF meets the paves as it found them: a vertex of its own making is fused there instead (TreatNewVertices) and extends still, as does one whose ball holds the crossing.
+                if (d > tol(v) && std::any_of(extents.begin(), extents.end(), [&](const Extent& r) { return !r.ef && ds.real(r.vertex) == ds.real(v); }))
                     avoid_extension.push_back(ds.real(v));
+                grow(v, d);
             }
             return;
         }

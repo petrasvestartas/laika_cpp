@@ -483,6 +483,21 @@ MINI_TEST("Bop FF", "Vertex Of Two Crossings Reaches Its Section") {
     MINI_CHECK(ds.vertices[cut].point.distance(Point(-1e-4, -1e-4, h)) < 1e-9 && std::abs(ds.vertices[cut].tolerance - 4e-4) < 1e-8);
 }
 
+MINI_TEST("Bop FF", "Vertex Of Crossing Edges Reaches Their Faces' Sections") {
+    // ExtendedTolerance: an edge of a box crosses a corner's loose edge, one of its faces at a shallow angle. The walls' sections with that face leave the walls where the loose edge
+    // comes within its tolerance of it, up to 1e-3 off: they end at the vertex of the two edges all the same.
+    for (double sine : {0.25, 0.1}) {
+        const BRep box = BRep::create_box(0.1, 0.1, 0.1).transformed(Xform::translation(-1e-4, 0, 0.02) * Xform::rotation_y(-std::asin(sine)) * Xform::translation(0.05, 0, -0.05));
+        const bop::DS ds = bop::fill(corner(1e-4, 1.2e-4, 90), box, 0.0);
+        const int cut = ds.edges[0].blocks.size() == 2 ? ds.blocks[ds.edges[0].blocks[0]].last.vertex : 0;
+        int sections = 0, from_cut = 0;
+        for (const bop::PaveBlock& k : ds.blocks)
+            if (k.curve >= 0)
+                ++sections, from_cut += k.first.vertex == cut || k.last.vertex == cut;
+        MINI_CHECK(sections == 4 && from_cut == 4);
+    }
+}
+
 MINI_TEST("Bop FF", "Quadrics Swept Through The Angle Origin") {
     // IntAna_IntQuadQuad: a section that is not there at every angle starts at a root of its discriminant and has no vertex at angle 0; nor has one at the origin of the surface it is not swept over.
     const auto face = [](const Surface& s) {
