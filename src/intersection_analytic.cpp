@@ -15,6 +15,26 @@ constexpr double angular = 1e-12;
 constexpr double infinity = std::numeric_limits<double>::infinity();
 const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
 
+// A handful of values without the heap.
+template <class T>
+struct Few {
+    std::array<T, 12> held{};
+    size_t count = 0;
+
+    Few() = default;
+    Few(size_t n, const T& value) : count(n) { std::fill_n(held.begin(), n, value); }
+    Few(std::initializer_list<T> values) : count(values.size()) { std::copy(values.begin(), values.end(), held.begin()); }
+
+    size_t size() const { return count; }
+    bool empty() const { return count == 0; }
+    T& operator[](size_t i) { return held[i]; }
+    const T& operator[](size_t i) const { return held[i]; }
+    T* begin() { return held.data(); }
+    T* end() { return held.data() + count; }
+    const T* begin() const { return held.data(); }
+    const T* end() const { return held.data() + count; }
+};
+
 xyz unit(const xyz& v) {
     const double l = v.length();
     return l > 0 ? v / l : v;
@@ -140,7 +160,7 @@ std::pair<double, double> parameters(const Surface& surface, const xyz& p) {
 }
 
 // The points of a surface without an angle of their own: the poles of a sphere, the apex of a cone.
-std::vector<xyz> singular(const Surface& s) {
+Few<xyz> singular(const Surface& s) {
     const xyz o(s.origin()), z(s.z());
     if (s.kind() == Surface::Kind::Sphere)
         return {o + z * s.radius(), o - z * s.radius()};
@@ -151,7 +171,7 @@ std::vector<xyz> singular(const Surface& s) {
 
 // A function of one parameter as its Taylor coefficients up to a fixed order; products, quotients and roots are cut there.
 struct Series {
-    std::vector<double> c;
+    Few<double> c;
 
     explicit Series(size_t n = 0, double value = 0.0) : c(n, 0.0) {
         if (n)
@@ -221,7 +241,7 @@ struct Series {
 };
 
 // A curve about one of its parameters as Taylor coefficients: the point, the first derivative, half the second, ...
-using Jet = std::vector<xyz>;
+using Jet = Few<xyz>;
 
 Series along(const Jet& p, const xyz& v) {
     Series r(p.size());
@@ -285,7 +305,7 @@ xyz gradient(const Form& s, const xyz& p) {
 // normals, and each further coefficient is the one unknown, linear, in that order of the two equations and of unit speed. The
 // sine of the angle between the normals is returned; where they are parallel the jet stops at the direction given.
 double section(const Form& a, const Form& b, const xyz& p, const xyz& toward, int order, Jet& jet) {
-    jet.assign(order + 1, xyz{0, 0, 0});
+    jet = Jet(order + 1, xyz{0, 0, 0});
     jet[0] = p;
     const xyz ga = gradient(a, p), gb = gradient(b, p), n = ga.cross(gb);
     const double sine = n.length() / (ga.length() * gb.length());
@@ -355,12 +375,16 @@ Jet mapped(const Surface& surface, const Form& s, Jet p, int side, double tol) {
             x = x.moved(-1), y = y.moved(-1);
         const double flip = cone ? (h.c[pole ? 1 : 0] * std::tan(s.angle) < 0 ? -1.0 : 1.0) : pole ? side : 1.0;
         u = angle(y * flip, x * flip);
-        Series rho = (x * x + y * y).root() * flip;
-        if (pole)
-            rho = rho.moved(1);
-        rho.c[0] -= s.kind == FormKind::Torus ? s.radius : 0.0;
-        v = cone ? h * (1.0 / std::cos(s.angle)) : s.kind == FormKind::Cylinder ? h : angle(h, rho);
+        v = cone ? h * (1.0 / std::cos(s.angle)) : h;
         v.c[0] -= cone ? s.radius / std::sin(s.angle) : 0.0;
+        if (sphere || s.kind == FormKind::Torus) {
+            Series rho = (x * x + y * y).root() * flip;
+            if (pole)
+                rho = rho.moved(1);
+            if (!sphere)
+                rho.c[0] -= s.radius;
+            v = angle(h, rho);
+        }
     }
     Jet uv(p.size(), xyz{0, 0, 0});
     for (size_t k = 0; k < p.size(); ++k)
@@ -382,7 +406,7 @@ constexpr int contact = 4;
 
 // Control points of the curve of degree 2 contact - 1 with the given Taylor coefficients at each parameter: its knots have
 // multiplicity `contact`, and the control points about a knot are blossoms of the jet there alone.
-std::vector<xyz> controls(const std::vector<double>& t, const std::vector<Jet>& jets) {
+std::vector<xyz> controls(std::span<const double> t, std::span<const Jet> jets) {
     const int n = static_cast<int>(t.size()), degree = 2 * contact - 1;
     std::vector<xyz> points;
     for (int i = 0; i < n; ++i) {
@@ -478,7 +502,7 @@ std::vector<xyz> between(const Surface& surface, const Form& s, const Node& from
     const Jet a = mapped(surface, s, from.jet, 1, tol);
     Jet b = mapped(surface, s, to.jet, -1, tol);
     follow(surface, a, b, from.span);
-    return controls({0.0, from.span}, {a, b});
+    return controls(P2{0.0, from.span}, std::array{a, b});
 }
 
 // The pcurve through the nodes at the parameters t.
@@ -572,18 +596,21 @@ struct Fit {
     std::array<NurbsCurve, 2> on;
 };
 
-// The light curves: a section and its pcurves of degree seven on one simple knot vector through the rows at(t), the breaks
-// respaced until error(fit, t) is within the target all along.
-Fit lightened(const std::vector<double>& breaks, const std::function<Row(double)>& at, const std::function<double(const Fit&, double)>& error, double target) {
+// The light curves: a section and its pcurves, those `made`, of degree seven on one simple knot vector through the rows at(t), the
+// breaks respaced until error(fit, t) is within the target all along.
+Fit lightened(const std::vector<double>& breaks, const std::array<bool, 3>& made, const std::function<Row(double)>& at, const std::function<double(const Fit&, double)>& error, double target) {
     Fit fit;
     const auto errors = [&](const std::vector<double>& keys) {
-        std::array<std::vector<Point>, 3> points;
-        for (const Row& row : interpolated(keys, at))
-            for (int k = 0; k < 3; ++k)
-                points[k].push_back(k ? Point(row[1 + 2 * k], row[2 + 2 * k], 0) : Point(row[0], row[1], row[2]));
+        const std::vector<Row> rows = interpolated(keys, at);
         std::vector<int> mults(keys.size(), 1);
         mults.front() = mults.back() = degree + 1;
-        const auto curve = [&](int k) { return NurbsCurve::create_from_parameters(points[k], std::vector<double>(points[k].size(), 1.0), keys, mults, degree); };
+        const auto curve = [&](int k) {
+            std::vector<Point> points;
+            for (const Row& row : rows)
+                if (made[k])
+                    points.push_back(k ? Point(row[1 + 2 * k], row[2 + 2 * k], 0) : Point(row[0], row[1], row[2]));
+            return NurbsCurve::create_from_parameters(points, std::vector<double>(points.size(), 1.0), keys, mults, degree);
+        };
         fit = {curve(0), {curve(1), curve(2)}};
         std::vector<double> e(keys.size() - 1, 0.0);
         for (size_t i = 0; i + 1 < keys.size(); ++i)
@@ -646,8 +673,8 @@ Curve2d pcurve(const Curve& curve, const Conic* conic, const Surface& surface, d
     // No pcurve is nearer the section than the section is to the surface.
     double target = 0.0;
     for (int i = 0; i <= 32; ++i) {
-        const xyz p(curve.point_at(t0 + (t1 - t0) * i / 32)), uv = mapped(surface, s, {p}, 1, -1.0)[0];
-        target = std::max(target, surface.point_at(uv.x, uv.y).distance(Point(p)));
+        const xyz p = curve.point(t0 + (t1 - t0) * i / 32), uv = mapped(surface, s, {p}, 1, -1.0)[0];
+        target = std::max(target, surface.point(uv.x, uv.y).distance(p));
     }
     target += 0.07 * tol;
     const auto pieces = [&](const std::vector<double>& keys) {
@@ -660,7 +687,7 @@ Curve2d pcurve(const Curve& curve, const Conic* conic, const Surface& surface, d
             const std::vector<xyz> c = between(surface, s, nodes[i], nodes[i + 1], tol);
             for (int j = 1; j < 16; ++j) {
                 const xyz uv = bezier(c, j / 16.0);
-                e[i] = std::max(e[i], surface.point_at(uv.x, uv.y).distance(curve.point_at(keys[i] + nodes[i].span * j / 16)));
+                e[i] = std::max(e[i], surface.point(uv.x, uv.y).distance(curve.point(keys[i] + nodes[i].span * j / 16)));
             }
         }
         return e;
@@ -668,12 +695,12 @@ Curve2d pcurve(const Curve& curve, const Conic* conic, const Surface& surface, d
     t = refine(t, pieces, target, 2 * contact);
     pieces(t);
     const NurbsCurve guide = laid(nodes, t, surface, s, tol);
-    return Curve2d(lightened(t, [&](double v) {
-        const xyz uv = beside(surface, s, xyz(curve.point_at(v)), xyz(guide.point_at(v)), tol);
+    return Curve2d(lightened(t, {false, true, false}, [&](double v) {
+        const xyz uv = beside(surface, s, curve.point(v), guide.point(v), tol);
         return Row{0, 0, 0, uv.x, uv.y, 0, 0};
     }, [&](const Fit& fit, double v) {
-        const Point uv = fit.on[0].point_at(v);
-        return surface.point_at(uv[0], uv[1]).distance(curve.point_at(v));
+        const xyz uv = fit.on[0].point(v);
+        return surface.point(uv.x, uv.y).distance(curve.point(v));
     }, target).on[0]);
 }
 
@@ -751,8 +778,8 @@ double deviation(const Curve& curve, const Curve2d& on, const Surface& surface) 
     double worst = 0.0;
     for (int i = 0; i <= n; ++i) {
         const double t = t0 + (t1 - t0) * i / n;
-        const Point uv = on.point_at(t);
-        worst = std::max(worst, surface.point_at(uv[0], uv[1]).distance(curve.point_at(t)));
+        const xyz uv = on.point(t);
+        worst = std::max(worst, surface.point(uv.x, uv.y).distance(curve.point(t)));
     }
     return worst;
 }
@@ -857,7 +884,7 @@ struct Builder {
         for (const Surface* s : {&sa, &sb})
             for (const xyz& q : singular(*s)) {
                 const double t = whole.closest_parameter(Point(q));
-                if ((xyz(whole.point_at(t)) - q).length() <= tol)
+                if ((whole.point(t) - q).length() <= tol)
                     cuts.push_back(t);
             }
         std::sort(cuts.begin(), cuts.end());
@@ -940,7 +967,7 @@ struct Builder {
                             return false;
                         const auto [t0, t1] = s.curve.domain();
                         for (int i = 0; i <= 8; ++i)
-                            if (!lies_on(c, xyz(s.curve.point_at(t0 + (t1 - t0) * i / 8))))
+                            if (!lies_on(c, s.curve.point(t0 + (t1 - t0) * i / 8)))
                                 return false;
                         return true;
                     }), result.curves.end());
@@ -1025,7 +1052,7 @@ struct Builder {
                 for (double sign : {-1.0, 1.0})
                     if (sign * d.dot(way) > best)
                         best = sign * d.dot(way), tangent = d * sign;
-            made.jet.assign(contact + 1, xyz{0, 0, 0});
+            made.jet = Jet(contact + 1, xyz{0, 0, 0});
             made.jet[0] = l <= 0 ? p0 : p1, made.jet[1] = tangent;
             for (double f = 1e-3; f < 0.2; f *= 2) {
                 Jet inner;
@@ -1036,7 +1063,7 @@ struct Builder {
                 for (int it = 0; it < 6; ++it)
                     by += (p - shifted(inner, by)[0]).dot(shifted(inner, by)[1]);
                 made.jet = shifted(inner, by);
-                made.jet.resize(contact + 1);
+                made.jet.count = contact + 1;
                 made.jet[0] = p;
                 break;
             }
@@ -1057,7 +1084,7 @@ struct Builder {
                 from.span = chord;
                 std::vector<xyz> c;
                 for (int it = 0; it < 5; ++it) {
-                    c = controls({0.0, from.span}, {from.jet, to.jet});
+                    c = controls(P2{0.0, from.span}, std::array{from.jet, to.jet});
                     if (it == 4)
                         break;
                     double run = 0.0;
@@ -1078,7 +1105,7 @@ struct Builder {
                     for (int k = 0; k < 2; ++k)
                         if (!on[k].empty()) {
                             const xyz uv = bezier(on[k], i / 16.0);
-                            e[n] = std::max(e[n], (xyz(surfaces[k]->point_at(uv.x, uv.y)) - p).length());
+                            e[n] = std::max(e[n], (surfaces[k]->point(uv.x, uv.y) - p).length());
                         }
                 }
             }
@@ -1101,29 +1128,29 @@ struct Builder {
             if (forms[k]->kind != FormKind::Plane)
                 guides[k] = laid(nodes, t, *surfaces[k], *forms[k], tol);
         // The light curves through true points of the section at the guide's parameters.
-        const Fit fit = lightened(t, [&](double v) {
-            const xyz p = v <= 0 || v >= t.back() ? xyz(guide.point_at(v)) : polished(a, b, xyz(guide.point_at(v)));
+        const Fit fit = lightened(t, {true, a.kind != FormKind::Plane, b.kind != FormKind::Plane}, [&](double v) {
+            const xyz p = v <= 0 || v >= t.back() ? guide.point(v) : polished(a, b, guide.point(v));
             Row row{p.x, p.y, p.z};
             for (int k = 0; k < 2; ++k)
                 if (forms[k]->kind != FormKind::Plane) {
-                    const xyz uv = beside(*surfaces[k], *forms[k], p, xyz(guides[k].point_at(v)), tol);
+                    const xyz uv = beside(*surfaces[k], *forms[k], p, guides[k].point(v), tol);
                     row[3 + 2 * k] = uv.x, row[4 + 2 * k] = uv.y;
                 }
             return row;
         }, [&](const Fit& f, double v) {
-            const Point p = f.curve.point_at(v);
-            double worst = off(xyz(p));
+            const xyz p = f.curve.point(v);
+            double worst = off(p);
             for (int k = 0; k < 2; ++k)
                 if (forms[k]->kind != FormKind::Plane) {
-                    const Point uv = f.on[k].point_at(v);
-                    worst = std::max(worst, surfaces[k]->point_at(uv[0], uv[1]).distance(p));
+                    const xyz uv = f.on[k].point(v);
+                    worst = std::max(worst, surfaces[k]->point(uv.x, uv.y).distance(p));
                 }
             return worst;
         }, 0.07 * tol);
         Section made{Curve(fit.curve), {}, {}, false, 0.0, 0.0, 0.0};
         const int count = 16 * fit.curve.cv_count();
         for (int i = 0; i <= count; ++i)
-            made.fit = std::max(made.fit, off(xyz(fit.curve.point_at(t.back() * i / count))));
+            made.fit = std::max(made.fit, off(fit.curve.point(t.back() * i / count)));
         if (!std::isfinite(t.back() + made.fit))
             made.fit = infinity;
         made.on_a = a.kind == FormKind::Plane ? pcurve(made.curve, nullptr, sa, tol) : Curve2d(fit.on[0]);
@@ -1141,7 +1168,7 @@ struct Builder {
         for (const xyz& p : specks) {
             bool alone = std::isfinite(p.x) && std::max(std::abs(a.distance(p)), std::abs(b.distance(p))) <= tol;
             for (const Section& s : result.curves)
-                alone = alone && (xyz(s.curve.point_at(s.curve.domain().first)) - p).length() > tol && (xyz(s.curve.point_at(s.curve.domain().second)) - p).length() > tol;
+                alone = alone && (s.curve.point(s.curve.domain().first) - p).length() > tol && (s.curve.point(s.curve.domain().second) - p).length() > tol;
             for (const Hit& h : result.points)
                 alone = alone && (xyz(h.point) - p).length() > tol;
             if (alone)
