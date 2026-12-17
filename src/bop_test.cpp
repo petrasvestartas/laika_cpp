@@ -2257,3 +2257,25 @@ MINI_TEST("BRep BOP", "Edges Through A Face Far From The Origin") {
     const BRep whole = brep_sweep::extrude(arch(), Vector(0, 0, 3)), post = bar(NurbsCurve::create(false, 1, {Point(1, 6, 0), Point(-1, 6, 0)}));
     MINI_CHECK(noted_nothing(post, whole, bop::apply(post, whole, bop::Operation::Difference).volume_exact(1e-7), 1e7));
 }
+
+MINI_TEST("BRep BOP", "Edge Rising Through A Face On A Narrow Stretch") {
+    // A bar 4e-7 under an arch rises through it on a thousandth of its edge: beside a stretch where it is within the tolerance to its end; where no other place of the bar is outside; and on an arch so large that the search for the crossings ends before it gets there.
+    const std::array<std::array<double, 4>, 4> rises = {{{1, 0.9, 5e-4, 0.06}, {1, 0.9, 2e-4, 0.024}, {1, 0.62, 2e-4, 0.024}, {60, 0.3, 5e-4, 3.6}}};
+    for (const auto& [size, at, width, height] : rises) {
+        NurbsCurve top = arch_top();
+        top.transform(Xform::scale_xyz(size, size, 1));
+        const BRep whole = brep_sweep::extrude(brep_sweep::face({Curve(top), Curve::line(top.point_at_end(), top.point_at_start())}), Vector(0, 0, 3));
+        top.transform(Xform::translation(0, -4e-7, 0));
+        for (int k = -2; k <= 2; ++k)
+            top.insert_nurbsknot(at + width * k, 1);
+        top.set_cv(4, top.get_cv(4) + Vector(0, height, 0));
+        top.trim(0.05, 0.95);
+        // The integral of a uniform cubic basis function is its knot spacing, and x runs at 60 t (1 - t) along the arch.
+        const double above = height * width * 60 * at * (1 - at) * size;
+        // Ten square units of the bar are within the tolerance of the arch: 4e-6 of volume.
+        MINI_CHECK(honest(bar(top, size * 0.5), whole, bop::Operation::Union, whole.volume_exact(1e-7) + above, 0.1 * above + 5e-6));
+        bop::Report report;
+        const BRep result = bop::apply(bar(top, size * 0.5), whole, bop::Operation::Union, 0.0, &report);
+        MINI_CHECK(!report.failure.empty() || std::abs(result.volume_exact(1e-7) - whole.volume_exact(1e-7) - above) < 0.1 * above + 5e-6);
+    }
+}

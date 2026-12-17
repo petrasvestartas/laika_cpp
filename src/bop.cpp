@@ -610,7 +610,7 @@ struct Builder {
             for (int k : group)
                 pieces[k].state = in > 0 && out > 0 && votes[k][0] != votes[k][1] ? (votes[k][0] > votes[k][1] ? 1 : -1) : state == 1 ? 1 : -1;
         }
-        // Where an edge crosses a face and no section passes, a section ends inside a piece, or faces part between their bounds, pieces may reach across the other operand uncut: each is asked again, at several places.
+        // Where an edge crosses a face and no section passes, a section ends inside a piece, or faces part between their bounds, pieces may reach across the other operand uncut: each is asked again, at several places and on every edge the other operand does not touch.
         bool crossed = false;
         const auto torn = [&](const Piece& piece) { return std::any_of(piece.internals.begin(), piece.internals.end(), [&](int i) { return ds.blocks[uses[piece.face][i].image].curve >= 0; }); };
         if (parted || std::any_of(ds.log.begin(), ds.log.end(), [](const std::string& line) { return line.rfind("FF incomplete:", 0) == 0; }) || std::any_of(pieces.begin(), pieces.end(), torn))
@@ -618,11 +618,15 @@ struct Builder {
                 const brep_classify::Solid* classifier = piece.twin < 0 && !crossed ? get_solid(1 - ds.faces[piece.face].operand) : nullptr;
                 if (!classifier)
                     continue;
+                const auto ask = [&](const Point& p, double tolerance) {
+                    crossed = crossed || brep_classify::point(*classifier, p, std::max(tolerance, 1e-7) + ds.fuzzy) == (piece.state == 1 ? brep_classify::State::Outside : brep_classify::State::Inside);
+                };
                 try {
-                    for (const Point& p : places(piece)) {
-                        const brep_classify::State s = brep_classify::point(*classifier, p, std::max(ds.faces[piece.face].tolerance, 1e-7) + ds.fuzzy);
-                        crossed = crossed || s == (piece.state == 1 ? brep_classify::State::Outside : brep_classify::State::Inside);
-                    }
+                    for (const Point& p : places(piece))
+                        ask(p, ds.faces[piece.face].tolerance);
+                    for (int i : piece.images)
+                        if (operands[i] != 3)
+                            ask(ds.block_point(ds.blocks[i], 0.5), ds.block_tolerance(ds.blocks[i]));
                 } catch (const std::exception& error) {
                     report.log.push_back(std::string("classify: ") + error.what());
                 }
