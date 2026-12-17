@@ -8,6 +8,7 @@
 #include "mini_test.h"
 #include "primitives.h"
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -1066,6 +1067,26 @@ MINI_TEST("Curve Surface Native", "A Piece Inherits The Certificate Of Its Whole
     MINI_CHECK(other_pcurve.trim(first, std::lerp(world.domain_start(), world.domain_end(), 0.5)));
     curve_surface_intersection::inherit(other, other_pcurve, world, pcurve, body, 1e-30);
     MINI_CHECK(spans() == inherited);
+}
+
+MINI_TEST("Curve Surface Native", "A Cached Mesh Costs Nothing") {
+    std::vector<Point> points;
+    for (int i = 0; i < 100; ++i)
+        points.push_back({double(i / 10), double(i % 10), 0.5 * std::sin(1.3 * (i / 10)) * std::cos(0.9 * (i % 10))});
+    const NurbsSurface plain = NurbsSurface::create(false, false, 3, 3, 10, 10, points), meshed = plain;
+    const NurbsCurve curve = NurbsCurve::create(false, 3, {{0.2, 0.3, 0.4}, {3, 2, -0.6}, {5, 6, 0.7}, {7, 4, -0.5}, {8.8, 8.7, 0.3}});
+    MINI_CHECK(!meshed.mesh().is_empty());
+    // The pieces the surface is cut into leave the mesh behind: they took 150 times as long with it. The best of five of each.
+    const auto seconds = [&](const NurbsSurface& surface) {
+        double best = 1e300;
+        for (int k = 0; k < 5; ++k) {
+            const auto start = std::chrono::steady_clock::now();
+            MINI_CHECK(curve_surface_intersection::intersect(curve, surface, 1e-7).points.size() == 4);
+            best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        }
+        return best;
+    };
+    MINI_CHECK(seconds(meshed) < 10 * seconds(plain));
 }
 
 MINI_TEST("Curve Surface Native", "A Witness On A Knot Line Is Bounded By Both Cells") {

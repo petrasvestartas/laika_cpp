@@ -1504,7 +1504,10 @@ bool flat_part(const Part& part, double tolerance) {
 }
 
 void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurface& surface, double tolerance) {
-    const Part original{curve, surface, 0};
+    Part original{curve, surface, 0};
+    // Every piece is cut from here: a mesh the surface has cached would be copied with each of them.
+    original.surface.m_mesh = Mesh();
+    original.surface.m_mesh_key.clear();
     Bounds original_curve;
     Bounds original_surface;
     if (!bounds(curve, original_curve) || !bounds(surface, original_surface)) {
@@ -1539,7 +1542,7 @@ void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurfa
         for (size_t iu = 1; iu < us.size() && ok && !c_pieces.empty(); ++iu) {
             if (!(us[iu] > us[iu - 1]))
                 continue;
-            NurbsSurface su = surface;
+            NurbsSurface su = original.surface;
             if (us.size() > 2 && !su.trim(0, {us[iu - 1], us[iu]})) {
                 ok = false;
                 break;
@@ -1579,10 +1582,10 @@ void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurfa
             if (c_pieces.empty() || s_pieces.empty())
                 return;
         } else {
-            work = {{curve, surface, 0}};
+            work = {original};
         }
     } else {
-        work = {{curve, surface, 0}};
+        work = {original};
     }
     const size_t work_limit = std::min<size_t>(1500000, std::max<size_t>(200000, 32000 * work.size()));
     for (size_t iteration = 0; !work.empty() && iteration < work_limit; ++iteration) {
