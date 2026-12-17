@@ -530,6 +530,24 @@ MINI_TEST("Bop FF", "Walk Cut Back Onto Its Own Branch") {
         MINI_CHECK(std::abs(turned_tubes(angle, x, 0, z) - whole) < 0.01);
 }
 
+MINI_TEST("Bop FF", "Half Rings Turned By Little") {
+    // A fillet around a ring in two halves against itself turned about a point of its axis: the halves end beside the section in the plane between the two rings, one to either side of it, and no middle of a cell of one lies near the other.
+    const double pi = Tolerance::PI;
+    for (const auto& [radius, tube] : {std::pair(83.5, 12.0), std::pair(1.995, 0.025), std::pair(1.26, 0.24)})
+        for (double angle : {0.5, 2.0, 5.0, 20.0}) {
+            const auto half = [&](double u) { return patch(Surface::torus(Point(0, 0, -0.25 * radius), Vector(0, 0, 1), Vector(1, 0, 0), radius, tube, {u, u + pi, pi, 1.5 * pi})); };
+            size_t lines = 0;
+            for (double u : {0.0, pi})
+                for (double w : {0.0, pi}) {
+                    const BRep a = half(u), b = half(w).transformed(Xform::rotation_x(angle, true));
+                    const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 1e-7);
+                    lines += r.curves.size();
+                    MINI_CHECK(worst_fit(a, 0, b, 0, r) <= 1.0);
+                }
+            MINI_CHECK(lines == 2);
+        }
+}
+
 MINI_TEST("Bop FF", "Walk Straight On Where The Surfaces Touch") {
     // Two branches cross where the tubes of two half rings touch. A step there lands on either: the walk goes straight on from the crossing, and a step past a bound onto the other one is no end.
     const double pi = Tolerance::PI;

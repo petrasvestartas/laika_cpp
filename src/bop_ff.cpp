@@ -1166,7 +1166,7 @@ std::vector<std::pair<Node, double>> seeds(const Context& c) {
         return cells;
     };
     std::vector<std::pair<Node, double>> found;
-    // A start that fails is tried again only from a cell that is no neighbour of one tried.
+    // A start that fails is tried again only from a cell that is no neighbour of one tried; false where no cell holds it.
     const auto attempt = [&](int s, const X& own, const Constraint& con) {
         const Side& side = s ? c.b : c.a;
         const Grid& g = grids[1 - s];
@@ -1183,13 +1183,13 @@ std::vector<std::pair<Node, double>> seeds(const Context& c) {
             if (con.k >= 0 && (con.value == bound(c, con.k, 0) || con.value == bound(c, con.k, 1)))
                 snap_corner(c, con.k, x, gap);
             const xyz p = point(c, x);
-            for (const auto& [n, _] : found)
-                if ((n.p - p).length() <= 1e-9 * c.size)
-                    return;
+            if (std::any_of(found.begin(), found.end(), [&](const auto& f) { return (f.first.p - p).length() <= 1e-9 * c.size; }))
+                break;
             tangent(c, x, sine);
             found.push_back({{x, p}, sine});
-            return;
+            break;
         }
+        return !tried.empty();
     };
     for (int s = 0; s < 2; ++s) {
         const Side& side = s ? c.b : c.a;
@@ -1205,8 +1205,13 @@ std::vector<std::pair<Node, double>> seeds(const Context& c) {
                 on[2 * d] = on[2 * d + 1] = side.elementary() ? side.true_uv(own[0], own[1])[d] : own[d];
                 if (apart(c, s ? c.a.box : on, s ? on : c.b.box, 3.0 * c.tol + 1e-9 * c.size, 4 * g.n[1 - d]))
                     continue;
-                for (int j = 0; j < g.n[1 - d]; ++j) {
-                    own[1 - d] = line(side, 1 - d, j, g.n[1 - d]) + 0.5 * (side.box[3 - 2 * d] - side.box[2 - 2 * d]) / g.n[1 - d];
+                const int last = g.n[1 - d] - 1;
+                for (int j = 0; j <= last; ++j) {
+                    own[1 - d] = line(side, 1 - d, j, last + 1) + 0.5 * (side.box[3 - 2 * d] - side.box[2 - 2 * d]) / (last + 1);
+                    if (attempt(s, own, {2 * s + d, own[d]}) || (j > 0 && j < last))
+                        continue;
+                    // Both faces may end beside a section, one to either side of it: only the ends of their lines lie near it.
+                    own[1 - d] = side.box[2 - 2 * d + (j > 0)];
                     attempt(s, own, {2 * s + d, own[d]});
                 }
             }
