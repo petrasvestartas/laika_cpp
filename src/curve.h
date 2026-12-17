@@ -7,6 +7,7 @@
 #include "vector.h"
 #include "xform.h"
 #include <array>
+#include <cmath>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -88,13 +89,25 @@ public:
     bool is_closed() const;
 
     /// t moved by whole periods into [start, start + period); t itself without a period
-    static double wrapped(double t, double start, double period);
+    static double wrapped(double t, double start, double period) {
+        if (!(period > 0.0))
+            return t;
+        if (const double turns = (t - start) / period; !(turns >= 0.0 && turns < 1.0))
+            t -= period * std::floor(turns);
+        return t < start ? start : t >= start + period ? t - period : t;
+    }
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Evaluation
     // ═══════════════════════════════════════════════════════════════════════════
     /// Point at t, inside the domain or not.
-    Point point_at(double t) const;
+    Point point_at(double t) const { return Point(point(t)); }
+
+    /// point_at as bare coordinates, for the loops of the kernel.
+    xyz point(double t) const;
+
+    /// Point and derivatives up to derivative_count (at most 2) as bare coordinates: C, C', C''.
+    void jet(double t, int derivative_count, std::array<xyz, 3>& out) const;
 
     /// Point and derivatives up to derivative_count (at most 2): [C, C', C''].
     std::vector<Vector> evaluate(double t, int derivative_count = 0) const;
@@ -103,10 +116,10 @@ public:
     Vector tangent_at(double t) const;
 
     /// Parameter of the closest point of the whole line, circle or ellipse (ElCLib::Parameter), on a conic in [domain start, domain start + 2 pi); of a freeform curve, within its domain
-    double closest_parameter(const Point& point) const;
+    double closest_parameter(const xyz& point) const;
 
     /// Closest point, as closest_parameter.
-    Point closest_point(const Point& point) const;
+    Point closest_point(const xyz& point) const;
 
     /// Box of the curve over its domain.
     AABB aabb() const;

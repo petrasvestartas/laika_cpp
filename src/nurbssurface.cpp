@@ -1202,18 +1202,18 @@ double NurbsSurface::mean_curvature(double u, double v) const {
 
 Vector NurbsSurface::normal_at(double u, double v) const {
 
-    const std::vector<Vector> derivs = evaluate(u, v, 1);
+    std::array<xyz, 6> derivs;
 
-    if (derivs.size() < 3)
+    if (!still_valid() || !jet(u, v, 1, derivs))
         return Vector(0, 0, 1);
 
-    const Vector normal = derivs[2].cross(derivs[1]);
-    const double len = normal.magnitude();
+    const xyz normal = derivs[2].cross(derivs[1]);
+    const double len = normal.length();
 
     if (len < 1e-14)
         return Vector(0, 0, 1);
 
-    return normal / len;
+    return Vector(normal / len);
 }
 
 Plane NurbsSurface::frame_at(double u, double v) const {

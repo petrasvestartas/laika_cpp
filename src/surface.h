@@ -121,7 +121,13 @@ public:
     // Evaluation
     // ═══════════════════════════════════════════════════════════════════════════
     /// Point at (u, v), inside the domain or not.
-    Point point_at(double u, double v) const;
+    Point point_at(double u, double v) const { return Point(point(u, v)); }
+
+    /// point_at as bare coordinates, for the loops of the kernel.
+    xyz point(double u, double v) const;
+
+    /// evaluate as bare coordinates.
+    void jet(double u, double v, int num_derivs, std::array<xyz, 6>& out) const;
 
     /// Point and partials up to num_derivs (at most 2) in NurbsSurface::evaluate's order: [S, Sv, Svv, Su, Suv, Suu].
     std::vector<Vector> evaluate(double u, double v, int num_derivs = 0) const;
@@ -130,13 +136,13 @@ public:
     Vector normal_at(double u, double v) const;
 
     /// Parameters of the closest point of the whole plane, cylinder, cone, sphere or torus (ElSLib::Parameters), an angle in [domain start, domain start + 2 pi); of a revolution or extrusion by Newton along the profile from its nearest sample in the domain, the angle or length in closed form; of a freeform surface, within its domain
-    std::pair<double, double> closest_parameters(const Point& point) const;
+    std::pair<double, double> closest_parameters(const xyz& point) const;
 
     /// Closest point, as closest_parameters.
-    Point closest_point(const Point& point) const;
+    Point closest_point(const xyz& point) const;
 
     /// Distance of a point from the whole surface, closed form for an analytic one.
-    double distance(const Point& point) const;
+    double distance(const xyz& point) const;
 
     /// Box of the surface over its domain.
     AABB aabb() const;

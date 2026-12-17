@@ -119,18 +119,6 @@ Point Point::operator/(double factor) const {
     return Point(_x / factor, _y / factor, _z / factor);
 }
 
-Point Point::operator+(const Vector& other) const {
-    return Point(_x + other[0], _y + other[1], _z + other[2]);
-}
-
-Point Point::operator-(const Vector& other) const {
-    return Point(_x - other[0], _y - other[1], _z - other[2]);
-}
-
-Vector Point::operator-(const Point& other) const {
-    return Vector(_x - other._x, _y - other._y, _z - other._z);
-}
-
 Point Point::sum(const Point& p0, const Point& p1) {
     return Point(p0[0] + p1[0], p0[1] + p1[1], p0[2] + p1[2]);
 }
