@@ -27,6 +27,9 @@ double closure(const BRep& brep, const std::vector<bool>& given = {});
 /// Signed volume and closure error of one solid without re-running brep_check.
 Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance = 1e-3);
 
+/// The value of solid_volume_closure alone, to the bit, without the ribbons that only its closure error takes.
+double solid_volume(const BRep& brep, int solid_index, double tolerance = 1e-3);
+
 /// The area each vertex covers: that of the polygon the curves of its edges end in, around it. A face swallowed by a vertex leaves its own there, which volume() closes and volume_closure() may lose among loose edges.
 std::vector<double> vertex_gaps(const BRep& brep);
 

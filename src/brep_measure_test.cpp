@@ -609,6 +609,7 @@ MINI_TEST("BRep Native Measure", "Closure Without The Volume") {
             const std::vector<bool> given(shape.edge_count(), all);
             const double alone = brep_measure::closure(shape, given), with = brep_measure::volume_closure(shape, 1e-3, given).closure_error;
             MINI_CHECK(alone == with && std::signbit(alone) == std::signbit(with));
+            MINI_CHECK(brep_measure::solid_volume(shape, 0, 1e-3) == brep_measure::solid_volume_closure(shape, 0, 1e-3).value);
         }
     MINI_CHECK(brep_measure::closure(leaky) > 1e-3);
     BRep bare = BRep::create_box(1, 1, 1);

@@ -1188,6 +1188,11 @@ Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance)
     return measure_unchecked(single_solid(brep, solid_index), tolerance, true);
 }
 
+double solid_volume(const BRep& brep, int solid_index, double tolerance) {
+    const nurbs_memo::Scope memo;
+    return measure_unchecked(single_solid(brep, solid_index), tolerance, false).value;
+}
+
 std::vector<double> vertex_gaps(const BRep& brep) {
     std::vector<Vector> open(brep.m_vertices.size(), Vector(0, 0, 0));
     // Where an edge's curve ends at the vertex a use of it comes to, or leaves, from that vertex.
@@ -1233,7 +1238,7 @@ std::optional<BRep> outward(const BRep& brep, double* volume) {
         if (fast > 0.02 * gross || !std::all_of(shells.begin(), shells.end(), [&](const BRepRef& shell) { return brep.is_closed(shell.index); }))
             continue;
         try {
-            if (!(solid_volume_closure(brep, i, 1e-2).value < 0.0))
+            if (!(solid_volume(brep, i, 1e-2) < 0.0))
                 continue;
         } catch (const std::exception&) {
             continue;

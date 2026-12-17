@@ -232,7 +232,7 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
         vol[k] = measured[k] == 1 ? fast : 0.0;
         try {
             if (measured[k] == 2)
-                vol[k] = brep_measure::solid_volume_closure(part, 0, 1e-2).value;
+                vol[k] = brep_measure::solid_volume(part, 0, 1e-2);
         } catch (const std::exception&) {
         }
         hole[k] = std::isfinite(vol[k]) && vol[k] < 0.0;
