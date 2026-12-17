@@ -123,6 +123,20 @@ MINI_TEST("BRep Chamfer", "Rim Of A Cylinder") {
     MINI_CHECK(measures(chamfer(bored, {{edge_at(bored, Point(0, 2, 2)), 1, 1}}), 400 - 16 * pi - pi * (19.0 / 3 - 4)));
 }
 
+MINI_TEST("BRep Chamfer", "Narrow Beside A Round Face Cut At A General Angle") {
+    const BRep low = box(40, 40, 10).transformed(Xform::translation(-20, -40, -5));
+    for (double turn : {0.35, 0.52, 1.2}) {
+        const BRep high = box(40, 40, 10).transformed(Xform::translation(-20, 0, -5)).transformed(Xform::rotation_z(turn));
+        const BRep part = bop::apply(bop::apply(BRep::create_cylinder(10, 4), low, bop::Operation::Difference), high, bop::Operation::Difference);
+        const int edge = edge_at(part, Point(10 * std::cos(turn), 10 * std::sin(turn), 0.5));
+        for (double d : {0.01, 0.03, 0.1}) {
+            // What lies over the chord of the round side and the triangle below it
+            const double over = 2.0 * std::asin(d / 20.0);
+            MINI_CHECK(measures(chamfer(part, {{edge, d, d}}), 4.0 * (50.0 * turn - 5.0 * d * std::sin(over) - 50.0 * (over - std::sin(over)))));
+        }
+    }
+}
+
 MINI_TEST("BRep Chamfer", "Rim Of A Hemisphere") {
     bop::Report report;
     BRep half = bop::apply(BRep::create_sphere(5), BRep::create_box(40, 40, 20).transformed(Xform::translation(0, 0, 10)), bop::Operation::Intersection, 0.0, &report);

@@ -750,7 +750,7 @@ RayResult cast(const Solid& solid, const RayFrame& frame, const std::vector<std:
     for (int face : candidates) {
         const auto found = std::find_if(grazed.begin(), grazed.end(), [face](const auto& item) { return item.first == face; });
         const Vector* g = found == grazed.end() ? nullptr : &found->second;
-        if (solid.native)
+        if (solid.native || solid.brep.m_surfaces[solid.brep.m_faces[face].surface_index].kind() != Surface::Kind::Nurbs)
             intersect_face_native(result, solid, face, frame, met, ana_met, g);
         else
             intersect_face(result, solid, face, frame, met, g);
@@ -834,8 +834,8 @@ State boundary_state(const Solid& solid, const Point& query, double tolerance, s
     std::sort(candidates.begin(), candidates.end());
     for (int face : candidates) {
         const int support = brep.m_faces[face].surface_index;
-        if (solid.native) {
-            const Surface& s = brep.m_surfaces[support];
+        const Surface& s = brep.m_surfaces[support];
+        if (solid.native || s.kind() != Surface::Kind::Nurbs) {
             double u = 0.0, v = 0.0;
             if (s.kind() == Surface::Kind::Nurbs) {
                 const NurbsSurface& ns = s.nurbs();
@@ -865,7 +865,7 @@ State boundary_state(const Solid& solid, const Point& query, double tolerance, s
                 grazed.push_back({face, normal});
             continue;
         }
-        const NurbsSurface& surface = brep.m_surfaces[support].nurbs();
+        const NurbsSurface& surface = s.nurbs();
         const std::tuple<double, double, double> nearest = Closest::surface_point(surface, query);
         const double u = std::get<0>(nearest);
         const double v = std::get<1>(nearest);
@@ -899,6 +899,7 @@ Solid::Solid(const BRep& model, double tolerance, bool trusted_solid)
     if (!valid)
         return;
     faces.resize(brep.face_count());
+    // The orientation BRep::face_orientation finds: the first use in a solid's shell, else the first in any shell.
     std::vector<bool> oriented(faces.size(), false);
     for (const BRepSolid& body : brep.m_solids)
         for (const BRepRef& shell : body.shells)
@@ -951,54 +952,10 @@ Solid::Solid(const BRep& model, double tolerance, bool trusted_solid)
     bvh.build(std::move(items));
 }
 
-Solid::Solid(const BRep& model, bool boundaries) : brep(model), solid(model.is_solid()), valid(solid || model.is_valid()) {
-    if (!valid)
-        return;
-    faces.resize(brep.face_count());
-    // The orientation BRep::face_orientation finds: the first use in a solid's shell, else the first in any shell.
-    std::vector<bool> oriented(faces.size(), false);
-    for (const BRepSolid& body : brep.m_solids)
-        for (const BRepRef& shell : body.shells)
-            for (const BRepRef& face : brep.m_shells[shell.index].faces) {
-                const BRepOrientation orientation = brep_compose(shell.orientation, face.orientation);
-                if (orientation != BRepOrientation::Internal && orientation != BRepOrientation::External)
-                    faces[face.index].active = true;
-                if (!oriented[face.index])
-                    faces[face.index].orientation = orientation;
-                oriented[face.index] = true;
-            }
-    for (const BRepShell& shell : brep.m_shells)
-        for (const BRepRef& face : shell.faces) {
-            if (!oriented[face.index])
-                faces[face.index].orientation = face.orientation;
-            oriented[face.index] = true;
-        }
-    boxes.resize(brep.m_surfaces.size());
-    forms.resize(boxes.size());
-    for (size_t k = 0; k < boxes.size(); ++k) {
-        const NurbsSurface& surface = brep.m_surfaces[k].nurbs();
-        xyz lo = surface.control(0, 0), hi = lo;
-        for (int i = 0; i < surface.cv_count(0); ++i)
-            for (int j = 0; j < surface.cv_count(1); ++j) {
-                const xyz p = surface.control(i, j);
-                for (int d = 0; d < 3; ++d) {
-                    lo[d] = std::min(lo[d], p[d]);
-                    hi[d] = std::max(hi[d], p[d]);
-                }
-            }
-        boxes[k] = {lo, hi};
-    }
-    std::vector<FlatBvh::Item> items;
-    items.reserve(brep.face_count());
-    for (int i = 0; i < brep.face_count(); ++i) {
-        Face& face = faces[i];
-        face.active = face.active || brep.m_solids.empty();
-        if (boundaries)
-            lay_out(brep, i, face);
-        const auto& b = boxes[brep.m_faces[i].surface_index];
-        items.push_back({{b[0][0], b[0][1], b[0][2]}, {b[1][0], b[1][1], b[1][2]}, i});
-    }
-    bvh.build(std::move(items));
+Solid::Solid(const BRep& model, bool boundaries) : Solid(model, 1e-7, false) {
+    native = false;
+    for (int i = 0; boundaries && valid && i < brep.face_count(); ++i)
+        lay_out(brep, i, faces[i]);
 }
 
 double clear_ray_height(const std::vector<const NurbsCurve*>& loop, double height, double tolerance) {
@@ -1063,6 +1020,9 @@ State point(const Solid& solid, const Point& query, double tolerance) {
         return State::Outside;
     if (!solid.solid)
         throw std::invalid_argument("BRep solid classification requires closed oriented solids");
+    // Below the spacing of its own coordinates no point is told from another.
+    if (tolerance < std::numeric_limits<double>::epsilon() * std::max({std::abs(query[0]), std::abs(query[1]), std::abs(query[2])}))
+        return State::Unknown;
     std::vector<std::pair<int, Vector>> grazed;
     const State boundary = boundary_state(solid, query, tolerance, grazed);
     if (boundary != State::Outside)

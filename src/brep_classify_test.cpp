@@ -1,3 +1,4 @@
+#include "bop.h"
 #include "brep_classify.h"
 #include "brep_face_boundary.h"
 #include "nurbs_memo.h"
@@ -10,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <tuple>
 
 using namespace laika_cpp;
 using namespace laika_cpp::mini_test;
@@ -177,7 +179,7 @@ MINI_TEST("BRep Native Classification", "Thin Torus And Cone") {
 }
 
 MINI_TEST("BRep Native Classification", "Recognised Forms Kept On The Solid") {
-    const BRep torus = BRep::create_torus(0.8, 0.25);
+    const BRep torus = BRep::create_torus(0.8, 0.25).as_nurbs();
     const brep_classify::Solid solid(torus);
     MINI_CHECK(solid.forms.size() == 1 && !solid.forms[0]);
     MINI_CHECK(brep_classify::point(solid, {0.8, 0.1, 0.05}, 1e-7) == brep_classify::State::Inside);
@@ -190,7 +192,7 @@ MINI_TEST("BRep Native Classification", "Recognised Forms Kept On The Solid") {
 }
 
 MINI_TEST("BRep Native Classification", "Recognised Forms Laid Out Once In A Scope") {
-    const BRep sphere = BRep::create_sphere(0.8), copy = sphere;
+    const BRep sphere = BRep::create_sphere(0.8).as_nurbs(), copy = sphere;
     const nurbs_memo::Scope scope;
     const brep_classify::Solid first(sphere), second(copy);
     MINI_CHECK(brep_classify::point(first, {0.1, 0.2, 0.3}, 1e-7) == brep_classify::State::Inside);
@@ -198,6 +200,31 @@ MINI_TEST("BRep Native Classification", "Recognised Forms Laid Out Once In A Sco
     // One surface of the same bytes, one form for both models, none kept on either.
     MINI_CHECK(scope.forms.size() == 1 && scope.forms.begin()->second->form && scope.forms.begin()->second->form->implicit.kind == 2);
     MINI_CHECK(!first.forms[0] && !second.forms[0]);
+}
+
+MINI_TEST("BRep Native Classification", "Round Faces Cut At A General Angle") {
+    // What a turn of 0.4 leaves of each round solid, asked at a height where it has this radius. The angle its trims are laid in is not the parameter of the surface's NURBS.
+    const double turn = 0.4;
+    const BRep low = BRep::create_box(40, 40, 40).transformed(Xform::translation(0, -20, 0));
+    const BRep high = BRep::create_box(40, 40, 40).transformed(Xform::translation(0, 20, 0)).transformed(Xform::rotation_z(turn));
+    const std::vector<std::tuple<BRep, double, double>> rounds = {{BRep::create_cylinder(10, 4), 2, 10}, {BRep::create_cone(10, 8), 4, 5},
+        {BRep::create_sphere(10), 0, 10}, {BRep::create_torus(8, 2), 0, 10}};
+    for (const auto& [round, height, radius] : rounds) {
+        const BRep part = bop::apply(bop::apply(round, low, bop::Operation::Difference), high, bop::Operation::Difference);
+        MINI_CHECK(part.is_solid() && !part.is_nurbs());
+        const brep_classify::Solid prepared(part, false);
+        for (double angle : {0.005, 0.01, 0.1, 0.2})
+            for (double side : {0.0, turn}) {
+                const auto state = [&](double inward, double r) {
+                    const double a = side > 0.0 ? turn - inward : inward;
+                    return brep_classify::point(prepared, Point(r * std::cos(a), r * std::sin(a), height), 1e-7);
+                };
+                MINI_CHECK(state(angle, radius) == brep_classify::State::Boundary);
+                MINI_CHECK(state(-angle, radius) == brep_classify::State::Outside);
+                MINI_CHECK(state(angle, radius - 0.01) == brep_classify::State::Inside);
+                MINI_CHECK(state(angle, radius + 0.01) == brep_classify::State::Outside);
+            }
+    }
 }
 
 MINI_TEST("BRep Native Classification", "Scale And Translation") {
