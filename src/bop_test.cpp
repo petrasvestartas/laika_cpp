@@ -1073,6 +1073,22 @@ MINI_TEST("BRep BOP", "Closed Section In Two Pieces Along A Closed Edge") {
     }
 }
 
+MINI_TEST("BRep BOP", "Rim On A Sphere") {
+    // ProcessExistingPaveBlocks: a section that runs along a whole rim is that rim. The vertex it starts at ends no new edge, so it does not cut the rim.
+    const BRep ball = BRep::create_sphere(std::sqrt(2.0));
+    const Xform place = Xform::translation(-1, 0, 0) * Xform::rotation_y(-90, true) * Xform::rotation_z(20, true);
+    const std::array<BRep, 2> bodies = {BRep::create_cone(1, 2).transformed(place), BRep::create_cylinder(1, 2).transformed(place)};
+    const std::array<std::array<std::array<int, 3>, 4>, 2> counts = {{{{{2, 1, 1}, {2, 6, 4}, {2, 3, 2}, {2, 4, 3}}}, {{{2, 1, 1}, {3, 6, 4}, {3, 3, 2}, {2, 4, 3}}}}};
+    const std::array<bop::Operation, 4> operations = {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference};
+    for (int body = 0; body < 2; ++body)
+        for (int i = 0; i < 4; ++i) {
+            bop::Report report;
+            const BRep result = bop::apply(bodies[body], ball, operations[i], 0.0, &report);
+            MINI_CHECK(report.solid && report.failure.empty());
+            MINI_CHECK(result.face_count() == counts[body][i][0] && result.edge_count() == counts[body][i][1] && result.vertex_count() == counts[body][i][2]);
+        }
+}
+
 MINI_TEST("BRep BOP", "Periodic B-Spline Extrusion And Cylinder") {
     const BRep section = brep_sweep::face({Curve(NurbsCurve::create(true, 3, {
         Point(3.5, -8, 0), Point(4.5, -8, -1.5), Point(8, -8, -1.5), Point(12, -8, -1),
