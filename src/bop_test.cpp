@@ -1648,6 +1648,14 @@ MINI_TEST("BRep BOP", "Turned Torus Moved By A Hair") {
     MINI_CHECK(honest(ring, 6e-6, 8e-6, 0, bop::Operation::Intersection, ring.volume_exact(1e-7) - 8 * 30 * 8 * 1e-5, 1e-3));
 }
 
+MINI_TEST("BRep BOP", "Cone Moved Across Its Axis By A Hair") {
+    // Of the section's two halves one is lost beside the apex: where the rims cross at its far end is no vertex of the other half, 18 away.
+    const BRep cone = BRep::create_cone(10, 20);
+    const bop::DS ds = bop::fill(cone, moved(cone, 1e-6, 0, 0), 1e-7);
+    MINI_CHECK(std::all_of(ds.vertices.begin(), ds.vertices.end(), [](const bop::Vertex& vertex) { return vertex.tolerance < 1; }));
+    MINI_CHECK(honest(cone, 1e-6, 0, 0, bop::Operation::Union, cone.volume_exact(1e-7) + 10 * 20 * 1e-6, 1e-3));
+}
+
 MINI_TEST("BRep BOP", "Freeform Sphere Moved By A Hair") {
     // PostTreatFF fuses the vertices of the sections' ends before it cuts the sections: two that end on one seam a tolerance apart share their vertex.
     MINI_CHECK(crescents(BRep::create_sphere(12.5).as_nurbs(false), 1e-5, 0, 0, Tolerance::PI * 12.5 * 12.5 * 1e-5));

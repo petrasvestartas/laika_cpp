@@ -2778,7 +2778,11 @@ struct Filler {
                 turns = slope(t0 + (t1 - t0) * k / 32) * slope(t0 + (t1 - t0) * (k + 1) / 32) <= 0.0;
             if (!turns)
                 continue;
-            const double d = w.point_at(t).distance(at(v)), step = resolution(w, std::max(d, tol(v)));
+            const Point foot = w.point_at(t);
+            const double d = foot.distance(at(v)), step = resolution(w, std::max(d, tol(v)));
+            // Farther off than the section goes on for, the vertex is one of a section that was not found.
+            if (d > std::min(foot.distance(w.point_at(t0)), foot.distance(w.point_at(t1))))
+                continue;
             const auto taken = std::find_if(c.paves.begin(), c.paves.end(), [&](const Pave& p) { return std::abs(p.t - t) <= step; });
             before.emplace(ds.real(v), tol(v));
             if (taken != c.paves.end()) {
