@@ -190,7 +190,7 @@ MINI_TEST("BRep BOP", "State Among Many Segments") {
         region.period = {2.5, 0.0};
         region.whole = true;
         for (const Curve* c : {&outer, &hole}) {
-            std::vector<Point> loop;
+            std::vector<xyz> loop;
             std::vector<bop::Region::Arc> arcs;
             for (int k = 0; k < n; ++k) {
                 const double t0 = 2 * Tolerance::PI * (k + 0.5) / n, t1 = 2 * Tolerance::PI * (k + 1.5) / n;

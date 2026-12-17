@@ -714,11 +714,11 @@ BRep along_rmf(const BRep& profile, const std::vector<Curve>& path, double toler
 
     bop::Region reg2d;
     for (const std::vector<NurbsCurve>& loop : loops2d) {
-        std::vector<Point> poly;
+        std::vector<xyz> poly;
         for (const NurbsCurve& nc : loop) {
             const auto [u0, u1] = nc.domain();
             for (int k = 0; k < 16; ++k)
-                poly.push_back(nc.point_at(u0 + (u1 - u0) * k / 16));
+                poly.push_back(nc.point(u0 + (u1 - u0) * k / 16));
         }
         poly.push_back(poly.front());
         reg2d.add_loop(std::move(poly));

@@ -30,7 +30,7 @@ struct Region {
         std::array<double, 2> lo{1e300, 1e300}, hi{-1e300, -1e300};
         double bulge = 0.0;
     };
-    std::vector<std::vector<Point>> loops;
+    std::vector<std::vector<xyz>> loops;
     std::vector<std::vector<Arc>> arcs; // per loop, one per segment or none
     std::vector<std::vector<Stretch>> stretches; // per loop
     std::vector<int> winds; // per loop: -1 when it closes in uv, else the periodic direction it runs once around, its last point its first moved by the period
@@ -39,15 +39,15 @@ struct Region {
     bool whole = false; // an analytic surface: its parameters run on past a period, and a loop may lie in any turn
     std::array<double, 2> lo{1e300, 1e300}, hi{-1e300, -1e300}; // of the samples: a pcurve runs on past them by up to `bulge`
     double bulge = 0.0;
-    void add_loop(std::vector<Point> loop, int winding = -1, std::vector<Arc> pieces = {});
+    void add_loop(std::vector<xyz> loop, int winding = -1, std::vector<Arc> pieces = {});
     /// The periodic direction a wire runs once around, given where its uv ends against where it started; -1 when it closes
-    int winding(const Point& from, const Point& to) const;
+    int winding(const xyz& from, const xyz& to) const;
     /// The direction the loops wind around, -1 when all close: the region is then a band and is classified across it
     int band() const;
     /// 1 inside, 0 on a loop, -1 outside, told from the pcurves themselves; a closed direction is tried shifted by its period
-    int state(const Point& uv) const { return state(uv, 1.0, 1.0, eps); }
+    int state(const xyz& uv) const { return state(uv, 1.0, 1.0, eps); }
     /// The same with lengths measured at the surface's speeds along u and v
-    int state(const Point& uv, double su, double sv, double tolerance) const;
+    int state(const xyz& uv, double su, double sv, double tolerance) const;
     double area() const;
     /// A point well inside: the middle of the widest inside run of a few scanlines; given `spread`, also a point of each of them, from line to line at another place along it
     bool interior(Point& uv, std::vector<Point>* spread = nullptr) const;
@@ -60,7 +60,7 @@ std::array<double, 2> surface_period(const NurbsSurface& s);
 std::array<double, 2> surface_period(const Surface& s);
 
 /// Adds the samples of a pcurve piece moved by whole periods to a loop, all but the last, which is returned, and the pieces between them
-Point sample(const Curve& curve, double t0, double t1, const std::array<double, 2>& turn, std::vector<Point>& loop, std::vector<Region::Arc>& pieces);
+xyz sample(const Curve& curve, double t0, double t1, const std::array<double, 2>& turn, std::vector<xyz>& loop, std::vector<Region::Arc>& pieces);
 
 /// The loops of a face in its surface parameters, uv tolerance from the face tolerance and the surface's speed
 Region face_region(const BRep& brep, int face, double tolerance);

@@ -24,7 +24,7 @@ double heading(const Span& c, bool at_end, double tolerance) {
 }
 
 /// The area a pcurve piece sweeps about a point, halved until two estimates agree: beside a pole it turns within a hair of its range
-double swept(const Region::Arc& arc, const Point& about, double t0, double t1, double slack, int depth) {
+double swept(const Region::Arc& arc, const xyz& about, double t0, double t1, double slack, int depth) {
     const auto estimate = [&](double a, double b) {
         double sum = 0.0;
         for (const auto& [at, weight] : {std::pair{-0.5 * std::sqrt(0.6), 5.0 / 36.0}, std::pair{0.0, 8.0 / 36.0}, std::pair{0.5 * std::sqrt(0.6), 5.0 / 36.0}}) {
@@ -40,12 +40,12 @@ double swept(const Region::Arc& arc, const Point& about, double t0, double t1, d
 }
 
 /// The area of a loop: its polygon's, and of a thin one, whose chords cut off more than it holds, also that between the chords and their curves. Zero only within the rounding of its own length: PerformAreas makes a face of the smallest loop
-double area(const std::vector<Point>& polygon, const std::vector<Region::Arc>& pieces) {
+double area(const std::vector<xyz>& polygon, const std::vector<Region::Arc>& pieces) {
     double sum = 0.0, round = 0.0, reach = 0.0;
     for (size_t k = 0; k < polygon.size(); ++k) {
-        const Vector a = polygon[k] - polygon[0], b = polygon[(k + 1) % polygon.size()] - polygon[0];
+        const xyz a = polygon[k] - polygon[0], b = polygon[(k + 1) % polygon.size()] - polygon[0];
         sum += 0.5 * (a[0] * b[1] - b[0] * a[1]);
-        round += (b - a).magnitude();
+        round += (b - a).length();
         reach = std::max({reach, std::abs(polygon[k][0]), std::abs(polygon[k][1])});
     }
     const bool thin = std::abs(sum) < 4e-3 * round * round;
@@ -56,10 +56,10 @@ double area(const std::vector<Point>& polygon, const std::vector<Region::Arc>& p
 
 }
 
-std::vector<Point> loop_polygon(const std::vector<EdgeUse>& uses, const std::vector<int>& loop, const std::array<double, 2>& period, Point* end, std::vector<std::array<double, 2>>* turns, std::vector<Region::Arc>* pieces) {
-    std::vector<Point> polygon;
+std::vector<xyz> loop_polygon(const std::vector<EdgeUse>& uses, const std::vector<int>& loop, const std::array<double, 2>& period, xyz* end, std::vector<std::array<double, 2>>* turns, std::vector<Region::Arc>* pieces) {
+    std::vector<xyz> polygon;
     std::vector<Region::Arc> arcs;
-    Point last;
+    xyz last{0, 0, 0};
     for (int i : loop) {
         const Span& c = uses[i].pcurve;
         std::array<double, 2> turn{0.0, 0.0};
@@ -94,7 +94,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             if (i == j ? uses[i].start == uses[i].end : !uses[i].internal && !uses[j].internal && uses[i].image == uses[j].image)
                 places.insert({uses[i].start, uses[i].end});
     // How far two ends at vertex v lie apart in uv beyond its tolerance in u and in v, whole periods aside where the surface may have turned.
-    const auto apart = [&](int v, const Point& p, const Point& q, const std::array<double, 2>& a, const std::array<double, 2>* b = nullptr, bool turned = true) {
+    const auto apart = [&](int v, const xyz& p, const xyz& q, const std::array<double, 2>& a, const std::array<double, 2>* b = nullptr, bool turned = true) {
         double d[2];
         for (int k = 0; k < 2; ++k) {
             d[k] = std::abs(turned && region.period[k] > 0.0 ? std::remainder(p[k] - q[k], region.period[k]) : p[k] - q[k]);
@@ -122,14 +122,14 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
                                 turn[d] = std::round((other[d] - own[d]) / region.period[d]) * region.period[d];
                         if ((turn[0] != 0.0 || turn[1] != 0.0) != (far == 1))
                             continue;
-                        if (apart(ends & 1 ? uses[i].end : uses[i].start, other, Point(own[0] + turn[0], own[1] + turn[1], 0), uses[i].gap, &uses[k].gap, false) > 1e-3 * std::hypot(region.hi[0] - region.lo[0], region.hi[1] - region.lo[1]) + 10.0 * region.eps)
+                        if (apart(ends & 1 ? uses[i].end : uses[i].start, other, {own[0] + turn[0], own[1] + turn[1], 0}, uses[i].gap, &uses[k].gap, false) > 1e-3 * std::hypot(region.hi[0] - region.lo[0], region.hi[1] - region.lo[1]) + 10.0 * region.eps)
                             continue;
                         uses[i].pcurve.shift[0] += turn[0];
                         uses[i].pcurve.shift[1] += turn[1];
                         placed[i] = moved = true;
                     }
     }
-    std::vector<Point> p0(n), p1(n);
+    std::vector<xyz> p0(n), p1(n);
     std::vector<double> out(n), in(n);
     std::vector<int> twin(n, -1);
     std::map<int, double> held; // Tolerance2D, one for all the uses of a vertex
@@ -149,17 +149,17 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
     const double near = 1e-6 * diag + 10.0 * region.eps, node = 1e-3 * diag + 10.0 * region.eps;
     const auto encloses = [&](int use) {
         std::vector<Region::Arc> arcs;
-        const std::vector<Point> polygon = loop_polygon(uses, {use}, {0.0, 0.0}, nullptr, nullptr, &arcs);
+        const std::vector<xyz> polygon = loop_polygon(uses, {use}, {0.0, 0.0}, nullptr, nullptr, &arcs);
         return area(polygon, arcs) != 0.0;
     };
     std::vector<bool> alive(n, true);
     for (size_t i = 0; i < n; ++i)
         if (alive[i] && uses[i].internal && twin[i] >= 0 && uses[i].start == uses[i].end
             && p0[i].distance(p1[i]) <= near
-            && uses[i].pcurve.at(0.5).distance(p0[i]) <= near
+            && p0[i].distance(uses[i].pcurve.at(0.5)) <= near
             && !encloses(static_cast<int>(i)))
             alive[i] = alive[twin[i]] = false;
-    const auto degree = [&](int v, const Point& q) {
+    const auto degree = [&](int v, const xyz& q) {
         int count = 0;
         for (size_t k = 0; k < n; ++k)
             if (alive[k])
@@ -295,9 +295,9 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
         if (!closed)
             log.push_back("face split: open loop");
     }
-    std::vector<std::vector<Point>> polygons;
+    std::vector<std::vector<xyz>> polygons;
     std::vector<std::vector<Region::Arc>> pieces(loops.size());
-    std::vector<Point> ends(loops.size());
+    std::vector<xyz> ends(loops.size());
     std::vector<double> areas;
     const std::array<double, 2> turn = region.whole ? region.period : std::array<double, 2>{0.0, 0.0};
     for (size_t i = 0; i < loops.size(); ++i) {
@@ -324,7 +324,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             continue;
         polygons[i].push_back(ends[i]);
         double level = 0.0;
-        for (const Point& p : polygons[i])
+        for (const xyz& p : polygons[i])
             level += p[1 - winds[i]] / polygons[i].size();
         around.push_back({level, (ends[i][winds[i]] > polygons[i].front()[winds[i]]) == (winds[i] == 0), static_cast<int>(i)});
     }
@@ -384,7 +384,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
                     inside = s0;
             }
             if (inside == 0)
-                for (const Point& p : poly)
+                for (const xyz& p : poly)
                     inside += r.state(p);
             // A band holds a hole only when no closed loop inside it does.
             if (inside > 0 && (best < 0 || outer_of[best] < 0 || (outer_of[f] >= 0 && areas[outer_of[f]] < areas[outer_of[best]])))

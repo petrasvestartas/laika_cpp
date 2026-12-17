@@ -19,7 +19,7 @@ bool Box::overlaps(const Box& other, double gap) const {
     return true;
 }
 
-int Region::winding(const Point& from, const Point& to) const {
+int Region::winding(const xyz& from, const xyz& to) const {
     for (int d = 0; d < 2; ++d)
         if (period[d] > 0.0 && std::abs(std::abs(to[d] - from[d]) - period[d]) < 0.25 * period[d])
             return d;
@@ -33,9 +33,9 @@ int Region::band() const {
     return axis;
 }
 
-void Region::add_loop(std::vector<Point> loop, int winding, std::vector<Arc> pieces) {
+void Region::add_loop(std::vector<xyz> loop, int winding, std::vector<Arc> pieces) {
     winds.push_back(winding);
-    for (const Point& p : loop)
+    for (const xyz& p : loop)
         for (int d = 0; d < 2; ++d) {
             lo[d] = std::min(lo[d], p[d]);
             hi[d] = std::max(hi[d], p[d]);
@@ -85,7 +85,7 @@ struct Probe {
         const double t = 0.5 * (t0 + t1);
         if (bulge <= 0.01 * tolerance || off(a, b) > bulge + tolerance || t == t0 || t == t1)
             return pass(a, b);
-        const Point p = curve.point_at(t);
+        const xyz p = curve.point(t);
         const Uv m{p[0] + turn[0], p[1] + turn[1]};
         bulge = std::max(0.3 * bulge, std::min(bulge, std::hypot((m[0] - 0.5 * (a[0] + b[0])) * speed[0], (m[1] - 0.5 * (a[1] + b[1])) * speed[1])));
         pass(curve, turn, t0, t, a, m, bulge);
@@ -95,7 +95,7 @@ struct Probe {
 
 }
 
-int Region::state(const Point& uv, double su, double sv, double tolerance) const {
+int Region::state(const xyz& uv, double su, double sv, double tolerance) const {
     // A band around a periodic surface is looked at once, its loops with their copies one period either way; any other region from the point and its own copies.
     const int axis = band(), held = axis >= 0 ? axis : 1, run = 1 - held, copies = axis >= 0 ? 1 : 0;
     const Uv speed{su, sv}, pad{tolerance / std::max(su, 1e-300), tolerance / std::max(sv, 1e-300)};
@@ -123,7 +123,7 @@ int Region::state(const Point& uv, double su, double sv, double tolerance) const
                             k += 15;
                             continue;
                         }
-                        const Point &from = loops[l][k], &to = loops[l][(k + 1) % loops[l].size()];
+                        const xyz &from = loops[l][k], &to = loops[l][(k + 1) % loops[l].size()];
                         const Arc* arc = k < arcs[l].size() ? &arcs[l][k] : nullptr;
                         if (apart(std::min(from[held], to[held]), std::max(from[held], to[held]), arc ? arc->bulge : 0.0))
                             continue;
@@ -144,8 +144,8 @@ double Region::area() const {
     double sum = 0.0;
     for (const auto& loop : loops)
         for (size_t k = 0; k < loop.size(); ++k) {
-            const Point& a = loop[k];
-            const Point& b = loop[(k + 1) % loop.size()];
+            const xyz& a = loop[k];
+            const xyz& b = loop[(k + 1) % loop.size()];
             sum += a[0] * b[1] - b[0] * a[1];
         }
     return 0.5 * sum;
@@ -156,12 +156,12 @@ bool Region::interior(Point& uv, std::vector<Point>* spread) const {
     const int axis = band(), held = axis >= 0 ? axis : 1, run = 1 - held;
     const double span = axis >= 0 ? period[axis] : hi[held] - lo[held];
     const auto crossing = [&](size_t l, size_t k, double level) {
-        Point a = loops[l][k], b = loops[l][(k + 1) % loops[l].size()];
+        xyz a = loops[l][k], b = loops[l][(k + 1) % loops[l].size()];
         const Arc arc = k < arcs[l].size() ? arcs[l][k] : Arc{};
         double t0 = arc.t0, t1 = arc.t1;
         for (int it = 0; it < 20 && arc.bulge > 0.0 && a[held] != level && b[held] != level; ++it) {
             const double t = t0 + (it % 2 ? 0.5 : (level - a[held]) / (b[held] - a[held])) * (t1 - t0);
-            Point p = arc.curve->point_at(t);
+            xyz p = arc.curve->point(t);
             p[0] += arc.turn[0], p[1] += arc.turn[1];
             const bool past = (p[held] > level) == (b[held] > level);
             (past ? b : a) = p;
@@ -277,23 +277,23 @@ std::array<double, 2> surface_period(const NurbsSurface& s) {
     return period;
 }
 
-Point sample(const Curve& curve, double t0, double t1, const std::array<double, 2>& turn, std::vector<Point>& loop, std::vector<Region::Arc>& pieces) {
+xyz sample(const Curve& curve, double t0, double t1, const std::array<double, 2>& turn, std::vector<xyz>& loop, std::vector<Region::Arc>& pieces) {
     const int n = samples(curve);
     const size_t first = loop.size(), piece = pieces.size();
     for (int k = 0; k <= n; ++k) {
-        loop.push_back(curve.point_at(t0 + (t1 - t0) * k / n));
+        loop.push_back(curve.point(t0 + (t1 - t0) * k / n));
         loop.back()[0] += turn[0], loop.back()[1] += turn[1];
         if (k < n)
             pieces.push_back({&curve, t0 + (t1 - t0) * k / n, t0 + (t1 - t0) * (k + 1) / n, 0.0, turn});
     }
     // Half the second difference of the samples: four times the sagitta of an even bend.
     for (int k = 1; k < n; ++k) {
-        const Point &a = loop[first + k - 1], &b = loop[first + k], &c = loop[first + k + 1];
+        const xyz &a = loop[first + k - 1], &b = loop[first + k], &c = loop[first + k + 1];
         const double bend = 0.5 * std::hypot(a[0] - 2.0 * b[0] + c[0], a[1] - 2.0 * b[1] + c[1]);
         for (size_t s : {piece + k - 1, piece + k})
             pieces[s].bulge = std::max(pieces[s].bulge, bend);
     }
-    const Point last = loop.back();
+    const xyz last = loop.back();
     loop.pop_back();
     return last;
 }
@@ -304,9 +304,9 @@ Region face_region(const BRep& brep, int face, double tolerance) {
     region.period = surface_period(s);
     region.whole = s.kind() != Surface::Kind::Nurbs && ((s.kind() != Surface::Kind::Extrusion && s.kind() != Surface::Kind::Revolution) || s.period(0) > 0.0 || s.period(1) > 0.0);
     for (const BRepRef& wire : brep.m_faces[face].wires) {
-        std::vector<Point> loop;
+        std::vector<xyz> loop;
         std::vector<Region::Arc> arcs;
-        Point last;
+        xyz last{0, 0, 0};
         for (const BRepRef& use : brep.wire_edges(wire)) {
             if (use.orientation == BRepOrientation::Internal || use.orientation == BRepOrientation::External)
                 continue;
@@ -319,7 +319,7 @@ Region face_region(const BRep& brep, int face, double tolerance) {
             std::array<double, 2> turn{0.0, 0.0};
             for (int d = 0; d < 2 && region.whole && !loop.empty(); ++d)
                 if (region.period[d] > 0.0)
-                    turn[d] = std::round((last[d] - whole.curve->point_at(t0)[d]) / region.period[d]) * region.period[d];
+                    turn[d] = std::round((last[d] - whole.curve->point(t0)[d]) / region.period[d]) * region.period[d];
             last = sample(*whole.curve, t0, t1, turn, loop, arcs);
         }
         if (loop.empty())

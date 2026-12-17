@@ -225,9 +225,9 @@ struct Builder {
 
     /// The loops of a piece as polygons, where each arrives and which periodic direction it runs around. On an analytic surface every loop is in one piece, its uses moved by whole periods (turns), and the holes of a piece that closes lie in the turn of its outer loop.
     struct Layout {
-        std::vector<std::vector<Point>> polygons;
+        std::vector<std::vector<xyz>> polygons;
         std::vector<std::vector<Region::Arc>> pieces;
-        std::vector<Point> ends;
+        std::vector<xyz> ends;
         std::vector<int> winds;
         std::vector<std::vector<std::array<double, 2>>> turns;
         bool band = false;
@@ -240,20 +240,20 @@ struct Builder {
             l.ends.emplace_back();
             l.turns.emplace_back();
             l.pieces.emplace_back();
-            l.polygons.push_back(loop.empty() ? std::vector<Point>{} : loop_polygon(uses[piece.face], loop, whole.whole ? whole.period : std::array<double, 2>{0.0, 0.0}, &l.ends.back(), &l.turns.back(), &l.pieces.back()));
+            l.polygons.push_back(loop.empty() ? std::vector<xyz>{} : loop_polygon(uses[piece.face], loop, whole.whole ? whole.period : std::array<double, 2>{0.0, 0.0}, &l.ends.back(), &l.turns.back(), &l.pieces.back()));
             l.winds.push_back(loop.empty() ? -1 : whole.winding(l.polygons.back().front(), l.ends.back()));
             l.band = l.band || l.winds.back() >= 0;
         }
-        const auto middle = [](const std::vector<Point>& polygon, int d) {
+        const auto middle = [](const std::vector<xyz>& polygon, int d) {
             double lo = 1e300, hi = -1e300;
-            for (const Point& p : polygon)
+            for (const xyz& p : polygon)
                 lo = std::min(lo, p[d]), hi = std::max(hi, p[d]);
             return 0.5 * (lo + hi);
         };
         for (size_t k = 1; k < l.polygons.size() && whole.whole && !l.band && !l.polygons[0].empty() && !l.polygons[k].empty(); ++k)
             for (int d = 0; d < 2; ++d) {
                 const double move = whole.period[d] > 0.0 ? std::round((middle(l.polygons[0], d) - middle(l.polygons[k], d)) / whole.period[d]) * whole.period[d] : 0.0;
-                for (Point& p : l.polygons[k])
+                for (xyz& p : l.polygons[k])
                     p[d] += move;
                 for (Region::Arc& arc : l.pieces[k])
                     arc.turn[d] += move;
@@ -745,7 +745,7 @@ struct Builder {
                 if (!(period > 0.0))
                     continue;
                 double lo = 1e300, hi = -1e300;
-                for (const Point& p : l.polygons[0])
+                for (const xyz& p : l.polygons[0])
                     lo = std::min(lo, p[d]), hi = std::max(hi, p[d]);
                 const double move = -std::floor((lo - s.domain(d).first + e) / period) * period;
                 period_center[d] = 0.5 * (lo + hi) + move;
