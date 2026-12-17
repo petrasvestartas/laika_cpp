@@ -524,6 +524,12 @@ MINI_TEST("Bop FF", "Branches Beside Others Are Drawn") {
         MINI_CHECK(std::abs(turned_tubes(2, 0, y, 0) - 4.600) < 0.01);
 }
 
+MINI_TEST("Bop FF", "Walk Cut Back Onto Its Own Branch") {
+    // Between two branches 1e-8 apart the halving back from a step onto the other ends up to 1e-4 off its own: straight across it, the walk goes on along its own.
+    for (const auto& [angle, x, z, whole] : {std::array{5.0, 1e-8, 0.0, 2.2999}, std::array{5.0, -3e-8, 0.0, 2.2999}, std::array{6.0, 0.0, 1e-8, 2.0515}, std::array{15.0, 0.0, -3e-8, 1.3708}})
+        MINI_CHECK(std::abs(turned_tubes(angle, x, 0, z) - whole) < 0.01);
+}
+
 MINI_TEST("Bop FF", "Quadrics Swept Through The Angle Origin") {
     // IntAna_IntQuadQuad: a section that is not there at every angle starts at a root of its discriminant and has no vertex at angle 0; nor has one at the origin of the surface it is not swept over.
     const auto face = [](const Surface& s) {

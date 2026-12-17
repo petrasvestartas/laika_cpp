@@ -784,6 +784,10 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
                 }
                 if (!apart)
                     return 0;
+                // Between two branches so near the halving stops off its own by its residue over a small sine: straight across the branch it lands on it.
+                X on = own.x;
+                if (double left = 0.0; correct(c, on, {-1, 0.0, own.p, tangent(c, own.x, sm), 0.0}, left))
+                    own = {on, point(c, on)};
                 if ((own.p - cur.p).length() <= c.hmin)
                     return 1;
                 const xyz to = tangent(c, own.x, sm);
