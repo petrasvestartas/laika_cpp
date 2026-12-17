@@ -1592,6 +1592,28 @@ MINI_TEST("FileStep", "Hollow Solid Writes And Reads Back As BRepWithVoids") {
     MINI_CHECK(read[0].solid_count() == 1 && read[0].shell_count() == 2 && read[0].face_count() == 12);
     MINI_CHECK(std::abs(read[0].volume_exact() - 784.0) < 1e-8 && std::abs(read[0].volume() - 784.0) < 1e-4);
 }
+MINI_TEST("FileStep", "BRep Read Edge Through The Poles Of A Ball") {
+    // Half a unit ball whose rim is one circle through both poles with its vertex beside them: the circle is split at each pole, where a degenerated edge joins its pieces, and no seam is laid over it.
+    const double pi = 3.14159265358979323846;
+    const std::vector<BRep> read = step_read_text(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=DIRECTION('',(1.,0.,0.));#3=DIRECTION('',(0.,1.,0.));#4=DIRECTION('',(0.,0.,1.));#5=DIRECTION('',(0.,-1.,0.));\n"
+        "#6=AXIS2_PLACEMENT_3D('',#1,#4,#2);#7=SPHERICAL_SURFACE('',#6,1.);#8=AXIS2_PLACEMENT_3D('',#1,#3,#2);#9=PLANE('',#8);\n"
+        "#10=CARTESIAN_POINT('',(0.8,0.,0.6));#11=VERTEX_POINT('',#10);#12=AXIS2_PLACEMENT_3D('',#1,#5,#2);#13=CIRCLE('',#12,1.);#14=EDGE_CURVE('',#11,#11,#13,.T.);\n"
+        "#15=ORIENTED_EDGE('',*,*,#14,.T.);#16=EDGE_LOOP('',(#15));#17=FACE_OUTER_BOUND('',#16,.T.);#18=ADVANCED_FACE('',(#17),#7,.T.);\n"
+        "#19=ORIENTED_EDGE('',*,*,#14,.F.);#20=EDGE_LOOP('',(#19));#21=FACE_OUTER_BOUND('',#20,.T.);#22=ADVANCED_FACE('',(#21),#9,.T.);\n"
+        "#23=CLOSED_SHELL('',(#18,#22));#24=MANIFOLD_SOLID_BREP('',#23);\nENDSEC;\nEND-ISO-10303-21;\n", "half_ball.step");
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
+    MINI_CHECK(read[0].face_count() == 2 && read[0].edge_count() == 5 && read[0].vertex_count() == 3 && std::abs(read[0].volume_exact() - pi * 2.0 / 3.0) < 1e-8);
+    // With itself turned by 30 degrees about an axis across the poles it leaves and fills wedges.
+    const BRep turned = read[0].transformed(Xform::rotation_x(30, true));
+    for (const auto& [operation, share] : {std::pair{bop::Operation::Intersection, 150.0}, std::pair{bop::Operation::Union, 210.0}, std::pair{bop::Operation::Difference, 30.0}}) {
+        bop::Report report;
+        const BRep result = bop::apply(read[0], turned, operation, 0.0, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && std::abs(result.volume_exact() - share / 270.0 * pi) < 1e-8);
+    }
+}
+
 MINI_TEST("FileStep", "BRep Read Sphere And Torus Bounded By Holes Alone") {
     // a unit sphere cut at x = 1/2, the circle across the sphere's angle 0: its sense on the sphere tells the cap from the ball, with or without a VERTEX_LOOP
     const double pi = 3.14159265358979323846;

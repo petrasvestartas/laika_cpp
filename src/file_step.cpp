@@ -4616,6 +4616,39 @@ public:
         return circle_nurbs(meridian, an.kind == 4 ? an.radius : an.r2, pa, pb, 0, a.distance(b) > 0.0);
     }
 
+    /// Split an edge at t of its curve, through splits for every use.
+    bool split_edge(int edge, double t) {
+
+        const NurbsCurve world = brep.m_curves_3d[brep.m_edges[edge].curve_3d_index].nurbs();
+        NurbsCurve head = world;
+        NurbsCurve tail = world;
+
+        if (!(t > world.domain_start()) || !(t < world.domain_end()) || !head.trim(world.domain_start(), t) || !tail.trim(t, world.domain_end()))
+            return false;
+
+        const BRepEdge e = brep.m_edges[edge];
+        const int p = brep.add_vertex(world.point_at(t));
+        const int e1 = brep.add_edge(brep.add_curve_3d(head), e.start_vertex, p);
+        const int e2 = brep.add_edge(brep.add_curve_3d(tail), p, e.end_vertex);
+        splits[edge] = {e1, e2, (t - world.domain_start()) / (world.domain_end() - world.domain_start())};
+
+        return true;
+    }
+
+    /// Split an edge that runs through a pole of a sphere with no vertex there, as ShapeFix_Wire::FixEdgeCurves does: its angle jumps there.
+    void split_at_poles(int edge, const AnFace& an) {
+
+        for (const double t : {-PI_2, PI_2})
+            for (const int piece : pieces(edge, false)) {
+                const NurbsCurve world = brep.m_curves_3d[brep.m_edges[piece].curve_3d_index].nurbs();
+                const double at = world.closest_parameter(an_eval(an, 0.0, t));
+                const Point p = world.point_at(at);
+
+                if (p.distance(an_eval(an, 0.0, t)) <= 1e-7 && std::min(p.distance(world.point_at_start()), p.distance(world.point_at_end())) > 1e-7 && split_edge(piece, at))
+                    break;
+            }
+    }
+
     /// Split the edge of a loop that crosses angle s (about the axis of an) there, for this loop and, through splits, for every other use.
     void split_at_angle(Loop& lp, const AnFace& an, double s) {
 
@@ -4636,22 +4669,14 @@ public:
                 for (int it = 0; it < 80 && std::nextafter(lo, hi) < hi; it++)
                     (off(0.5 * (lo + hi)) * off(lo) > 0.0 ? lo : hi) = 0.5 * (lo + hi);
 
-                const double t = 0.5 * (lo + hi);
-                NurbsCurve head = world;
-                NurbsCurve tail = world;
-
-                if (!(t > world.domain_start()) || !(t < world.domain_end()) || !head.trim(world.domain_start(), t) || !tail.trim(t, world.domain_end()))
+                if (!split_edge(le.edge_idx, 0.5 * (lo + hi)))
                     return;
 
-                const BRepEdge e = brep.m_edges[le.edge_idx];
-                const int p = brep.add_vertex(world.point_at(t));
-                const int e1 = brep.add_edge(brep.add_curve_3d(head), e.start_vertex, p);
-                const int e2 = brep.add_edge(brep.add_curve_3d(tail), p, e.end_vertex);
-                splits[le.edge_idx] = {e1, e2, (t - world.domain_start()) / (world.domain_end() - world.domain_start())};
+                const std::vector<int> two = pieces(le.edge_idx, le.reversed);
                 LoopEdge a = le;
                 LoopEdge b = le;
-                a.edge_idx = le.reversed ? e2 : e1;
-                b.edge_idx = le.reversed ? e1 : e2;
+                a.edge_idx = two[0];
+                b.edge_idx = two[1];
                 lp.edges[k] = a;
                 lp.edges.insert(lp.edges.begin() + k + 1, b);
 
@@ -4660,7 +4685,7 @@ public:
         }
     }
 
-    /// The edge, or its two pieces in the traversal order of the use once it has been split.
+    /// The edge, or its pieces in the traversal order of the use once it has been split.
     std::vector<int> pieces(int edge, bool reversed) const {
 
         const auto it = splits.find(edge);
@@ -4668,25 +4693,25 @@ public:
         if (it == splits.end())
             return {edge};
 
-        return reversed ? std::vector<int>{std::get<1>(it->second), std::get<0>(it->second)} : std::vector<int>{std::get<0>(it->second), std::get<1>(it->second)};
+        std::vector<int> all = pieces(reversed ? std::get<1>(it->second) : std::get<0>(it->second), reversed);
+        const std::vector<int> rest = pieces(reversed ? std::get<0>(it->second) : std::get<1>(it->second), reversed);
+        all.insert(all.end(), rest.begin(), rest.end());
+
+        return all;
     }
 
-    /// Every other use of a split edge replaced by its two pieces, its pcurves cut at the same normalized parameter.
+    /// Every other use of a split edge replaced by its pieces, its pcurves cut at the same normalized parameter.
     void apply_splits() {
 
-        for (BRepWire& w : brep.m_wires)
-            for (size_t k = 0; k < w.edges.size(); k++) {
-                const auto it = splits.find(w.edges[k].index);
+        for (BRepWire& w : brep.m_wires) {
+            std::vector<BRepRef> uses;
 
-                if (it == splits.end())
-                    continue;
+            for (const BRepRef& use : w.edges)
+                for (const int piece : pieces(use.index, use.orientation == BRepOrientation::Reversed))
+                    uses.push_back({piece, use.orientation});
 
-                const bool reversed = w.edges[k].orientation == BRepOrientation::Reversed;
-                const int first = reversed ? std::get<1>(it->second) : std::get<0>(it->second);
-                const int second = reversed ? std::get<0>(it->second) : std::get<1>(it->second);
-                w.edges[k].index = first;
-                w.edges.insert(w.edges.begin() + k + 1, {second, w.edges[k].orientation});
-            }
+            w.edges = std::move(uses);
+        }
 
         for (const auto& [edge, pieces] : splits)
             for (const BRepCurveOnSurface& pc : std::vector<BRepCurveOnSurface>(brep.m_edges[edge].pcurves)) {
@@ -5062,7 +5087,10 @@ public:
             lp.is_outer = b->is_outer;
             lp.projected = true;
 
-            for (const std::pair<int, bool>& use : bound_uses(r, *b, same_sense))
+            for (const std::pair<int, bool>& use : bound_uses(r, *b, same_sense)) {
+                if (an.kind == 4)
+                    split_at_poles(get_edge(use.first), an);
+
                 for (int edge : pieces(get_edge(use.first), use.second)) {
                     LoopEdge le;
                     le.edge_idx = edge;
@@ -5070,6 +5098,7 @@ public:
                     le.uv = use_st(an, lp, le.edge_idx, le.reversed);
                     lp.edges.push_back(le);
                 }
+            }
 
             loops.push_back(lp);
         }
@@ -5891,20 +5920,13 @@ public:
                     for (int it = 0; it < 80 && std::nextafter(lo, hi) < hi; ++it)
                         (off(0.5 * (lo + hi)) * off(lo) > 0.0 ? lo : hi) = 0.5 * (lo + hi);
 
-                    const double t = 0.5 * (lo + hi);
-                    NurbsCurve head = world, tail = world;
-
-                    if (!(t > world.domain_start()) || !(t < world.domain_end()) || !head.trim(world.domain_start(), t) || !tail.trim(t, world.domain_end()))
+                    if (!split_edge(le.edge_idx, 0.5 * (lo + hi)))
                         return;
 
-                    const BRepEdge e = brep.m_edges[le.edge_idx];
-                    const int p = brep.add_vertex(world.point_at(t));
-                    const int e1 = brep.add_edge(brep.add_curve_3d(head), e.start_vertex, p);
-                    const int e2 = brep.add_edge(brep.add_curve_3d(tail), p, e.end_vertex);
-                    splits[le.edge_idx] = {e1, e2, (t - world.domain_start()) / (world.domain_end() - world.domain_start())};
+                    const std::vector<int> two = pieces(le.edge_idx, le.reversed);
                     LoopEdge ea = le, eb = le;
-                    ea.edge_idx = le.reversed ? e2 : e1;
-                    eb.edge_idx = le.reversed ? e1 : e2;
+                    ea.edge_idx = two[0];
+                    eb.edge_idx = two[1];
                     lp.edges[k] = ea;
                     lp.edges.insert(lp.edges.begin() + k + 1, eb);
                     return;
