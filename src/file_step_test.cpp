@@ -1648,6 +1648,15 @@ MINI_TEST("FileStep", "Circle On A Swept Surface Whose Seam Starts Off Its Verte
     MINI_CHECK(std::all_of(read[0].m_edges.begin(), read[0].m_edges.end(), [](const BRepEdge& e) { return e.tolerance < 0.0501; }));
     MINI_CHECK(std::abs(read[0].volume_exact() - 25.1327412287) < 0.06);
 }
+MINI_TEST("FileStep", "Edge Beside One That Ends Short Of Their Vertex") {
+    // The edge from (1, 0, 0) to the origin stops at x = 0.05: its vertex covers that, and the edges it meets there keep to their own lines.
+    std::string text = step_fixture("senses_cube.step");
+    text.replace(text.find("#34=LINE('',#2,#33);"), 20, "#34=B_SPLINE_CURVE_WITH_KNOTS('',1,(#2,#200),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#200=CARTESIAN_POINT('',(0.05,0.,0.));");
+    const std::vector<BRep> read = step_read_text(text, "short_edge.step");
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
+    MINI_CHECK(std::all_of(read[0].m_edges.begin(), read[0].m_edges.end(), [](const BRepEdge& e) { return e.tolerance < 1e-6; }));
+    MINI_CHECK(std::any_of(read[0].m_vertices.begin(), read[0].m_vertices.end(), [](const BRepVertex& v) { return std::abs(v.tolerance - 0.05) < 1e-6; }));
+}
 MINI_TEST("FileStep", "Parabola Edge Curve And SurfaceOfLinearExtrusion") {
     const double pi = 3.14159265358979323846;
     const auto read_inline = [](const std::string& name, const std::string& data) {

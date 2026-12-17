@@ -3966,9 +3966,8 @@ public:
         brep.add_pcurve(edge, si, c2);
     }
 
-    /// ShapeFix_Wire::FixGaps2d: close a tiny non-collapsed UV gap when open relative to the wire or causing adjacent curves to cross.
-    bool close_uv_gap_pair(const Surface& srf, int e1_idx, bool r1, NurbsCurve& c1, bool c1_at_start,
-                           int e2_idx, bool r2, NurbsCurve& c2, bool c2_at_start, double span_u, double span_v) {
+    /// ShapeFix_Wire::FixGaps2d: close a tiny non-collapsed UV gap where adjacent curves cross. One they do not cross at stays open, as OCCT's reader leaves it: the vertex covers it.
+    bool close_uv_gap_pair(const Surface& srf, int e1_idx, bool r1, NurbsCurve& c1, bool c1_at_start, int e2_idx, bool r2, NurbsCurve& c2, bool c2_at_start) {
 
         if (e1_idx == e2_idx || !c1.is_valid() || !c2.is_valid())
             return false;
@@ -4014,8 +4013,7 @@ public:
             return false;
         };
 
-        const bool wire_open = std::abs(a[0] - b[0]) > 0.005 * span_u || std::abs(a[1] - b[1]) > 0.005 * span_v;
-        if (!wire_open && !crosses_uv(c1, c2))
+        if (!crosses_uv(c1, c2))
             return false;
 
         const Point pa = srf.point_at(a[0], a[1]), pb = srf.point_at(b[0], b[1]);
@@ -4064,34 +4062,17 @@ public:
         return true;
     }
 
-    /// Accumulate a 2D NURBS curve's sampled UV bounds into (umin..vmax).
-    static void accumulate_uv_box(const NurbsCurve& nc, double& umin, double& umax, double& vmin, double& vmax) {
-        const double t0 = nc.domain_start(), t1 = nc.domain_end();
-        for (int k = 0; k <= 8; ++k) {
-            const Point p = nc.point_at(t0 + (t1 - t0) * k / 8.0);
-            umin = std::min(umin, p[0]);
-            umax = std::max(umax, p[0]);
-            vmin = std::min(vmin, p[1]);
-            vmax = std::max(vmax, p[1]);
-        }
-    }
-
     /// Close non-collapsed UV gaps in pending loops before face orientation and splitting.
     void close_uv_gaps(int si, std::vector<std::vector<PendingEdge>>& loops) {
 
         const Surface& srf = brep.m_surfaces[si];
-        double umin = 1e300, umax = -1e300, vmin = 1e300, vmax = -1e300;
-        for (const std::vector<PendingEdge>& lp : loops)
-            for (const PendingEdge& pe : lp)
-                accumulate_uv_box(pe.c2d, umin, umax, vmin, vmax);
-        const double span_u = std::max(0.0, umax - umin), span_v = std::max(0.0, vmax - vmin);
 
         for (std::vector<PendingEdge>& lp : loops)
             for (size_t i = 0; i < lp.size(); ++i) {
                 PendingEdge& cur = lp[i];
                 PendingEdge& nxt = lp[(i + 1) % lp.size()];
 
-                if (close_uv_gap_pair(srf, cur.edge, cur.reversed, cur.c2d, false, nxt.edge, nxt.reversed, nxt.c2d, true, span_u, span_v))
+                if (close_uv_gap_pair(srf, cur.edge, cur.reversed, cur.c2d, false, nxt.edge, nxt.reversed, nxt.c2d, true))
                     cur.along = nxt.along = NurbsCurve();
             }
     }
@@ -6471,12 +6452,6 @@ public:
             if (!forms.count(f.surface_index))
                 continue;
             const Surface& srf = brep.m_surfaces[f.surface_index];
-            double umin = 1e300, umax = -1e300, vmin = 1e300, vmax = -1e300;
-            for (const BRepRef& wr : f.wires)
-                for (const BRepRef& er : brep.m_wires[wr.index].edges)
-                    if (int* idx = pcurve_ref(er.index, f.surface_index, er.orientation == BRepOrientation::Reversed); idx && *idx >= 0)
-                        accumulate_uv_box(brep.m_curves_2d[*idx].nurbs(), umin, umax, vmin, vmax);
-            const double span_u = std::max(0.0, umax - umin), span_v = std::max(0.0, vmax - vmin);
 
             for (const BRepRef& wr : f.wires) {
                 const std::vector<BRepRef>& edges = brep.m_wires[wr.index].edges;
@@ -6495,7 +6470,7 @@ public:
                     NurbsCurve c1 = brep.m_curves_2d[*idx1].nurbs();
                     NurbsCurve c2 = brep.m_curves_2d[*idx2].nurbs();
 
-                    if (close_uv_gap_pair(srf, er1.index, r1, c1, r1, er2.index, r2, c2, !r2, span_u, span_v)) {
+                    if (close_uv_gap_pair(srf, er1.index, r1, c1, r1, er2.index, r2, c2, !r2)) {
                         *idx1 = brep.add_curve_2d(Curve2d(c1));
                         *idx2 = brep.add_curve_2d(Curve2d(c2));
                     }
