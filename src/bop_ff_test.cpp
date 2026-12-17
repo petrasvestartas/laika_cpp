@@ -545,6 +545,16 @@ MINI_TEST("Bop FF", "Walk Straight On Where The Surfaces Touch") {
         MINI_CHECK(std::abs(whole(angle, Vector(-1, 0, 1), 0.0325) - expected) < 1e-3);
 }
 
+MINI_TEST("Bop FF", "Section Ending On The First Bound It Meets") {
+    // Two quarter tubes cross where both of them end, the bounds 1e-7 apart: a section ends on the bound it meets first. The other one lies outside, where the surfaces part, and a step to it bent the curve by 3e-5.
+    const BRep tube = patch(Surface::torus(Point(0, 27, 0), Vector(0, 1, 0), Vector(1, 0, 0), 9.5, 0.5, {0, 2 * Tolerance::PI, 0, 0.5 * Tolerance::PI}));
+    for (double off : {5e-8, 1e-7, 2e-7, 3e-7}) {
+        const bop_ff::Result r = bop_ff::intersect(tube, 0, tube.transformed(Xform::translation(0, 0, off) * Xform::rotation_x(30, true) * Xform::translation(0, 0, -off)), 0, 1e-7);
+        MINI_CHECK(r.curves.size() == 4 && std::abs(length(r) - 3.0855) < 2e-3);
+        MINI_CHECK(std::all_of(r.curves.begin(), r.curves.end(), [](const bop_ff::Curve& c) { return c.tolerance < 3e-7; }));
+    }
+}
+
 MINI_TEST("Bop FF", "Torus Moved By A Hair Meets Itself Along Four Circles") {
     // Two circles of the tube, the top and the bottom. They meet at sines below 1e-6 all along, and still the angle tells the one a walk is on where they cross; an end on a seam is where the circle crosses it, not a third of a unit along.
     const BRep ring = BRep::create_torus(30, 8);

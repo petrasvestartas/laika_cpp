@@ -818,8 +818,9 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
                         for (int end = 0; end < 2; ++end) {
                             X z = y;
                             z[i] = bound(c, i, end);
-                            if (i != k && travel(c, y, i, z[i] - y[i]) <= std::sqrt(c.tol * c.size) && pace(i) > pace(k) && correct(c, z, {i, z[i]}, gap))
-                                y = z, k = i;
+                            double left = 0.0;
+                            if (i != k && travel(c, y, i, z[i] - y[i]) <= std::sqrt(c.tol * c.size) && pace(i) > pace(k) && correct(c, z, {i, z[i]}, left) && left <= std::max(2.0 * gap, 100.0 * c.eps))
+                                y = z, k = i, gap = left;
                         }
                     snap_corner(c, k, y, gap, &cur.p, &t);
                     const xyz p = point(c, y), d = p - cur.p;
