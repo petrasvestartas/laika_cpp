@@ -704,7 +704,18 @@ struct Filler {
         return std::any_of(knots.begin(), knots.end(), [&](double k) { return std::min(a, b) < k && k < std::max(a, b) && std::min(std::abs(k - a), std::abs(k - b)) > 1e-6 * (knots.back() - knots.front()); });
     }
 
-    /// The pieces of a part of an edge between the rises off the other shape narrower than the steps it was measured by: one place of each span of its curve is looked at. A rise is a hundred tolerances high, where IntTools_EdgeFace::IsCoincident ends a common part too: an edge fitted to the shape weaves about it by less
+    /// How far a point of an edge is off a surface. Between one tolerance and a hundred, what the edge is off its own faces there does not count: one that was fitted to them weaves about a surface they lie on.
+    double off_face(int e, const Surface& s, const Point& q, double tolerance) const {
+        const double d = s.closest_point(q).distance(q);
+        double own = 0.0;
+        if (d > tolerance && d <= 100.0 * tolerance)
+            for (const Face& g : ds.faces)
+                if (std::find(g.edges.begin(), g.edges.end(), e) != g.edges.end())
+                    own = std::max(own, ds.surface_of(g).closest_point(q).distance(q));
+        return d - own;
+    }
+
+    /// The pieces of a part of an edge between the rises off the other shape narrower than the steps it was measured by: one place of each span of its curve is looked at
     template <class Gap> static std::vector<std::array<double, 2>> unbroken(const Curve& c, const std::array<double, 2>& part, double tolerance, const Gap& gap) {
         std::vector<std::array<double, 2>> pieces{part};
         std::vector<double> places;
@@ -718,8 +729,7 @@ struct Filler {
         double last = part[0];
         bool off = false;
         for (double t : places) {
-            const double d = t < part[1] ? gap(c.point_at(t)) : 0.0;
-            if (off ? d <= tolerance : d > 100.0 * tolerance) {
+            if ((t < part[1] && gap(c.point_at(t)) > tolerance) != off) {
                 double a = last, b = t;
                 for (int k = 0; k < 40; ++k) {
                     const double m = 0.5 * (a + b);
@@ -1587,7 +1597,7 @@ struct Filler {
             if (within[i] && within[i + 1] && (parts.empty() || t(i) > parts.back()[1])) {
                 const std::array<double, 2> part = common_part(c, edge, t(i), tolerance, gap);
                 if (part[1] - part[0] > 2.0 * probe(c, edge, tolerance))
-                    for (const std::array<double, 2>& piece : unbroken(c, part, tolerance, gap))
+                    for (const std::array<double, 2>& piece : unbroken(c, part, tolerance, [&](const Point& q) { return off_face(e, ds.surface_of(ds.faces[fid]), q, tolerance); }))
                         parts.push_back(piece);
             }
         return parts;
@@ -1697,7 +1707,8 @@ struct Filler {
                         r = {};
                     }
                     // Where the edge lies on the surface over a part of it no hit is a vertex (ef_point): the crossings are looked for outside that part.
-                    std::vector<std::array<double, 2>> parts = on == 5 ? unbroken(c, {edge.t0, edge.t1}, tolerance, [&](const Point& q) { return s.closest_point(q).distance(q); }) : !exact ? on_parts(e, fid, tolerance) : std::vector<std::array<double, 2>>{};
+                    const bool whole = on == 5;
+                    std::vector<std::array<double, 2>> parts = whole ? unbroken(c, {edge.t0, edge.t1}, tolerance, [&](const Point& q) { return off_face(e, s, q, tolerance); }) : !exact ? on_parts(e, fid, tolerance) : std::vector<std::array<double, 2>>{};
                     if (on == 5 && parts.size() > 1)
                         on = 4;
                     else if (on == 5)
@@ -1780,12 +1791,17 @@ struct Filler {
                     // What the closed form leaves alone, a touch or a near miss, is the tolerant intersection's whatever the numeric one made of it.
                     if (!searched || cut || ef_need_tolerant || tolerance > 1e-6 || (on < 5 && !exact && form(e).kind() != Curve::Kind::Nurbs && form(f, fid).kind() != Surface::Kind::Nurbs))
                         tolerant_ef(e, fid, tolerance, r, on_edge);
-                    for (const auto& [lo, hi] : rises) {
-                        const double middle = 0.5 * (lo + hi);
+                    // Between two parts on the face the edge rises off it or dips under it. What lies between is lost unless the edge has a vertex at both ends of the gap and leaves the face elsewhere too, or the gap is long and so deep that the faces of the edge leave the face there as well: where it lies on the face at every place looked at, its faces and the face are one on both sides, whatever vertices it has where it crosses the face within the tolerance.
+                    for (size_t k = 1; k < parts.size(); ++k) {
+                        const double from = parts[k - 1][1], to = parts[k][0], middle = 0.5 * (from + to), range = edge.t1 - edge.t0;
+                        const bool narrow = 16.0 * (to - from) < range;
                         const Point top = c.point_at(middle);
+                        const double off = off_face(e, s, top, tolerance), reach = narrow ? to - from : 0.02 * range;
+                        if (off <= tolerance || (!narrow && !whole && off > 1000.0 * tolerance))
+                            continue;
                         const auto [u, v] = s.closest_parameters(top);
-                        const auto ends = [&](double from, double to) { return std::any_of(edge.paves.begin(), edge.paves.end(), [&](const Pave& p) { return p.t >= from && p.t <= to; }); };
-                        if (s.point_at(u, v).distance(top) > 100.0 * tolerance && f.region.state(Point(u, v, 0)) >= 0 && !(ends(lo, middle) && ends(middle, hi)))
+                        const auto ends = [&](double lo, double hi) { return std::any_of(edge.paves.begin(), edge.paves.end(), [&](const Pave& p) { return p.t >= lo && p.t <= hi; }); };
+                        if (f.region.state(Point(u, v, 0)) >= 0 && (whole || !(ends(from - reach, std::min(middle, from + reach)) && ends(std::max(middle, to - reach), to + reach))))
                             ds.log.push_back("EF incomplete: an edge rises off a face it lies on");
                     }
                 }

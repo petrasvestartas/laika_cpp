@@ -2327,17 +2327,58 @@ MINI_TEST("BRep BOP", "Edges Weaving About Each Other") {
 }
 
 MINI_TEST("BRep BOP", "Edge Weaving About A Face It Lies On") {
-    // The top of a bar follows an arch as an edge fitted to it does: it passes through it many times, and is a little farther off than the tolerances in three places. It lies on the arch all the same, and takes no vertex there.
+    // The top of a bar lies on an arch, and its edges were fitted to it: they pass through it many times, and are farther off than the tolerances in three places. They are as far off their own face there, and lie on the arch all the same.
     NurbsCurve top = arch_top();
     top.trim(0.15, 0.9);
-    for (int k = 1; k < 24; ++k)
-        top.insert_nurbsknot(0.15 + 0.75 * k / 24, 1);
+    for (int k = 1; k < 40; ++k)
+        top.insert_nurbsknot(0.15 + 0.75 * k / 40, 1);
     const int count = top.cv_count(), first = static_cast<int>(0.17 * count), last = static_cast<int>(0.82 * count);
-    for (int k = 1; k + 1 < count; ++k)
-        top.set_cv(k, top.get_cv(k) + Vector(0, (k % 2 ? 1 : -1) * (k == first || k == last || k == last + 2 ? 1.2e-06 : 5e-07), 0));
+    BRep fitted = bar(top);
+    for (Curve& edge : fitted.m_curves_3d) {
+        if (edge.kind() != Curve::Kind::Nurbs || edge.nurbs().cv_count() != count)
+            continue;
+        NurbsCurve weaving = edge.nurbs();
+        for (int k = 1; k + 1 < count; ++k)
+            weaving.set_cv(k, weaving.get_cv(k) + Vector(0, (k % 2 ? 1 : -1) * (k == first || k == last || k == last + 2 ? 1.2e-6 : 3e-7), 0));
+        edge = Curve(weaving);
+    }
     bop::Report report;
-    const BRep result = bop::apply(bar(top), brep_sweep::extrude(arch(), Vector(0, 0, 3)), bop::Operation::Intersection, 0.0, &report);
+    const BRep result = bop::apply(fitted, brep_sweep::extrude(arch(), Vector(0, 0, 3)), bop::Operation::Intersection, 0.0, &report);
     MINI_CHECK(report.failure.empty() && result.face_count() == 6 && result.edge_count() == 12 && result.vertex_count() == 8);
+}
+
+MINI_TEST("BRep BOP", "Edge Rising A Few Tolerances Off A Face It Lies On") {
+    // A bar on an arch, or 1e-7 under it, stands out of it by 2 to 200 tolerances between two of the places where its edge is looked at. The sliver is cut off, or the operation fails.
+    const BRep whole = brep_sweep::extrude(arch(), Vector(0, 0, 3));
+    const NurbsCurve flat = arch_top();
+    for (double under : {0.0, 1e-7})
+        for (double tolerances : {2, 5, 20, 50, 110, 200})
+            for (double width : {0.0005, 0.005, 0.03}) {
+                if (under > 0.0 && tolerances < 5)
+                    continue;
+                NurbsCurve top = arch_top();
+                for (int k = -2; k <= 2; ++k)
+                    top.insert_nurbsknot(0.6 + width * k, 1);
+                top.set_cv(4, top.get_cv(4) + Vector(0, 1.5 * tolerances * 2e-7, 0));
+                // What stands out of the arch, x moving at 60 t (1 - t) along it
+                double sliver = 0.0;
+                for (int i = 0; i < 1000; ++i) {
+                    const double t = 0.6 + width * (0.004 * i - 1.998);
+                    sliver += std::max(0.0, top.point_at(t)[1] - flat.point_at(t)[1] - under) * 60 * t * (1 - t) * 0.004 * width;
+                }
+                top.transform(Xform::translation(0, -under, 0));
+                top.trim(0.15, 0.9);
+                for (bop::Operation operation : {bop::Operation::Difference, bop::Operation::Intersection}) {
+                    bop::Report report;
+                    const BRep result = bop::apply(bar(top), whole, operation, 0.0, &report);
+                    double cut = -1.0;
+                    try {
+                        cut = operation == bop::Operation::Intersection ? bar(top).volume_exact(1e-9) - result.volume_exact(1e-9) : result.face_count() > 0 ? result.volume_exact(1e-9) : 0.0;
+                    } catch (const std::exception&) {
+                    }
+                    MINI_CHECK(!report.failure.empty() || std::abs(cut - sliver) < 0.5 * sliver);
+                }
+            }
 }
 
 MINI_TEST("BRep BOP", "Grooved Rings Touching Where Their Sections Cross") {
