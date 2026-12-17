@@ -1,5 +1,6 @@
 #include "mini_test.h"
 #include "bop.h"
+#include "brep_check.h"
 #include "file_step.h"
 #include "nurbscurve.h"
 #include "nurbssurface.h"
@@ -1672,6 +1673,24 @@ MINI_TEST("FileStep", "Edge Beside One That Ends Short Of Their Vertex") {
     MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
     MINI_CHECK(std::all_of(read[0].m_edges.begin(), read[0].m_edges.end(), [](const BRepEdge& e) { return e.tolerance < 1e-6; }));
     MINI_CHECK(std::any_of(read[0].m_vertices.begin(), read[0].m_vertices.end(), [](const BRepVertex& v) { return std::abs(v.tolerance - 0.05) < 1e-6; }));
+}
+
+MINI_TEST("FileStep", "BRep Read Clockwise Loop That Closes At A Vertex Over A Gap") {
+    // an edge that stops 0.05 short of its vertex, last in the loop or amid it and far from the origin of its plane: the gap does not keep the reader from telling which way the loop runs, as ShapeFix_Face::FixOrientation does
+    const auto read = [](const std::string& line, const std::string& poles, const std::string& origin, const std::string& sense) {
+        std::string text = step_fixture("senses_cube.step");
+        const auto put = [&](const std::string& from, const std::string& to) { text.replace(text.find(from), from.size(), to); };
+        put(line + "=LINE(", line + "=B_SPLINE_CURVE_WITH_KNOTS('',1,(" + poles + "),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#201=LINE(");
+        put("#39=CARTESIAN_POINT('',(0.,0.,0.));", "#39=CARTESIAN_POINT('',(" + origin + "));\n#200=CARTESIAN_POINT('',(0.05,0.,0.));\n#202=CARTESIAN_POINT('',(0.95,1.,0.));");
+        put("#38=FACE_OUTER_BOUND('',#37,.T.)", "#38=FACE_OUTER_BOUND('',#37," + sense + ")");
+        const std::vector<BRep> cubes = step_read_text(text, "turned_short_edge.step");
+        return cubes.size() == 1 && cubes[0].is_solid() && !brep_check::check(cubes[0]).has(brep_check::Status::LoopOrientation);
+    };
+    for (const std::string sense : {".T.", ".F."}) {
+        MINI_CHECK(read("#34", "#2,#200", "0.,0.,0.", sense));
+        MINI_CHECK(read("#24", "#4,#202", "-100.,-100.,0.", sense));
+        MINI_CHECK(read("#24", "#4,#202", "100.,100.,0.", sense));
+    }
 }
 MINI_TEST("FileStep", "Parabola Edge Curve And SurfaceOfLinearExtrusion") {
     const double pi = 3.14159265358979323846;

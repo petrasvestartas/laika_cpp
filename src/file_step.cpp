@@ -4109,15 +4109,26 @@ public:
         double area = 0.0;
         double size = 0.0;
 
+        Point a = loops.front().back().c2d.point_at_end();
         for (const PendingEdge& pe : loops.front())
-            for (int k = 0; k < 16; k++) {
+            for (int k = 0; k <= 16; k++) {
                 const double t0 = pe.c2d.domain_start();
                 const double t1 = pe.c2d.domain_end();
-                const Point a = pe.c2d.point_at(t0 + (t1 - t0) * k / 16.0);
-                const Point b = pe.c2d.point_at(t0 + (t1 - t0) * (k + 1) / 16.0);
+                const Point b = pe.c2d.point_at(t0 + (t1 - t0) * k / 16.0);
                 area += a[0] * b[1] - b[0] * a[1];
-                size = std::max(size, a.distance(loops.front().front().c2d.point_at_start()));
+                size = std::max(size, b.distance(loops.front().front().c2d.point_at_start()));
+                a = b;
             }
+
+        // Whether a loop comes back to where it began: what its vertex covers is no gap; ends at one point of the surface that lie apart here are a turn or a pole apart.
+        const auto comes_back = [&](const std::vector<PendingEdge>& lp, double extent) {
+            const Point p = lp.back().c2d.point_at_end(), q = lp.front().c2d.point_at_start();
+            if (p.distance(q) <= 1e-6 * extent)
+                return true;
+            const auto lift = [&](double t) { return brep.m_surfaces[si].point_at(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t); };
+            const double gap = lift(0.0).distance(lift(1.0));
+            return gap > 1e-7 && lift(0.5).distance(lift(0.0)) <= gap && lift(0.5).distance(lift(1.0)) <= gap;
+        };
 
         const auto reverse_loop = [](std::vector<PendingEdge>& lp) {
             std::reverse(lp.begin(), lp.end());
@@ -4128,7 +4139,7 @@ public:
             }
         };
 
-        if (area < 0.0 && loops.front().back().c2d.point_at_end().distance(loops.front().front().c2d.point_at_start()) <= 1e-6 * size)
+        if (area < 0.0 && comes_back(loops.front(), size))
             reverse_loop(loops.front());
 
         // A loop that comes back to one of its vertices at the same point of the surface is two loops, split there
@@ -4170,7 +4181,7 @@ public:
                 areas.back() += a[0] * b[1] - b[0] * a[1];
             }
 
-            closed.push_back(lp.back().c2d.point_at_end().distance(lp.front().c2d.point_at_start()) <= 1e-6 * poly_size);
+            closed.push_back(comes_back(lp, poly_size));
         }
 
         // The outer loop runs counterclockwise: a clockwise first loop a split left first gives way to the largest that does.
