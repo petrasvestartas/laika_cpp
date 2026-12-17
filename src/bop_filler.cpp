@@ -665,6 +665,9 @@ struct Filler {
         return c.point_at(edge.t0).distance(mid) + mid.distance(c.point_at(edge.t1));
     }
 
+    /// So near another shape from end to end that the exact search cannot end: its boxes part only where they are no longer than the gap, and it takes 200000 at most
+    static double beside(const Edge& edge) { return Point(edge.box.lo[0], edge.box.lo[1], edge.box.lo[2]).distance(Point(edge.box.hi[0], edge.box.hi[1], edge.box.hi[2])) / 200000.0; }
+
     /// The range around t where an edge stays within the tolerance of another shape, measured along the edge: the common part there (IntTools_CommonPrt::Range1)
     template <class Gap> static std::array<double, 2> common_part(const Curve& c, const Edge& edge, double t, double tolerance, const Gap& gap) {
         std::array<double, 2> part{t, t};
@@ -683,6 +686,22 @@ struct Filler {
             part[side] = t + in;
         }
         return part;
+    }
+
+    /// An edge's ends and the knots of its curve between them
+    static std::vector<double> spans(const Curve& c, const Edge& edge) {
+        std::vector<double> stops{edge.t0};
+        if (c.kind() == Curve::Kind::Nurbs)
+            for (double t : c.nurbs().get_span_vector())
+                if (t > edge.t0 && t < edge.t1)
+                    stops.push_back(t);
+        stops.push_back(edge.t1);
+        return stops;
+    }
+
+    /// Whether a knot parts two parameters; one they run along does not
+    static bool parted(const std::vector<double>& knots, double a, double b) {
+        return std::any_of(knots.begin(), knots.end(), [&](double k) { return std::min(a, b) < k && k < std::max(a, b) && std::min(std::abs(k - a), std::abs(k - b)) > 1e-6 * (knots.back() - knots.front()); });
     }
 
     /// The pieces of a part of an edge between the rises off the other shape narrower than the steps it was measured by: one place of each span of its curve is looked at
@@ -932,7 +951,17 @@ struct Filler {
                         };
                         const Edge& x = cut == 1 ? b : a;
                         const double step = cut < 0 ? 0.0 : probe(ds.curve_of(x), x, tolerance);
-                        if (cut < 0 && on.empty())
+                        bool hopeless = cut < 0 && on.empty();
+                        for (int d = 0; d < 3 && hopeless; ++d)
+                            hopeless = std::min(a.box.lo[d] - b.box.lo[d], b.box.hi[d] - a.box.hi[d]) > -50000.0 * beside(a);
+                        for (double k : {0.5, 0.3, 0.7, 0.1, 0.9})
+                            if (hopeless) {
+                                const Point p = ds.curve_of(a).point_at(a.t0 + k * (a.t1 - a.t0));
+                                hopeless = nearest(b, p).distance(p) <= beside(a);
+                            }
+                        if (hopeless)
+                            r.complete = false, r.failure = "edges run beside each other";
+                        else if (cut < 0 && on.empty())
                             cross(ds.curve_of(a), ds.curve_of(b));
                         for (size_t k = 0; k <= on.size() && !on.empty(); ++k) {
                             Curve piece = ds.curve_of(a);
@@ -1012,6 +1041,9 @@ struct Filler {
                     ds.log.push_back(std::string("EE ") + error.what());
                     continue;
                 }
+                const bool searched = r.complete;
+                if (!searched && follow(a, b, tolerance, r.points))
+                    r.complete = true;
                 if (!r.complete)
                     ds.log.push_back("EE incomplete: " + r.failure);
                 for (const curve_intersection::Hit& hit : r.points)
@@ -1019,10 +1051,67 @@ struct Filler {
                 for (const std::array<double, 2>& part : merged(shared))
                     if (part[0] > a.t0 || part[1] < a.t1)
                         tolerant_ee(ea, eb, tolerance, &part);
-                if (!r.complete || ee_need_tolerant || tolerance > 1e-6)
+                if (!searched || ee_need_tolerant || tolerance > 1e-6)
                     tolerant_ee(ea, eb, tolerance);
             }
         }
+    }
+
+    /// IntTools_EdgeEdge::FindSolutions, for two edges that run a hair beside each other, where the exact search finds no end: the nearest place in every stretch of a within the tolerance of b. Between two places there is none where the way from edge to edge, drawn straight from place to place, passes farther off than it bends. False where b cannot be followed.
+    bool follow(const Edge& a, const Edge& b, double tolerance, std::vector<curve_intersection::Hit>& hits) const {
+        struct Place {
+            Point p;
+            double t, s;
+            Vector off;
+        };
+        const Curve &ca = ds.curve_of(a), &cb = ds.curve_of(b);
+        const auto place = [&](double t) {
+            const Point p = ca.point_at(t);
+            const double s = parameter(cb, p, b.t0, b.t1);
+            return Place{p, t, s, p - cb.point_at(s)};
+        };
+        const std::vector<double> stops = spans(ca, a), knots = spans(cb, b);
+        int left = 2000 * static_cast<int>(stops.size());
+        std::vector<Place> best;
+        hits.clear();
+        const auto visit = [&](const Place& x) {
+            const bool within = x.off.magnitude() <= tolerance;
+            if (within && (best.empty() || x.off.magnitude() < best[0].off.magnitude()))
+                best = {x};
+            else if (!within && !best.empty()) {
+                hits.push_back({best[0].p - best[0].off * 0.5, best[0].t, best[0].s, false});
+                best.clear();
+            }
+        };
+        const auto passes = [](const Vector& u, const Vector& v) {
+            const Vector d = v - u;
+            return (u + d * std::clamp(-u.dot(d) / std::max(d.dot(d), 1e-300), 0.0, 1.0)).magnitude();
+        };
+        const auto search = [&](const auto& self, const Place& x, const Place& y) -> void {
+            const Place m = place(0.5 * (x.t + y.t));
+            const double bend = 2.0 * (m.off - (x.off + y.off) * 0.5).magnitude();
+            const double run = x.p.distance(y.p);
+            const auto [lo, hi] = std::minmax({x.off.magnitude(), m.off.magnitude(), y.off.magnitude()});
+            const bool apart = std::min(passes(x.off, m.off), passes(m.off, y.off)) > tolerance + bend, together = hi + bend <= tolerance;
+            if (--left > 0 && lo <= tolerance + 2.0 * run && ((!apart && !together) || parted(knots, x.s, y.s)) && run > 0.5 * tolerance) {
+                self(self, x, m);
+                self(self, m, y);
+                return;
+            }
+            visit(m);
+            visit(y);
+        };
+        Place last = place(a.t0);
+        visit(last);
+        for (size_t k = 0; k + 1 < stops.size(); ++k)
+            for (int i = 1; i <= 16; ++i) {
+                const Place next = place(stops[k] + (stops[k + 1] - stops[k]) * i / 16);
+                search(search, last, next);
+                last = next;
+            }
+        if (!best.empty())
+            hits.push_back({best[0].p - best[0].off * 0.5, best[0].t, best[0].s, false});
+        return left > 0;
     }
 
     bool analytic_ee(int ea, int eb, double tolerance, curve_intersection::Result& r, bool& need_tolerant) {
@@ -1488,22 +1577,14 @@ struct Filler {
             const double d = off.magnitude(), up = off.dot(s.normal_at(u, v).normalized()), side = std::abs(up) > 0.5 * d ? std::copysign(1.0, up) : 0.0;
             return Place{p, t, u, v, side < 0.0 ? -d : d, static_cast<int>(side)};
         };
-        std::vector<double> stops{edge.t0}, us, vs;
-        if (c.kind() == Curve::Kind::Nurbs)
-            for (double t : c.nurbs().get_span_vector())
-                if (t > edge.t0 && t < edge.t1)
-                    stops.push_back(t);
-        stops.push_back(edge.t1);
+        const std::vector<double> stops = spans(c, edge);
+        std::vector<double> us, vs;
         if (s.kind() == Surface::Kind::Nurbs)
             us = s.nurbs().get_span_vector(0), vs = s.nurbs().get_span_vector(1);
         else if (const Curve profile = s.profile(); profile.kind() == Curve::Kind::Nurbs)
             (s.kind() == Surface::Kind::Extrusion ? us : vs) = profile.nurbs().get_span_vector();
-        // Whether a knot line of the surface parts two places, one they run along aside
-        const auto parted = [](const std::vector<double>& knots, double a, double b) {
-            return std::any_of(knots.begin(), knots.end(), [&](double k) { return std::min(a, b) < k && k < std::max(a, b) && std::min(std::abs(k - a), std::abs(k - b)) > 1e-6 * (knots.back() - knots.front()); });
-        };
         Place first = place(edge.t0), last = first;
-        const double size = std::max({std::abs(first.p[0]), std::abs(first.p[1]), std::abs(first.p[2]), extent(c, edge)}), none = std::max(1e-3 * tolerance, 64.0 * std::numeric_limits<double>::epsilon() * size);
+        const double size = std::max({std::abs(first.p[0]), std::abs(first.p[1]), std::abs(first.p[2]), extent(c, edge)}), none = std::max(1e-2 * tolerance, 64.0 * std::numeric_limits<double>::epsilon() * size);
         int left = 2000 * static_cast<int>(stops.size());
         last.side *= std::abs(last.off) > none;
         hits.clear();
@@ -1568,14 +1649,14 @@ struct Filler {
                         continue;
                     // An edge that lies on the surface from end to end has no crossing: the exact intersection of a common part is slow and tells no more.
                     int on = 0;
+                    bool hopeless = true;
                     for (double k : {0.5, 0.3, 0.7, 0.1, 0.9}) {
                         const Point p = c.point_at(edge.t0 + k * (edge.t1 - edge.t0));
-                        if (s.closest_point(p).distance(p) > tolerance) {
-                            if (k == 0.5)
-                                break;
-                            continue;
-                        }
-                        ++on;
+                        const double d = s.closest_point(p).distance(p);
+                        on += d <= tolerance;
+                        hopeless = hopeless && d <= std::max(tolerance, beside(edge));
+                        if (k == 0.5 && !hopeless)
+                            break;
                     }
                     curve_surface_intersection::Result r;
                     bool exact = false, ef_need_tolerant = false;
@@ -1618,7 +1699,9 @@ struct Filler {
                     for (size_t k = 1; k < parts.size(); ++k)
                         if (const double width = parts[k][0] - parts[k - 1][1]; 16.0 * width < edge.t1 - edge.t0)
                             rises.push_back({parts[k - 1][1] - width, parts[k][0] + width});
-                    if (on < 5 && !exact)
+                    if (on < 5 && !exact && hopeless)
+                        r.complete = false, r.failure = "an edge runs beside a face";
+                    else if (on < 5 && !exact)
                         try {
                             const double step = cut ? (edge.t1 - edge.t0) * std::min(1e-2, 4.0 * tolerance / std::max(extent(c, edge), 1e-300)) : 0.0;
                             if (!cut)

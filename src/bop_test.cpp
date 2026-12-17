@@ -2279,3 +2279,22 @@ MINI_TEST("BRep BOP", "Edge Rising Through A Face On A Narrow Stretch") {
         MINI_CHECK(!report.failure.empty() || std::abs(result.volume_exact(1e-7) - whole.volume_exact(1e-7) - above) < 0.1 * above + 5e-6);
     }
 }
+
+MINI_TEST("BRep BOP", "Edges Weaving About Each Other") {
+    // Two edges drawn after one curve cross again and again and are up to 1e-5 apart in between: the boxes of the exact search part only where they are as short as that.
+    NurbsCurve top = arch_top();
+    for (int i = 1; i < 6; ++i)
+        top.insert_nurbsknot(i / 6.0, 1);
+    for (int i = 0; i < top.cv_count(); ++i)
+        top.set_cv(i, top.get_cv(i) + Vector(0, i % 2 ? 1e-5 : -1e-5, 0));
+    top.trim(0.05, 0.95);
+    const BRep whole = brep_sweep::extrude(arch(), Vector(0, 0, 3)), slab = moved(bar(top), 0, 0, -1);
+    const double volume = slab.volume_exact(1e-7);
+    const std::array<std::tuple<bop::Operation, double, int>, 2> operations = {{{bop::Operation::Intersection, volume, 12}, {bop::Operation::ReverseDifference, 108 - volume, 14}}};
+    for (const auto& [operation, expected, faces] : operations) {
+        bop::Report report;
+        const BRep result = bop::apply(slab, whole, operation, 0.0, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && report.log.empty());
+        MINI_CHECK(result.face_count() == faces && std::abs(result.volume_exact(1e-7) - expected) < 5e-5);
+    }
+}
