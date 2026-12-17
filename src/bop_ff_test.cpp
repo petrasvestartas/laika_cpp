@@ -555,6 +555,18 @@ MINI_TEST("Bop FF", "Section Ending On The First Bound It Meets") {
     }
 }
 
+MINI_TEST("Bop FF", "Section Over Two Bounds A Hair Apart") {
+    // It comes in over a bound of the tube and, a tenth of a micrometre on, over one of the shaft. Held at the corner of both it starts off the surfaces by less than the tolerance, and that must not turn the line beside it.
+    const double pi = Tolerance::PI;
+    const BRep tube = patch(Surface::torus(Point(0, 0, 0), Vector(0, -0.5, std::sqrt(0.75)), Vector(1, 0, 0), 4, 1.5, {0, pi, -0.5 * pi, 0}));
+    const Vector out(std::cos(5.9), std::sin(5.9), 0);
+    for (double hair : {5e-8, 1e-7, 2e-7}) {
+        const BRep shaft = patch(Surface::cylinder(tube.m_surfaces[0].point_at(2.5, -0.5 * pi) - out * 6.5 - Vector(0, 0, hair), Vector(0, 0, 1), Vector(out[1], -out[0], 0), 6.5, {0, pi, 0, 4}));
+        const bop_ff::Result r = bop_ff::intersect(shaft, 0, tube, 0, 1e-7);
+        MINI_CHECK(r.curves.size() == 1 && r.curves[0].tolerance < 1e-6 && std::abs(length(r) - 3.1644267) < 1e-6);
+    }
+}
+
 MINI_TEST("Bop FF", "Torus Moved By A Hair Meets Itself Along Four Circles") {
     // Two circles of the tube, the top and the bottom. They meet at sines below 1e-6 all along, and still the angle tells the one a walk is on where they cross; an end on a seam is where the circle crosses it, not a third of a unit along.
     const BRep ring = BRep::create_torus(30, 8);

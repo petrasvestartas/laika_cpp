@@ -1508,9 +1508,14 @@ bool interpolate(const Context& c, const std::vector<Node>& nodes, std::vector<d
 // GeomInt_WLApprox in short: cubic interpolation of the walked points, one chord-length parameter for the curve and both pcurves,
 // with points added where the curve leaves the surfaces by more than the target.
 bool line_curve(const Context& c, const std::vector<Node>& nodes, Curve& out) {
-    std::vector<Node> kept = {nodes.front()};
-    for (size_t i = 1; i < nodes.size(); ++i)
-        if ((nodes[i].p - kept.back().p).length() > 1e-9 * c.size || i + 1 == nodes.size())
+    // An end held at a corner of the box may lie off the section by the tolerance: beside a point of the section as near it only turns the line.
+    const auto off = [&](size_t end, size_t next) { return half_gap(c, nodes[end].x) > 1e3 * c.eps && (nodes[next].p - nodes[end].p).length() <= c.tol; };
+    size_t from = 0, to = nodes.size();
+    from += to > 2 && off(0, 1);
+    to -= to - from > 2 && off(to - 1, to - 2);
+    std::vector<Node> kept = {nodes[from]};
+    for (size_t i = from + 1; i < to; ++i)
+        if ((nodes[i].p - kept.back().p).length() > 1e-9 * c.size || i + 1 == to)
             kept.push_back(nodes[i]);
     if (kept.size() < 2 || ((kept.back().p - kept.front().p).length() <= 1e-9 * c.size && kept.size() < 4))
         return false;
