@@ -6394,11 +6394,10 @@ public:
                         };
                         const NurbsCurve& n0 = orig_3d[i];
                         const auto value = [&](double at) {
-                            if (at <= t.first) return a;
-                            if (at >= t.second) return b;
                             const Point p = world->point_at(at);
-                            const double tau = n0.is_valid() ? n0.closest_parameter(p) : chart.domain_start() + (at - t.first) / (t.second - t.first) * (chart.domain_end() - chart.domain_start());
-                            return local_swept_uv(s, p, chart.point_at(tau), axial_p(p));
+                            const Point guess = at <= t.first ? a : at >= t.second ? b
+                                : chart.point_at(n0.is_valid() ? n0.closest_parameter(p) : chart.domain_start() + (at - t.first) / (t.second - t.first) * (chart.domain_end() - chart.domain_start()));
+                            return local_swept_uv(s, p, guess, axial_p(p));
                         };
                         std::vector<Point> pts(33);
                         pts.front() = a;
@@ -6411,8 +6410,7 @@ public:
                             const Point p0 = k == 0 ? a : value(s0), p1 = k == 7 ? b : value(s1);
                             const auto jets = [&](double base, double dir, Vector& d1, Vector& d2) {
                                 std::array<Point, 5> f;
-                                f[0] = base <= t.first ? a : (base >= t.second ? b : value(base));
-                                for (int m = 1; m < 5; ++m)
+                                for (int m = 0; m < 5; ++m)
                                     f[m] = value(base + dir * 0.01 * m);
                                 const double step = dir * 0.01;
                                 d1 = ((f[1] - f[0]) * 48.0 - (f[2] - f[0]) * 36.0 + (f[3] - f[0]) * 16.0 - (f[4] - f[0]) * 3.0) * (1.0 / (12.0 * step));

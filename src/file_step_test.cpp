@@ -1611,6 +1611,27 @@ MINI_TEST("FileStep", "SurfaceOfRevolution With Circle And Line Profiles") {
     }));
     MINI_CHECK(std::abs(frustum[0].volume_exact() - 3.5 * pi) < 1e-6);
 }
+MINI_TEST("FileStep", "Circle On A Swept Surface Whose Seam Starts Off Its Vertex") {
+    const std::string path = serialization_path("loose_seam.step");
+    std::ofstream(path) << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(0.,0.,2.));#3=DIRECTION('',(0.,0.,1.));#4=DIRECTION('',(1.,0.,0.));\n"
+        "#5=AXIS1_PLACEMENT('',#1,#3);#6=CARTESIAN_POINT('',(2.,0.,0.));#7=CARTESIAN_POINT('',(2.,0.,2.));#8=VECTOR('',#3,1.);#9=LINE('',#6,#8);\n"
+        "#10=SURFACE_OF_REVOLUTION('',#9,#5);#11=AXIS2_PLACEMENT_3D('',#1,#3,#4);#12=AXIS2_PLACEMENT_3D('',#2,#3,#4);\n"
+        "#13=PLANE('',#11);#14=PLANE('',#12);#15=CIRCLE('',#11,2.);#16=CIRCLE('',#12,2.);#17=CARTESIAN_POINT('',(2.,0.,0.05));\n"
+        "#18=B_SPLINE_CURVE_WITH_KNOTS('',1,(#17,#7),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);#19=VERTEX_POINT('',#6);#20=VERTEX_POINT('',#7);\n"
+        "#21=EDGE_CURVE('',#19,#19,#15,.T.);#22=EDGE_CURVE('',#20,#20,#16,.T.);#23=EDGE_CURVE('',#19,#20,#18,.T.);\n"
+        "#24=ORIENTED_EDGE('',*,*,#21,.T.);#25=ORIENTED_EDGE('',*,*,#23,.T.);#26=ORIENTED_EDGE('',*,*,#22,.F.);#27=ORIENTED_EDGE('',*,*,#23,.F.);\n"
+        "#28=ORIENTED_EDGE('',*,*,#21,.F.);#29=ORIENTED_EDGE('',*,*,#22,.T.);\n"
+        "#30=EDGE_LOOP('',(#24,#25,#26,#27));#31=EDGE_LOOP('',(#28));#32=EDGE_LOOP('',(#29));\n"
+        "#33=FACE_OUTER_BOUND('',#30,.T.);#34=FACE_OUTER_BOUND('',#31,.T.);#35=FACE_OUTER_BOUND('',#32,.T.);\n"
+        "#36=ADVANCED_FACE('',(#33),#10,.T.);#37=ADVANCED_FACE('',(#34),#13,.F.);#38=ADVANCED_FACE('',(#35),#14,.T.);\n"
+        "#39=CLOSED_SHELL('',(#36,#37,#38));#40=MANIFOLD_SOLID_BREP('',#39);\nENDSEC;\nEND-ISO-10303-21;\n";
+    const std::vector<BRep> read = file_step::read_file_step_breps(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid() && read[0].face_count() == 3);
+    MINI_CHECK(std::all_of(read[0].m_edges.begin(), read[0].m_edges.end(), [](const BRepEdge& e) { return e.tolerance < 0.0501; }));
+    MINI_CHECK(std::abs(read[0].volume_exact() - 25.1327412287) < 0.06);
+}
 MINI_TEST("FileStep", "Parabola Edge Curve And SurfaceOfLinearExtrusion") {
     const double pi = 3.14159265358979323846;
     const auto read_inline = [](const std::string& name, const std::string& data) {
