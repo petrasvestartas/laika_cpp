@@ -1433,8 +1433,9 @@ MINI_TEST("FileStep", "Analytic Entities Kept And Written") {
             // The file's placement is kept: a face's surface is one of the source's, whatever window it was read in.
             for (const BRepFace& f : b.m_faces)
                 MINI_CHECK(std::any_of(source.m_surfaces.begin(), source.m_surfaces.end(), [&](const Surface& s) { return s.coincident(b.m_surfaces[f.surface_index], 1e-9) != 0; }));
-            // A mirrored solid keeps its faces' senses: its volume is the source's, negative.
-            MINI_CHECK(b.is_valid() && b.is_solid() && std::abs(b.volume_exact() - source.volume_exact()) < 1e-7 && std::abs(std::abs(b.volume_exact()) - volume) < 1e-7);
+            // A mirrored solid is inside out, its volume negative: the file's is read as the body it bounds.
+            MINI_CHECK(std::abs(std::abs(source.volume_exact()) - volume) < 1e-7);
+            MINI_CHECK(b.is_valid() && b.is_solid() && std::abs(b.volume_exact() - volume) < 1e-7);
             // Along every edge its pcurve on the surface, in true parameters, is the 3D curve.
             double gap = 0.0;
             for (int e = 0; e < b.edge_count(); ++e)
@@ -1448,7 +1449,7 @@ MINI_TEST("FileStep", "Analytic Entities Kept And Written") {
                         }
             MINI_CHECK(gap < 1e-9);
             const BRep plain = b.as_nurbs();
-            MINI_CHECK(plain.is_nurbs() && plain.is_valid() && plain.is_solid() && std::abs(plain.volume_exact() - source.volume_exact()) < 1e-7);
+            MINI_CHECK(plain.is_nurbs() && plain.is_valid() && plain.is_solid() && std::abs(plain.volume_exact() - volume) < 1e-7);
         }
     const std::string bellow = "/home/user/laika_data/brep_boolean_bench/nist_edm/bellow.stp";
     if (std::filesystem::exists(bellow)) {
@@ -2024,6 +2025,19 @@ MINI_TEST("FileStep", "Curve With An End Knot Above Its Order Loses The Surplus 
     MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].cv_count() == 3);
     MINI_CHECK(read[0].point_at_start().distance(Point(1, 2, 0)) < 1e-15 && read[0].point_at_end().distance(Point(3, 0, 1)) < 1e-15);
     MINI_CHECK(read[0].point_at_middle().distance(Point(2, 5.0 / 3.0, 1.0 / 6.0)) < 1e-15);
+}
+MINI_TEST("FileStep", "BRep Read Closed Shell Around Its Outside Turned Over") {
+    std::string text = step_fixture("senses_cube.step");
+    for (const std::string type : {"ADVANCED_FACE(", "FACE_SURFACE(", "FACE_BOUND(", "FACE_OUTER_BOUND("})
+        for (size_t at = text.find(type); at != std::string::npos; at = text.find(type, at + 1)) {
+            char& sense = text[text.rfind('.', text.find(';', at)) - 1];
+            sense = sense == 'T' ? 'F' : 'T';
+        }
+    const auto shapes = step_read_text(text, "inside_out_cube.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].is_solid());
+    MINI_CHECK(std::abs(brep_measure::volume_closure(shapes[0]).value - 1.0) < 1e-12);
+    const BRep common = bop::apply(shapes[0], BRep::create_box(1, 1, 1), bop::Operation::Intersection);
+    MINI_CHECK(common.is_solid() && std::abs(common.volume_exact() - 0.125) < 1e-12);
 }
 MINI_TEST("FileStep", "BRep Read Quarter Of A Tube Between Two Circles On The Side They Turn To") {
     // the tube of radius 1 around the circle of radius 3, below z = 0: its quarter inside that circle or outside it, without a seam

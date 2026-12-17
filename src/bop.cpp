@@ -1179,6 +1179,9 @@ bool solids_only(const BRep& b) {
 
 BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Report* report) {
     const nurbs_memo::Scope memo_scope;
+    // A solid inside out is the body it bounds: classified as it is, what lies in it would lie out of it.
+    if (const std::optional<BRep> ta = brep_measure::outward(a), tb = brep_measure::outward(b); ta || tb)
+        return apply(ta ? *ta : a, tb ? *tb : b, operation, fuzzy, report);
     Report local;
     Report& out = report ? *report : local;
     if (empty(a) || empty(b)) {

@@ -1,4 +1,5 @@
 #include "file_step.h"
+#include "brep_measure.h"
 #include "closest.h"
 #include "nurbs_coincidence.h"
 #include "nurbs_offset.h"
@@ -6695,6 +6696,10 @@ public:
 
         to_analytic(ids);
         brep.update_tolerances();
+
+        // ShapeFix_Solid: a closed shell whose faces point into what it bounds is turned over.
+        if (std::optional<BRep> turned = brep_measure::outward(brep))
+            return std::move(*turned);
 
         return std::move(brep);
     }

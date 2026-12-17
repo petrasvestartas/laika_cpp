@@ -1803,3 +1803,24 @@ MINI_TEST("BRep BOP", "Cavity Of A Body That Touches Itself") {
     MINI_CHECK(report.solid && report.failure.empty() && result.m_solids.size() == 1 && result.m_solids[0].shells.size() == 2);
     MINI_CHECK(std::abs(result.volume_exact() - (64 - 8 - 4)) < 1e-9);
 }
+
+MINI_TEST("BRep BOP", "An Operand Inside Out Is The Body It Bounds") {
+    // 64 and 8 with 6 of them in common; a mirror leaves a solid inside out, and one of two solids may be so alone.
+    const BRep box = BRep::create_box(2, 2, 2).transformed(Xform::translation(1.5, 0, 0));
+    const BRep pair = bop::apply(BRep::create_box(4, 4, 4), BRep::create_box(1, 1, 1).transformed(Xform::translation(9, 0, 0)), bop::Operation::Union);
+    std::vector<std::pair<BRep, double>> operands{{BRep::create_box(4, 4, 4).transformed(Xform::scale_xyz(1, -1, 1)), 0.0}, {pair, 1.0}, {pair, 1.0}};
+    MINI_CHECK(operands[0].first.volume_exact() < 0.0 && pair.solid_count() == 2);
+    for (int i : {0, 1})
+        for (BRepRef& face : operands[i + 1].first.m_shells[pair.m_solids[i].shells[0].index].faces)
+            face.orientation = brep_reverse(face.orientation);
+    using enum bop::Operation;
+    for (const auto& [a, more] : operands)
+        for (const auto& [operation, swapped, volume] : {std::tuple{Union, Union, 66.0 + more}, std::tuple{Intersection, Intersection, 6.0}, std::tuple{Difference, ReverseDifference, 58.0 + more},
+                                                         std::tuple{ReverseDifference, Difference, 2.0}, std::tuple{Xor, Xor, 60.0 + more}}) {
+            bop::Report report;
+            const BRep result = bop::apply(a, box, operation, 0.0, &report);
+            MINI_CHECK(report.failure.empty() && result.is_solid() && std::abs(result.volume_exact() - volume) < 1e-9);
+            const BRep other = bop::apply(box, a, swapped, 0.0, &report);
+            MINI_CHECK(report.failure.empty() && other.is_solid() && std::abs(other.volume_exact() - volume) < 1e-9);
+        }
+}

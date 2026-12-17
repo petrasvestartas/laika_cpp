@@ -1,4 +1,5 @@
 #include "brep_measure.h"
+#include "brep_check.h"
 #include "brep_measure_polynomial.h"
 #include "brep_measure_plane.h"
 #include "nurbs_memo.h"
@@ -1151,6 +1152,31 @@ Volume volume_closure(const BRep& brep, double tolerance) {
 Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance) {
     const nurbs_memo::Scope memo;
     return measure_unchecked(single_solid(brep, solid_index), tolerance, true);
+}
+
+std::optional<BRep> outward(const BRep& brep) {
+    std::optional<BRep> turned;
+    for (int i = 0; i < brep.solid_count(); ++i) {
+        const std::vector<BRepRef>& shells = brep.m_solids[i].shells;
+        if (!std::all_of(shells.begin(), shells.end(), [&](const BRepRef& shell) { return brep.is_closed(shell.index); }))
+            continue;
+        // The fast volume clears a solid whose volume stands well out of its faces' shares; only the exact one turns a solid over.
+        double gross = 0.0;
+        if ((brep.solid_count() == 1 ? brep_check::solid_volume(brep, &gross) : brep_check::solid_volume(single_solid(brep, i), &gross)) > 0.1 * gross)
+            continue;
+        try {
+            if (!(solid_volume_closure(brep, i, 1e-2).value < 0.0))
+                continue;
+        } catch (const std::exception&) {
+            continue;
+        }
+        if (!turned)
+            turned = brep;
+        for (const BRepRef& shell : shells)
+            for (BRepRef& face : turned->m_shells[shell.index].faces)
+                face.orientation = brep_reverse(face.orientation);
+    }
+    return turned;
 }
 
 std::vector<std::array<double, 2>> faces(const BRep& brep, double tolerance) {

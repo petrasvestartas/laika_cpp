@@ -2,6 +2,7 @@
 
 #include "brep.h"
 #include <array>
+#include <optional>
 #include <vector>
 
 namespace laika_cpp::brep_measure {
@@ -21,6 +22,9 @@ Volume volume_closure(const BRep& brep, double tolerance = 1e-7);
 
 /// Signed volume and closure error of one solid without re-running brep_check.
 Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance = 1e-3);
+
+/// The shape with each closed solid that encloses a negative volume, as a mirror leaves one, turned over; none where there is no such solid.
+std::optional<BRep> outward(const BRep& brep);
 
 /// Per face, to find where a solid's measure goes wrong: the area of its tessellation and its signed share of volume(), which add up to the volume.
 std::vector<std::array<double, 2>> faces(const BRep& brep, double tolerance = 1e-7);
