@@ -2432,3 +2432,18 @@ MINI_TEST("BRep BOP", "A Loop That Starts Past A Loose Edge") {
         MINI_CHECK(report.failure.empty());
     }
 }
+
+MINI_TEST("BRep BOP", "Bodies Moved Within The Fuzzy Value") {
+    // Moved by more than both tolerances and by less than these and the fuzzy value: the boxes part, the bodies are one.
+    const auto bar = [](double radius, double from, double height) { return brep_sweep::extrude(brep_sweep::face({Curve::circle(Point(0, 0, from), Vector(1, 0, 0), Vector(0, 1, 0), radius)}), Vector(0, 0, height)); };
+    const BRep rod = bar(6.5, 0, 23), tube = bop::apply(rod, bar(4, -1, 25), bop::Operation::Difference, 1e-7);
+    for (double gap : {2.1e-7, 2.5e-7, 2.9e-7})
+        for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference}) {
+            const bool whole = operation == bop::Operation::Intersection || operation == bop::Operation::Union;
+            for (const auto& [body, move] : {std::pair(&rod, Vector(-gap, 0, 0)), std::pair(&tube, Vector(0, 0, gap))}) {
+                bop::Report report;
+                const BRep result = bop::apply(*body, body->transformed(Xform::translation(move[0], move[1], move[2]) * Xform::rotation_z(30, true)), operation, 1e-7, &report);
+                MINI_CHECK(report.failure.empty() && report.log.empty() && result.face_count() == (whole ? body->face_count() + 1 + (body == &tube) : 0));
+            }
+        }
+}

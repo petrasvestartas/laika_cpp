@@ -806,7 +806,7 @@ struct Filler {
                     Edge& edge = ds.edges[e];
                     Box cur;
                     cur.add(at(v), tol(v));
-                    if (edge.degenerated || !cur.overlaps(edge.box) || has_pave(e, v))
+                    if (edge.degenerated || !cur.overlaps(edge.box, ds.fuzzy) || has_pave(e, v))
                         continue;
                     const Curve& c = ds.curve_of(edge);
                     const double t = parameter(c, at(v), edge.t0, edge.t1);
@@ -956,7 +956,7 @@ struct Filler {
             for (int eb : hits) {
                 const Edge& a = ds.edges[ea];
                 const Edge& b = ds.edges[eb];
-                if (a.degenerated || b.degenerated || !a.box.overlaps(b.box))
+                if (a.degenerated || b.degenerated || !a.box.overlaps(b.box, ds.fuzzy))
                     continue;
                 const double tolerance = a.tolerance + b.tolerance + ds.fuzzy;
                 // PerformEE: pave blocks between the same two vertices are a common block where most of the first lies on the second (IntTools_EdgeEdge::IsCoincident). No crossing is looked for in them, and EF leaves them to the faces of the other edge.
@@ -1499,7 +1499,7 @@ struct Filler {
                     Face& f = ds.faces[ds.face_offset[1 - o] + fi];
                     Box box;
                     box.add(at(v), tol(v));
-                    if (!box.overlaps(f.box))
+                    if (!box.overlaps(f.box, ds.fuzzy))
                         continue;
                     const std::vector<int> known = face_vertices(f);
                     if (std::find(known.begin(), known.end(), v) != known.end())
@@ -1525,7 +1525,7 @@ struct Filler {
                 std::sort(hits.begin(), hits.end());
                 for (int fi : hits) {
                     Face& f = ds.faces[ds.face_offset[o] + fi];
-                    if (!qbox.overlaps(f.box))
+                    if (!qbox.overlaps(f.box, ds.fuzzy))
                         continue;
                     const std::vector<int> known = face_vertices(f);
                     if (std::find(known.begin(), known.end(), v) != known.end())
@@ -1674,7 +1674,7 @@ struct Filler {
                     const int fid = ds.face_offset[1 - o] + fi;
                     Face& f = ds.faces[fid];
                     const Edge& edge = ds.edges[e];
-                    if (edge.degenerated || !edge.box.overlaps(f.box))
+                    if (edge.degenerated || !edge.box.overlaps(f.box, ds.fuzzy))
                         continue;
                     const Curve& c = ds.curve_of(edge);
                     const Surface& s = ds.surface_of(f);
@@ -2209,7 +2209,7 @@ struct Filler {
                 const bool flat = s.kind() == Surface::Kind::Plane || (s.kind() == Surface::Kind::Nurbs && s.nurbs().degree(0) == 1 && s.nurbs().degree(1) == 1);
                 for (int e : hits) {
                     const Edge& edge = ds.edges[e];
-                    if (edge.degenerated || !edge.box.overlaps(f.box))
+                    if (edge.degenerated || !edge.box.overlaps(f.box, ds.fuzzy))
                         continue;
                     const Curve& c = ds.curve_of(edge);
                     for (int b : edge.blocks) {
@@ -2348,7 +2348,7 @@ struct Filler {
             std::sort(hits.begin(), hits.end());
             for (int fb : hits) {
                 const int ib = ds.face_offset[1] + fb;
-                if (!ds.faces[ia].box.overlaps(ds.faces[ib].box))
+                if (!ds.faces[ia].box.overlaps(ds.faces[ib].box, ds.fuzzy))
                     continue;
                 bop_ff::Result r;
                 try {
