@@ -146,6 +146,9 @@ MINI_TEST("Intersection Analytic", "Plane Torus") {
     MINI_CHECK(kinds(two, {Shape::Circle, Shape::Circle}) && worst(across, t, two) < 1e-12);
     const Result top = surface_surface(surface(Kind::Plane, Point(0, 0, 1), Z), t, 1e-7);
     MINI_CHECK(kinds(top, {Shape::Circle}) && top.curves[0].tangent && std::abs(top.curves[0].curve.radius() - 3) < 1e-9);
+    const Surface grazing = surface(Kind::Plane, Point(0, 0, 1 - 1e-11), Z);
+    const Result within = surface_surface(grazing, t, 1e-7, 1e-10);
+    MINI_CHECK(kinds(surface_surface(grazing, t, 1e-7), {Shape::Circle, Shape::Circle}) && kinds(within, {Shape::Circle}) && within.curves[0].tangent);
     const Surface through = surface(Kind::Plane, Point(0, 0, 0), X);
     const Result tubes = surface_surface(through, t, 1e-7);
     MINI_CHECK(kinds(tubes, {Shape::Circle, Shape::Circle}) && worst(through, t, tubes) < 1e-12);

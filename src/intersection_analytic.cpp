@@ -1440,7 +1440,7 @@ bool meridians(const Form& s, const xyz& origin, const xyz& z, double tol, std::
 }
 
 // The points two meridians share, tangent where they touch.
-void meet(const Meridian& m, const Meridian& k, double tol, std::vector<std::pair<P2, bool>>& out) {
+void meet(const Meridian& m, const Meridian& k, double tol, double slack, std::vector<std::pair<P2, bool>>& out) {
     if (!m.circle && !k.circle) {
         const double det = m.d[0] * k.d[1] - m.d[1] * k.d[0];
         if (std::abs(det) <= angular)
@@ -1454,7 +1454,7 @@ void meet(const Meridian& m, const Meridian& k, double tol, std::vector<std::pai
         const double gap = std::hypot(foot[0] - round.p[0], foot[1] - round.p[1]);
         if (gap > round.r + tol)
             return;
-        const double half = round.r - gap > 1e-13 ? std::sqrt(round.r * round.r - gap * gap) : 0.0;
+        const double half = round.r - gap > slack ? std::sqrt(round.r * round.r - gap * gap) : 0.0;
         if (half <= tol)
             out.push_back({foot, true});
         else
@@ -1464,7 +1464,7 @@ void meet(const Meridian& m, const Meridian& k, double tol, std::vector<std::pai
         const double dx = k.p[0] - m.p[0], dy = k.p[1] - m.p[1], apart = std::hypot(dx, dy);
         if (apart <= tol || apart > m.r + k.r + tol || apart < std::abs(m.r - k.r) - tol)
             return;
-        const bool clamped = apart >= m.r + k.r - 1e-13 || apart <= std::abs(m.r - k.r) + 1e-13;
+        const bool clamped = apart >= m.r + k.r - slack || apart <= std::abs(m.r - k.r) + slack;
         const double f = clamped ? (apart > std::max(m.r, k.r) ? m.r : (m.r > k.r ? m.r : -m.r)) : (apart * apart + m.r * m.r - k.r * k.r) / (2 * apart);
         const double half = clamped ? 0.0 : std::sqrt(std::max(m.r * m.r - f * f, 0.0));
         const bool touch = half <= tol;
@@ -1477,14 +1477,14 @@ void meet(const Meridian& m, const Meridian& k, double tol, std::vector<std::pai
 }
 
 // Two surfaces of revolution about one axis meet in circles across it, where their meridians meet.
-bool coaxial(const xyz& origin, const xyz& z, double tol, Builder& out) {
+bool coaxial(const xyz& origin, const xyz& z, double tol, double slack, Builder& out) {
     std::vector<Meridian> ma, mb;
     if (!meridians(out.a, origin, z, tol, ma) || !meridians(out.b, origin, z, tol, mb))
         return false;
     std::vector<std::pair<P2, bool>> found, kept;
     for (const Meridian& m : ma)
         for (const Meridian& k : mb)
-            meet(m, k, tol, found);
+            meet(m, k, tol, slack, found);
     for (const auto& f : found)
         if (f.first[0] >= -tol && std::none_of(kept.begin(), kept.end(), [&](const auto& g) { return std::hypot(g.first[0] - f.first[0], g.first[1] - f.first[1]) <= tol; }))
             kept.push_back(f);
@@ -1602,7 +1602,7 @@ std::vector<std::pair<double, bool>> roots(const std::function<double(double)>& 
     return found;
 }
 
-Result sections(const Surface& first, const Surface& second, double tolerance, const std::function<bool(const Curve&)>& wanted) {
+Result sections(const Surface& first, const Surface& second, double tolerance, double slack, const std::function<bool(const Curve&)>& wanted) {
     Result none;
     if (first.kind() == Surface::Kind::Nurbs || second.kind() == Surface::Kind::Nurbs)
         return none;
@@ -1626,7 +1626,7 @@ Result sections(const Surface& first, const Surface& second, double tolerance, c
         plane_quadric(plane, other, tolerance, out);
     } else if (plane_a || plane_b) {
         const xyz across = other.frame.z.cross(plane.frame.z);
-        if (coaxial(other.frame.o, other.frame.z, tolerance, out))
+        if (coaxial(other.frame.o, other.frame.z, tolerance, slack, out))
             return r;
         const bool centred = std::abs((other.frame.o - plane.frame.o).dot(plane.frame.z)) <= tolerance;
         if (centred && std::abs(across.length() * other.radius - other.minor) <= tolerance)
@@ -1643,7 +1643,7 @@ Result sections(const Surface& first, const Surface& second, double tolerance, c
         const bool sphere_a = a.kind == FormKind::Sphere, sphere_b = b.kind == FormKind::Sphere;
         if (sphere_a && sphere_b && d.length() <= tolerance)
             return r;
-        if (coaxial(a.frame.o, sphere_a ? (sphere_b ? unit(d) : b.frame.z) : a.frame.z, tolerance, out))
+        if (coaxial(a.frame.o, sphere_a ? (sphere_b ? unit(d) : b.frame.z) : a.frame.z, tolerance, slack, out))
             return r;
         const bool ruled_a = a.kind == FormKind::Cylinder || a.kind == FormKind::Cone;
         r.done = a.kind != FormKind::Torus && b.kind != FormKind::Torus;
@@ -1676,7 +1676,7 @@ Result sections(const Surface& first, const Surface& second, double tolerance, c
             // Parallel cylinders: two circles in the plane across the axes.
             const xyz offset = d - a.frame.z * d.dot(a.frame.z);
             std::vector<std::pair<P2, bool>> found;
-            meet({true, {0, 0}, {}, a.radius}, {true, {offset.length(), 0}, {}, b.radius}, tolerance, found);
+            meet({true, {0, 0}, {}, a.radius}, {true, {offset.length(), 0}, {}, b.radius}, tolerance, slack, found);
             for (const auto& [p, tangent] : found)
                 out.curve(make(ConicKind::Line, a.frame.o + unit(offset) * p[0] + a.frame.z.cross(unit(offset)) * p[1], a.frame.z, unit(offset)), tangent);
             r.done = true;
@@ -1694,10 +1694,10 @@ Result sections(const Surface& first, const Surface& second, double tolerance, c
 
 }
 
-Result surface_surface(const Surface& a, const Surface& b, double tolerance, const std::function<bool(const Curve&)>& wanted) {
+Result surface_surface(const Surface& a, const Surface& b, double tolerance, double slack, const std::function<bool(const Curve&)>& wanted) {
     if (a.kind() > Surface::Kind::Torus || b.kind() > Surface::Kind::Torus)
         return intersection_sweep::surface_surface(a, b, tolerance);
-    Result r = sections(a, b, tolerance, wanted);
+    Result r = sections(a, b, tolerance, slack, wanted);
     // A section that measures off its surfaces or its pcurves by more than the tolerance is not an answer.
     for (const Section& s : r.curves)
         r.done = r.done && std::max({s.fit, s.deviation_a, s.deviation_b}) <= tolerance;

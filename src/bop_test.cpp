@@ -1447,3 +1447,21 @@ MINI_TEST("BRep BOP", "EE Incomplete Sets Failure") {
         MINI_CHECK(std::isfinite(vol) && vol >= -1e-3 * gross);
     }
 }
+
+MINI_TEST("BRep BOP", "Rounded Ring Minus Its Turned Copy As NURBS") {
+    // A torus recognised under a fillet stands up to 1e-11 past the plane it touches: the circles 2e-6 beside the rim are the rim.
+    for (const double h : {4.0, 12.7, 35.56}) {
+        const BRep ring = bop::apply(BRep::create_cylinder(10.5, h), moved(BRep::create_cylinder(7, 3 * h), 0, 0, -h), bop::Operation::Difference);
+        std::vector<brep_fillet::Edge> rims;
+        for (int e = 0; e < ring.edge_count(); ++e) {
+            const Curve& c = ring.m_curves_3d[ring.m_edges[e].curve_3d_index];
+            if (c.kind() == Curve::Kind::Circle && c.radius() < 8)
+                rims.push_back({e, 1});
+        }
+        const BRep round = brep_fillet::fillet(ring, rims), a = round.as_nurbs(false), b = round.transformed(Xform::rotation_z(5, true)).as_nurbs(false);
+        for (const auto operation : {bop::Operation::Difference, bop::Operation::ReverseDifference}) {
+            bop::Report report;
+            MINI_CHECK(bop::apply(a, b, operation, 0.0, &report).face_count() == 0 && report.failure.empty());
+        }
+    }
+}

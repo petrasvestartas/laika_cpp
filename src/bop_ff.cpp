@@ -2186,7 +2186,8 @@ bool closed_form(const Context& c, Result& result) {
         return in ? 1 : 0;
     };
     const int n = 256;
-    const intersection_analytic::Result exact = intersection_analytic::surface_surface(form[0], form[1], c.tol, [&](const laika_cpp::Curve& section) {
+    const double rec_fit = (c.a.analytic ? 0.0 : 1e-10 * c.a.size) + (c.b.analytic ? 0.0 : 1e-10 * c.b.size);
+    const intersection_analytic::Result exact = intersection_analytic::surface_surface(form[0], form[1], c.tol, std::clamp(rec_fit, 1e-13, c.tol), [&](const laika_cpp::Curve& section) {
         const Paces pace = {paces(form[0], section), paces(form[1], section)};
         const double step = (section.domain().second - section.domain().first) / n;
         std::vector<std::pair<double, double>> open = {section.domain()};
@@ -2427,7 +2428,6 @@ bool closed_form(const Context& c, Result& result) {
             for (int k = 0; k < 2; ++k)
                 if (sides[k]->analytic && pcurve_piece(k ? s.on_b : s.on_a, *sides[k], a, b, on[k]))
                     given[k] = &on[k];
-            const double rec_fit = (c.a.analytic ? 0.0 : 1e-10 * c.a.size) + (c.b.analytic ? 0.0 : 1e-10 * c.b.size);
             if (exact_curve(c, piece, given, s.fit + rec_fit, curve)) {
                 // A piece its pcurves cannot follow is not of these patches: the form's extent is not the face's.
                 if (curve.tolerance > std::max(c.tol, 1e-6 * c.size))

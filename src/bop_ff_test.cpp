@@ -529,6 +529,13 @@ MINI_TEST("Bop FF", "Torus Patch Grazed Past Its Crest") {
     const bop_ff::Result r = bop_ff::intersect(torus, 0, plane, 0, 1e-7);
     MINI_CHECK(!r.same_domain && r.curves.size() == 1 && r.curves[0].curve.kind() == Curve::Kind::Circle);
     MINI_CHECK(r.curves.size() == 1 && r.curves[0].curve.radius() > 177.8 + 6e-6 && worst_fit(torus, 0, plane, 0, r) <= 1.0);
+    // Recognised from NURBS a tube is only as near the plane that caps it as it fits, up to 1e-9 past it here: they touch, along the bound of the patch.
+    for (const auto& [major, minor] : std::vector<std::pair<double, double>>{{10, 2.5}, {25.4, 5.08}, {177.8, 12.7}}) {
+        const BRep tube = patch(Surface::torus(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), major, minor, {0, 2 * pi, 0, 0.5 * pi}).nurbs());
+        const BRep cap = patch(Surface::plane(Point(0, 0, minor), Vector(0, 0, 1), Vector(1, 0, 0), {-2 * major, 2 * major, -2 * major, 2 * major}).nurbs());
+        const bop_ff::Result fitted = bop_ff::intersect(tube, 0, cap, 0, 1e-7);
+        MINI_CHECK(!fitted.same_domain && fitted.curves.empty());
+    }
 }
 
 MINI_TEST("Bop FF", "Sections Lie Where Dense Samples Are In Both Boxes") {
