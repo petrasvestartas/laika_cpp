@@ -333,7 +333,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             outer_of.push_back(-static_cast<int>(bands.size()) - 1);
             faces.push_back({loops[i], loops[partner]});
             Region band;
-            band.eps = near;
+            band.eps = region.eps;
             band.period = region.period;
             band.add_loop(polygons[i], d, pieces[i]);
             band.add_loop(polygons[partner], d, pieces[partner]);
@@ -352,7 +352,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
     for (size_t f = 0; f < outer_of.size(); ++f)
         if (outer_of[f] >= 0) {
             outer_images[f] = images(loops[outer_of[f]]);
-            outer_regions[f].eps = near;
+            outer_regions[f].eps = region.eps;
             outer_regions[f].whole = region.whole;
             if (region.whole)
                 outer_regions[f].period = region.period;

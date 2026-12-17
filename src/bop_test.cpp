@@ -1574,6 +1574,11 @@ MINI_TEST("BRep BOP", "Cut Across A Loose Edge Is No Silent Solid") {
     MINI_CHECK(std::abs(brep_check::solid_volume(cut) - 1.203812) < 1e-2);
 }
 
+MINI_TEST("BRep BOP", "Cone Moved Along Its Axis By A Hair") {
+    // One base cuts a ring 5e-6 wide off the other: the hole of a face is told at the face's own tolerance.
+    MINI_CHECK(crescents(BRep::create_cone(10, 20), 0, 0, 1e-5, Tolerance::PI * 10 * 10 * 1e-5));
+}
+
 MINI_TEST("BRep BOP", "Projected Pcurve Beside A Pole") {
     // A circle 1e-5 beside the pole of a sphere runs half a turn about it within 1e-5 of its range: the steps are halved there, not everywhere.
     const Surface ball = Surface::sphere(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 12.5);
