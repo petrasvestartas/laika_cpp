@@ -1243,7 +1243,8 @@ struct Filler {
                 double lo = part[0], hi = part[1];
                 for (int k = 0; k < 60; ++k) {
                     const double m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
-                    (gap(ca.point_at(m1)) < gap(ca.point_at(m2)) ? hi : lo) = gap(ca.point_at(m1)) < gap(ca.point_at(m2)) ? m2 : m1;
+                    const bool left = gap(ca.point_at(m1)) < gap(ca.point_at(m2));
+                    (left ? hi : lo) = left ? m2 : m1;
                 }
                 ta = 0.5 * (lo + hi);
                 tb = parameter(cb, ca.point_at(ta), b.t0, b.t1);
@@ -1293,7 +1294,8 @@ struct Filler {
             double lo = a.t0 + (a.t1 - a.t0) * std::max(i - 1, 0) / n, hi = a.t0 + (a.t1 - a.t0) * std::min(i + 1, n) / n;
             for (int k = 0; k < 60; ++k) {
                 const double m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
-                (distance(m1) < distance(m2) ? hi : lo) = distance(m1) < distance(m2) ? m2 : m1;
+                const bool left = distance(m1) < distance(m2);
+                (left ? hi : lo) = left ? m2 : m1;
             }
             const double ta = 0.5 * (lo + hi);
             if (distance(ta) <= tolerance)
