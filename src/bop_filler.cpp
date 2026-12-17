@@ -2913,10 +2913,18 @@ struct Filler {
         int existing = -1;
         double best_off = 1e300;
         const bool block_closed = block.first.vertex == block.last.vertex;
+        // Along an edge where the faces touch their section wanders as far as they are one: a piece of it that hangs on nothing there is that edge.
+        const auto hangs = [&](int v) {
+            int held = 0;
+            for (size_t k = ds.curves.size(); k-- > 0 && ds.curves[k].face_a == ia && ds.curves[k].face_b == ib;)
+                held += static_cast<int>(std::count_if(ds.curves[k].paves.begin(), ds.curves[k].paves.end(), [&](const Pave& p) { return ds.real(p.vertex) == ds.real(v); }));
+            return ds.vertices[ds.real(v)].joint && held == 1;
+        };
+        const bool adrift = hangs(block.first.vertex) && hangs(block.last.vertex);
         for (int f : {ia, ib})
             for (int b : face_blocks(ds.faces[f])) {
                 const PaveBlock& old = ds.blocks[b];
-                const bool in_both = face_has(ds.faces[ia], b) && face_has(ds.faces[ib], b);
+                const bool in_both = face_has(ds.faces[ia], b) && face_has(ds.faces[ib], b), strip = adrift && in_both;
                 if (old.edge < 0 ? !in_both : ds.edges[old.edge].degenerated)
                     continue;
                 if ((old.first.vertex == old.last.vertex) != block_closed && ((bounds && !in_both) || block_closed))
@@ -2927,7 +2935,7 @@ struct Filler {
                 double reach = ds.block_tolerance(old) + c.tolerance + ds.fuzzy;
                 // Most blocks lie farther off than the most any of them may.
                 const double off = off_block(old, mid);
-                if (off > std::max(std::max(reach, fat) * (in_both ? 2.0 : 1.0), same_ends ? 1e-3 : 0.0))
+                if (off > std::max(std::max(reach, fat) * (in_both ? 2.0 : 1.0), same_ends || strip ? 1e-3 : 0.0))
                     continue;
                 bool shared = old.common >= 0;
                 for (const Face& g : ds.faces)
@@ -2959,7 +2967,7 @@ struct Filler {
                     if ((t <= lo && (p - q).dot(oc.tangent_at(lo)) < -radial) || (t >= hi && (p - q).dot(oc.tangent_at(hi)) > radial))
                         return p.distance(at(old.first.vertex)) <= tol(old.first.vertex) + ptol + ds.fuzzy
                             || p.distance(at(old.last.vertex)) <= tol(old.last.vertex) + ptol + ds.fuzzy;
-                    return q.distance(p) <= reach;
+                    return q.distance(p) <= reach || (strip && one(c, p, q));
                 };
                 bool on = same_ends || (aligned && in_span(mid, c.tolerance));
                 for (const Pave& end : {block.first, block.last})
@@ -2968,7 +2976,7 @@ struct Filler {
                 if (bounds && !in_both)
                     for (int v : {old.first.vertex, old.last.vertex})
                         on = on && (ds.real(v) == ds.real(block.first.vertex) || ds.real(v) == ds.real(block.last.vertex) || std::min(at(v).distance(at(block.first.vertex)), at(v).distance(at(block.last.vertex))) <= reach + tol(v) + fat);
-                if (on && off <= reach && off < best_off)
+                if (on && (off <= reach || strip) && off < best_off)
                     existing = b, best_off = off;
             }
         return existing;

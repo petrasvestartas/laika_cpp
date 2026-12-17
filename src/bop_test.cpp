@@ -1976,3 +1976,21 @@ MINI_TEST("BRep BOP", "Roundings Touch Where Their Edges Cross") {
         }
     }
 }
+
+MINI_TEST("BRep BOP", "Piece Of A Section Beside The Edge It Touches") {
+    // A rounding that rises above the top and sinks below it again by less than its tolerance draws a section with it from one end of the rise to the other: it is the rounding's own edge, not a piece that hangs on nothing.
+    const BRep a = rounded_slab(0.5, 0, 0, 0, 5e-7), b = rounded_slab(0.5, 0, -2.8e-4, 3e-7, 5e-7).transformed(Xform::rotation_z(30, true));
+    const bop::DS ds = bop::fill(a, b, 1e-7);
+    std::vector<int> held(ds.vertices.size(), 0);
+    for (const bop::Section& c : ds.curves)
+        for (const bop::Pave& p : c.paves)
+            ++held[ds.real(p.vertex)];
+    for (const bop::Face& f : ds.faces)
+        for (int k : f.sc_blocks)
+            MINI_CHECK(ds.blocks[k].curve < 0 || !ds.vertices[ds.real(ds.blocks[k].first.vertex)].joint || held[ds.real(ds.blocks[k].first.vertex)] > 1 || held[ds.real(ds.blocks[k].last.vertex)] > 1);
+    for (const auto& [op, faces, edges, vertices] : {std::tuple{bop::Operation::Intersection, 10, 23, 15}, std::tuple{bop::Operation::Union, 22, 47, 27}, std::tuple{bop::Operation::Difference, 14, 29, 19}, std::tuple{bop::Operation::ReverseDifference, 14, 29, 19}}) {
+        bop::Report report;
+        const BRep result = bop::apply(a, b, op, 1e-7, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == faces && result.edge_count() == edges && result.vertex_count() == vertices);
+    }
+}
