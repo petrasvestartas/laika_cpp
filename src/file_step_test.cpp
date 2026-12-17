@@ -2025,6 +2025,27 @@ MINI_TEST("FileStep", "Curve With An End Knot Above Its Order Loses The Surplus 
     MINI_CHECK(read[0].point_at_start().distance(Point(1, 2, 0)) < 1e-15 && read[0].point_at_end().distance(Point(3, 0, 1)) < 1e-15);
     MINI_CHECK(read[0].point_at_middle().distance(Point(2, 5.0 / 3.0, 1.0 / 6.0)) < 1e-15);
 }
+MINI_TEST("FileStep", "BRep Read Quarter Of A Tube Between Two Circles On The Side They Turn To") {
+    // the tube of radius 1 around the circle of radius 3, below z = 0: its quarter inside that circle or outside it, without a seam
+    const double pi = 3.14159265358979323846;
+    for (const std::string tube : {"TOROIDAL_SURFACE('',#10,3.,1.)", "SURFACE_OF_REVOLUTION('',#8,#5)"})
+        for (const bool inner : {true, false}) {
+            const std::string top = inner ? "2." : "4.", sense = inner ? ".F." : ".T.";
+            const auto shapes = step_read_text(
+                "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+                "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=DIRECTION('',(0.,0.,1.));#3=DIRECTION('',(1.,0.,0.));#4=DIRECTION('',(0.,-1.,0.));#5=AXIS1_PLACEMENT('',#1,#2);\n"
+                "#6=CARTESIAN_POINT('',(3.,0.,0.));#7=AXIS2_PLACEMENT_3D('',#6,#4,#3);#8=CIRCLE('',#7,1.);#9=" + tube + ";#10=AXIS2_PLACEMENT_3D('',#1,#2,#3);\n"
+                "#11=CARTESIAN_POINT('',(0.,0.,-1.));#12=AXIS2_PLACEMENT_3D('',#11,#2,#3);#13=PLANE('',#10);#14=PLANE('',#12);#15=CIRCLE('',#10," + top + ");#16=CIRCLE('',#12,3.);\n"
+                "#17=CARTESIAN_POINT('',(" + top + ",0.,0.));#18=CARTESIAN_POINT('',(3.,0.,-1.));#19=VERTEX_POINT('',#17);#20=VERTEX_POINT('',#18);\n"
+                "#21=EDGE_CURVE('',#19,#19,#15,.T.);#22=EDGE_CURVE('',#20,#20,#16,.T.);#23=ORIENTED_EDGE('',*,*,#21,.F.);#24=ORIENTED_EDGE('',*,*,#22,.T.);\n"
+                "#25=ORIENTED_EDGE('',*,*,#21,.T.);#26=ORIENTED_EDGE('',*,*,#22,.F.);#27=EDGE_LOOP('',(#23));#28=EDGE_LOOP('',(#24));#29=EDGE_LOOP('',(#25));#30=EDGE_LOOP('',(#26));\n"
+                "#31=FACE_BOUND('',#27,.T.);#32=FACE_BOUND('',#28,.T.);#33=FACE_BOUND('',#29,.T.);#34=FACE_BOUND('',#30,.T.);\n"
+                "#35=ADVANCED_FACE('',(#31,#32),#9," + sense + ");#36=ADVANCED_FACE('',(#33),#13,.T.);#37=ADVANCED_FACE('',(#34),#14,.F.);\n"
+                "#38=CLOSED_SHELL('',(#35,#36,#37));#39=MANIFOLD_SOLID_BREP('',#38);\nENDSEC;\nEND-ISO-10303-21;\n", "tube_quarter.step");
+            MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].is_solid());
+            MINI_CHECK(std::abs(brep_measure::volume_closure(shapes[0]).value - pi * (29.0 / 3.0 + (inner ? -1.5 : 1.5) * pi)) < 1e-9);
+        }
+}
 MINI_TEST("FileStep", "BRep Read Seam To An Apex Off Its Vertex Keeps Its Angle") {
     // the apex vertex and the seam's end 5e-8 beside the apex, where an angle of its own means nothing
     for (BRep cone : {BRep::create_cone(1.0, 2.0), BRep::create_cone(1.0, 2.0).as_nurbs()}) {

@@ -4567,8 +4567,8 @@ public:
         return st;
     }
 
-    /// Seam at angle s of a turned surface from the feet of a to b on it (the iso line ShapeFix_Face::FixMissingSeam inserts): the generator of a cylinder or cone, the meridian arc of a sphere or torus, its whole circle where a is b.
-    static NurbsCurve seam_curve(const AnFace& an, double s, const Point& a, const Point& b) {
+    /// Seam at angle s of a turned surface from the feet of a to b on it (the iso line ShapeFix_Face::FixMissingSeam inserts): the generator of a cylinder or cone, the meridian arc of a sphere, or of a torus up or down from a, its whole circle where a is b.
+    static NurbsCurve seam_curve(const AnFace& an, double s, const Point& a, const Point& b, bool up = true) {
 
         const Point pa = an_eval(an, s, std::get<1>(an_st_of(an, a)));
         const Point pb = an_eval(an, s, std::get<1>(an_st_of(an, b)));
@@ -4579,7 +4579,7 @@ public:
         Axis2 meridian;
         meridian.ax = an.a.ax * std::cos(s) + an.a.ay * std::sin(s);
         meridian.origin = an.kind == 4 ? an.a.origin : an.a.origin + meridian.ax * an.radius;
-        meridian.ay = an.a.az * (std::get<1>(an_st_of(an, pb)) >= std::get<1>(an_st_of(an, pa)) ? 1.0 : -1.0);
+        meridian.ay = an.a.az * ((an.kind == 4 ? std::get<1>(an_st_of(an, pb)) >= std::get<1>(an_st_of(an, pa)) : up) ? 1.0 : -1.0);
         meridian.az = meridian.ax.cross(meridian.ay);
         meridian.ok = true;
 
@@ -4745,21 +4745,17 @@ public:
             const NurbsCurve& w = brep.m_curves_3d[brep.m_edges[le.edge_idx].curve_3d_index].nurbs();
             return le.reversed ? w.point_at_end() : w.point_at_start();
         };
+        const auto loop_turn = [](const Loop& lp) {
+            return (lp.edges.back().reversed ? lp.edges.back().uv.front() : lp.edges.back().uv.back())[0] -
+                (lp.edges.front().reversed ? lp.edges.front().uv.back() : lp.edges.front().uv.front())[0];
+        };
         std::vector<size_t> around;
-        double turn = 0.0;
 
         // A loop of loose edges turns by a whole turn up to its gaps, a closed one by none.
 
-        for (size_t k = 0; k < loops.size(); k++) {
-            const Loop& lp = loops[k];
-            const double t = (lp.edges.back().reversed ? lp.edges.back().uv.front() : lp.edges.back().uv.back())[0] -
-                (lp.edges.front().reversed ? lp.edges.front().uv.back() : lp.edges.front().uv.front())[0];
-
-            if (std::abs(std::abs(t) - 2.0 * PI) <= 1e-2 && !seamed(lp)) {
+        for (size_t k = 0; k < loops.size(); k++)
+            if (std::abs(std::abs(loop_turn(loops[k])) - 2.0 * PI) <= 1e-2 && !seamed(loops[k]))
                 around.push_back(k);
-                turn = t;
-            }
-        }
 
         const bool cone_cap = around.size() == 1 && an.kind == 3 && std::abs(std::sin(an.r2)) > 1e-12;
 
@@ -4768,17 +4764,13 @@ public:
 
         Loop a = loops[around[0]];
         Loop b = around.size() == 2 ? loops[around[1]] : Loop();
-        if (around.size() == 2) {
-            const auto loop_turn = [](const Loop& lp) {
-                return (lp.edges.back().reversed ? lp.edges.back().uv.front() : lp.edges.back().uv.back())[0] -
-                    (lp.edges.front().reversed ? lp.edges.front().uv.back() : lp.edges.front().uv.front())[0];
-            };
+        // The material lies left of a loop on the surface: up from one that turns up in s.
+        const bool up = loop_turn(a) > 0.0;
 
-            if (loop_turn(a) * loop_turn(b) > 0.0) {
-                std::reverse(b.edges.begin(), b.edges.end());
-                for (LoopEdge& le : b.edges)
-                    le.reversed = !le.reversed;
-            }
+        if (!b.edges.empty() && up == (loop_turn(b) > 0.0)) {
+            std::reverse(b.edges.begin(), b.edges.end());
+            for (LoopEdge& le : b.edges)
+                le.reversed = !le.reversed;
         }
 
         const auto at = [&](const Loop& lp, double s) {
@@ -4806,8 +4798,7 @@ public:
 
         const auto on_seam = [&](const LoopEdge& le) { return std::abs(std::remainder(angle(start(le)) - best, 2.0 * PI)) * rho_at(start(le)) <= tolerance; };
         size_t i = std::find_if(a.edges.begin(), a.edges.end(), on_seam) - a.edges.begin();
-        // The material lies left of a loop on the surface, so the cap of a loop turning up in s holds the north pole.
-        const Point pole = an_eval(an, best, cone_cap ? -an.radius / std::sin(an.r2) : (turn > 0.0 ? PI_2 : -PI_2));
+        const Point pole = an_eval(an, best, cone_cap ? -an.radius / std::sin(an.r2) : (up ? PI_2 : -PI_2));
         size_t j = std::find_if(b.edges.begin(), b.edges.end(), on_seam) - b.edges.begin();
 
         if (i == a.edges.size() || (!b.edges.empty() && j == b.edges.size()))
@@ -4823,8 +4814,11 @@ public:
 
         // The other loops are split where they cross the seam, as ShapeFix_ComposeShell cuts every wire at it; a hole met there twice
         // between the joined loops is cut in two halves the seam runs to and on from, its stretch inside the hole dropped.
-        const auto height = [&](const Point& p) { return std::get<1>(an_st_of(an, p)); };
         const Point pa = foot(a.edges[i]);
+        const auto height = [&](const Point& p) {
+            const double t = std::get<1>(an_st_of(an, p)), t0 = std::get<1>(an_st_of(an, pa));
+            return an.kind == 5 ? std::fmod((up ? t - t0 : t0 - t) + 4.0 * PI, 2.0 * PI) : t;
+        };
         const Point pb = b.edges.empty() ? pole : foot(b.edges[j]);
         const int pole_vertex = b.edges.empty() ? bound_vertex(bound_refs, pole) : -1;
         std::vector<LoopEdge> halves[2];
@@ -4872,7 +4866,7 @@ public:
 
         for (size_t k = 0; k < cuts.size(); k += 2) {
             LoopEdge seam;
-            seam.edge_idx = brep.add_edge(brep.add_curve_3d(seam_curve(an, best, cuts[k], cuts[k + 1])), ends[k], ends[k + 1]);
+            seam.edge_idx = brep.add_edge(brep.add_curve_3d(seam_curve(an, best, cuts[k], cuts[k + 1], up)), ends[k], ends[k + 1]);
             seams.push_back(seam);
         }
 
@@ -5892,8 +5886,13 @@ public:
                     j = jb;
                 }
 
-        const double va = s.closest_parameters(foot(a.edges[i])).second, vb = s.closest_parameters(foot(b.edges[j])).second;
+        const double va = s.closest_parameters(foot(a.edges[i])).second, turn_v = s.period(1) * (loop_turn(a) > 0.0 ? 1.0 : -1.0);
+        double vb = s.closest_parameters(foot(b.edges[j])).second;
         NurbsCurve sc;
+
+        // The material lies left of a loop on the surface: up from one that turns up in u.
+        if (vb != va && turn_v != 0.0)
+            vb -= turn_v * std::floor((vb - va) / turn_v);
 
         if (s.kind() == Surface::Kind::Extrusion || va == vb) {
             sc = NurbsCurve::create(false, 1, {s.point_at(best, va), s.point_at(best, vb)});
