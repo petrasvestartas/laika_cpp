@@ -56,6 +56,23 @@ MINI_TEST("BRep BOP", "Same Domain Faces") {
     MINI_CHECK(common.face_count() == 6);
 }
 
+MINI_TEST("BRep BOP", "A Shape Given Twice Is Taken Once") {
+    // A ring narrower than the tolerance of its circles: met with itself as another shape, the circles run together and the ring goes.
+    BRep stepped = bop::apply(BRep::create_cylinder(1, 1), moved(BRep::create_cylinder(0.995, 1), 0, 0, 1), bop::Operation::Union);
+    for (BRepEdge& edge : stepped.m_edges)
+        edge.tolerance = 0.01;
+    for (BRepVertex& vertex : stepped.m_vertices)
+        vertex.tolerance = 0.01;
+    MINI_CHECK(stepped.is_solid() && stepped.face_count() == 5);
+    for (const auto& [operation, kept] : {std::pair{bop::Operation::Union, true}, std::pair{bop::Operation::Intersection, true}, std::pair{bop::Operation::Difference, false},
+                                          std::pair{bop::Operation::ReverseDifference, false}, std::pair{bop::Operation::Xor, false}}) {
+        bop::Report report;
+        const BRep result = bop::apply(stepped, BRep(stepped), operation, 0.0, &report);
+        MINI_CHECK(report.failure.empty() && report.solid == kept);
+        MINI_CHECK(result.face_count() == (kept ? 5 : 0) && result.edge_count() == (kept ? stepped.edge_count() : 0) && result.vertex_count() == (kept ? stepped.vertex_count() : 0));
+    }
+}
+
 MINI_TEST("BRep BOP", "Edge In A Loose Face") {
     // ComputeToleranceOfCB: an edge lying in a face of the other solid carries that face's tolerance and its distance from it.
     BRep a = BRep::create_box(2, 2, 2);

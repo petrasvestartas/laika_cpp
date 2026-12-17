@@ -13,6 +13,7 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <tuple>
 
 namespace laika_cpp::bop {
 namespace {
@@ -1060,6 +1061,40 @@ bool empty(const BRep& b) {
     return b.m_faces.empty();
 }
 
+/// Whether two shapes are one and the same: equal in every table, tolerance, curve and surface
+bool identical(const BRep& a, const BRep& b) {
+    const auto all = [](const auto& p, const auto& q, const auto& key) { return std::ranges::equal(p, q, {}, key, key); };
+    const auto bytes = [](const auto& nurbs) {
+        std::string key;
+        nurbs_memo::add(key, nurbs);
+        return key;
+    };
+    const auto vertex = [](const BRepVertex& v) { return std::pair(xyz(v.point), v.tolerance); };
+    const auto pcurve = [](const BRepCurveOnSurface& c) { return std::tie(c.surface_index, c.curve_2d_index, c.curve_2d_index_2, c.range, c.range_2); };
+    const auto edge = [](const BRepEdge& e) { return std::tie(e.curve_3d_index, e.start_vertex, e.end_vertex, e.tolerance, e.degenerated, e.range); };
+    const auto face = [](const BRepFace& f) { return std::tie(f.surface_index, f.wires, f.tolerance); };
+    const auto curve = [&](const Curve& c) {
+        return std::tuple(c.kind(), xyz(c.origin()), xyz(c.x()), xyz(c.y()), c.radius(), c.minor(), c.domain(), c.kind() == Curve::Kind::Nurbs ? bytes(c.nurbs()) : "");
+    };
+    const auto surface = [&](const Surface& s) {
+        return std::tuple(s.kind(), xyz(s.origin()), xyz(s.x()), xyz(s.y()), xyz(s.z()), s.radius(), s.minor(), s.domain(0), s.domain(1), curve(s.profile()), s.kind() == Surface::Kind::Nurbs ? bytes(s.nurbs()) : "");
+    };
+    return &a == &b || (all(a.m_vertices, b.m_vertices, vertex) && all(a.m_edges, b.m_edges, edge) && all(a.m_faces, b.m_faces, face)
+        && std::ranges::equal(a.m_edges, b.m_edges, [&](const BRepEdge& p, const BRepEdge& q) { return all(p.pcurves, q.pcurves, pcurve); })
+        && all(a.m_wires, b.m_wires, &BRepWire::edges) && all(a.m_shells, b.m_shells, &BRepShell::faces) && all(a.m_solids, b.m_solids, &BRepSolid::shells)
+        && all(a.m_curves_3d, b.m_curves_3d, curve) && all(a.m_curves_2d, b.m_curves_2d, curve) && all(a.m_surfaces, b.m_surfaces, surface));
+}
+
+/// Whether the solids of a shape take every face of it, once
+bool solids_only(const BRep& b) {
+    std::vector<int> uses(b.m_faces.size(), 0);
+    for (const BRepSolid& solid : b.m_solids)
+        for (const BRepRef& shell : solid.shells)
+            for (const BRepRef& face : b.m_shells[shell.index].faces)
+                ++uses[face.index];
+    return std::all_of(uses.begin(), uses.end(), [](int n) { return n == 1; });
+}
+
 }
 
 BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Report* report) {
@@ -1070,6 +1105,19 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
         const bool keep_a = !empty(a) && (operation == Operation::Union || operation == Operation::Xor || operation == Operation::Difference);
         const bool keep_b = !empty(b) && (operation == Operation::Union || operation == Operation::Xor || operation == Operation::ReverseDifference);
         return keep_a ? a : keep_b ? b : BRep();
+    }
+    // BOPDS_DS::Init: a shape given as both arguments is taken once, and nothing of it interferes. What is left of it is none of it or, where it is sound, all of it.
+    if (identical(a, b)) {
+        if (operation != Operation::Union && operation != Operation::Intersection)
+            return BRep();
+        BRep whole = a;
+        grow_tolerances(whole);
+        cover_crossings(whole);
+        const brep_check::Report check = brep_check::check(whole);
+        if (check.valid() && solids_only(whole) && closes(whole, check) && brep_check::solid_volume(whole) > 0.0) {
+            out.solid = true;
+            return whole;
+        }
     }
     const DS ds = fill(a, b, fuzzy);
     out.log.insert(out.log.end(), ds.log.begin(), ds.log.end());
