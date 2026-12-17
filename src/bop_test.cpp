@@ -2260,7 +2260,7 @@ MINI_TEST("BRep BOP", "Edges Through A Face Far From The Origin") {
 
 MINI_TEST("BRep BOP", "Edge Rising Through A Face On A Narrow Stretch") {
     // A bar 4e-7 under an arch rises through it on a thousandth of its edge: beside a stretch where it is within the tolerance to its end; where no other place of the bar is outside; and on an arch so large that the search for the crossings ends before it gets there.
-    const std::array<std::array<double, 4>, 4> rises = {{{1, 0.9, 5e-4, 0.06}, {1, 0.9, 2e-4, 0.024}, {1, 0.62, 2e-4, 0.024}, {60, 0.3, 5e-4, 3.6}}};
+    const std::array<std::array<double, 4>, 5> rises = {{{1, 0.9, 5e-4, 0.06}, {1, 0.9, 5e-4, 0.012}, {1, 0.9, 2e-4, 0.024}, {1, 0.62, 2e-4, 0.024}, {60, 0.3, 5e-4, 3.6}}};
     for (const auto& [size, at, width, height] : rises) {
         NurbsCurve top = arch_top();
         top.transform(Xform::scale_xyz(size, size, 1));
@@ -2268,15 +2268,20 @@ MINI_TEST("BRep BOP", "Edge Rising Through A Face On A Narrow Stretch") {
         top.transform(Xform::translation(0, -4e-7, 0));
         for (int k = -2; k <= 2; ++k)
             top.insert_nurbsknot(at + width * k, 1);
+        NurbsCurve flat = top;
+        flat.trim(0.05, 0.95);
         top.set_cv(4, top.get_cv(4) + Vector(0, height, 0));
         top.trim(0.05, 0.95);
         // The integral of a uniform cubic basis function is its knot spacing, and x runs at 60 t (1 - t) along the arch.
         const double above = height * width * 60 * at * (1 - at) * size;
         // Ten square units of the bar are within the tolerance of the arch: 4e-6 of volume.
         MINI_CHECK(honest(bar(top, size * 0.5), whole, bop::Operation::Union, whole.volume_exact(1e-7) + above, 0.1 * above + 5e-6));
-        bop::Report report;
-        const BRep result = bop::apply(bar(top, size * 0.5), whole, bop::Operation::Union, 0.0, &report);
-        MINI_CHECK(!report.failure.empty() || std::abs(result.volume_exact(1e-7) - whole.volume_exact(1e-7) - above) < 0.1 * above + 5e-6);
+        const std::array<std::pair<bop::Operation, double>, 2> operations = {{{bop::Operation::Union, whole.volume_exact(1e-7) + above}, {bop::Operation::Intersection, bar(flat, size * 0.5).volume_exact(1e-7)}}};
+        for (const auto& [operation, volume] : operations) {
+            bop::Report report;
+            const BRep result = bop::apply(bar(top, size * 0.5), whole, operation, 0.0, &report);
+            MINI_CHECK(!report.failure.empty() || std::abs(result.volume_exact(1e-7) - volume) < 0.1 * above + 5e-6);
+        }
     }
 }
 
