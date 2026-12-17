@@ -590,6 +590,42 @@ MINI_TEST("BRep Native Measure", "Volume Closure") {
     MINI_CHECK(std::abs(measured.value - moved.value) <= 24e-10);
 }
 
+MINI_TEST("BRep Native Measure", "Closure Without The Volume") {
+    // The closure error alone is that of volume_closure, to the bit, whichever edges are given: of a box whose first face stands off its
+    // edges, and of a sphere, a cylinder and a torus turned off the axes. Where an edge has no pcurve on a face both throw.
+    BRep leaky = BRep::create_box(2, 3, 4);
+    const NurbsSurface original = leaky.m_surfaces[0].nurbs();
+    const auto u = original.domain(0), v = original.domain(1);
+    NurbsSurface lifted(3, false, 2, 2, 2, 2);
+    lifted.m_nurbsknot[0] = {u.first, u.second};
+    lifted.m_nurbsknot[1] = {v.first, v.second};
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j)
+            MINI_CHECK(lifted.set_cv(i, j, original.point_at(i ? u.second : u.first, j ? v.second : v.first) + Vector(.03, .02, .05) * (i * j)));
+    leaky.m_surfaces[0] = lifted;
+    const Xform turned = Xform::translation(7, -3, 2) * Xform::rotation({1, 2, 3}, .73);
+    for (const BRep& shape : {leaky, BRep::create_sphere(2).transformed(turned), BRep::create_cylinder(1, 3).transformed(turned), BRep::create_torus(3, 1).transformed(turned)})
+        for (bool all : {false, true}) {
+            const std::vector<bool> given(shape.edge_count(), all);
+            const double alone = brep_measure::closure(shape, given), with = brep_measure::volume_closure(shape, 1e-3, given).closure_error;
+            MINI_CHECK(alone == with && std::signbit(alone) == std::signbit(with));
+        }
+    MINI_CHECK(brep_measure::closure(leaky) > 1e-3);
+    BRep bare = BRep::create_box(1, 1, 1);
+    bare.m_edges[0].pcurves.clear();
+    bool both = false;
+    try {
+        brep_measure::closure(bare);
+    } catch (const std::exception&) {
+        try {
+            brep_measure::volume_closure(bare, 1e-3);
+        } catch (const std::exception&) {
+            both = true;
+        }
+    }
+    MINI_CHECK(both);
+}
+
 namespace laika_cpp {
 MINI_TEST("BRep Native Measure", "Dense Rational Sphere Lens Inner Integration") {
     const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();

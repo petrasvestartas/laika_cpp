@@ -21,6 +21,9 @@ struct Volume {
 /// edges in `given` are none of it, nor what they leave of the net area, whichever way the faces beside them are turned.
 Volume volume_closure(const BRep& brep, double tolerance = 1e-7, const std::vector<bool>& given = {});
 
+/// The closure error of volume_closure, to the bit, without the volume: it throws where the faces cannot be followed around their loops, not where only the volume cannot be summed.
+double closure(const BRep& brep, const std::vector<bool>& given = {});
+
 /// Signed volume and closure error of one solid without re-running brep_check.
 Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance = 1e-3);
 

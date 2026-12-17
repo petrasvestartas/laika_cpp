@@ -1399,7 +1399,7 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
             if (out.failure.empty() && operation == Operation::Union && std::isfinite(volume_a) && std::isfinite(volume_b) && volume_a > 0.0 && volume_b > 0.0 && vol > (volume_a + volume_b) * 1.01 + 1e-3 * gross)
                 out.failure = "union volume exceeds sum of operands";
         }
-        // Weighed exactly where samples cannot tell: a body thin against its size, or one that a vertex reaching over a thousandth of it may hold together. Its faces meet but for what the tolerances of the new edges leave open; what an operand leaves open along an edge between two faces of its own is none of the result's. What cannot be weighed is no result, and no operand to go by.
+        // Weighed exactly where samples cannot tell: a body thin against its size, or one that a vertex reaching over a thousandth of it may hold together. Its faces meet but for what the tolerances of the new edges leave open; what an operand leaves open along an edge between two faces of its own is none of the result's. A thin result and the operands are weighed whole: what cannot be weighed is no result, and no operand to go by. Of any other result only what its faces leave open is measured.
         const double size = std::cbrt(gross);
         double loosest_edge = 0.0, loosest_vertex = 0.0;
         std::vector<bool> given(result.edge_count(), false);
@@ -1411,19 +1411,19 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
         for (const BRepVertex& vertex : result.m_vertices)
             loosest_vertex = std::max(loosest_vertex, vertex.tolerance);
         if (out.failure.empty() && (std::abs(vol) < 1e-4 * gross || loosest_vertex > 1e-3 * size)) {
-            const auto open = [](const BRep& body, const std::vector<bool>& edges) {
+            const auto open = [](const BRep& body, const std::vector<bool>& edges, bool weigh) {
                 try {
-                    return brep_measure::volume_closure(body, 1e-3, edges).closure_error;
+                    return weigh ? brep_measure::volume_closure(body, 1e-3, edges).closure_error : brep_measure::closure(body, edges);
                 } catch (const std::exception&) {
                     return std::numeric_limits<double>::quiet_NaN();
                 }
             };
-            const double left = open(result, given);
+            const double left = open(result, given, std::abs(vol) < 1e-4 * gross);
             double allowed = (1e-5 * size + 6.0 * loosest_edge) * size * size;
             if (left > allowed)
                 for (const BRep* body : {&a, &b}) {
                     // What an operand leaves open at its vertices, and the stretch of a loose edge of its own that a vertex on it covers.
-                    allowed += open(*body, std::vector<bool>(body->edge_count(), true));
+                    allowed += open(*body, std::vector<bool>(body->edge_count(), true), true);
                     for (const BRepVertex& vertex : result.m_vertices) {
                         double loose = 0.0;
                         for (int e = 0; e < body->edge_count(); ++e)

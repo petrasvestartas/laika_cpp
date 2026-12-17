@@ -1024,6 +1024,10 @@ Gaps gaps(const BRep& brep, const Frame& frame, bool ribbons, const std::vector<
 
 namespace {
 
+double closure_error(const Gaps& open, const Frame& bounds) {
+    return (std::max(0.0, std::sqrt(open.area.dot(open.area)) - open.given) + open.ribbon) * bounds.reach / 3.0 * bounds.scale * bounds.scale;
+}
+
 Volume measure_unchecked(const BRep& brep, double tolerance, bool ribbons, const std::vector<bool>& given = {}) {
 
     if (!brep.is_nurbs())
@@ -1049,7 +1053,7 @@ Volume measure_unchecked(const BRep& brep, double tolerance, bool ribbons, const
     const double refined = estimate == 0.0 ? 0.0 : sum_volume(brep, bounds, requested, sums);
     const Gaps open = gaps(brep, bounds, ribbons, given);
     const double cube = bounds.scale * bounds.scale * bounds.scale;
-    return {(refined + open.volume) * cube, (std::max(0.0, std::sqrt(open.area.dot(open.area)) - open.given) + open.ribbon) * bounds.reach / 3.0 * bounds.scale * bounds.scale};
+    return {(refined + open.volume) * cube, closure_error(open, bounds)};
 }
 
 Volume measure(const BRep& brep, double tolerance, bool ribbons, const std::vector<bool>& given = {}) {
@@ -1149,6 +1153,18 @@ double volume(const BRep& brep, double tolerance) {
 
 Volume volume_closure(const BRep& brep, double tolerance, const std::vector<bool>& given) {
     return measure(brep, tolerance, true, given);
+}
+
+double closure(const BRep& brep, const std::vector<bool>& given) {
+    const nurbs_memo::Scope memo;
+    if (brep.face_count() == 0)
+        return 0.0;
+    if (!brep.is_solid())
+        throw std::invalid_argument("Native BRep volume requires a closed oriented solid");
+    const BRep nurbs = brep.is_nurbs() ? BRep() : brep.as_nurbs();
+    const BRep& body = brep.is_nurbs() ? brep : nurbs;
+    const Frame bounds = frame(body);
+    return closure_error(gaps(body, bounds, true, given), bounds);
 }
 
 Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance) {
