@@ -1490,6 +1490,14 @@ MINI_TEST("FileStep", "Sphere Cap With Its Seam To The Pole Round Trips") {
     MINI_CHECK(read.size() == 1 && std::abs(read[0].volume_exact() - volume) < 1e-8);
     MINI_CHECK(read.size() == 1 && std::count_if(read[0].m_surfaces.begin(), read[0].m_surfaces.end(), [](const Surface& s) { return s.kind() == Surface::Kind::Sphere; }) == 1);
 }
+MINI_TEST("FileStep", "BRep Read Circle Beside The Pole Of A Swept Surface") {
+    // a quarter of a ball of revolution cut 0.002 beside its pole, about which the circle of the cut turns by half a turn within a hundredth of its range
+    const auto shapes = step_read_text(step_fixture("ball_beside_pole.step"), "ball_beside_pole.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].is_solid());
+    MINI_CHECK(std::abs(shapes[0].volume_exact() - Tolerance::PI * (2.0 / 3 - 0.002 + 0.002 * 0.002 * 0.002 / 3) / 2) < 1e-9);
+    for (const BRepEdge& e : shapes[0].m_edges)
+        MINI_CHECK(e.tolerance < 1e-8);
+}
 MINI_TEST("FileStep", "BRep Read Loop Of A Plane Edge Cut Out") {
     // a cubic edge of a plane face that crosses itself at 0.5 -+ sqrt(21)/14, more than a unit from its vertices: ShapeFix_Wire::FixSelfIntersectingEdge cuts the loop out
     // a tenth of BSplCLib::Resolution(1) = 1/27 beyond the two parameters and lays a segment across

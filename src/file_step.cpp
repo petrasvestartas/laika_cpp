@@ -3403,14 +3403,14 @@ static bool remove_loop(NurbsCurve& c, const Proj& proj, const Point& vs, const 
 
 /// ShapeAnalysis_Edge::CheckSameParameter: how far a pcurve lifted to its surface runs from the curve at 23 equal parameters, enlarged as BRepLib_ValidateEdge::UpdateTolerance does; the tolerance ShapeFix_Edge::FixSameParameter leaves the edge.
 template <typename World, typename Pcurve, typename Lift>
-static double control_deviation(const World& world, const Pcurve& pc, const Lift& lift) {
+static double control_deviation(const World& world, const Pcurve& pc, const Lift& lift, int samples = 22) {
 
     const std::pair<double, double> t = world.domain(), s = pc.domain();
     double worst = 0.0;
 
-    for (int k = 0; k <= 22; k++) {
-        const Point q = pc.point_at(s.first + (s.second - s.first) * k / 22.0);
-        worst = std::max(worst, Point(lift(q[0], q[1])).distance(world.point_at(t.first + (t.second - t.first) * k / 22.0)));
+    for (int k = 0; k <= samples; k++) {
+        const Point q = pc.point_at(s.first + (s.second - s.first) * k / samples);
+        worst = std::max(worst, Point(lift(q[0], q[1])).distance(world.point_at(t.first + (t.second - t.first) * k / samples)));
     }
 
     return 1.00001 * worst;
@@ -6425,9 +6425,8 @@ public:
                         for (int k = 1; k < 32; ++k)
                             pts[k] = value(t.first + (t.second - t.first) * k / 32.0);
                         std::vector<nurbs_hermite::QuinticSpan> spans;
-                        for (int k = 0; k < 8; ++k) {
-                            const double s0 = t.first + (t.second - t.first) * k / 8.0, s1 = t.first + (t.second - t.first) * (k + 1) / 8.0;
-                            const Point p0 = k == 0 ? a : value(s0), p1 = k == 7 ? b : value(s1);
+                        // Eight pieces, each halved as fit_pcurve's are, but on while the angle turns: beside a pole it does within a hair of the range.
+                        const std::function<void(double, double, const Point&, const Point&, int, double)> fill = [&](double s0, double s1, const Point& p0, const Point& p1, int depth, double above) {
                             const auto jets = [&](double base, double dir, Vector& d1, Vector& d2) {
                                 std::array<Point, 5> f;
                                 for (int m = 0; m < 5; ++m)
@@ -6439,13 +6438,30 @@ public:
                             nurbs_hermite::QuinticSpan sp{s0, s1, p0, p1, Vector(), Vector(), Vector(), Vector()};
                             jets(s0, s1 - s0, sp.start_derivative, sp.start_second);
                             jets(s1, s0 - s1, sp.end_derivative, sp.end_second);
-                            spans.push_back(sp);
+                            double off = 0.0, gap = 0.0;
+                            for (int k = 1; k < 8; ++k) {
+                                const double at = s0 + (s1 - s0) * k / 8.0;
+                                const Point p = quintic_at(sp, k / 8.0), q = value(at), on = s.point_at(q[0], q[1]);
+                                off = std::max(off, s.point_at(p[0], p[1]).distance(on));
+                                gap = std::max(gap, on.distance(world->point_at(at)));
+                            }
+                            if (off > std::max(tolerance / 64, gap / 4) && depth < 40 && (off < 0.5 * above || std::abs(p1[0] - p0[0]) > 0.01)) {
+                                const double mid = 0.5 * (s0 + s1);
+                                const Point pm = value(mid);
+                                fill(s0, mid, p0, pm, depth + 1, off);
+                                fill(mid, s1, pm, p1, depth + 1, off);
+                            } else
+                                spans.push_back(sp);
+                        };
+                        for (int k = 0; k < 8; ++k) {
+                            const double s0 = t.first + (t.second - t.first) * k / 8.0, s1 = t.first + (t.second - t.first) * (k + 1) / 8.0;
+                            fill(s0, s1, k == 0 ? a : value(s0), k == 7 ? b : value(s1), 0, INFINITY);
                         }
                         NurbsCurve qpc = nurbs_hermite::quintic(spans);
                         if (!qpc.is_valid())
                             qpc = NurbsCurve::create(false, 3, pts);
                         *index = brep.add_curve_2d(Curve2d(qpc));
-                        const double qdev = control_deviation(*world, Curve2d(qpc), [&](double u, double v) { return s.point_at(u, v); });
+                        const double qdev = control_deviation(*world, Curve2d(qpc), [&](double u, double v) { return s.point_at(u, v); }, spans.size() > 8 ? 4096 : 22);
                         e.tolerance = std::max(e.tolerance, qdev > 1e-9 ? qdev : e.tolerance);
                         continue;
                     }
