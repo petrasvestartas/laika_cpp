@@ -1751,3 +1751,12 @@ MINI_TEST("BRep BOP", "Corner Cut By A Hair") {
         MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == faces);
     }
 }
+
+MINI_TEST("BRep BOP", "Cavity Of A Body That Touches Itself") {
+    // Two notches in the top of a hollow box meet at an edge, which four faces of the outer shell then share: it is closed all the same and holds the cavity.
+    const BRep hollow = bop::apply(BRep::create_box(4, 4, 4), BRep::create_box(2, 2, 2), bop::Operation::Difference), notch = BRep::create_box(2, 2, 1);
+    bop::Report report;
+    const BRep result = bop::apply(bop::apply(hollow, moved(notch, 1, 1, 2), bop::Operation::Difference), moved(notch, -1, -1, 2), bop::Operation::Difference, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && result.m_solids.size() == 1 && result.m_solids[0].shells.size() == 2);
+    MINI_CHECK(std::abs(result.volume_exact() - (64 - 8 - 4)) < 1e-9);
+}

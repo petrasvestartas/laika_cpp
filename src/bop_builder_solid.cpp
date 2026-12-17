@@ -202,7 +202,7 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
                 return false;
         return true;
     };
-    // Only a closed shell bounds a cavity or holds one.
+    // Only a closed shell bounds a cavity or holds one; its edges are used an even number of times (BRep_Tool::IsClosed), four where it touches itself.
     std::vector<bool> closed;
     for (const std::vector<BRepRef>& shell : list) {
         std::map<int, int> count;
@@ -211,7 +211,7 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
                 for (const BRepRef& use : result.m_wires[wire.index].edges)
                     if (!result.m_edges[use.index].degenerated && use.orientation != BRepOrientation::Internal && use.orientation != BRepOrientation::External)
                         ++count[use.index];
-        closed.push_back(std::all_of(count.begin(), count.end(), [](const auto& c) { return c.second == 2; }));
+        closed.push_back(std::all_of(count.begin(), count.end(), [](const auto& c) { return c.second % 2 == 0; }));
     }
     // PerformAreas (IsHole): only a shell with negative signed volume bounds a cavity; an outer shell is a solid of its own.
     // A volume is asked only of a shell with a point in another closed shell's box, and of that shell: no other can be or hold a cavity.
