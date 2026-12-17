@@ -105,12 +105,12 @@ static double curve_newton(const NurbsCurve& curve, const Point& test_point, dou
         const double f = rx * d1[0] + ry * d1[1] + rz * d1[2];
         const double d1_sq = d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2];
 
-        if (!(d1_sq > 0.0) || std::abs(f) <= 1e-14 * d1_sq * (t1 - t0))
+        if (!(d1_sq > 0.0) || std::abs(f) <= step_tolerance * std::min(1.0, d1_sq))
             break;
 
         const double df = d1_sq + rx * d2[0] + ry * d2[1] + rz * d2[2];
 
-        if (std::abs(df) <= 1e-14 * d1_sq)
+        if (std::abs(df) <= 1e-14 * std::min(1.0, d1_sq))
             break;
 
         double dt_step = -f / df;
@@ -293,7 +293,7 @@ static std::pair<double, double> surface_newton(
         if (!surface.jet(u, v, 1, derivs))
             break;
 
-        const xyz pt = surface.point(u, v);
+        const xyz& pt = derivs[0];
         const xyz& du_vec = derivs[2];
         const xyz& dv_vec = derivs[1];
         const xyz delta = test_point - pt;
@@ -306,12 +306,12 @@ static std::pair<double, double> surface_newton(
         if (!(duu > 0.0 && dvv > 0.0))
             break;
 
-        if (std::abs(fu) <= 1e-14 * duu * (u1 - u0) && std::abs(fv) <= 1e-14 * dvv * (v1 - v0))
+        if (std::abs(fu) <= step_tol_u * std::min(1.0, duu) && std::abs(fv) <= step_tol_v * std::min(1.0, dvv))
             break;
 
         const double det = duu * dvv - duv * duv;
 
-        if (std::abs(det) <= 1e-14 * duu * dvv)
+        if (std::abs(det) <= 1e-12 * std::min(1.0, duu * dvv))
             break;
 
         double du_step = (dvv * fu - duv * fv) / det;
@@ -1162,7 +1162,7 @@ std::tuple<double, double, double> Closest::curve_curve(const NurbsCurve& curve0
         const double c0s = c0p[0] * c0p[0] + c0p[1] * c0p[1] + c0p[2] * c0p[2];
         const double c1s = c1p[0] * c1p[0] + c1p[1] * c1p[1] + c1p[2] * c1p[2];
 
-        if (!(c0s > 0.0 && c1s > 0.0) || std::abs(det) <= 1e-14 * c0s * c1s)
+        if (!(c0s > 0.0 && c1s > 0.0) || std::abs(det) <= 1e-14 * std::min(1.0, c0s * c1s))
             break;
 
         double du = -(hvv * gu - huv * gv) / det;
