@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -7430,11 +7431,12 @@ static const StepSubEntity* model_of(const StepReader& r, int id) {
     return nullptr;
 }
 
-/// Solid models with their placements, as STEPControl_ActorRead transfers an assembly: from each product no
+/// Solid models with their placements, as STEPControl_ActorRead transfers them: from each product no
 /// NEXT_ASSEMBLY_USAGE_OCCURRENCE uses down its tree, the models of its shape representations (and of those a
-/// SHAPE_REPRESENTATION_RELATIONSHIP joins them to), each child moved by the ITEM_DEFINED_TRANSFORMATION of its
-/// CONTEXT_DEPENDENT_SHAPE_REPRESENTATION, from the axis in the child's representation to the axis in the parent's.
-/// Without an assembly every model once, in file order, unmoved.
+/// SHAPE_REPRESENTATION_RELATIONSHIP joins them to, and of those their MAPPED_ITEMs map into them), each child moved by the
+/// ITEM_DEFINED_TRANSFORMATION of its CONTEXT_DEPENDENT_SHAPE_REPRESENTATION, from the axis in the child's representation to the axis
+/// in the parent's, a root's own representation by the AXIS2_PLACEMENT_3D in it that no ITEM_DEFINED_TRANSFORMATION takes.
+/// Without an assembly every model once per place, in file order, those no product reaches unmoved.
 static std::vector<std::pair<int, std::optional<Xform>>> placed_models(StepReader& r, const std::vector<int>& order) {
 
     std::vector<std::pair<int, std::optional<Xform>>> out;
@@ -7443,6 +7445,7 @@ static std::vector<std::pair<int, std::optional<Xform>>> placed_models(StepReade
     std::map<int, std::vector<int>> joined; // Representations a relationship without transformation joins.
     std::map<int, int> placement_of; // Representation relationship by the PRODUCT_DEFINITION_SHAPE of an occurrence.
     std::vector<std::array<int, 3>> uses; // Occurrence, parent and child product definitions.
+    std::set<int> taken; // Axes of the ITEM_DEFINED_TRANSFORMATIONs.
 
     for (int id : order) {
         const StepEntity* e = r.get(id);
@@ -7458,14 +7461,13 @@ static std::vector<std::pair<int, std::optional<Xform>>> placed_models(StepReade
             uses.push_back({id, refs[0], refs[1]});
         else if (e->has("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION") && refs.size() >= 2)
             placement_of[refs[1]] = refs[0];
+        else if (e->has("ITEM_DEFINED_TRANSFORMATION"))
+            taken.insert(refs.begin(), refs.end());
         else if (e->has("SHAPE_REPRESENTATION_RELATIONSHIP") && !e->has("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION") && refs.size() >= 2) {
             joined[refs[0]].push_back(refs[1]);
             joined[refs[1]].push_back(refs[0]);
         }
     }
-
-    if (uses.empty())
-        return out;
 
     // The representations of a product definition, closed under the joining relationships.
     const auto closure = [&](int pd) {
@@ -7482,13 +7484,46 @@ static std::vector<std::pair<int, std::optional<Xform>>> placed_models(StepReade
         const Axis2 a = r.get_axis2(axis);
         return std::pair<Xform, Xform>{Xform::frame_to_world(a.origin, a.ax, a.ay, a.az), Xform::world_to_frame(a.origin, a.ax, a.ay, a.az)};
     };
+    const auto refs_of = [&](int id) { return r.get(id) ? all_refs(r.get(id)->parts.front().params) : std::vector<int>(); };
+    const auto items = [&](int rep) { return r.get(rep) ? list_refs(r.get(rep)->parts.front().params) : std::vector<int>(); };
+
+    // Where a MAPPED_ITEM puts what it maps: the origin axis onto the target axis, or as a CARTESIAN_TRANSFORMATION_OPERATOR_3D moves it.
+    const auto mapping = [&](int origin, int target) {
+        const StepSubEntity* to = r.get(target) ? r.get(target)->find("CARTESIAN_TRANSFORMATION_OPERATOR_3D") : nullptr;
+
+        if (!to || to->params.size() < 8)
+            return frame(target).first * frame(origin).second;
+
+        const auto axis = [&](int k, const Vector& otherwise) { return to->params[k].tag == StepTag::Ref ? r.get_direction(to->params[k].ref_id) : otherwise; };
+        const Vector x = axis(3, Vector(1, 0, 0)), z = axis(7, x.cross(axis(4, Vector(0, 1, 0)))), y = z.cross(x);
+        const double scale = to->params[6].tag == StepTag::Num ? to->params[6].num : 1.0;
+        return Xform::frame_to_world(r.get_point(to->params[5].ref_id), y.cross(z), y, z) * Xform::scale_xyz(scale, scale, scale);
+    };
+    std::function<void(int, const Xform&, int)> place = [&](int rep, const Xform& placement, int depth) {
+        for (int item : depth < 64 ? items(rep) : std::vector<int>()) {
+            const std::vector<int> ends = r.get(item) && r.get(item)->has("MAPPED_ITEM") ? refs_of(item) : std::vector<int>();
+            const std::vector<int> source = ends.size() < 2 ? std::vector<int>() : refs_of(ends[0]);
+
+            if (model_of(r, item))
+                out.push_back({item, placement.is_identity() ? std::nullopt : std::optional(placement)});
+            else if (source.size() >= 2)
+                place(source[1], placement * mapping(source[0], ends[1]), depth + 1);
+        }
+    };
+    const auto own_axis = [&](int rep) {
+        Xform own = Xform::identity();
+
+        for (int item : items(rep))
+            if (r.get(item) && r.get(item)->has("AXIS2_PLACEMENT_3D") && !taken.count(item) && !frame(item).first.is_identity())
+                own = frame(item).first;
+
+        return own;
+    };
     const std::vector<std::pair<int, std::optional<Xform>>> unplaced = out;
     out.clear();
     std::function<void(int, const Xform&, int)> visit = [&](int pd, const Xform& placement, int depth) {
         for (int rep : closure(pd))
-            for (int item : list_refs(r.get(rep) ? r.get(rep)->parts.front().params : std::vector<StepParam>()))
-                if (model_of(r, item))
-                    out.push_back({item, placement});
+            place(rep, depth == 0 ? own_axis(rep) : placement, 0);
 
         for (const auto& [occurrence, parent, child] : uses) {
             const auto relation = parent == pd && depth < 64 && shape_of.count(occurrence) ? placement_of.find(shape_of[occurrence]) : placement_of.end();
@@ -7514,6 +7549,15 @@ static std::vector<std::pair<int, std::optional<Xform>>> placed_models(StepReade
         if (std::none_of(uses.begin(), uses.end(), [&](const std::array<int, 3>& use) { return use[2] == pd; }) &&
             (reps.count(shape) || std::any_of(uses.begin(), uses.end(), [&](const std::array<int, 3>& use) { return use[1] == pd; })))
             visit(pd, Xform::identity(), 0);
+
+    if (uses.empty()) {
+        for (const auto& [model, placement] : unplaced)
+            if (std::none_of(out.begin(), out.end(), [&](const auto& placed) { return placed.first == model; }))
+                out.push_back({model, placement});
+
+        std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+    }
 
     return out.empty() ? unplaced : out;
 }

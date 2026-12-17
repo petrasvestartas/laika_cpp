@@ -975,6 +975,28 @@ std::vector<BRep> step_read_text(const std::string& text, const std::string& nam
     std::filesystem::remove(path);
     return shapes;
 }
+// whether the cube fixture as a product of the representation #914 these entities define reads as unit cubes with these x and y ranges
+bool step_cubes_at(const std::string& entities, const std::vector<std::array<double, 4>>& boxes) {
+    std::string text = step_fixture("senses_cube.step");
+    text.insert(text.rfind("ENDSEC;"),
+        "#900=CARTESIAN_POINT('',(0.,0.,0.));#901=DIRECTION('',(0.,0.,1.));#902=DIRECTION('',(1.,0.,0.));#903=AXIS2_PLACEMENT_3D('',#900,#901,#902);\n"
+        "#906=CARTESIAN_POINT('',(0.,5.,0.));#907=DIRECTION('',(0.,1.,0.));#908=AXIS2_PLACEMENT_3D('',#906,#901,#907);\n"
+        "#911=PRODUCT_DEFINITION('cube','',$,$);#913=PRODUCT_DEFINITION_SHAPE('','',#911);#916=SHAPE_DEFINITION_REPRESENTATION(#913,#914);\n" + entities + "\n");
+    const auto shapes = step_read_text(text, "placed_cube.step");
+    bool same = shapes.size() == boxes.size();
+    for (size_t i = 0; same && i < shapes.size(); i++) {
+        double box[4] = {INFINITY, -INFINITY, INFINITY, -INFINITY};
+        for (const auto& v : shapes[i].m_vertices)
+            for (int d = 0; d < 2; d++) {
+                box[2 * d] = std::min(box[2 * d], v.point[d]);
+                box[2 * d + 1] = std::max(box[2 * d + 1], v.point[d]);
+            }
+        for (int k = 0; k < 4; k++)
+            same = same && std::abs(box[k] - boxes[i][k]) < 1e-12;
+        same = same && shapes[i].is_solid() && std::abs(shapes[i].volume_exact() - 1.0) < 1e-12;
+    }
+    return same;
+}
 int step_uncertified_pcurves(const BRep& shape) {
     int failed = 0;
     for (const auto& edge : shape.m_edges)
@@ -1166,6 +1188,21 @@ MINI_TEST("FileStep", "BRep Read Assembly Places Each Instance") {
             MINI_CHECK(std::abs(box[k] - boxes[i][k]) < 1e-12);
         MINI_CHECK(shapes[i].is_solid() && std::abs(shapes[i].volume_exact() - 1.0) < 1e-12);
     }
+}
+MINI_TEST("FileStep", "BRep Read Representation Placed By Its Own Axis") {
+    // STEPControl_ActorRead moves a root product's representation by its AXIS2_PLACEMENT_3D, unless an ITEM_DEFINED_TRANSFORMATION takes the axis
+    const std::string placed = "#914=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#138,#908),#143);";
+    MINI_CHECK(step_cubes_at(placed, {{-1, 0, 5, 6}}));
+    MINI_CHECK(step_cubes_at(placed + "#919=ITEM_DEFINED_TRANSFORMATION('','',#903,#908);", {{0, 1, 0, 1}}));
+}
+MINI_TEST("FileStep", "BRep Read Mapped Items Place Their Representation") {
+    // the cube's representation mapped onto an axis and by an operator, then both moved by the axis of the representation holding them
+    const std::string mapped =
+        "#920=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#138,#903),#143);#930=REPRESENTATION_MAP(#903,#920);#931=MAPPED_ITEM('',#930,#908);\n"
+        "#932=CARTESIAN_POINT('',(0.,7.,0.));#933=DIRECTION('',(-1.,0.,0.));#934=CARTESIAN_TRANSFORMATION_OPERATOR_3D('','','',#907,#933,#932,1.,#901);\n"
+        "#935=MAPPED_ITEM('',#930,#934);\n";
+    MINI_CHECK(step_cubes_at(mapped + "#914=SHAPE_REPRESENTATION('',(#931,#935,#903),#143);", {{-1, 0, 5, 6}, {-1, 0, 7, 8}}));
+    MINI_CHECK(step_cubes_at(mapped + "#914=SHAPE_REPRESENTATION('',(#931,#908),#143);", {{-6, -5, 4, 5}}));
 }
 MINI_TEST("FileStep", "BRep Write Assembly Places Each Instance") {
     // one cube written once and placed twice, the second turned a quarter about z; read back with its part and placements, each
