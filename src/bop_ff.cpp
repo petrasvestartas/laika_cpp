@@ -1240,10 +1240,17 @@ std::vector<xyz> branches(const Context& c, const X& x, double& reach) {
     const double weak = std::min(std::abs(k.l1), std::abs(k.l2)), strong = std::max(std::abs(k.l1), std::abs(k.l2));
     // Surfaces that part over the first step by their angle rather than by their bend cross there, however flat.
     double sine = 0.0;
-    if (const xyz along = tangent(c, x, sine); sine > 0.25 * c.h0 * strong)
+    const xyz along = tangent(c, x, sine);
+    if (sine > 0.25 * c.h0 * strong)
         return {along};
-    if (k.l1 * k.l2 < 0 && weak > 1e-6 * strong)
-        return {unit(k.v1 * std::sqrt(std::abs(k.l2)) + k.v2 * std::sqrt(std::abs(k.l1))), unit(k.v1 * std::sqrt(std::abs(k.l2)) - k.v2 * std::sqrt(std::abs(k.l1)))};
+    if (k.l1 * k.l2 < 0 && weak > 1e-6 * strong) {
+        const std::vector<xyz> both = {unit(k.v1 * std::sqrt(std::abs(k.l2)) + k.v2 * std::sqrt(std::abs(k.l1))), unit(k.v1 * std::sqrt(std::abs(k.l2)) - k.v2 * std::sqrt(std::abs(k.l1)))};
+        // They cross about sine / strong away: from a point of one short of there, a walk along the other starts off the section.
+        for (const xyz& dir : both)
+            if (sine > 0.01 * c.h0 * strong && std::abs(dir.dot(along)) > 0.99)
+                return {dir};
+        return both;
+    }
     reach = weak > 0 ? std::sqrt(8 * c.tol / weak) : 0.0;
     return {std::abs(k.l1) < std::abs(k.l2) ? k.v1 : k.v2};
 }

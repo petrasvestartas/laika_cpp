@@ -530,6 +530,13 @@ MINI_TEST("Bop FF", "Walk Cut Back Onto Its Own Branch") {
         MINI_CHECK(std::abs(turned_tubes(angle, x, 0, z) - whole) < 0.01);
 }
 
+MINI_TEST("Bop FF", "Torus Moved By A Hair Meets Itself Along Four Circles") {
+    // Two circles of the tube, the top and the bottom. From a point of one, four tenths short of where they cross at 2e-8, a walk along the other added a line that belongs to neither.
+    const BRep ring = BRep::create_torus(30, 8);
+    const bop_ff::Result r = bop_ff::intersect(ring, 0, ring.transformed(Xform::translation(0, -1e-5, 0)), 0, 1e-7);
+    MINI_CHECK(std::abs(length(r) - 4 * Tolerance::PI * (30 + 8)) < 1.0);
+}
+
 MINI_TEST("Bop FF", "Quadrics Swept Through The Angle Origin") {
     // IntAna_IntQuadQuad: a section that is not there at every angle starts at a root of its discriminant and has no vertex at angle 0; nor has one at the origin of the surface it is not swept over.
     const auto face = [](const Surface& s) {
