@@ -410,6 +410,20 @@ MINI_TEST("Intersection Analytic", "Cylinders Touching Where Branches Cross") {
     MINI_CHECK(r.done && ends == 4);
 }
 
+MINI_TEST("Intersection Analytic", "Cylinders Touching Where The Sweep Starts") {
+    // 00288650_chamfer_12 against its turned copy, faces 4 and 2: fillets of radius 8 and 1 under one plane touch on the line both angles start from. The sweep comes back there with another rounding.
+    for (int turn = 5; turn < 90; turn += 5) {
+        const Surface a = Surface::cylinder(Point(-3, 0, 0), Xv, Zv, 8, {-0.2, 0.2, 0, 6});
+        const Surface b = Surface::cylinder(Point(0, -3, 7), Yv, Zv, 1, {-0.5, 0.5, 0, 6}).transformed(Xform::rotation_z(turn * pi / 180));
+        const Result r = surface_surface(a, b, 1e-7);
+        int ends = 0;
+        for (const Section& s : r.curves)
+            for (double t : {s.curve.domain().first, s.curve.domain().second})
+                ends += s.curve.point_at(t).distance(Point(0, 0, 8)) < 1e-9;
+        MINI_CHECK(kinds(r, {Shape::Nurbs, Shape::Nurbs, Shape::Nurbs, Shape::Nurbs}) && ends == 4);
+    }
+}
+
 MINI_TEST("Intersection Analytic", "Curve Torus Touching") {
     const Surface torus = surface(Kind::Torus, Point(0, 0, 0), Z, 3, 1);
     for (double turn : {0.0, 0.9, 2.2}) {

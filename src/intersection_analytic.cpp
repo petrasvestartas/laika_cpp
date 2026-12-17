@@ -1194,8 +1194,9 @@ struct Builder {
     void swept(const Pencil& pencil) {
         const int n = 1440;
         std::vector<double> d(n + 1);
+        // The last angle is the first again, and rounds as it does.
         for (int i = 0; i <= n; ++i)
-            d[i] = pencil.discriminant(two_pi * i / n);
+            d[i] = pencil.discriminant(two_pi * (i % n) / n);
         const std::array<AABB, 2> boxes = {sa.aabb(), sb.aabb()};
         const auto inside = [&](const xyz& p) {
             for (const AABB& box : boxes)
