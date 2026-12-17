@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <tuple>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <cstdint>
 #include <bit>
@@ -104,9 +105,24 @@ struct Work {
     int outer_depth = 0;
 };
 
+/// A key of exact bits, hashed word by word (splitmix64).
+struct BitsHash {
+    template<std::size_t N>
+    std::size_t operator()(const std::array<std::uint64_t, N>& key) const {
+        std::uint64_t h = 0x9e3779b97f4a7c15ull;
+        for (const std::uint64_t word : key) {
+            h ^= word + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull;
+            h = (h ^ (h >> 27)) * 0x94d049bb133111ebull;
+            h ^= h >> 31;
+        }
+        return static_cast<std::size_t>(h);
+    }
+};
+
 /// The quadrature sums of inner integrals by support, v and ends, kept across the passes of one volume: a pass at another tolerance decides on the sums an earlier pass found.
 struct Sums {
-    std::map<std::array<std::uint64_t, 4>, std::array<double, 3>> found;
+    std::unordered_map<std::array<std::uint64_t, 4>, std::array<double, 3>, BitsHash> found;
     std::array<std::uint64_t, 2> line{}; // Support and v of the inner integrals now asked for.
     std::map<int, std::pair<std::shared_ptr<const plane::Primitive>, double>> primitives; // Polynomial caches by face, with their gauge residuals.
     std::map<std::pair<int, int>, std::vector<double>> pieces; // Integration pieces by pcurve and support.
@@ -416,8 +432,8 @@ struct SurfaceEvaluator {
 
 // One immutable BRep/frame and one sum_volume pass own this memo. Raw support
 // identity and exact argument bits avoid approximate geometry/key equivalence.
-using PrimitiveKey = std::tuple<int, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t>;
-using PrimitiveMemo = std::map<PrimitiveKey, double>;
+using PrimitiveKey = std::array<std::uint64_t, 5>;
+using PrimitiveMemo = std::unordered_map<PrimitiveKey, double, BitsHash>;
 
 /// The inner integral along u at v from first, the face's anchor: any constant anchor gives one flux around a closed loop, and the
 /// lowest u of the face keeps the integral to the face's own width.
@@ -427,7 +443,7 @@ double primitive(SurfaceEvaluator& surface, double u, double v, double tolerance
         && std::isfinite(tolerance) && tolerance > 0;
     PrimitiveKey key{};
     if (cacheable) {
-        key = {support, std::bit_cast<std::uint64_t>(first), std::bit_cast<std::uint64_t>(u), std::bit_cast<std::uint64_t>(v),
+        key = {static_cast<std::uint64_t>(support), std::bit_cast<std::uint64_t>(first), std::bit_cast<std::uint64_t>(u), std::bit_cast<std::uint64_t>(v),
             std::bit_cast<std::uint64_t>(tolerance)};
         const auto found = memo.find(key);
         if (found != memo.end())
