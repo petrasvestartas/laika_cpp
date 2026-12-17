@@ -193,7 +193,7 @@ MINI_TEST("BRep BOP", "State Among Many Segments") {
             std::vector<Point> loop;
             std::vector<bop::Region::Arc> arcs;
             for (int k = 0; k < n; ++k) {
-                const double t0 = 2 * Tolerance::PI * k / n, t1 = 2 * Tolerance::PI * (k + 1) / n;
+                const double t0 = 2 * Tolerance::PI * (k + 0.5) / n, t1 = 2 * Tolerance::PI * (k + 1.5) / n;
                 loop.push_back(c->point_at(t0));
                 arcs.push_back({c, t0, t1, c->radius() * (1 - std::cos(Tolerance::PI / n))});
             }
@@ -210,6 +210,11 @@ MINI_TEST("BRep BOP", "State Among Many Segments") {
                 const int state = ring > 0 && round > 0 && corner > 0 ? 1 : -1;
                 same = same && region.state(p) == state && region.state(Point(p[0] + 2.5, p[1], 0)) == state;
             }
+        // Past the last chord up or down, halfway to its circle and as far beyond it.
+        const double h = 0.5 * (1 - std::cos(Tolerance::PI / n));
+        for (double side : {-1.0, 1.0})
+            same = same && region.state(Point(0, side * (1 - h), 0)) == 1 && region.state(Point(0, side * (1 + h), 0)) == -1
+                && region.state(Point(0.3, 0.2 + side * 0.3 * (1 - h), 0)) == -1 && region.state(Point(0.3, 0.2 + side * 0.3 * (1 + h), 0)) == 1;
         MINI_CHECK(same && region.state(Point(1, 0, 0)) == 0 && region.state(Point(-0.4, -0.5, 0)) == 0 && region.state(Point(-0.2, -0.1, 0)) == 0);
     }
 }

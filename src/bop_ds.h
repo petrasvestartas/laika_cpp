@@ -24,8 +24,14 @@ struct Region {
         double t0 = 0.0, t1 = 0.0, bulge = 0.0;
         std::array<double, 2> turn{0.0, 0.0}; // whole periods the piece is moved by
     };
+    /// The bounds of 16 segments on end and the most any of their pieces bulges
+    struct Stretch {
+        std::array<double, 2> lo{1e300, 1e300}, hi{-1e300, -1e300};
+        double bulge = 0.0;
+    };
     std::vector<std::vector<Point>> loops;
     std::vector<std::vector<Arc>> arcs; // per loop, one per segment or none
+    std::vector<std::vector<Stretch>> stretches; // per loop
     std::vector<int> winds; // per loop: -1 when it closes in uv, else the periodic direction it runs once around, its last point its first moved by the period
     double eps = 1e-9; // uv distance that counts as on a loop
     std::array<double, 2> period{0.0, 0.0}; // the surface's period per direction, else 0

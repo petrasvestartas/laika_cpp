@@ -42,6 +42,15 @@ void Region::add_loop(std::vector<Point> loop, int winding, std::vector<Arc> pie
         }
     for (const Arc& arc : pieces)
         bulge = std::max(bulge, arc.bulge);
+    stretches.emplace_back((loop.size() + 15) / 16);
+    for (size_t k = 0; k < loop.size(); ++k) {
+        Stretch& s = stretches.back()[k / 16];
+        s.bulge = std::max(s.bulge, k < pieces.size() ? pieces[k].bulge : 0.0);
+        for (int d = 0; d < 2; ++d) {
+            s.lo[d] = std::min({s.lo[d], loop[k][d], loop[(k + 1) % loop.size()][d]});
+            s.hi[d] = std::max({s.hi[d], loop[k][d], loop[(k + 1) % loop.size()][d]});
+        }
+    }
     loops.push_back(std::move(loop));
     arcs.push_back(std::move(pieces));
 }
@@ -106,12 +115,17 @@ int Region::state(const Point& uv, double su, double sv, double tolerance) const
             if (clear(run) || (axis < 0 && clear(held)))
                 continue;
             for (size_t l = 0; l < loops.size(); ++l)
-                for (size_t k = 0; k + (winds[l] >= 0 ? 1 : 0) < loops[l].size() && !probe.on; ++k)
-                    for (int copy = -copies; copy <= copies; ++copy) {
+                for (int copy = -copies; copy <= copies; ++copy) {
+                    const double move = copy * period[held];
+                    const auto apart = [&](double low, double high, double off) { return low + move > q[held] + (off + pad[held]) || high + move < q[held] - (off + pad[held]); };
+                    for (size_t k = 0; k + (winds[l] >= 0 ? 1 : 0) < loops[l].size() && !probe.on; ++k) {
+                        if (const Stretch& s = stretches[l][k / 16]; k % 16 == 0 && apart(s.lo[held], s.hi[held], s.bulge)) {
+                            k += 15;
+                            continue;
+                        }
                         const Point &from = loops[l][k], &to = loops[l][(k + 1) % loops[l].size()];
                         const Arc* arc = k < arcs[l].size() ? &arcs[l][k] : nullptr;
-                        const double move = copy * period[held], reach = (arc ? arc->bulge : 0.0) + pad[held];
-                        if (std::min(from[held], to[held]) + move > q[held] + reach || std::max(from[held], to[held]) + move < q[held] - reach)
+                        if (apart(std::min(from[held], to[held]), std::max(from[held], to[held]), arc ? arc->bulge : 0.0))
                             continue;
                         Uv a{from[0], from[1]}, b{to[0], to[1]}, turn = arc ? arc->turn : Uv{};
                         a[held] += move, b[held] += move, turn[held] += move;
@@ -120,6 +134,7 @@ int Region::state(const Point& uv, double su, double sv, double tolerance) const
                         else
                             probe.pass(a, b);
                     }
+                }
             best = std::max(best, probe.on ? 0 : probe.inside ? 1 : -1);
         }
     return best;
