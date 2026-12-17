@@ -1517,6 +1517,16 @@ MINI_TEST("FileStep", "BRep Read Arcs At The Closing Point Of Their Circle") {
             MINI_CHECK(e.tolerance < 1e-8);
     }
 }
+MINI_TEST("FileStep", "BRep Read Circles Whose Curves Run A Period From Their Pcurves") {
+    // a fillet of revolution about a hole, its profile a B-spline over [4.958, 2 pi]: the original curves of two meridian circles run over [-1.325, 0], and the
+    // refit of their pcurves took its guesses from the pcurves outside their span; one fell on another branch and the edge 1e16 off
+    const auto shapes = step_read_text(step_fixture("meridians_a_period_apart.step"), "meridians_a_period_apart.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].is_solid());
+    MINI_CHECK(shapes.size() == 1 && std::abs(shapes[0].volume_exact() - 470.3966) < 1e-3);
+    for (const BRep& shape : shapes)
+        for (const BRepEdge& e : shape.m_edges)
+            MINI_CHECK(e.tolerance < 1e-6);
+}
 MINI_TEST("FileStep", "BRep Read Loop Of A Plane Edge Cut Out") {
     // a cubic edge of a plane face that crosses itself at 0.5 -+ sqrt(21)/14, more than a unit from its vertices: ShapeFix_Wire::FixSelfIntersectingEdge cuts the loop out
     // a tenth of BSplCLib::Resolution(1) = 1/27 beyond the two parameters and lays a segment across

@@ -6439,10 +6439,12 @@ public:
                             return s.kind() == Surface::Kind::Revolution && (p - s.origin()).cross(s.z()).magnitude() <= 1e-9 * (1.0 + (p - s.origin()).magnitude());
                         };
                         const NurbsCurve& n0 = orig_3d[i];
+                        // The chart at a parameter of the original curve, carried by its share where the two run over different spans (a period apart).
+                        const auto on_chart = [&](double x, double x0, double x1) { return chart.domain_start() + (x - x0) / (x1 - x0) * (chart.domain_end() - chart.domain_start()); };
                         const auto value = [&](double at) {
                             const Point p = world->point_at(at);
                             const Point guess = at <= t.first ? a : at >= t.second ? b
-                                : chart.point_at(n0.is_valid() ? n0.closest_parameter(p) : chart.domain_start() + (at - t.first) / (t.second - t.first) * (chart.domain_end() - chart.domain_start()));
+                                : chart.point_at(n0.is_valid() ? on_chart(n0.closest_parameter(p), n0.domain_start(), n0.domain_end()) : on_chart(at, t.first, t.second));
                             return local_swept_uv(s, p, guess, axial_p(p));
                         };
                         std::vector<Point> pts(33);
