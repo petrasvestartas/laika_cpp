@@ -1626,8 +1626,8 @@ struct Filler {
             }
             if (!in_face)
                 continue;
-            // The sections of the edge's faces with this one leave them within the common part: there they end at the vertex.
-            if (d <= tol(v))
+            // The sections of the edge's faces with this one leave them within the common part: there they end at the vertex, unless an operand has it (ExtendedTolerance, IsNewShape).
+            if (d <= tol(v) && ds.vertices[ds.real(v)].operand < 0)
                 extents.push_back({e, fid, v, reach, true});
             if (d < limit && s.point_at(uv[0], uv[1]).distance(p) < std::max(1e-9, 1e-11 * extent(c, pb))) {
                 // PerformEF meets the paves as it found them: a vertex of its own making is fused there instead (TreatNewVertices) and extends still, as does one whose ball holds the crossing.

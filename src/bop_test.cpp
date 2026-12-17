@@ -388,6 +388,23 @@ MINI_TEST("BRep BOP", "Loose Vertex At One End") {
     MINI_CHECK(report.solid && report.failure.empty() && loose == 1);
 }
 
+MINI_TEST("BRep BOP", "Loose Corner Beside The End Of A Section") {
+    // ExtendedTolerance: a vertex of an operand does not extend (IsNewShape). A box stands on a loose edge, its corner 1e-4 deep in the floor; the section of its bottom ends on the next edge, 7e-4 and 5e-4 from that corner, and the piece between them is an edge.
+    const BRep floor = moved(BRep::create_box(2, 2, 1), 0, 0, -0.5);
+    for (double tilt : {10.0, 14.0}) {
+        BRep box = moved(BRep::create_box(0.4, 0.4, 0.4), 0.2, 0.2, 0.2);
+        for (BRepEdge& e : box.m_edges) {
+            BRepVertex &v = box.m_vertices[e.start_vertex], &w = box.m_vertices[e.end_vertex];
+            if (std::max({v.point[1], v.point[2], w.point[1], w.point[2]}) < 1e-9)
+                e.tolerance = v.tolerance = w.tolerance = 2e-4;
+        }
+        box.transform(Xform::translation(0, 0, -1e-4) * Xform::rotation_x(tilt, true) * Xform::rotation_z(-30, true));
+        bop::Report report;
+        const BRep wedge = bop::apply(floor, box, bop::Operation::Intersection, 0.0, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && wedge.face_count() == 4 && wedge.edge_count() == 7 && wedge.vertex_count() == 5);
+    }
+}
+
 MINI_TEST("BRep BOP", "Conic Origin Of A Rounded Normal") {
     // DirToAx2 takes a direction as a file gives it: (1.2e-16, -1, 0) has its X along (1, 0, 0), where (0, -1, 0) has it along (0, 0, -1).
     Point origin;
