@@ -1506,6 +1506,17 @@ MINI_TEST("FileStep", "BRep Read Tolerance Of A Pcurve No Longer Its Edge's") {
     for (const BRepEdge& e : step_read_text(text, "ball_loose_rim.step")[0].m_edges)
         MINI_CHECK(e.tolerance < 1e-8);
 }
+MINI_TEST("FileStep", "BRep Read Arcs At The Closing Point Of Their Circle") {
+    // pieces of a cylinder, the wall a surface of revolution whose arcs lie on closed B-spline circles, their pcurves given over the whole circles:
+    // three quarters whose arcs end at the closing point, which is at both ends of the pcurves, and a half whose arcs run across it
+    for (const auto& [name, share] : {std::pair{"arcs_to_closing_point.step", 0.75}, std::pair{"arcs_across_closing_point.step", 0.5}}) {
+        const auto shapes = step_read_text(step_fixture(name), name);
+        MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].is_solid());
+        MINI_CHECK(std::abs(shapes[0].volume_exact() - share * Tolerance::PI) < 1e-9);
+        for (const BRepEdge& e : shapes[0].m_edges)
+            MINI_CHECK(e.tolerance < 1e-8);
+    }
+}
 MINI_TEST("FileStep", "BRep Read Loop Of A Plane Edge Cut Out") {
     // a cubic edge of a plane face that crosses itself at 0.5 -+ sqrt(21)/14, more than a unit from its vertices: ShapeFix_Wire::FixSelfIntersectingEdge cuts the loop out
     // a tenth of BSplCLib::Resolution(1) = 1/27 beyond the two parameters and lays a segment across

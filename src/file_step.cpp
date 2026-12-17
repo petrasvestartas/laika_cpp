@@ -5401,19 +5401,32 @@ public:
         return Point(u, v, 0.0);
     }
 
-    /// Cut an untrimmed file pcurve to the parameter span nearest the world edge's start and end when every loop edge carries one.
+    /// Cut an untrimmed file pcurve to the parameter span nearest the world edge's start and end when every loop edge carries one; of a pcurve that closes in space
+    /// to the span across its closing point where that keeps closer to the edge.
     NurbsCurve trim_loose_pcurve(const NurbsCurve& pc, const NurbsCurve& world, const SupportView& support, bool whole_loop, int edge) const {
         const BRepEdge& be = brep.m_edges[edge];
         if (!whole_loop || be.start_vertex == be.end_vertex || !support.is_valid() || !pc.is_valid())
             return pc;
+        const auto lift = [&](double u, double v) { return Point(support.point(u, v)); };
+        const auto [a, b] = pc.domain();
+        const Point first = pc.point_at(a), last = pc.point_at(b);
+        const double t0 = nearest_parameter(pc, support, world.point_at_start()), t1 = nearest_parameter(pc, support, world.point_at_end());
+        const double lo = std::min(t0, t1), hi = std::max(t0, t1);
         NurbsCurve cut = pc;
-        const double t0 = nearest_parameter(pc, support, world.point_at_start());
-        const double t1 = nearest_parameter(pc, support, world.point_at_end());
-        if (t1 - t0 > 1e-9 && cut.trim(t0, t1))
+        if (!(hi - lo > 1e-9 && cut.trim(lo, hi) && (t0 < t1 || cut.reverse())))
+            cut = pc;
+        if (lift(first[0], first[1]).distance(lift(last[0], last[1])) > tolerance)
             return cut;
-        if (t0 - t1 > 1e-9 && cut.trim(t1, t0) && cut.reverse())
-            return cut;
-        return pc;
+        NurbsCurve across = pc, head = pc;
+        const bool after = b - hi > 1e-9 && across.trim(hi, b), before = lo - a > 1e-9 && head.trim(a, lo);
+        for (int i = 0; after && before && i < head.cv_count(); ++i) {
+            const auto [x, y, z, w] = head.get_cv_4d(i);
+            head.set_cv_4d(i, x + (last[0] - first[0]) * w, y + (last[1] - first[1]) * w, z, w);
+        }
+        across = after && before ? joined(across, head) : after ? across : before ? head : NurbsCurve();
+        if (across.is_valid() && (t1 < t0 || across.reverse()) && control_deviation(world, across, lift) < control_deviation(world, cut, lift))
+            return across;
+        return cut;
     }
 
     /// The file's pcurve of an edge on a B-spline surface: one certified against the world curve at the tolerance (error 0), else the one of least deviation (error); the forward or reversed seam alias by the use, a seam the face uses twice on one pcurve given its second alias.
