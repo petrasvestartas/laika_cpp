@@ -19,6 +19,14 @@ std::vector<double> span_knots(double a0, double a1, bool angular) {
     return knots;
 }
 
+/// The parameter of a hyperbola over [a0, a1] at a parameter of its NURBS, as Curve::angle is of an arc.
+double hyperbolic(double parameter, double a0, double a1) {
+    const int spans = std::max(1, static_cast<int>(std::ceil(a1 - a0 - 1e-9)));
+    const double step = (a1 - a0) / spans;
+    const int k = std::clamp(static_cast<int>(std::floor((parameter - a0) / step)), 0, spans - 1);
+    return a0 + (k + 0.5) * step + 2.0 * std::atanh((2.0 * (parameter - a0 - k * step) / step - 1.0) * std::tanh(0.25 * step));
+}
+
 /// A cubic curve through the values of h at nodes with its one-sided slopes there, each piece between breaks halved until it is within `slack` of h as `apart` measures two parameter points: a break may sit where the slope of h turns.
 NurbsCurve cubic(const std::function<Uv(double)>& h, const std::vector<double>& breaks, double slack, const std::function<double(const Uv&, const Uv&)>& apart) {
     struct Node {
@@ -98,10 +106,11 @@ NurbsCurve nurbs_pcurve(const Surface& surface, const NurbsSurface& support, con
     const auto [p0, p1] = pcurve.domain();
     const double a = world ? world->domain().first : p0, b = world ? world->domain().second : p1;
     const bool round = world && world->period() > 0.0;
+    const bool hyperbola = world && world->kind() == Curve::Kind::Hyperbola;
     const std::array<bool, 2> angular = {surface.period(0) > 0.0, surface.period(1) > 0.0 || surface.kind() == Surface::Kind::Sphere};
     const std::array<std::pair<double, double>, 2> window = {surface.domain(0), surface.domain(1)};
     const auto truth = [&](double t) {
-        const double tau = round ? Curve::angle(t, a, b) : t;
+        const double tau = round ? Curve::angle(t, a, b) : hyperbola ? hyperbolic(t, a, b) : t;
         const Point uv = pcurve.point_at(p0 + (tau - a) / (b - a) * (p1 - p0));
         return Uv{uv[0], uv[1]};
     };
@@ -113,7 +122,7 @@ NurbsCurve nurbs_pcurve(const Surface& surface, const NurbsSurface& support, con
         return uv;
     };
     // Pieces end at the knots of the edge's NURBS and where the pcurve crosses a knot line of the surface's.
-    std::vector<double> breaks = span_knots(a, b, round);
+    std::vector<double> breaks = hyperbola ? world->nurbs().get_span_vector() : span_knots(a, b, round);
     for (int d = 0; d < 2; ++d)
         for (double knot : span_knots(window[d].first, window[d].second, angular[d]))
             for (size_t i = 0, count = breaks.size(); i + 1 < count; ++i)
@@ -351,8 +360,9 @@ BRep BRep::as_nurbs(bool unit_lengths) const {
                     c.transform(Xform::scale_xyz(stretch(s, 0), stretch(s, 1), 1.0) * Xform::translation(shift(s, 0), shift(s, 1), 0.0));
                 if (world && world->period() > 0.0) {
                     c.set_domain(0.0, (world->domain().second - world->domain().first) / quarter);
+                    // The start stays the only knot at 0: a break right next to it on a short arc would leave an empty span.
                     for (double& k : c.m_nurbsknot)
-                        k = std::abs(k - std::round(k)) < 1e-12 ? std::round(k) : k;
+                        k = std::abs(k - std::round(k)) < 1e-12 && std::round(k) > 0.0 ? std::round(k) : k;
                 }
                 *index = b.add_curve_2d(c);
                 if (deviation > 1e-9)

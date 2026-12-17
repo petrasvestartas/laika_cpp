@@ -1,4 +1,5 @@
 #include <iostream>
+#include "bop.h"
 #include "brep_assemble.h"
 #include "mini_test.h"
 #include "brep.h"
@@ -2591,6 +2592,17 @@ namespace laika_cpp {
         MINI_CHECK(plain.is_nurbs() && plain.is_valid() && plain.is_solid() && gap(plain, true) < 1e-12 && std::abs(plain.volume_exact() - pi * 9.0) < 1e-8);
         MINI_CHECK(std::abs(shared.transformed(move).volume_exact() - 8.0 * pi * 9.0) < 1e-7);
         MINI_CHECK(shared.point_at(0, 0.5 * pi, 1.0).distance(Point(0, 1.5, 1)) < 1e-12 && shared.normal_at(0, 0.5 * pi, 1.0).dot(Vector(0, 1, 0)) > 1.0 - 1e-12);
+        // An arc of 1e-4 that starts 5e-9 outside its cylinder's window: the knot line it crosses there is no second start of its pcurve.
+        BRep arc;
+        const Curve ellipse = Curve::ellipse(Point(0, 0, 0), Vector(1, 0, 1e4), Vector(0, 1, 0), std::hypot(1.0, 1e4), 1.0, 0.5 * pi - 5e-5, 0.5 * pi + 5e-5);
+        const int edge = arc.add_edge(arc.add_curve_3d(ellipse), arc.add_vertex(ellipse.point_at(ellipse.domain().first)), arc.add_vertex(ellipse.point_at(ellipse.domain().second)));
+        arc.add_pcurve(edge, arc.add_surface(Surface::cylinder(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 1.0, {1.0, 2.5, -0.5, 0.5})),
+            arc.add_curve_2d(Curve2d::line(ellipse.domain().first, 0.5 + 5e-9, ellipse.domain().second, -0.5)));
+        MINI_CHECK(gap(arc.as_nurbs(), true) < 1e-7);
+        // A cone cut beside its axis: its hyperbolas run unevenly in the parameter of their NURBS, and their pcurves with them.
+        const BRep beside = bop::apply(BRep::create_cone(1.5, 4), BRep::create_box(2, 4, 10).transformed(Xform::translation(1.5, 0, 0)), bop::Operation::Intersection);
+        MINI_CHECK(beside.is_solid() && std::any_of(beside.m_curves_3d.begin(), beside.m_curves_3d.end(), [](const Curve& c) { return c.kind() == Curve::Kind::Hyperbola; }));
+        MINI_CHECK(gap(beside.as_nurbs(), true) < 1e-7);
 
         BRep tol_solid = BRep::create_cylinder(2.0, 5.0);
         for (BRepVertex& v : tol_solid.m_vertices) v.tolerance = 5e-4;
