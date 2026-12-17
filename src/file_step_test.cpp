@@ -1498,6 +1498,13 @@ MINI_TEST("FileStep", "BRep Read Circle Beside The Pole Of A Swept Surface") {
     for (const BRepEdge& e : shapes[0].m_edges)
         MINI_CHECK(e.tolerance < 1e-8);
 }
+MINI_TEST("FileStep", "BRep Read Tolerance Of A Pcurve No Longer Its Edge's") {
+    // the rim of the ball with the file's straight pcurve, within an uncertainty of 0.01: 0.0156 off the rim's rational curve at one parameter, but on the circle it is read as
+    std::string text = step_fixture("ball_beside_pole.step");
+    text.replace(text.find("1.E-07"), 6, "0.01");
+    for (const BRepEdge& e : step_read_text(text, "ball_loose_rim.step")[0].m_edges)
+        MINI_CHECK(e.tolerance < 1e-8);
+}
 MINI_TEST("FileStep", "BRep Read Loop Of A Plane Edge Cut Out") {
     // a cubic edge of a plane face that crosses itself at 0.5 -+ sqrt(21)/14, more than a unit from its vertices: ShapeFix_Wire::FixSelfIntersectingEdge cuts the loop out
     // a tenth of BSplCLib::Resolution(1) = 1/27 beyond the two parameters and lays a segment across

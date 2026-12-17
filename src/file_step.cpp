@@ -1,4 +1,5 @@
 #include "file_step.h"
+#include "brep_check.h"
 #include "brep_measure.h"
 #include "closest.h"
 #include "nurbs_coincidence.h"
@@ -3953,6 +3954,7 @@ class BRepBuilder {
 public:
 
     std::map<int, double> reach; // The farthest end of an edge's curve from a vertex.
+    std::map<int, double> line_gaps; // What OCCT's straight pcurve misses the curve of an EDGE_CURVE by.
 
     /// Construct over an entity reader, with the vertex reach of an earlier read.
     BRepBuilder(StepReader& reader, double precision, std::map<int, double> known = {}) : r(reader), tolerance(precision), vertex_reach(std::move(known)) {}
@@ -6511,6 +6513,11 @@ public:
                 }
             }
         }
+
+        // A tolerance from a fit the edge no longer has: what its pcurves miss it by now, between the samples too.
+        for (size_t i = 0; i < brep.m_edges.size(); ++i)
+            if (BRepEdge& e = brep.m_edges[i]; !e.degenerated && e.tolerance > 1.001 * brep_check::deviation(brep, (int)i) + 1e-7)
+                e.tolerance = std::max(line_gaps[std::abs(ids.edges[i])], brep_check::deviation(brep, (int)i, 4096));
     }
 
     /// A cone its face's boundary misses out of all proportion (a semi-angle in another unit): every edge on a circle about the axis, at two stations along it,
@@ -6675,7 +6682,7 @@ public:
                     }
 
                     if (straight)
-                        edge.tolerance = std::max(edge.tolerance, gap);
+                        edge.tolerance = std::max(edge.tolerance, line_gaps[use.first] = std::max(line_gaps[use.first], gap));
                 }
     }
 
