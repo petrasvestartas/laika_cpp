@@ -100,7 +100,58 @@ double winding(const Mesh& mesh, const Point& p) {
     return sum / (4.0 * Tolerance::PI);
 }
 
-void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
+std::vector<std::array<int, 2>> face_pairs(const BRep& brep, int edge, const std::vector<FaceUse>& uses) {
+    const int n = static_cast<int>(uses.size());
+    if (n <= 2)
+        return std::vector<std::array<int, 2>>(std::min(n, 1), {0, n - 1});
+    const Span c = edge_span(brep, edge);
+    const Point p = c.at(0.5);
+    Vector axis = c.curve->tangent_at(0.5 * (c.t0 + c.t1));
+    axis.normalize_self();
+    std::vector<std::pair<double, int>> around;
+    Vector reference;
+    for (int i = 0; i < n; ++i) {
+        const auto& [oriented, use] = uses[i];
+        const BRepFace& face = brep.m_faces[oriented.index];
+        const Span pc = pcurve_span(brep, edge, oriented.index, use);
+        const Surface& s = brep.m_surfaces[face.surface_index];
+        Point uv;
+        if (pc.curve)
+            uv = pc.at(0.5);
+        else {
+            const auto [u, v] = s.closest_parameters(p);
+            uv = Point(u, v, 0);
+        }
+        Vector normal = s.normal_at(uv[0], uv[1]);
+        normal.normalize_self();
+        if (oriented.orientation == BRepOrientation::Reversed)
+            normal *= -1.0;
+        const double sense = brep_compose(oriented.orientation, use) == BRepOrientation::Reversed ? -1.0 : 1.0;
+        Vector inward = normal.cross(axis * sense);
+        // GetApproxNormalToFaceOnEdge: the face is looked at a small way in from the edge, where faces tangent along it have parted.
+        const Point on = s.point_at(uv[0], uv[1]), in = s.closest_point(on + inward * (1e-3 * c.at(0.0).distance(p)));
+        if (in.distance(on) > 0.0)
+            inward = Vector(in[0] - on[0], in[1] - on[1], in[2] - on[2]);
+        if (i == 0)
+            reference = inward;
+        around.push_back({std::atan2(reference.cross(inward).dot(axis), reference.dot(inward)), i});
+    }
+    std::sort(around.begin(), around.end());
+    // Around the edge, a face whose use runs against the edge closes the material with the next face counterclockwise that runs along it.
+    const auto against = [&](int i) { return brep_compose(uses[around[i].second].face.orientation, uses[around[i].second].use) == BRepOrientation::Reversed; };
+    std::vector<std::array<int, 2>> pairs;
+    std::vector<bool> closed(n, false);
+    for (int i = 0; i < n; ++i)
+        for (int k = 1; k < n && against(i); ++k)
+            if (const int next = (i + k) % n; !against(next) && !closed[next]) {
+                closed[next] = true;
+                pairs.push_back({around[i].second, around[next].second});
+                break;
+            }
+    return pairs;
+}
+
+void build_solids(BRep& result, const std::vector<BRepRef>& faces, const std::vector<int>& sides) {
     const size_t n = faces.size();
     std::vector<int> parent(n);
     std::iota(parent.begin(), parent.end(), 0);
@@ -109,56 +160,24 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces) {
             k = parent[k] = parent[parent[k]];
         return k;
     };
-    std::map<int, std::vector<std::tuple<int, BRepOrientation, BRepOrientation>>> by_edge;
+    std::map<int, std::array<std::vector<std::pair<int, BRepOrientation>>, 2>> by_edge;
     for (size_t k = 0; k < n; ++k)
         for (const BRepRef& wire : result.m_faces[faces[k].index].wires)
             for (const BRepRef& use : result.m_wires[wire.index].edges)
                 if (!result.m_edges[use.index].degenerated && use.orientation != BRepOrientation::Internal && use.orientation != BRepOrientation::External)
-                    by_edge[use.index].push_back({static_cast<int>(k), brep_compose(faces[k].orientation, use.orientation), use.orientation});
-    for (const auto& [edge, uses] : by_edge) {
-        if (uses.size() <= 2) {
-            for (const auto& use : uses)
-                parent[root(std::get<0>(use))] = root(std::get<0>(uses[0]));
-            continue;
+                    by_edge[use.index][sides.empty() ? 0 : sides[k]].push_back({static_cast<int>(k), use.orientation});
+    for (auto& [edge, cuts] : by_edge) {
+        // The two cuts of a symmetric difference only touch, unless a face of both was left out between them.
+        if (cuts[0].size() % 2 || cuts[1].size() % 2) {
+            cuts[0].insert(cuts[0].end(), cuts[1].begin(), cuts[1].end());
+            cuts[1].clear();
         }
-        // GetFaceOff: around the edge, a face whose use runs against the edge closes the material with the next face counterclockwise.
-        const Span c = edge_span(result, edge);
-        const Point p = c.at(0.5);
-        Vector axis = c.curve->tangent_at(0.5 * (c.t0 + c.t1));
-        axis.normalize_self();
-        std::vector<std::pair<double, int>> around;
-        Vector reference;
-        for (size_t i = 0; i < uses.size(); ++i) {
-            const auto& [k, orientation, own] = uses[i];
-            const BRepFace& face = result.m_faces[faces[k].index];
-            const Span pc = pcurve_span(result, edge, faces[k].index, own);
-            const Surface& s = result.m_surfaces[face.surface_index];
-            Point uv;
-            if (pc.curve)
-                uv = pc.at(0.5);
-            else {
-                const auto [u, v] = s.closest_parameters(p);
-                uv = Point(u, v, 0);
-            }
-            Vector normal = s.normal_at(uv[0], uv[1]);
-            normal.normalize_self();
-            if (faces[k].orientation == BRepOrientation::Reversed)
-                normal *= -1.0;
-            const double sense = orientation == BRepOrientation::Reversed ? -1.0 : 1.0;
-            Vector inward = normal.cross(axis * sense);
-            // GetApproxNormalToFaceOnEdge: the face is looked at a small way in from the edge, where faces tangent along it have parted.
-            const Point on = s.point_at(uv[0], uv[1]), in = s.closest_point(on + inward * (1e-3 * c.at(0.0).distance(p)));
-            if (in.distance(on) > 0.0)
-                inward = Vector(in[0] - on[0], in[1] - on[1], in[2] - on[2]);
-            if (i == 0)
-                reference = inward;
-            around.push_back({std::atan2(reference.cross(inward).dot(axis), reference.dot(inward)), static_cast<int>(i)});
-        }
-        std::sort(around.begin(), around.end());
-        for (size_t i = 0; i < around.size(); ++i) {
-            const auto& [k, orientation, own] = uses[around[i].second];
-            if (orientation == BRepOrientation::Reversed)
-                parent[root(k)] = root(std::get<0>(uses[around[(i + 1) % around.size()].second]));
+        for (const auto& cut : cuts) {
+            std::vector<FaceUse> uses;
+            for (const auto& [k, use] : cut)
+                uses.push_back({faces[k], use});
+            for (const auto& [first, second] : face_pairs(result, edge, uses))
+                parent[root(cut[first].first)] = root(cut[second].first);
         }
     }
     std::map<int, std::vector<BRepRef>> shells;

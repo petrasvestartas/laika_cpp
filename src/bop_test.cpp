@@ -2206,6 +2206,14 @@ MINI_TEST("BRep BOP", "Loose Mouths Crossing Twice") {
     MINI_CHECK(lost_mouths(0.195229, 0.041835, 90, 10, 1e-4) == 0);
 }
 
+MINI_TEST("BRep BOP", "Cuts Of A Symmetric Difference That Touch At A Flat Angle") {
+    // A rod stands 1e-4 proud of a thicker one, 0.04 wide: seen from as far as that, its two cuts change places around the edges they touch along.
+    const BRep rod = BRep::create_cylinder(1, 100), thick = BRep::create_cylinder(2, 100).transformed(Xform::translation(-1.0001, 0, 0));
+    bop::Report report;
+    const BRep both = bop::apply(rod, thick, bop::Operation::Xor, 1e-7, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && both.solid_count() == 2 && bop::apply(rod, thick, bop::Operation::Difference).solid_count() == 1);
+}
+
 MINI_TEST("BRep BOP", "A Body Held More Loosely Than It Runs") {
     // The edge the ball crosses is stated 0.22 loose and runs as any other: the cut beside it is no part of it.
     const BRep sound = BRep::create_box(10, 10, 10), ball = moved(BRep::create_sphere(1.89), 0.26, 3.39, 5.06);

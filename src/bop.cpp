@@ -900,6 +900,7 @@ struct Builder {
     /// BOPAlgo_BOP::BuildRC and BuildShape: the pieces each operation keeps, oriented, then shells and solids
     void build(Operation operation) {
         std::vector<BRepRef> faces;
+        std::vector<int> sides; // The cut of a symmetric difference each face bounds: 0 of a - b, 1 of b - a.
         for (Piece& piece : pieces) {
             const Face& f = ds.faces[piece.face];
             bool minus, plus;
@@ -920,6 +921,8 @@ struct Builder {
                 continue;
             const BRepOrientation o = ds.brep(f.operand).face_orientation(f.local);
             faces.push_back({emit_face(piece), plus ? brep_reverse(o) : o});
+            if (operation == Operation::Xor)
+                sides.push_back((f.operand == 1) != (piece.state == 1));
         }
         for (auto& [key, pair] : slots) {
             const auto& [edge, surface] = key;
@@ -945,7 +948,7 @@ struct Builder {
             }
             result.add_pcurve(edge, surface, index[0], index[1], range[0], range[1]);
         }
-        build_solids(result, faces);
+        build_solids(result, faces, sides);
     }
 };
 
