@@ -829,15 +829,16 @@ struct Filler {
         return paves;
     }
 
-    /// IntTools_EdgeEdge::IsCoincident: more than half of 24 points of a piece of one edge are on a piece of another
-    bool mostly_on(const Edge& a, double a0, double a1, const Edge& b, double b0, double b1, double tolerance) const {
-        const Curve &ca = ds.curve_of(a), &cb = ds.curve_of(b);
+    /// IntTools_EdgeEdge::IsCoincident: more than half of 24 points of a block are on another, none a hundred times as far
+    bool mostly_on(const PaveBlock& a, const PaveBlock& b, double tolerance) const {
         int count = 0;
-        for (int i = 0; i < 24; ++i) {
-            const Point p = ca.point_at(a0 + (a1 - a0) * i / 23);
-            count += cb.point_at(parameter(cb, p, b0, b1)).distance(p) < tolerance;
+        double worst = 0.0;
+        for (int i = 0; i < 24 && worst <= 100.0 * tolerance; ++i) {
+            const double off = ds.off_block(b, ds.block_point(a, i / 23.0));
+            count += off < tolerance;
+            worst = std::max(worst, off);
         }
-        return count > 12;
+        return count > 12 && worst <= 100.0 * tolerance;
     }
 
     /// Whether an edge at t is inside a pave block of it that is common with one of another edge
@@ -967,7 +968,7 @@ struct Filler {
                 std::vector<std::array<double, 2>> on;
                 for (size_t i = 1; i < pa.size(); ++i)
                     for (size_t j = 1; j < pb.size(); ++j)
-                        if (std::minmax({ds.real(pa[i - 1].vertex), ds.real(pa[i].vertex)}) == std::minmax({ds.real(pb[j - 1].vertex), ds.real(pb[j].vertex)}) && mostly_on(a, pa[i - 1].t, pa[i].t, b, pb[j - 1].t, pb[j].t, tolerance)) {
+                        if (std::minmax({ds.real(pa[i - 1].vertex), ds.real(pa[i].vertex)}) == std::minmax({ds.real(pb[j - 1].vertex), ds.real(pb[j].vertex)}) && mostly_on({ea, -1, pa[i - 1], pa[i]}, {eb, -1, pb[j - 1], pb[j]}, tolerance)) {
                             on.push_back({pa[i - 1].t, pa[i].t});
                             lying[{ea, eb}].push_back(on.back());
                             lying[{eb, ea}].push_back({pb[j - 1].t, pb[j].t});
@@ -1090,12 +1091,20 @@ struct Filler {
                     continue;
                 }
                 const bool searched = r.complete;
-                if (!searched && follow(a, b, tolerance, r.points))
-                    r.complete = true;
+                std::vector<Stretch> stretches;
+                if (!searched && follow(a, b, tolerance, stretches))
+                    r.complete = true, r.points.clear();
                 if (!r.complete)
                     ds.log.push_back("EE incomplete: " + r.failure);
                 for (const curve_intersection::Hit& hit : r.points)
                     ee_point(ea, eb, hit.a, hit.b);
+                // MergeSolutions: a part they share that is not all of the edge is one vertex, however long.
+                for (const Stretch& x : stretches) {
+                    const Curve& c = ds.curve_of(a);
+                    const auto inside = [&](const Pave& v) { return (v.t >= x.part[0] && v.t <= x.part[1]) || std::min(at(v.vertex).distance(c.point_at(x.part[0])), at(v.vertex).distance(c.point_at(x.part[1]))) <= tol(v.vertex) + tolerance; };
+                    if (r.complete && (x.part[0] > a.t0 || x.part[1] < a.t1) && !held(ea, eb, x.a) && !held(eb, ea, x.b))
+                        ee_vertex(ea, eb, x.a, x.b, reach_of(c, x.a, x.part), inside);
+                }
                 for (const std::array<double, 2>& part : merged(shared))
                     if (part[0] > a.t0 || part[1] < a.t1)
                         tolerant_ee(ea, eb, tolerance, &part);
@@ -1105,8 +1114,14 @@ struct Filler {
         }
     }
 
-    /// IntTools_EdgeEdge::FindSolutions, for two edges that run a hair beside each other, where the exact search finds no end: the nearest place in every stretch of a within the tolerance of b. Between two places there is none where the way from edge to edge, drawn straight from place to place, passes farther off than it bends. False where b cannot be followed.
-    bool follow(const Edge& a, const Edge& b, double tolerance, std::vector<curve_intersection::Hit>& hits) const {
+    /// A part of an edge that lies on another edge, and where in it they come nearest
+    struct Stretch {
+        double a, b;
+        std::array<double, 2> part;
+    };
+
+    /// IntTools_EdgeEdge::FindSolutions, for two edges that run a hair beside each other, where the exact search finds no end: every stretch of a within the tolerance of b. Between two places there is none where the way from edge to edge, drawn straight from place to place, passes farther off than it bends. False where b cannot be followed.
+    bool follow(const Edge& a, const Edge& b, double tolerance, std::vector<Stretch>& stretches) const {
         struct Place {
             Point p;
             double t, s;
@@ -1120,21 +1135,12 @@ struct Filler {
         };
         const std::vector<double> stops = spans(ca, a), knots = spans(cb, b);
         int left = 2000 * static_cast<int>(stops.size());
-        std::vector<Place> best;
-        hits.clear();
-        const auto visit = [&](const Place& x) {
-            const bool within = x.off.magnitude() <= tolerance;
-            if (within && (best.empty() || x.off.magnitude() < best[0].off.magnitude()))
-                best = {x};
-            else if (!within && !best.empty()) {
-                hits.push_back({best[0].p - best[0].off * 0.5, best[0].t, best[0].s, false});
-                best.clear();
-            }
-        };
         const auto passes = [](const Vector& u, const Vector& v) {
             const Vector d = v - u;
             return (u + d * std::clamp(-u.dot(d) / std::max(d.dot(d), 1e-300), 0.0, 1.0)).magnitude();
         };
+        Place last = place(a.t0);
+        std::vector<Place> seen{last};
         const auto search = [&](const auto& self, const Place& x, const Place& y) -> void {
             const Place m = place(0.5 * (x.t + y.t));
             const double bend = 2.0 * (m.off - (x.off + y.off) * 0.5).magnitude();
@@ -1146,19 +1152,31 @@ struct Filler {
                 self(self, m, y);
                 return;
             }
-            visit(m);
-            visit(y);
+            seen.push_back(m);
+            seen.push_back(y);
         };
-        Place last = place(a.t0);
-        visit(last);
         for (size_t k = 0; k + 1 < stops.size(); ++k)
             for (int i = 1; i <= 16; ++i) {
                 const Place next = place(stops[k] + (stops[k + 1] - stops[k]) * i / 16);
                 search(search, last, next);
                 last = next;
             }
-        if (!best.empty())
-            hits.push_back({best[0].p - best[0].off * 0.5, best[0].t, best[0].s, false});
+        const auto off = [&](size_t k) { return seen[k].off.magnitude(); };
+        for (size_t i = 0, j = 0; i < seen.size(); i = ++j) {
+            size_t best = i;
+            for (j = i; j < seen.size() && off(j) <= tolerance; ++j)
+                best = off(j) < off(best) ? j : best;
+            if (j == i)
+                continue;
+            double lo = seen[best > 0 ? best - 1 : 0].t, hi = seen[std::min(best + 1, seen.size() - 1)].t;
+            for (int k = 0; k < 60; ++k) {
+                const double m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
+                const bool left = place(m1).off.magnitude() < place(m2).off.magnitude();
+                (left ? hi : lo) = left ? m2 : m1;
+            }
+            const Place nearest = place(0.5 * (lo + hi));
+            stretches.push_back({nearest.t, nearest.s, {seen[i].t, seen[j - 1].t}});
+        }
         return left > 0;
     }
 
@@ -1436,7 +1454,6 @@ struct Filler {
             reach = reach_of(ca, ta, part);
         }
         const Point pa = ca.point_at(ta), pb = cb.point_at(tb);
-        const double d = pa.distance(pb);
         const Point p((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2);
         if (!skew_lines && sine > 0.05)
             reach = ee_box_reach(a, ca, ta, b, cb, tb, p, reach);
@@ -1444,9 +1461,19 @@ struct Filler {
         const auto before = [&](int v) {
             return sine > 0.05 && at(v).distance(p) > 2.0 * tolerance && std::any_of(extents.begin(), extents.end(), [&](const Extent& r) { return r.kind == 1 && r.s1 == ea && r.s2 == eb && ds.real(r.vertex) == ds.real(v); });
         };
+        ee_vertex(ea, eb, ta, tb, reach, [&](const Pave& pave) { return at(pave.vertex).distance(p) <= tol(pave.vertex) + reach && !before(pave.vertex); });
+    }
+
+    /// PerformEE: the vertex of a common part of two edges where they come nearest, unless it holds one that both have already
+    template <class Holds> void ee_vertex(int ea, int eb, double ta, double tb, double reach, const Holds& holds) {
+        const Edge& a = ds.edges[ea];
+        const Edge& b = ds.edges[eb];
         for (const Pave& pave : a.paves)
-            if (has_pave(eb, pave.vertex) && at(pave.vertex).distance(p) <= tol(pave.vertex) + reach && !before(pave.vertex))
+            if (has_pave(eb, pave.vertex) && holds(pave))
                 return;
+        const Point pa = ds.curve_of(a).point_at(ta), pb = ds.curve_of(b).point_at(tb);
+        const double d = pa.distance(pb);
+        const Point p((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2);
         std::vector<int> candidates = edge_vertices(ea), more = edge_vertices(eb);
         candidates.insert(candidates.end(), more.begin(), more.end());
         int v = find_vertex(candidates, p, std::max(a.tolerance, b.tolerance));
@@ -2174,7 +2201,8 @@ struct Filler {
                     const PaveBlock &a = ds.blocks[list[i]], &b = ds.blocks[list[j]];
                     if (ds.edges[a.edge].operand == ds.edges[b.edge].operand && (a.edge == b.edge || ds.vertices[ends.first].operand >= 0 || ds.vertices[ends.second].operand >= 0))
                         continue;
-                    if (coincide(a, b, ds.edges[a.edge].tolerance + ds.edges[b.edge].tolerance + ds.fuzzy + slack(a, b)))
+                    const double tolerance = ds.edges[a.edge].tolerance + ds.edges[b.edge].tolerance + ds.fuzzy + slack(a, b);
+                    if (mostly_on(a, b, tolerance) && mostly_on(b, a, tolerance))
                         join(list[i], list[j]);
                 }
     }
@@ -3222,8 +3250,8 @@ struct Filler {
         const auto kept = [&] {
             const std::vector<int> around = face_blocks(ds.faces[ia]);
             bool along = true;
-            for (double k : {0.0, 0.25, 0.75, 1.0})
-                along = along && std::any_of(around.begin(), around.end(), [&](int b) { return rim(b, k); });
+            for (int i = 0; i < 24 && along; ++i)
+                along = std::any_of(around.begin(), around.end(), [&](int b) { return rim(b, i / 23.0); });
             return along;
         };
         for (int f : {ia, ib})

@@ -2496,3 +2496,17 @@ MINI_TEST("BRep BOP", "Boxes With A Cap Off Its Rim") {
         MINI_CHECK(std::abs(volume[0] + volume[1] - whole) < 1e-5 && std::abs(volume[2] - volume[1] - whole) < 1e-5);
     }
 }
+
+MINI_TEST("BRep BOP", "Round Body Turned In Itself") {
+    // Round within a few 1e-6, so that the rims weave about each other: each stretch they share holds one vertex, however long, and a piece is one edge of both where more than half of it lies on the other.
+    for (const auto& [out, turn] : {std::pair{1e-6, 20.0}, std::pair{4e-6, 5.0}}) {
+        const BRep a = BRep::create_cylinder(1, 4).transformed(Xform::scale_xyz(1 + out, 1 - out, 1)), b = a.transformed(Xform::rotation_z(turn, true));
+        for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor}) {
+            const bool body = operation == bop::Operation::Intersection || operation == bop::Operation::Union;
+            bop::Report report;
+            const BRep result = bop::apply(a, b, operation, 1e-7, &report);
+            MINI_CHECK(report.failure.empty() && result.face_count() == (body ? 4 : 0));
+            MINI_CHECK(!body || std::abs(result.volume_exact() - a.volume_exact()) < 1e-5);
+        }
+    }
+}
