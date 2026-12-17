@@ -1503,6 +1503,57 @@ bool flat_part(const Part& part, double tolerance) {
     return true;
 }
 
+/// The cells of a surface between its knots, in u and then in v, each with the box of its controls; not cut where one cannot be.
+struct Cells : nurbs_memo::Kept {
+    struct Cell {
+        NurbsSurface surface;
+        Bounds box;
+    };
+    std::vector<Cell> cells;
+    bool cut = true;
+};
+
+/// Every curve against a surface is first cut against the same cells: while a memo lives they are made once, as many as fit in some tens of megabytes.
+std::shared_ptr<const Cells> cells_of(const NurbsSurface& surface, const std::vector<double>& us, const std::vector<double>& vs) {
+    nurbs_memo::Scope* const scope = nurbs_memo::Scope::active;
+    std::string key;
+    if (scope) {
+        nurbs_memo::add(key, surface);
+        if (const auto found = scope->cells.find(key); found != scope->cells.end())
+            return std::static_pointer_cast<const Cells>(found->second);
+    }
+    const auto made = std::make_shared<Cells>();
+    // Every cell is cut from here: a mesh the surface has cached would be copied with each of them.
+    NurbsSurface bare = surface;
+    bare.m_mesh = Mesh();
+    bare.m_mesh_key.clear();
+    for (size_t iu = 1; iu < us.size() && made->cut; ++iu) {
+        if (!(us[iu] > us[iu - 1]))
+            continue;
+        NurbsSurface su = bare;
+        if (us.size() > 2 && !su.trim(0, {us[iu - 1], us[iu]})) {
+            made->cut = false;
+            break;
+        }
+        for (size_t iv = 1; iv < vs.size() && made->cut; ++iv) {
+            if (!(vs[iv] > vs[iv - 1]))
+                continue;
+            NurbsSurface sv = su;
+            Bounds sb;
+            if ((vs.size() > 2 && !sv.trim(1, {vs[iv - 1], vs[iv]})) || !bounds(sv, sb)) {
+                made->cut = false;
+                break;
+            }
+            made->cells.push_back({std::move(sv), sb});
+        }
+    }
+    if (scope && scope->cell_count + made->cells.size() <= size_t(1) << 15) {
+        scope->cell_count += made->cells.size();
+        scope->cells.emplace(std::move(key), made);
+    }
+    return made;
+}
+
 void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurface& surface, double tolerance) {
     Part original{curve, surface, 0};
     // Every piece is cut from here: a mesh the surface has cached would be copied with each of them.
@@ -1535,34 +1586,21 @@ void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurfa
             c_pieces.push_back(std::move(pc));
             c_boxes.push_back(cb);
         }
-        std::vector<NurbsSurface> s_pieces;
-        std::vector<Bounds> s_boxes;
+        std::vector<const Cells::Cell*> s_cells; // the cells the curve's box reaches
         std::vector<FlatBvh::Item> items;
         double max_s_roundoff = 0.0;
-        for (size_t iu = 1; iu < us.size() && ok && !c_pieces.empty(); ++iu) {
-            if (!(us[iu] > us[iu - 1]))
-                continue;
-            NurbsSurface su = original.surface;
-            if (us.size() > 2 && !su.trim(0, {us[iu - 1], us[iu]})) {
-                ok = false;
-                break;
-            }
-            for (size_t iv = 1; iv < vs.size() && ok; ++iv) {
-                if (!(vs[iv] > vs[iv - 1]))
-                    continue;
-                NurbsSurface sv = su;
-                Bounds sb;
-                if ((vs.size() > 2 && !sv.trim(1, {vs[iv - 1], vs[iv]})) || !bounds(sv, sb)) {
-                    ok = false;
-                    break;
-                }
+        std::shared_ptr<const Cells> cells;
+        if (ok && !c_pieces.empty()) {
+            cells = cells_of(surface, us, vs);
+            ok = cells->cut;
+            for (const Cells::Cell& cell : cells->cells) {
+                const Bounds& sb = cell.box;
                 if (separated(original_curve, sb))
                     continue;
-                const int idx = static_cast<int>(s_pieces.size());
+                const int idx = static_cast<int>(s_cells.size());
                 max_s_roundoff = std::max(max_s_roundoff, sb.roundoff);
                 items.push_back({{sb.lo[0], sb.lo[1], sb.lo[2]}, {sb.hi[0], sb.hi[1], sb.hi[2]}, idx});
-                s_pieces.push_back(std::move(sv));
-                s_boxes.push_back(sb);
+                s_cells.push_back(&cell);
             }
         }
         if (ok) {
@@ -1576,10 +1614,10 @@ void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurfa
                               [&](int si) { hits.push_back(si); });
                 std::sort(hits.rbegin(), hits.rend());
                 for (int si : hits)
-                    if (!separated(cb, s_boxes[si]))
-                        work.push_back({c_pieces[ci], s_pieces[si], 0});
+                    if (!separated(cb, s_cells[si]->box))
+                        work.push_back({c_pieces[ci], s_cells[si]->surface, 0});
             }
-            if (c_pieces.empty() || s_pieces.empty())
+            if (c_pieces.empty() || s_cells.empty())
                 return;
         } else {
             work = {original};

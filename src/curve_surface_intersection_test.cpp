@@ -158,6 +158,37 @@ MINI_TEST("Curve Surface Native", "Rational Planar Overlap Weights") {
     MINI_CHECK(std::abs(result.overlaps[0].pcurve.weight(1) - 0.35) < 1e-12);
 }
 
+MINI_TEST("Curve Surface Native", "Cells Kept While A Memo Lives") {
+    // Lines against a waving patch of sixteen cells: while a memo lives its cells are cut once, and every crossing is the same to the bit.
+    std::vector<Point> controls;
+    for (int i = 0; i < 7; ++i)
+        for (int j = 0; j < 7; ++j)
+            controls.push_back(Point(i, j, 0.6 * std::sin(1.7 * i) * std::cos(1.3 * j)));
+    const NurbsSurface surface = NurbsSurface::create(false, false, 3, 3, 7, 7, controls);
+    std::vector<NurbsCurve> lines;
+    for (int k = 0; k < 6; ++k)
+        lines.push_back(NurbsCurve::create(false, 1, {Point(0.2 + k, 0.3, -0.7 + 0.1 * k), Point(5.8 - k, 5.6, 0.5 - 0.1 * k)}));
+    const auto crossings = [&] {
+        std::vector<curve_surface_intersection::Result> found;
+        for (int again = 0; again < 2; ++again)
+            for (const NurbsCurve& line : lines)
+                found.push_back(curve_surface_intersection::intersect(line, surface, 1e-7));
+        return found;
+    };
+    const std::vector<curve_surface_intersection::Result> bare = crossings();
+    nurbs_memo::Scope memo;
+    const std::vector<curve_surface_intersection::Result> kept = crossings();
+    size_t points = 0;
+    bool same = true;
+    for (size_t k = 0; k < bare.size(); ++k) {
+        same = same && bare[k].complete == kept[k].complete && bare[k].points.size() == kept[k].points.size();
+        for (size_t i = 0; i < bare[k].points.size() && same; ++i)
+            same = bare[k].points[i].t == kept[k].points[i].t && bare[k].points[i].u == kept[k].points[i].u && bare[k].points[i].v == kept[k].points[i].v;
+        points += bare[k].points.size();
+    }
+    MINI_CHECK(same && points > 6 && memo.cells.size() == 1 && memo.cell_count == 16);
+}
+
 MINI_TEST("Curve Surface Native", "Freeform Multiple Roots") {
     const NurbsSurface surface = test_bowl();
     const NurbsCurve curve = NurbsCurve::create(false, 1, {{-1, 0.2, 0.29}, {1, 0.2, 0.29}});

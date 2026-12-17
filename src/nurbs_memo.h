@@ -17,6 +17,11 @@ struct Recognised {
     std::optional<surface_ray::Form> form;
 };
 
+/// What a user of the memo keeps by the bytes of its input, in a type of its own.
+struct Kept {
+    virtual ~Kept() = default;
+};
+
 /// Complete results of curve_intersection::intersect and matched same_parameter certificates, reused on this thread while the scope lives. A key is the bytes of the whole input, so an entry can not go stale; failures are never stored.
 struct Scope {
     std::unordered_map<std::string, curve_intersection::Result> curve_pairs;
@@ -25,6 +30,9 @@ struct Scope {
     std::unordered_map<std::string, std::unordered_map<std::string, double>> spans;
     /// By surface and the tolerance it was recognised at.
     std::unordered_map<std::string, std::unique_ptr<Recognised>> forms;
+    /// By surface: its cells between its knots, the first cut of every curve against it (curve_surface_intersection), and how many are kept.
+    std::unordered_map<std::string, std::shared_ptr<const Kept>> cells;
+    size_t cell_count = 0;
     Scope* outer = active;
     Scope() { active = this; }
     ~Scope() { active = outer; }
