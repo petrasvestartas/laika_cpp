@@ -2003,6 +2003,20 @@ MINI_TEST("BRep BOP", "Cusp Turned Beside Its Axis") {
     MINI_CHECK(turned_beside(ring, ring.volume_exact(1e-9) - half.volume_exact(1e-9) / 36));
 }
 
+MINI_TEST("BRep BOP", "Cone Turned Just Above Its Base") {
+    // ptsex: a cone turned about a line 2e-5 above its base crosses itself in a hyperbola that runs 2e-5 from the base to the seam, a hundred millionth of its length.
+    const BRep cone = BRep::create_cone(1000, 875);
+    const BRep turned = cone.transformed(Xform::translation(0, 0, 2e-5) * Xform::rotation_x(30, true) * Xform::translation(0, 0, -2e-5));
+    double volume = 0.0;
+    for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Difference}) {
+        bop::Report report;
+        const BRep part = bop::apply(cone, turned, operation, 1e-7, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && part.is_solid() && !part.is_freeform());
+        volume += part.volume_exact(1e-9);
+    }
+    MINI_CHECK(std::abs(volume / cone.volume_exact(1e-9) - 1) < 1e-8);
+}
+
 MINI_TEST("BRep BOP", "Section Leaving An Edge Of Both Faces") {
     // A log sunk 5e-7 into a slab crosses its top 1e-4 beside an edge that bounds both faces, and runs on where the edge turns away: the piece is no edge of theirs, though its middle lies on one.
     const double edge = 9e-4, sunk = 1 - std::sqrt(1 - 1e-6);

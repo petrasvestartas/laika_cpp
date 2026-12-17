@@ -2230,6 +2230,13 @@ bool closed_form(const Context& c, Result& result) {
     using UVs = std::array<UV, 2>;
     const auto parameters = [&](const xyz& p) { return UVs{form[0].closest_parameters(p), form[1].closest_parameters(p)}; };
     const auto least = [&](const UVs& uv) { return std::min(std::min(inside(0, 0, uv[0]), inside(0, 1, uv[0])), std::min(inside(1, 0, uv[1]), inside(1, 1, uv[1]))); };
+    const auto strictly = [&](const UVs& uv) {
+        bool in = true;
+        for (int s = 0; s < 2; ++s)
+            for (int d = 0; d < 2; ++d)
+                in = in && inside(s, d, uv[s]) > box[s][d].slack;
+        return in;
+    };
     const auto both = [&](const intersection_analytic::Section& s, double t) { return least(parameters(s.curve.point(t))); };
     // The bound of the box a point lies on along each parameter, -1 for none.
     const auto beside = [&](int s, const xyz& p) {
@@ -2491,8 +2498,8 @@ bool closed_form(const Context& c, Result& result) {
         }
         for (size_t k = 0; k + 1 < cuts[i].size(); ++k) {
             const double a = cuts[i][k], b = cuts[i][k + 1];
-            // A piece no wider than the slack of the boxes is the corner two cuts leave, no section.
-            if (b - a <= 1e-8 * (s.curve.domain().second - s.curve.domain().first) || both(s, 0.5 * (a + b)) < 0 || s.curve.point_at(a).distance(s.curve.point_at(0.5 * (a + b))) + s.curve.point_at(b).distance(s.curve.point_at(0.5 * (a + b))) <= c.tol)
+            // A piece no wider than the slack of the boxes is the corner two cuts leave, no section, unless it runs inside them without it.
+            if ((b - a <= 1e-8 * (s.curve.domain().second - s.curve.domain().first) && !strictly(parameters(s.curve.point(0.5 * (a + b))))) || both(s, 0.5 * (a + b)) < 0 || s.curve.point_at(a).distance(s.curve.point_at(0.5 * (a + b))) + s.curve.point_at(b).distance(s.curve.point_at(0.5 * (a + b))) <= c.tol)
                 continue;
             // IntPatch_Restriction: a tangent section along a bound of a face's box, no seam, is an edge of that face lying on the other.
             bool edge = false;
