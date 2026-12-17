@@ -803,11 +803,11 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
                         }
                     snap_corner(c, k, y, gap, &cur.p, &t);
                     const xyz p = point(c, y), d = p - cur.p;
-                    if (const int cut = cut_back(y, p)) {
-                        h *= cut == 1 ? 0.5 : 1.0;
-                        continue;
-                    }
                     if (d.dot(t) > 0.5 * d.length() && d.length() <= 2 * h && d.length() > 0) {
+                        if (const int cut = cut_back(y, p)) {
+                            h *= cut == 1 ? 0.5 : 1.0;
+                            continue;
+                        }
                         nodes.push_back({y, p});
                         exit = k, last = unit(d);
                         return Stop::Exit;
