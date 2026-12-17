@@ -1855,19 +1855,24 @@ struct Filler {
         }
     }
 
-    /// Whether two blocks run alike where the middle of the first projects on the second: within 25 degrees, two lines always (ForceInterfEE)
-    bool alike(const PaveBlock& a, const PaveBlock& b) const {
+    /// Whether two blocks run alike where a place of the first, its middle, projects on the second: within 25 degrees, two lines always (ForceInterfEE)
+    bool alike(const PaveBlock& a, const PaveBlock& b, double s = 0.5) const {
         const Curve &ca = ds.block_curve(a), &cb = ds.block_curve(b);
         if (straight(ca) && straight(cb))
             return true;
-        const double t = 0.5 * (a.first.t + a.last.t);
+        const double t = a.first.t + s * (a.last.t - a.first.t);
         Vector ta = ca.tangent_at(t), tb = cb.tangent_at(parameter(cb, ca.point_at(t), std::min(b.first.t, b.last.t), std::max(b.first.t, b.last.t)));
         ta.normalize_self();
         tb.normalize_self();
         return std::abs(ta.dot(tb)) >= 0.9063;
     }
 
-    /// Common blocks of edges lying on each other (the EE common parts of PerformEE, and ForceInterfEE: blocks between the same two vertices, within twice the larger vertex tolerance more where they run alike; two edges of one operand only between vertices the interferences made)
+    /// What ForceInterfEE adds to the tolerances of two blocks between the same vertices, twice the larger vertex tolerance: not where they part at an angle at their ends and gape between, which no vertex covers
+    double slack(const PaveBlock& a, const PaveBlock& b) const {
+        return alike(a, b, 0.0) && alike(a, b) && alike(a, b, 1.0) ? 2.0 * std::max(tol(a.first.vertex), tol(a.last.vertex)) : 0.0;
+    }
+
+    /// Common blocks of edges lying on each other (the EE common parts of PerformEE, and ForceInterfEE: blocks between the same two vertices, within their slack more; two edges of one operand only between vertices the interferences made)
     void make_commons() {
         std::map<std::pair<int, int>, std::vector<int>> by_key;
         for (int o = 0; o < 2; ++o)
@@ -1881,7 +1886,7 @@ struct Filler {
                     const PaveBlock &a = ds.blocks[list[i]], &b = ds.blocks[list[j]];
                     if (ds.edges[a.edge].operand == ds.edges[b.edge].operand && (a.edge == b.edge || ds.vertices[ends.first].operand >= 0 || ds.vertices[ends.second].operand >= 0))
                         continue;
-                    if (coincide(a, b, ds.edges[a.edge].tolerance + ds.edges[b.edge].tolerance + ds.fuzzy + (alike(a, b) ? 2.0 * std::max(tol(ends.first), tol(ends.second)) : 0.0)))
+                    if (coincide(a, b, ds.edges[a.edge].tolerance + ds.edges[b.edge].tolerance + ds.fuzzy + slack(a, b)))
                         join(list[i], list[j]);
                 }
     }
@@ -3396,7 +3401,7 @@ struct Filler {
             }
     }
 
-    /// ForceInterfEE as PostTreatFF runs it on the section edges: a section piece and a block of one of its faces between the same two vertices that run alike in the middle are one edge when they lie within their tolerances and twice the larger vertex tolerance; the block stands for the piece and takes the distance as its tolerance
+    /// ForceInterfEE as PostTreatFF runs it on the section edges: a section piece and a block of one of its faces between the same two vertices that run alike in the middle are one edge when they lie within their tolerances and their slack; the block stands for the piece and takes the distance as its tolerance
     void force_sections() {
         for (size_t s = 0; s < ds.blocks.size(); ++s) {
             const PaveBlock piece = ds.blocks[s];
@@ -3414,7 +3419,7 @@ struct Filler {
                     const PaveBlock& old = ds.blocks[b];
                     if (found >= 0 || old.edge < 0 || ds.edges[old.edge].degenerated || key(old) != key(piece))
                         continue;
-                    if (!(straight(w) && straight(ds.block_curve(old))) && alike(piece, old) && coincide(piece, old, c.tolerance + ds.block_tolerance(old) + ds.fuzzy + 2.0 * std::max(tol(piece.first.vertex), tol(piece.last.vertex))))
+                    if (!(straight(w) && straight(ds.block_curve(old))) && alike(piece, old) && coincide(piece, old, c.tolerance + ds.block_tolerance(old) + ds.fuzzy + slack(piece, old)))
                         found = b;
                 }
             if (found < 0)

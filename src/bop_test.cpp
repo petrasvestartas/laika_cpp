@@ -54,6 +54,45 @@ bool honest(const BRep& a, double x, double y, double z, bop::Operation operatio
     return honest(a, moved(a, x, y, z), operation, volume, slack);
 }
 
+/// A tube with a radial hole, and the same with the mouth of the hole in its bore fitted again and held no closer than stated
+std::array<BRep, 2> bored(double radius, double held, double seam) {
+    const BRep tube = bop::apply(BRep::create_cylinder(3, 1), moved(BRep::create_cylinder(2, 2), 0, 0, -0.5), bop::Operation::Difference);
+    const BRep hole = BRep::create_cylinder(radius, 2).transformed(Xform::translation(0, 3.5, 0.5) * Xform::rotation_x(90, true) * Xform::rotation_z(seam, true));
+    const BRep tight = bop::apply(tube, hole, bop::Operation::Difference);
+    BRep loose = tight;
+    for (int e = 0; e < loose.edge_count(); ++e) {
+        BRepEdge& edge = loose.m_edges[e];
+        const Curve mouth = loose.m_curves_3d[edge.curve_3d_index];
+        const auto [t0, t1] = loose.edge_range(e);
+        const Point middle = mouth.point_at(0.5 * (t0 + t1));
+        if (mouth.kind() != Curve::Kind::Nurbs || std::abs(std::hypot(middle[0], middle[1]) - 2) > 1e-4)
+            continue;
+        std::vector<Point> through;
+        for (int k = 0; k <= 64; ++k)
+            through.push_back(mouth.point_at(t0 + (t1 - t0) * k / 64));
+        const NurbsCurve fitted = NurbsCurve::create_interpolated(through, CurveNurbsKnotStyle::Uniform);
+        edge.curve_3d_index = static_cast<int>(loose.m_curves_3d.size());
+        loose.m_curves_3d.push_back(Curve(fitted));
+        edge.range = {fitted.domain().first, fitted.domain().second};
+        edge.tolerance = loose.m_vertices[edge.start_vertex].tolerance = loose.m_vertices[edge.end_vertex].tolerance = held;
+    }
+    return {tight, loose};
+}
+
+/// How many of the five results of such a tube and itself turned are no solid, or not the one the tight tube gives
+int lost_mouths(double radius, double held, double seam, double turn, double slack) {
+    const auto [tight, loose] = bored(radius, held, seam);
+    const Xform turned = Xform::rotation_z(turn, true);
+    int lost = 0;
+    for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor}) {
+        bop::Report report;
+        const BRep result = bop::apply(loose, loose.transformed(turned), operation, 1e-7, &report);
+        const double volume = bop::apply(tight, tight.transformed(turned), operation, 1e-7).volume_exact(1e-7);
+        lost += !report.solid || !report.failure.empty() || std::abs(result.volume_exact(1e-7) - volume) > slack * volume;
+    }
+    return lost;
+}
+
 /// A freeform arch over a line of ten
 BRep arch() {
     return brep_sweep::face({Curve(NurbsCurve::create(false, 3, {Point(5, 0, 0), Point(5, 6, 0), Point(-5, 6, 0), Point(-5, 0, 0)})), Curve::line(Point(-5, 0, 0), Point(5, 0, 0))});
@@ -1715,12 +1754,15 @@ MINI_TEST("BRep BOP", "Cut Across A Loose Edge Is No Silent Solid") {
     BRep cut;
     const double half = 2.0 / 3.0 * Tolerance::PI;
     for (const auto& [op, volume] : {std::pair{bop::Operation::Intersection, half}, std::pair{bop::Operation::Union, 1000 + half}, std::pair{bop::Operation::Difference, 1000 - half}, std::pair{bop::Operation::ReverseDifference, half}}) {
-        // The circle of a ball that touches the side leaves the top where it touches the loose edge; the half circle on the side lies within the tolerance of that edge between its ends.
+        // The circle of a ball that touches the side leaves the top where it touches the loose edge; all of a ball's cut lies within the tolerance of that edge.
         MINI_CHECK(failure(0.01, 4.0, op, &cut).empty() && std::abs(cut.volume_exact() - volume) < 1e-6);
-        MINI_CHECK(!failure(0.3, 4.9, op).empty());
+        MINI_CHECK(!failure(0.6, 4.9, op).empty());
     }
-    MINI_CHECK(failure(0.01, 4.9, bop::Operation::Intersection, &cut).empty());
-    MINI_CHECK(std::abs(brep_check::solid_volume(cut) - 1.203812) < 1e-2);
+    // ForceInterfEE: the half circle on the side runs up to 0.995 off the loose edge between its ends, which the tolerance of their vertices does not cover.
+    for (double gap : {0.01, 0.3}) {
+        MINI_CHECK(failure(gap, 4.9, bop::Operation::Intersection, &cut).empty());
+        MINI_CHECK(std::abs(cut.volume_exact(1e-5) - 1.203754) < 1e-5);
+    }
 }
 
 MINI_TEST("BRep BOP", "Cone Moved Along Its Axis By A Hair") {
@@ -2012,4 +2054,10 @@ MINI_TEST("BRep BOP", "Piece Of A Section Beside The Edge It Touches") {
         const BRep result = bop::apply(a, b, op, 1e-7, &report);
         MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == faces && result.edge_count() == edges && result.vertex_count() == vertices);
     }
+}
+
+MINI_TEST("BRep BOP", "Pocket Between Loose Mouths") {
+    // ForceInterfEE: two mouths cross at 39 degrees in two vertices and gape 0.029 between them. A vertex tolerance covers what its blocks lie apart at it, not a gape they have nowhere else.
+    MINI_CHECK(lost_mouths(0.258363, 0.008775, 45, 14, 1e-9) == 0);
+    MINI_CHECK(lost_mouths(0.195229, 0.01255, 45, 10, 1e-9) == 0);
 }
