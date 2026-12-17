@@ -1297,7 +1297,7 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
                     out.failure = "union volume exceeds sum of operands";
             }
         }
-        // Weighed exactly where samples cannot tell: a body thin against its size, or one that a vertex reaching over a thousandth of it may hold together. Its faces meet but for what the tolerances of its edges leave open, or the operands do themselves.
+        // Weighed exactly where samples cannot tell: a body thin against its size, or one that a vertex reaching over a thousandth of it may hold together. Its faces meet but for what the tolerances of its edges leave open, or the operands do themselves. What cannot be weighed is no result, and no operand to go by.
         const double size = std::cbrt(gross);
         double loosest_edge = 0.0, loosest_vertex = 0.0;
         for (const BRepEdge& edge : result.m_edges)
@@ -1308,7 +1308,7 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
             try {
                 return brep_measure::volume_closure(body, 1e-3).closure_error;
             } catch (const std::exception&) {
-                return std::numeric_limits<double>::infinity();
+                return std::numeric_limits<double>::quiet_NaN();
             }
         };
         if (out.failure.empty() && (std::abs(vol) < 1e-4 * gross || loosest_vertex > 1e-3 * size))

@@ -38,15 +38,20 @@ bool crescents(const BRep& a, double x, double y, double z, double swept) {
     return right;
 }
 
-/// Whether an operation on a body and itself moved gives no solid or one of the right volume
-bool honest(const BRep& a, double x, double y, double z, bop::Operation operation, double volume, double slack) {
+/// Whether an operation gives no solid or one of the right volume
+bool honest(const BRep& a, const BRep& b, bop::Operation operation, double volume, double slack) {
     bop::Report report;
-    const BRep result = bop::apply(a, moved(a, x, y, z), operation, 1e-7, &report);
+    const BRep result = bop::apply(a, b, operation, 1e-7, &report);
     try {
         return !report.failure.empty() || std::abs(result.volume_exact(1e-3) - volume) < slack;
     } catch (const std::exception&) {
         return false;
     }
+}
+
+/// The same of a body and itself moved
+bool honest(const BRep& a, double x, double y, double z, bop::Operation operation, double volume, double slack) {
+    return honest(a, moved(a, x, y, z), operation, volume, slack);
 }
 
 /// A freeform arch over a line of ten
@@ -1666,6 +1671,19 @@ MINI_TEST("BRep BOP", "Turned Cone Moved By Less Than A Micron") {
     // Two layers of one face are a closed shell, but nothing is in it that could be weighed.
     const BRep cone = BRep::create_cone(10, 20).transformed(Xform::rotation(Vector(1, 2, 3), 50, true));
     MINI_CHECK(honest(cone, 0, -6e-7, 8e-7, bop::Operation::ReverseDifference, 2.7e-4, 1e-4));
+}
+
+MINI_TEST("BRep BOP", "Operand That Cannot Be Weighed") {
+    // Beside a far box with an edge looser than it is long, no operand can be weighed: that excuses neither a result left open nor one that cannot be weighed itself.
+    const auto beside = [](const BRep& body) {
+        BRep both = bop::apply(body, moved(BRep::create_box(1, 1, 1), 100, 0, 0), bop::Operation::Union);
+        both.m_edges.back().tolerance = 0.6;
+        return both;
+    };
+    const BRep ball = BRep::create_sphere(12.5), cone = BRep::create_cone(10, 20).transformed(Xform::rotation(Vector(1, 2, 3), 50, true));
+    MINI_CHECK(!beside(ball).is_solid() && !beside(cone).is_solid());
+    MINI_CHECK(honest(beside(ball), moved(ball, 8.728715609439697e-07, 4.364357804719848e-07, -2.182178902359924e-07), bop::Operation::Intersection, ball.volume_exact(1e-7), 1e-2));
+    MINI_CHECK(honest(beside(cone), moved(cone, 0, -6e-7, 8e-7), bop::Operation::ReverseDifference, 2.7e-4, 1e-4));
 }
 
 MINI_TEST("BRep BOP", "Freeform Sphere Moved By A Hair") {
