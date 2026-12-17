@@ -185,8 +185,19 @@ struct Builder {
                 }
             bool multi = false;
             if (list.size() == boundary && !pinched) {
+                // A vertex the boundary runs through more than twice pinches the face. BOPAlgo_Builder keeps a face whose edges are each their own image (one pave block, in no common block, between its own vertices: FillImagesContainer); where one changed, BuildDraftFace refuses a pinched face and it is built anew. So is one whose boundary runs along an edge twice, a seam or a slit, which its own loops would give one pcurve for both.
+                bool changed = false;
+                for (size_t i = 0; i < boundary && !changed; ++i) {
+                    const PaveBlock& b = ds.blocks[source[i]];
+                    changed = std::count_if(list.begin(), list.begin() + static_cast<std::ptrdiff_t>(boundary), [&](const EdgeUse& u) { return u.image == list[i].image; }) > 1;
+                    if (changed || b.edge < 0 || ds.edges[b.edge].degenerated)
+                        continue;
+                    const Edge& e = ds.edges[b.edge];
+                    const int v0 = ds.vertex_offset[e.operand] + brep.m_edges[e.local].start_vertex, v1 = ds.vertex_offset[e.operand] + brep.m_edges[e.local].end_vertex;
+                    changed = e.blocks.size() > 1 || b.common >= 0 || ds.real(v0) != v0 || ds.real(v1) != v1 || std::minmax(b.first.vertex, b.last.vertex) != std::minmax(v0, v1);
+                }
                 std::map<int, std::vector<int>> incident;
-                for (size_t i = 0; i < boundary && !multi; ++i) {
+                for (size_t i = 0; i < boundary && changed && !multi; ++i) {
                     if (const PaveBlock& b = ds.blocks[list[i].image]; b.edge >= 0 && ds.edges[b.edge].degenerated)
                         continue;
                     for (int v : {list[i].start, list[i].end}) {

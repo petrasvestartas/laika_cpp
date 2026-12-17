@@ -2560,3 +2560,16 @@ MINI_TEST("BRep BOP", "A Pcurve Beside The Next Keeps Its End") {
     const bop::Region region = bop::face_region(box, 0, 1e-7);
     MINI_CHECK(region.state(at(0.5, -1e-2)) == 1 && region.state(at(15.0 / 16.0, 0.75 * d)) == 1 && region.state(at(15.0 / 16.0, 2 * d)) == -1);
 }
+
+MINI_TEST("BRep BOP", "A Face That Runs Through Its Own Vertex Twice") {
+    // The top of a prism over a bow tie runs through its middle vertex twice. A box that cuts the prism below changes none of its edges, and BOPAlgo_Builder keeps such a face as it is: OCCT has one face there, not two.
+    const Point o(0, 0, 0), p(2, -1, 0), q(2, 1, 0), r(-2, 1, 0), s(-2, -1, 0);
+    const BRep bow = brep_sweep::extrude(brep_sweep::face({Curve::line(o, p), Curve::line(p, q), Curve::line(q, o), Curve::line(o, r), Curve::line(r, s), Curve::line(s, o)}), Vector(0, 0, 1));
+    const BRep box = BRep::create_box(6, 4, 1).transformed(Xform::translation(0.3, 0.2, -0.3));
+    const std::array<int, 4> faces{9, 13, 9, 13};
+    for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference}) {
+        bop::Report report;
+        const BRep result = bop::apply(bow, box, operation, 0.0, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == faces[static_cast<int>(operation)]);
+    }
+}
