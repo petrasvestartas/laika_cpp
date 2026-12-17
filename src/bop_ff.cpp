@@ -1260,7 +1260,10 @@ bool leaves(const Context& c, const Node& seed, const xyz& dir, double reach, No
 double deviation(const laika_cpp::Curve& c3d, const Curve2d& on, const Side& side) {
     const auto [t0, t1] = c3d.domain();
     const auto [p0, p1] = on.domain();
-    const auto gap = [&](double t) { return c3d.point_at(t).distance(side.at(on.point_at(p0 + (t - t0) / (t1 - t0) * (p1 - p0)))); };
+    const auto gap = [&](double t) {
+        const xyz uv = on.point(p0 + (t - t0) / (t1 - t0) * (p1 - p0));
+        return c3d.point(t).distance(side.analytic ? side.form.point(uv.x, uv.y) : xyz(side.full_nurbs().point_at(uv.x, uv.y)));
+    };
     // Under an analytic curve the pcurve may be the one with the pieces.
     const auto cvs = [](const laika_cpp::Curve& cv) {
         return cv.kind() == laika_cpp::Curve::Kind::Line ? 2 : cv.kind() != laika_cpp::Curve::Kind::Nurbs ? 9 : cv.nurbs().cv_count();
