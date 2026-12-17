@@ -548,6 +548,14 @@ MINI_TEST("Bop FF", "Half Rings Turned By Little") {
         }
 }
 
+MINI_TEST("Bop FF", "Cylinders Parting At One End") {
+    // bmw Part3: a wall 230 long against its copy, whose axis runs 3.5e-7 beside its own at one end and 2.8e-7 to the other side at the other. They are one; the walk cut them in 2902 pieces.
+    const BRep wall = patch(Surface::cylinder(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 6.5, {0, 2 * Tolerance::PI, 0, 230}));
+    const BRep turned = wall.transformed(Xform::translation(3.5e-7, 0, 0) * Xform::rotation_y(-6.3e-7 / 230) * Xform::rotation_z(30, true));
+    const bop_ff::Result r = bop_ff::intersect(wall, 0, turned, 0, 1e-7);
+    MINI_CHECK(r.same_domain && r.curves.empty() && r.points.empty());
+}
+
 MINI_TEST("Bop FF", "Walk Straight On Where The Surfaces Touch") {
     // Two branches cross where the tubes of two half rings touch. A step there lands on either: the walk goes straight on from the crossing, and a step past a bound onto the other one is no end.
     const double pi = Tolerance::PI;

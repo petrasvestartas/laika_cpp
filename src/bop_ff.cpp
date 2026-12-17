@@ -3070,6 +3070,11 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
             }
             result = {};
         }
+        // Surfaces of one kind that no closed form cuts and that part nowhere by more than a fifth above the tolerance are one: what they cross in is rounding to a walk.
+        if (!is_apart && sa.analytic && sb.analytic && sa.implicit.kind && sa.implicit.kind == sb.implicit.kind && covered(sa, sa.box, sb, 1.2 * tol) > 0) {
+            result.same_domain = true;
+            return result;
+        }
         std::vector<std::pair<Node, double>> found = is_apart ? std::vector<std::pair<Node, double>>{} : seeds(c);
         for (const laika_cpp::Point& p : through) {
             const std::pair<double, double> on_a = sa.nurbs().closest_parameters(p), on_b = sb.nurbs().closest_parameters(p);
