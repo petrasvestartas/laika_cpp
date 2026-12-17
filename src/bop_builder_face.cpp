@@ -1,15 +1,20 @@
 #include "bop_builder_face.h"
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <set>
 #include <tuple>
 
 namespace laika_cpp::bop {
 namespace {
 
-double heading(const Span& c, bool at_end) {
+/// Angle2D: the direction of a use at its end, by its chord to where it has left its tangent by the tolerance there: of uses tangent to each other the one that bends more turns more
+double heading(const Span& c, bool at_end, double tolerance) {
     const Point end = c.at(at_end ? 1.0 : 0.0);
-    for (double f : {1e-4, 1e-3, 1e-2, 1e-1}) {
+    const std::vector<Vector> d = c.curve->evaluate(at_end ? c.t1 : c.t0, 2);
+    const double speed = std::hypot(d[1][0], d[1][1]), bend = std::abs(d[1][0] * d[2][1] - d[1][1] * d[2][0]) / std::max(speed * speed * speed, 1e-300);
+    const double turn = std::acos(1.0 / (1.0 + tolerance * bend));
+    for (double f : {turn > 0.0 ? std::min(turn / (bend * speed * std::abs(c.t1 - c.t0)), 0.05) : 1e-4, 1e-4, 1e-3, 1e-2, 1e-1}) {
         const Point q = c.at(at_end ? 1.0 - f : f);
         const double dx = at_end ? end[0] - q[0] : q[0] - end[0], dy = at_end ? end[1] - q[1] : q[1] - end[1];
         if (std::hypot(dx, dy) > 1e-13)
@@ -127,11 +132,15 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
     std::vector<Point> p0(n), p1(n);
     std::vector<double> out(n), in(n);
     std::vector<int> twin(n, -1);
+    std::map<int, double> held; // Tolerance2D, one for all the uses of a vertex
+    for (const EdgeUse& use : uses)
+        for (int v : {use.start, use.end})
+            held[v] = std::min(held.try_emplace(v, 1e300).first->second, std::max(use.gap[0], use.gap[1]));
     for (size_t i = 0; i < n; ++i) {
         p0[i] = uses[i].pcurve.at(0.0);
         p1[i] = uses[i].pcurve.at(1.0);
-        out[i] = heading(uses[i].pcurve, false);
-        in[i] = heading(uses[i].pcurve, true);
+        out[i] = heading(uses[i].pcurve, false, held[uses[i].start]);
+        in[i] = heading(uses[i].pcurve, true, held[uses[i].end]);
         for (size_t j = 0; j < n; ++j)
             if (j != i && uses[i].internal && uses[j].internal && uses[j].image == uses[i].image && uses[j].reversed != uses[i].reversed)
                 twin[i] = static_cast<int>(j);

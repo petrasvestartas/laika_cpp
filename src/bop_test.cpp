@@ -1825,6 +1825,23 @@ MINI_TEST("BRep BOP", "Sections Meeting Beside A Pole") {
     MINI_CHECK(log.empty() && faces.size() == 2 && faces[0][0].size() + faces[1][0].size() == 8);
 }
 
+MINI_TEST("BRep BOP", "Circle Touching Both Ends Of A Slot") {
+    // Angle2D: of arcs tangent to each other at a vertex the one that bends more turns more, however long each is. A circle drawn around a slot touches its round ends: two crescents and the face outside.
+    const double half = 0.5 * Tolerance::PI;
+    const std::array<double, 2> gap{2e-7, 2e-7};
+    const auto line = [](double u0, double v0, double u1, double v1) { return bop::owned(NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)})); };
+    const auto arc = [](double x, double r, double from, double to) { return bop::owned(Curve::circle(Point(x, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), r, from, to)); };
+    bop::Region region;
+    region.add_loop({Point(-9, -9, 0), Point(9, -9, 0), Point(9, 9, 0), Point(-9, 9, 0)});
+    std::vector<bop::EdgeUse> uses{{0, 0, 1, line(-9, -9, 9, -9), false, false, gap}, {1, 1, 2, line(9, -9, 9, 9), false, false, gap}, {2, 2, 3, line(9, 9, -9, 9), false, false, gap}, {3, 3, 0, line(-9, 9, -9, -9), false, false, gap},
+        {4, 4, 6, arc(1, 1, -half, 0).reversed(), false, false, gap}, {5, 6, 7, line(1, -1, -1, -1), false, false, gap}, {6, 7, 5, arc(-1, 1, 2 * half, 3 * half).reversed(), false, false, gap},
+        {7, 5, 8, arc(-1, 1, half, 2 * half).reversed(), false, false, gap}, {8, 8, 9, line(-1, 1, 1, 1), false, false, gap}, {9, 9, 4, arc(1, 1, 0, half).reversed(), false, false, gap},
+        {10, 4, 5, arc(0, 2, 0, 2 * half), false, true, gap}, {10, 5, 4, arc(0, 2, 0, 2 * half).reversed(), true, true, gap}, {11, 5, 4, arc(0, 2, 2 * half, 4 * half), false, true, gap}, {11, 4, 5, arc(0, 2, 2 * half, 4 * half).reversed(), true, true, gap}};
+    std::vector<std::string> log;
+    const auto faces = bop::build_faces(uses, region, log);
+    MINI_CHECK(log.empty() && faces.size() == 3 && faces[0].size() == 2 && faces[1].size() == 1 && faces[2].size() == 1);
+}
+
 MINI_TEST("BRep BOP", "Corner Cut By A Hair") {
     // A plane that passes a millionth inside the edge of a box cuts triangles of 6e-12 off its ends: a loop is told from nothing by its own size, not by that of its face.
     const BRep box = BRep::create_box(10, 10, 10);
