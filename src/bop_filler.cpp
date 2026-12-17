@@ -907,6 +907,34 @@ struct Filler {
         return false;
     }
 
+    /// Two faces are one by samples that stop an eighteenth short of their bounds: there they may part by a fifth more than the tolerance, and their edges are still one. A common part runs on to the next end of either edge, whose vertex lies on both.
+    void carry_on(int ex, int ey, double tolerance, std::array<double, 2>& part) {
+        for (int side = 0; side < 2; ++side) {
+            const Edge &x = ds.edges[ex], &y = ds.edges[ey];
+            const Curve& c = ds.curve_of(x);
+            double to = side ? x.t1 : x.t0;
+            int v = x.paves[side].vertex, onto = ey;
+            if (part[side] == to)
+                continue;
+            for (int w : {y.paves[0].vertex, y.paves[1].vertex})
+                if (const double t = parameter(c, at(w), x.t0, x.t1); side ? t > part[1] && t < to : t < part[0] && t > to)
+                    to = t, v = w, onto = ex;
+            const Edge& other = ds.edges[onto];
+            bool on = has_pave(onto, v) || std::min(at(v).distance(at(other.paves[0].vertex)), at(v).distance(at(other.paves[1].vertex))) > 2.0 * tolerance;
+            for (int k = 1; on && k <= 24; ++k) {
+                const Point p = c.point_at(part[side] + (to - part[side]) * k / 24);
+                on = nearest(y, p).distance(p) <= 1.2 * tolerance;
+            }
+            if (!on)
+                continue;
+            part[side] = to;
+            const double t = parameter(ds.curve_of(other), at(v), other.t0, other.t1);
+            if (!has_pave(onto, v))
+                grow(v, ds.curve_of(other).point_at(t).distance(at(v)) + other.tolerance);
+            add_pave(onto, v, t);
+        }
+    }
+
     void perform_ee() {
         std::vector<int> hits;
         for (int ea : act_e[0]) {
@@ -941,6 +969,8 @@ struct Filler {
                         // Inside a part where one edge lies on the other no hit is a vertex (ee_point): the crossings are looked for outside it.
                         std::array<double, 2> part;
                         const int cut = !on.empty() ? -1 : coincident_part(ea, eb, tolerance, part) ? 0 : coincident_part(eb, ea, tolerance, part) ? 1 : -1;
+                        if (cut >= 0)
+                            carry_on(cut ? eb : ea, cut ? ea : eb, tolerance, part);
                         const auto cross = [&](const Curve& pa, const Curve& pb) {
                             const curve_intersection::Result found = curve_intersection::intersect(pa.nurbs(), pb.nurbs(), tolerance);
                             for (const curve_intersection::Hit& hit : found.points)

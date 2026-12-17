@@ -2334,3 +2334,19 @@ MINI_TEST("BRep BOP", "Grooved Rings Touching Where Their Sections Cross") {
         MINI_CHECK(std::abs(sum - 2 * ring.volume_exact()) < 1e-3);
     }
 }
+
+MINI_TEST("BRep BOP", "Bar Turned And Tilted By A Hair") {
+    // Two bars tilted by 3e-9 are one within the tolerance where their faces are sampled, an eighteenth short of the ends, and part by a little more at the rims. The rims are one there as well, not cut where they leave the tolerance.
+    const auto at = [](double degrees) { return Point(-115, 6.5 * std::cos(degrees * 3.14159265358979323846 / 180), 6.5 * std::sin(degrees * 3.14159265358979323846 / 180)); };
+    const BRep bar = brep_sweep::extrude(brep_sweep::face({brep_sweep::arc(at(0), at(50), at(105)), brep_sweep::arc(at(105), at(200), at(288)), brep_sweep::arc(at(288), at(320), at(0))}), Vector(230, 0, 0));
+    for (double gap : {3.1e-7, 3.2e-7, 3.3e-7}) {
+        const BRep other = bar.transformed(Xform::rotation_x(30, true)).transformed(Xform::rotation_y(gap / 115));
+        for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference}) {
+            const bool whole = operation == bop::Operation::Intersection || operation == bop::Operation::Union;
+            bop::Report report;
+            const BRep result = bop::apply(bar, other, operation, 1e-7, &report);
+            MINI_CHECK(report.failure.empty() && report.log.empty() && result.face_count() == (whole ? 8 : 0));
+            MINI_CHECK(!whole || std::abs(result.volume_exact(1e-3) - bar.volume_exact(1e-3)) < 0.02);
+        }
+    }
+}
