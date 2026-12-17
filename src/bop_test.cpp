@@ -2303,3 +2303,17 @@ MINI_TEST("BRep BOP", "Edges Weaving About Each Other") {
         MINI_CHECK(result.face_count() == faces && std::abs(result.volume_exact(1e-7) - expected) < 5e-5);
     }
 }
+
+MINI_TEST("BRep BOP", "Edge Weaving About A Face It Lies On") {
+    // The top of a bar follows an arch as an edge fitted to it does: it passes through it many times, and is a little farther off than the tolerances in three places. It lies on the arch all the same, and takes no vertex there.
+    NurbsCurve top = arch_top();
+    top.trim(0.15, 0.9);
+    for (int k = 1; k < 24; ++k)
+        top.insert_nurbsknot(0.15 + 0.75 * k / 24, 1);
+    const int count = top.cv_count(), first = static_cast<int>(0.17 * count), last = static_cast<int>(0.82 * count);
+    for (int k = 1; k + 1 < count; ++k)
+        top.set_cv(k, top.get_cv(k) + Vector(0, (k % 2 ? 1 : -1) * (k == first || k == last || k == last + 2 ? 1.2e-06 : 5e-07), 0));
+    bop::Report report;
+    const BRep result = bop::apply(bar(top), brep_sweep::extrude(arch(), Vector(0, 0, 3)), bop::Operation::Intersection, 0.0, &report);
+    MINI_CHECK(report.failure.empty() && result.face_count() == 6 && result.edge_count() == 12 && result.vertex_count() == 8);
+}

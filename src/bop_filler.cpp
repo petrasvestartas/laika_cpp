@@ -704,7 +704,7 @@ struct Filler {
         return std::any_of(knots.begin(), knots.end(), [&](double k) { return std::min(a, b) < k && k < std::max(a, b) && std::min(std::abs(k - a), std::abs(k - b)) > 1e-6 * (knots.back() - knots.front()); });
     }
 
-    /// The pieces of a part of an edge between the rises off the other shape narrower than the steps it was measured by: one place of each span of its curve is looked at
+    /// The pieces of a part of an edge between the rises off the other shape narrower than the steps it was measured by: one place of each span of its curve is looked at. A rise is a hundred tolerances high, where IntTools_EdgeFace::IsCoincident ends a common part too: an edge fitted to the shape weaves about it by less
     template <class Gap> static std::vector<std::array<double, 2>> unbroken(const Curve& c, const std::array<double, 2>& part, double tolerance, const Gap& gap) {
         std::vector<std::array<double, 2>> pieces{part};
         std::vector<double> places;
@@ -718,7 +718,8 @@ struct Filler {
         double last = part[0];
         bool off = false;
         for (double t : places) {
-            if ((t < part[1] && gap(c.point_at(t)) > tolerance) != off) {
+            const double d = t < part[1] ? gap(c.point_at(t)) : 0.0;
+            if (off ? d <= tolerance : d > 100.0 * tolerance) {
                 double a = last, b = t;
                 for (int k = 0; k < 40; ++k) {
                     const double m = 0.5 * (a + b);
