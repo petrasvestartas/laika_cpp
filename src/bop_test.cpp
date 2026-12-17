@@ -1970,6 +1970,35 @@ MINI_TEST("BRep BOP", "Quarter Ball Turned Beside Its Axis") {
     MINI_CHECK(turned_beside(ball, ball.volume_exact(1e-9) * 85 / 90));
 }
 
+MINI_TEST("BRep BOP", "Cusp Turned Beside Its Axis") {
+    // cd_spindle_ against its turned copy: half a ring whose cone touches the ball that bores its first quarter along their common rim. Ball and turned cone cross within 1e-4 of that rim: the section runs along two edges that bound both faces and is no edge of its own (MakeBlocks, SharedEdges).
+    const double s = 1.5 * std::sqrt(0.5);
+    const BRep half = brep_sweep::revolve(brep_sweep::face(brep_sweep::polygon({Point(0, -s, -s), Point(0, -2 * s, 0), Point(0, -2 * s, 3), Point(0, -s, 3)})), Point(0, 0, 0), Vector(0, 0, 1), Tolerance::PI);
+    const BRep ring = bop::apply(half, quarter_ball(1.5), bop::Operation::Difference);
+    MINI_CHECK(turned_beside(ring, ring.volume_exact(1e-9) - half.volume_exact(1e-9) / 36));
+}
+
+MINI_TEST("BRep BOP", "Section Leaving An Edge Of Both Faces") {
+    // A log sunk 5e-7 into a slab crosses its top 1e-4 beside an edge that bounds both faces, and runs on where the edge turns away: the piece is no edge of theirs, though its middle lies on one.
+    const double edge = 9e-4, sunk = 1 - std::sqrt(1 - 1e-6);
+    const auto prism = [](const std::vector<Point>& outline, double height) { return brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon(outline)), Vector(0, 0, height)); };
+    for (double turn : {0.6, 0.9}) {
+        BRep slab = prism({Point(0, edge, 0), Point(turn, edge, 0), Point(turn, -1, 0), Point(1, -1, 0), Point(1, 1, 0), Point(0, 1, 0)}, -1);
+        BRep log = bop::apply(BRep::create_cylinder(1, 1).transformed(Xform::translation(1, 0, 1 - sunk) * Xform::rotation_y(-90, true)),
+            prism({Point(-1, edge, -1), Point(turn, edge, -1), Point(turn, -3, -1), Point(-1, -3, -1)}, 4), bop::Operation::Difference);
+        for (BRep* body : {&slab, &log})
+            for (BRepVertex& v : body->m_vertices)
+                if (v.point.distance(Point(0, edge, 0)) < 1e-6)
+                    v.tolerance = 2e-4;
+        const bop::DS ds = bop::fill(slab, log, 1e-7);
+        int held = 0;
+        for (const bop::Face& f : ds.faces)
+            for (int k : f.sc_blocks)
+                held += ds.block_point(ds.blocks[k], 0.5).distance(Point(0.5, 1e-3, 0)) < 1e-6;
+        MINI_CHECK(held == 2);
+    }
+}
+
 MINI_TEST("BRep BOP", "Sections Meeting Beside A Pole") {
     // WireSplitter's aVertMap: two sections end at one vertex beside a pole half a turn apart in u. Only a vertex of a seam, a closed or a degenerated edge has places to tell apart.
     const auto line = [](double u0, double v0, double u1, double v1) { return bop::owned(NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)})); };

@@ -1904,12 +1904,18 @@ struct Filler {
                 }
     }
 
+    /// Whether the image of a block is a boundary edge of the face
+    bool face_bounded(const Face& f, int b) const {
+        const std::vector<int> family = ds.family(b);
+        return std::any_of(family.begin(), family.end(), [&](int k) { return ds.blocks[k].edge >= 0 && std::find(f.edges.begin(), f.edges.end(), ds.blocks[k].edge) != f.edges.end(); });
+    }
+
     /// Whether the image of a block is already a boundary, In or Sc edge of the face
     bool face_has(const Face& f, int b) const {
+        if (face_bounded(f, b))
+            return true;
         for (int k : ds.family(b)) {
             const PaveBlock& x = ds.blocks[k];
-            if (x.edge >= 0 && std::find(f.edges.begin(), f.edges.end(), x.edge) != f.edges.end())
-                return true;
             for (const std::vector<int>* list : {&f.in_blocks, &f.sc_blocks})
                 for (int y : *list)
                     if (ds.blocks[y].common >= 0 ? ds.blocks[y].common == x.common : y == k)
@@ -2941,6 +2947,16 @@ struct Filler {
             return ds.vertices[ds.real(v)].joint && held == 1;
         };
         const bool adrift = hangs(block.first.vertex) && hangs(block.last.vertex);
+        // SharedEdges: a piece that keeps from end to end to edges that bound both faces, as closely as its vertices are held, is the one at its middle, wherever that one ends.
+        const double held = std::max(tol(block.first.vertex), tol(block.last.vertex)) + ds.fuzzy;
+        const auto rim = [&](int b, double k) { return face_bounded(ds.faces[ia], b) && face_bounded(ds.faces[ib], b) && on_block(ds.blocks[b], ds.block_point(block, k), std::max(held, ds.block_tolerance(ds.blocks[b]) + ds.fuzzy)); };
+        const auto kept = [&] {
+            const std::vector<int> around = face_blocks(ds.faces[ia]);
+            bool along = true;
+            for (double k : {0.0, 0.25, 0.75, 1.0})
+                along = along && std::any_of(around.begin(), around.end(), [&](int b) { return rim(b, k); });
+            return along;
+        };
         for (int f : {ia, ib})
             for (int b : face_blocks(ds.faces[f])) {
                 const PaveBlock& old = ds.blocks[b];
@@ -2955,7 +2971,7 @@ struct Filler {
                 double reach = ds.block_tolerance(old) + c.tolerance + ds.fuzzy;
                 // Most blocks lie farther off than the most any of them may.
                 const double off = off_block(old, mid);
-                if (off > std::max(std::max(reach, fat) * (in_both ? 2.0 : 1.0), same_ends || strip ? 1e-3 : 0.0))
+                if (off > std::max({std::max(reach, fat) * (in_both ? 2.0 : 1.0), same_ends || strip ? 1e-3 : 0.0, in_both ? held : 0.0}))
                     continue;
                 bool shared = old.common >= 0;
                 for (const Face& g : ds.faces)
@@ -2996,7 +3012,7 @@ struct Filler {
                 if (bounds && !in_both)
                     for (int v : {old.first.vertex, old.last.vertex})
                         on = on && (ds.real(v) == ds.real(block.first.vertex) || ds.real(v) == ds.real(block.last.vertex) || std::min(at(v).distance(at(block.first.vertex)), at(v).distance(at(block.last.vertex))) <= reach + tol(v) + fat);
-                if (on && (off <= reach || strip) && off < best_off)
+                if (((on && (off <= reach || strip)) || (aligned && rim(b, 0.5) && kept())) && off < best_off)
                     existing = b, best_off = off;
             }
         return existing;
