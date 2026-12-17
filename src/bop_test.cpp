@@ -2061,3 +2061,8 @@ MINI_TEST("BRep BOP", "Pocket Between Loose Mouths") {
     MINI_CHECK(lost_mouths(0.258363, 0.008775, 45, 14, 1e-9) == 0);
     MINI_CHECK(lost_mouths(0.195229, 0.01255, 45, 10, 1e-9) == 0);
 }
+
+MINI_TEST("BRep BOP", "Loose Mouths Crossing Twice") {
+    // MergeSolutions, FindBestSolution: two edges that run within their tolerances of each other from one crossing past the next meet in two vertices. A section that runs on past its faces ends at both, and is not closed by the one that reaches to its two ends.
+    MINI_CHECK(lost_mouths(0.195229, 0.041835, 90, 10, 1e-4) == 0);
+}
