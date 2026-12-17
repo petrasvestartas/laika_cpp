@@ -1758,6 +1758,13 @@ MINI_TEST("BRep BOP", "Cut Across A Loose Edge Is No Silent Solid") {
         MINI_CHECK(failure(0.01, 4.0, op, &cut).empty() && std::abs(cut.volume_exact() - volume) < 1e-6);
         MINI_CHECK(!failure(0.6, 4.9, op).empty());
     }
+    // Where an edge of a box passes the loose one a vertex holds both and reaches over the corner of that box: what lies between them, half as long as the box is large, is gone.
+    const BRep corner = BRep::create_box(1.98, 2.64, 3.3).transformed(Xform::translation(0.79, 2.48, 4.67) * Xform::rotation_z(33.9, true));
+    for (bop::Operation op : {bop::Operation::Union, bop::Operation::ReverseDifference}) {
+        bop::Report report;
+        bop::apply(loose(0.97), corner, op, 1e-7, &report);
+        MINI_CHECK(!report.failure.empty());
+    }
     // ForceInterfEE: the half circle on the side runs up to 0.995 off the loose edge between its ends, which the tolerance of their vertices does not cover.
     for (double gap : {0.01, 0.3}) {
         MINI_CHECK(failure(gap, 4.9, bop::Operation::Intersection, &cut).empty());

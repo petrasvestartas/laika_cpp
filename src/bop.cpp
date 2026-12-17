@@ -699,6 +699,20 @@ struct Builder {
         return area;
     }
 
+    /// The longest part of an operand's edge that no block of it holds: it became a vertex
+    double vanished() const {
+        double longest = 0.0;
+        for (const Edge& e : ds.edges) {
+            double from = e.t0;
+            const auto part = [&](double to) { longest = std::max(longest, ds.curve_of(e).point_at(from).distance(ds.curve_of(e).point_at(to))); };
+            for (size_t k = 0; !e.degenerated && k <= e.blocks.size(); ++k) {
+                part(k < e.blocks.size() ? ds.blocks[e.blocks[k]].first.t : e.t1);
+                from = k < e.blocks.size() ? ds.blocks[e.blocks[k]].last.t : e.t1;
+            }
+        }
+        return longest;
+    }
+
     int emit_vertex(int v) {
         const auto found = vertex_image.find(v);
         if (found != vertex_image.end())
@@ -1403,6 +1417,9 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
                 out.failure = "edge-edge intersection incomplete";
                 break;
             }
+    // A vertex that holds what is only loosely held reaches over a corner of the other operand, and the edge between them is gone.
+    if (const double lost = out.failure.empty() ? builder.vanished() : 0.0; lost > 0.25 * std::cbrt(std::fmin(std::abs(volume_a), std::abs(volume_b))))
+        out.failure = "an edge became a vertex";
     // A loose edge or vertex passes for a section within its tolerance: where that is far, against the size of the smaller operand, a cut is missing.
     if (const double uncut = out.failure.empty() ? builder.uncut() : 0.0; uncut > 1e-14) {
         const double size = std::cbrt(std::fmin(std::abs(volume_a), std::abs(volume_b)));
