@@ -3267,12 +3267,13 @@ struct Filler {
     }
 
     /// MakeBlocks: the pieces of a section that are edges, each an existing one or a new one
-    void block_section(const PendingSection& ps, std::map<int, double>& before, const std::vector<std::pair<int, Pave>>& bounds) {
+    void block_section(const PendingSection& ps, std::map<int, double>& before, const std::set<int>& ends, const std::vector<std::pair<int, Pave>>& bounds) {
         const Section& c = ds.curves[ps.curve];
         const int ia = c.face_a, ib = c.face_b;
         const Curve& w = *c.world;
         const std::pair<double, double> range = w.domain();
-        const auto made = [&](int v) { return std::any_of(bounds.begin(), bounds.end(), [&](const auto& bound) { return ds.real(bound.second.vertex) == v; }); };
+        // A vertex made at the end of a section goes with the covered piece it ends. Where a new edge ends at it as well, that piece was its only link to the vertex that covers it.
+        const auto made = [&](int v) { return !ends.count(v) && std::any_of(bounds.begin(), bounds.end(), [&](const auto& bound) { return ds.real(bound.second.vertex) == v; }); };
         std::vector<std::pair<int, int>> fused;
         for (size_t i = 0; i + 1 < c.paves.size(); ++i) {
             const PaveBlock block = section_piece(ps.curve, i);
@@ -3350,7 +3351,7 @@ struct Filler {
         }
         cut_blocks(ia, ib, ends, bounds);
         for (const PendingSection& ps : pending)
-            block_section(ps, before, bounds);
+            block_section(ps, before, ends, bounds);
         for (const auto& [v, held] : before)
             if (ds.vertices[v].sd < 0)
                 ds.vertices[v].tolerance = held;

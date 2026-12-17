@@ -2317,3 +2317,20 @@ MINI_TEST("BRep BOP", "Edge Weaving About A Face It Lies On") {
     const BRep result = bop::apply(bar(top), brep_sweep::extrude(arch(), Vector(0, 0, 3)), bop::Operation::Intersection, 0.0, &report);
     MINI_CHECK(report.failure.empty() && result.face_count() == 6 && result.edge_count() == 12 && result.vertex_count() == 8);
 }
+
+MINI_TEST("BRep BOP", "Grooved Rings Touching Where Their Sections Cross") {
+    // Two rings turned 4.4 degrees about a diameter touch at the bottom of their grooves. The section crosses itself there on a seam and reaches the crossing by two links along it, one a little under 1e-5 long and one a little over: the vertex that takes the first covers the second.
+    const Point p(-5.41, 0, 54.38), q(5.41, 0, 54.38), r(5.41, 0, 20), s(-5.41, 0, 20);
+    const BRep profile = brep_sweep::face({brep_sweep::arc(p, Point(0, 0, 48.97), q), Curve::line(q, r), Curve::line(r, s), Curve::line(s, p)});
+    const BRep ring = brep_sweep::revolve(profile, Point(0, 0, 0), Vector(1, 0, 0));
+    for (double turn : {4.419999999999997, 4.469999999999996, 4.479999999999996}) {
+        const BRep other = ring.transformed(Xform::rotation_z(turn, true));
+        double sum = 0.0;
+        for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Union}) {
+            bop::Report report;
+            sum += bop::apply(ring, other, operation, 1e-7, &report).volume_exact();
+            MINI_CHECK(report.solid && report.failure.empty() && report.log.empty());
+        }
+        MINI_CHECK(std::abs(sum - 2 * ring.volume_exact()) < 1e-3);
+    }
+}
