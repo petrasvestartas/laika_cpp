@@ -1054,6 +1054,30 @@ MINI_TEST("BRep BOP", "Same Domain Strip Between Two Seams In Another Turn") {
     }
 }
 
+MINI_TEST("BRep BOP", "Hole A Turn Away From Its Face") {
+    // ShapeFix_Face::FixOrientation: a hole lies in the turn of its outer loop, wherever its pcurves were given. A tube bored through one wall, and itself turned about its axis by less than the bore is wide.
+    const BRep tube = bop::apply(BRep::create_cylinder(2, 4), BRep::create_cylinder(1.5, 4), bop::Operation::Difference);
+    BRep bore = BRep::create_cylinder(0.5, 4);
+    bore.transform(Xform::rotation(Vector(1, 0, 0), -90, true));
+    const BRep bored = bop::apply(tube, moved(bore, 0, 0, 2), bop::Operation::Difference);
+    for (double turn : {0.0, -2.0 * Tolerance::PI, 2.0 * Tolerance::PI}) {
+        BRep a = bored;
+        for (const BRepFace& f : a.m_faces)
+            for (size_t w = 1; w < f.wires.size(); ++w)
+                for (const BRepRef& use : a.wire_edges(f.wires[w]))
+                    for (const BRepCurveOnSurface& pc : a.m_edges[use.index].pcurves)
+                        if (pc.surface_index == f.surface_index && a.m_surfaces[f.surface_index].kind() == Surface::Kind::Cylinder)
+                            a.m_curves_2d[pc.curve_2d_index].transform(Xform::translation(turn, 0, 0));
+        const BRep b = a.transformed(Xform::rotation_z(10, true));
+        for (const auto& [op, faces, edges, vertices, volume] : {std::tuple{bop::Operation::Intersection, 9, 21, 14, 21.4439607}, std::tuple{bop::Operation::Union, 13, 27, 16, 21.7444815}, std::tuple{bop::Operation::Difference, 4, 6, 4, 0.150260378}}) {
+            bop::Report report;
+            const BRep result = bop::apply(a, b, op, 0.0, &report);
+            MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == faces && result.edge_count() == edges && result.vertex_count() == vertices);
+            MINI_CHECK(report.solid && std::abs(result.volume_exact() - volume) < 1e-6);
+        }
+    }
+}
+
 MINI_TEST("BRep BOP", "Tangent Sphere Internal Vertices") {
     const BRep box = BRep::create_box(12, 12, 12);
     const BRep sph = moved(BRep::create_sphere(3), -3, -3, 3);

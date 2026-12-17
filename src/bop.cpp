@@ -147,6 +147,17 @@ struct Builder {
                 if (!loop.empty())
                     wires.push_back(std::move(loop));
             }
+            // The boundary in the turn its region has it in: each edge from where the one before it ends, a hole beside its outer loop.
+            if (f.region.whole && (f.region.period[0] > 0.0 || f.region.period[1] > 0.0)) {
+                Piece bounds;
+                bounds.face = static_cast<int>(id);
+                bounds.loops = wires;
+                const Layout l = layout(bounds);
+                for (size_t w = 0; w < wires.size(); ++w)
+                    for (size_t k = 0; k < wires[w].size(); ++k)
+                        for (int d = 0; d < 2; ++d)
+                            list[wires[w][k]].pcurve.shift[d] += l.turns[w][k][d];
+            }
             // Two edges of the face that became one edge, run one each way, bound nothing between them: both uses go and the loops are built anew.
             std::vector<bool> gone(list.size(), false);
             for (size_t i = 0; i < list.size(); ++i)
@@ -244,23 +255,14 @@ struct Builder {
             l.winds.push_back(loop.empty() ? -1 : whole.winding(l.polygons.back().front(), l.ends.back()));
             l.band = l.band || l.winds.back() >= 0;
         }
-        const auto middle = [](const std::vector<xyz>& polygon, int d) {
-            double lo = 1e300, hi = -1e300;
-            for (const xyz& p : polygon)
-                lo = std::min(lo, p[d]), hi = std::max(hi, p[d]);
-            return 0.5 * (lo + hi);
-        };
-        for (size_t k = 1; k < l.polygons.size() && whole.whole && !l.band && !l.polygons[0].empty() && !l.polygons[k].empty(); ++k)
+        for (size_t k = 1; k < l.polygons.size() && whole.whole && !l.band && !l.polygons[0].empty() && !l.polygons[k].empty(); ++k) {
+            const std::array<double, 2> move = join_turn(l.polygons[0], whole.period, l.polygons[k], l.pieces[k]);
             for (int d = 0; d < 2; ++d) {
-                const double move = whole.period[d] > 0.0 ? std::round((middle(l.polygons[0], d) - middle(l.polygons[k], d)) / whole.period[d]) * whole.period[d] : 0.0;
-                for (xyz& p : l.polygons[k])
-                    p[d] += move;
-                for (Region::Arc& arc : l.pieces[k])
-                    arc.turn[d] += move;
                 for (std::array<double, 2>& turn : l.turns[k])
-                    turn[d] += move;
-                l.ends[k][d] += move;
+                    turn[d] += move[d];
+                l.ends[k][d] += move[d];
             }
+        }
         return l;
     }
 

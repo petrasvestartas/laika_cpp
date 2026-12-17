@@ -62,6 +62,9 @@ std::array<double, 2> surface_period(const Surface& s);
 /// Adds the samples of a pcurve piece moved by whole periods to a loop, all but the last, which is returned, and the pieces between them
 xyz sample(const Curve& curve, double t0, double t1, const std::array<double, 2>& turn, std::vector<xyz>& loop, std::vector<Region::Arc>& pieces);
 
+/// Moves a hole by whole periods to where its middle is nearest to its outer loop's (ShapeFix_Face::FixOrientation), and returns the move
+std::array<double, 2> join_turn(const std::vector<xyz>& outer, const std::array<double, 2>& period, std::vector<xyz>& hole, std::vector<Region::Arc>& pieces);
+
 /// The loops of a face in its surface parameters, uv tolerance from the face tolerance and the surface's speed
 Region face_region(const BRep& brep, int face, double tolerance);
 

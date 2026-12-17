@@ -298,6 +298,23 @@ xyz sample(const Curve& curve, double t0, double t1, const std::array<double, 2>
     return last;
 }
 
+std::array<double, 2> join_turn(const std::vector<xyz>& outer, const std::array<double, 2>& period, std::vector<xyz>& hole, std::vector<Region::Arc>& pieces) {
+    std::array<double, 2> move{0.0, 0.0};
+    for (int d = 0; d < 2; ++d) {
+        const auto middle = [d](const std::vector<xyz>& loop) {
+            const auto [lo, hi] = std::minmax_element(loop.begin(), loop.end(), [d](const xyz& a, const xyz& b) { return a[d] < b[d]; });
+            return 0.5 * ((*lo)[d] + (*hi)[d]);
+        };
+        if (period[d] > 0.0)
+            move[d] = std::round((middle(outer) - middle(hole)) / period[d]) * period[d];
+        for (xyz& p : hole)
+            p[d] += move[d];
+        for (Region::Arc& arc : pieces)
+            arc.turn[d] += move[d];
+    }
+    return move;
+}
+
 Region face_region(const BRep& brep, int face, double tolerance) {
     Region region;
     const Surface& s = brep.m_surfaces[brep.m_faces[face].surface_index];
@@ -328,6 +345,8 @@ Region face_region(const BRep& brep, int face, double tolerance) {
         const int winding = region.winding(loop.front(), last);
         if (winding >= 0)
             loop.push_back(last);
+        else if (region.whole && !region.loops.empty() && region.band() < 0)
+            join_turn(region.loops[0], region.period, loop, arcs);
         if (winding >= 0 || loop.size() > 2)
             region.add_loop(std::move(loop), winding, std::move(arcs));
     }
