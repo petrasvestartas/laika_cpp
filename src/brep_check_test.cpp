@@ -193,6 +193,13 @@ MINI_TEST("BRep Check", "Loop Orientation") {
     MINI_CHECK(flags(b, Status::LoopOrientation) && b.is_valid());
 }
 
+MINI_TEST("BRep Check", "Loop Orientation Far Along The Parameters") {
+    // Boxes 2e4 wide share a cube 1e-4 wide at a corner: rounding outweighs the area of its faces unless that is taken about a point of their own.
+    const BRep box = BRep::create_box(2e4, 2e4, 2e4);
+    const double d = 2e4 - 1e-4;
+    MINI_CHECK(brep_check::check(bop::apply(box, moved(box, d, d, d), bop::Operation::Intersection)).valid());
+}
+
 MINI_TEST("BRep Check", "Seam Boundary") {
     BRep b = BRep::create_cylinder(1, 2);
     b.m_edges[seam(b)].pcurves[0].curve_2d_index_2 = -1;

@@ -502,13 +502,14 @@ struct Checker {
                 }
                 if (!closed || w != 0)
                     continue;
+                // About a point of the loop: the rounding of far parameters outweighs a small area.
+                const UV& o = uses[first].uv.front();
+                const auto turn = [&](const UV& x, const UV& y) { return (x[0] - o[0]) * (y[1] - o[1]) - (y[0] - o[0]) * (x[1] - o[1]); };
                 double area = 0.0;
-                for (int i = first; i < end; ++i)
-                    for (size_t k = 1; k < uses[i].uv.size(); ++k)
-                        area += uses[i].uv[k - 1][0] * uses[i].uv[k][1] - uses[i].uv[k][0] * uses[i].uv[k - 1][1];
                 for (int i = first; i < end; ++i) {
-                    const UV &x = uses[i].uv.back(), &y = uses[i + 1 < end ? i + 1 : first].uv.front();
-                    area += x[0] * y[1] - y[0] * x[1];
+                    for (size_t k = 1; k < uses[i].uv.size(); ++k)
+                        area += turn(uses[i].uv[k - 1], uses[i].uv[k]);
+                    area += turn(uses[i].uv.back(), uses[i + 1 < end ? i + 1 : first].uv.front());
                 }
                 area *= 0.5;
                 if (area < -1e-12 * (box[1] - box[0]) * (box[3] - box[2])) {
