@@ -42,8 +42,8 @@ struct Region {
     /// The same with lengths measured at the surface's speeds along u and v
     int state(const Point& uv, double su, double sv, double tolerance) const;
     double area() const;
-    /// A point well inside: the middle of the widest inside run of a few scanlines; given `middles`, also the one of each of them
-    bool interior(Point& uv, std::vector<Point>* middles = nullptr) const;
+    /// A point well inside: the middle of the widest inside run of a few scanlines; given `spread`, also a point of each of them, from line to line at another place along it
+    bool interior(Point& uv, std::vector<Point>* spread = nullptr) const;
 };
 
 /// The parameter step after which a surface repeats itself, per direction: its span when closed, less when a patch of revolution overlaps itself, else 0

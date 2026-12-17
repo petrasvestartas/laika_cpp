@@ -38,6 +38,22 @@ bool crescents(const BRep& a, double x, double y, double z, double swept) {
     return right;
 }
 
+/// Whether an operation on a body and itself moved gives no solid or one of the right volume
+bool honest(const BRep& a, double x, double y, double z, bop::Operation operation, double volume, double slack) {
+    bop::Report report;
+    const BRep result = bop::apply(a, moved(a, x, y, z), operation, 1e-7, &report);
+    try {
+        return !report.failure.empty() || std::abs(result.volume_exact(1e-3) - volume) < slack;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+/// A freeform arch over a line of ten
+BRep arch() {
+    return brep_sweep::face({Curve(NurbsCurve::create(false, 3, {Point(5, 0, 0), Point(5, 6, 0), Point(-5, 6, 0), Point(-5, 0, 0)})), Curve::line(Point(-5, 0, 0), Point(5, 0, 0))});
+}
+
 }
 
 MINI_TEST("BRep BOP", "Offset Boxes") {
@@ -1604,6 +1620,32 @@ MINI_TEST("BRep BOP", "Torus Moved By A Hair") {
     MINI_CHECK(crescents(ring, 1e-5, 0, 0, 8 * 30 * 8 * 1e-5));
     MINI_CHECK(crescents(ring, 6e-6, 8e-6, 0, 8 * 30 * 8 * 1e-5));
     MINI_CHECK(crescents(ring.transformed(Xform::rotation(Vector(1, 2, 3), 50, true)), 1e-5, 0, 0, 0.0230839355));
+}
+
+MINI_TEST("BRep BOP", "Torus Parted Into Two Crescents") {
+    // The inner halves of the two tori have all their edges in common, sections 6e-6 off. That tolerance does not make one face of two that lie 1e-5 apart.
+    const BRep ring = BRep::create_torus(30, 8);
+    bop::Report report;
+    const BRep result = bop::apply(ring, moved(ring, 0, -1e-5, 0), bop::Operation::Difference, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && result.m_solids.size() == 2);
+    MINI_CHECK(std::abs(result.volume_exact(1e-3) - 8 * 30 * 8 * 1e-5) < 1e-4);
+}
+
+MINI_TEST("BRep BOP", "Turned Arch Moved By A Hair") {
+    // The outer faces meet where the body moves along them and lie the whole 1e-5 apart a quarter turn on: a point in common does not make them one.
+    const BRep ring = brep_sweep::revolve(arch(), Point(0, -8, 0), Vector(1, 0, 0));
+    MINI_CHECK(honest(ring, 0, 0, 1e-5, bop::Operation::Intersection, ring.volume_exact(1e-7) - (2 * 80 + 2 * (80 + 36)) * 1e-5, 1e-4));
+}
+
+MINI_TEST("BRep BOP", "Arch Raised By A Hair") {
+    // About their tops the arches run within the tolerance of each other for longer than their intersection can follow. A slab stays: nothing at all is no result then either.
+    MINI_CHECK(honest(brep_sweep::extrude(arch(), Vector(0, 0, 3)), 0, 1e-5, 0, bop::Operation::Difference, 10 * 3 * 1e-5, 1e-5));
+}
+
+MINI_TEST("BRep BOP", "Turned Torus Moved By A Hair") {
+    // Where the analytic faces give no solid their NURBS are tried: those of the two tori may show no section at all, and each face then lies on both sides of the other.
+    const BRep ring = BRep::create_torus(30, 8).transformed(Xform::rotation_z(37, true));
+    MINI_CHECK(honest(ring, 6e-6, 8e-6, 0, bop::Operation::Intersection, ring.volume_exact(1e-7) - 8 * 30 * 8 * 1e-5, 1e-3));
 }
 
 MINI_TEST("BRep BOP", "Freeform Sphere Moved By A Hair") {

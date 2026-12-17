@@ -136,7 +136,7 @@ double Region::area() const {
     return 0.5 * sum;
 }
 
-bool Region::interior(Point& uv, std::vector<Point>* middles) const {
+bool Region::interior(Point& uv, std::vector<Point>* spread) const {
     // BOPTools_AlgoTools3D::PointInFace: scanlines of constant v, cut where the curves themselves cross them; across a band, of constant position around it.
     const int axis = band(), held = axis >= 0 ? axis : 1, run = 1 - held;
     const double span = axis >= 0 ? period[axis] : hi[held] - lo[held];
@@ -154,7 +154,7 @@ bool Region::interior(Point& uv, std::vector<Point>* middles) const {
         }
         return a[run] + (level - a[held]) / (b[held] - a[held]) * (b[run] - a[run]);
     };
-    double widest = 0.0;
+    double widest = 0.0, along = 0.0;
     for (double f : {0.5, 0.37, 0.63, 0.23, 0.77, 0.11, 0.89, 0.03, 0.97}) {
         const double v = lo[held] + f * span;
         std::vector<double> xs;
@@ -166,7 +166,7 @@ bool Region::interior(Point& uv, std::vector<Point>* middles) const {
                         xs.push_back(crossing(l, k, level));
                 }
         std::sort(xs.begin(), xs.end());
-        double longest = middles ? 0.0 : widest;
+        double longest = spread ? 0.0 : widest;
         Point middle;
         for (size_t k = 0; k + 1 < xs.size(); k += 2)
             if (xs[k + 1] - xs[k] > longest) {
@@ -180,9 +180,13 @@ bool Region::interior(Point& uv, std::vector<Point>* middles) const {
             }
         if (longest > widest)
             widest = longest, uv = middle;
-        if (middles && longest > 0.0)
-            middles->push_back(middle);
-        else if (!middles && widest > 0.2 * (hi[run] - lo[run]))
+        if (spread && longest > 0.0) {
+            // The middles of all the lines may lie on one line as well.
+            Point other = middle;
+            other[run] += along * longest;
+            spread->push_back(state(other) == 1 ? other : middle);
+            along = std::remainder(along + 0.618, 1.0);
+        } else if (!spread && widest > 0.2 * (hi[run] - lo[run]))
             break;
     }
     return widest > 0.0;

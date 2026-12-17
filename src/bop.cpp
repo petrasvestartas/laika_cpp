@@ -304,6 +304,18 @@ struct Builder {
         return true;
     }
 
+    /// Points of a piece spread over it
+    std::vector<Point> places(const Piece& piece) const {
+        std::vector<Point> points;
+        Point uv;
+        region_of(piece).interior(uv, &points);
+        for (Point& p : points)
+            p = ds.surface_of(ds.faces[piece.face]).point_at(p[0], p[1]);
+        return points;
+    }
+
+    bool parted = false; // two faces with the same bounds meet at a point and lie apart at others
+
     Vector normal(const Piece& piece, const Point& p) const {
         const Face& f = ds.faces[piece.face];
         const Surface& s = ds.surface_of(f);
@@ -346,13 +358,21 @@ struct Builder {
                     if (ds.surface_of(fa).kind() != Surface::Kind::Plane || sb.kind() != Surface::Kind::Plane) {
                         if (!sample(a))
                             continue;
-                        const auto [u, v] = sb.closest_parameters(a.point);
-                        // The faces as far off their surfaces as their edges are (the edge tolerances AreFacesSameDomain adds).
+                        // The faces as far off their surfaces as their edges are (the edge tolerances AreFacesSameDomain adds); a section of the two tells how well they were intersected, no more.
                         double held = 0.0;
                         for (int image : a.images)
-                            held = std::max(held, ds.block_tolerance(ds.blocks[image]));
-                        if (sb.point_at(u, v).distance(a.point) > std::max(fa.tolerance, held) + std::max(fb.tolerance, held) + std::max(ds.fuzzy, 1e-7) || region_of(b).state(Point(u, v, 0)) < 0)
+                            if (const PaveBlock& block = ds.blocks[image]; block.curve < 0 || ds.curves[block.curve].face_a != a.face || ds.curves[block.curve].face_b != b.face)
+                                held = std::max(held, ds.block_tolerance(block));
+                        const double reach = std::max(fa.tolerance, held) + std::max(fb.tolerance, held) + std::max(ds.fuzzy, 1e-7);
+                        const auto [u, v] = sb.closest_parameters(a.point);
+                        if (sb.point_at(u, v).distance(a.point) > reach || region_of(b).state(Point(u, v, 0)) < 0)
                             continue;
+                        // Faces that cross between their bounds, and no section was found, may meet right at the point.
+                        const std::vector<Point> spread = places(a);
+                        if (std::any_of(spread.begin(), spread.end(), [&](const Point& p) { return sb.distance(p) > reach; })) {
+                            parted = true;
+                            continue;
+                        }
                     }
                     a.twin = list[j];
                     b.twin = list[i];
@@ -511,12 +531,9 @@ struct Builder {
                         const brep_classify::State s = brep_classify::point(*classifier, points[k], tolerance);
                         state = s == brep_classify::State::Inside ? 1 : s == brep_classify::State::Outside ? -1 : 2;
                         on = on || s == brep_classify::State::Boundary;
-                        if (k > 0 || state != 2)
-                            continue;
-                        const Region& region = region_of(piece);
-                        for (const auto& [u, v] : {std::pair{0.37, 0.63}, std::pair{0.63, 0.31}, std::pair{0.23, 0.77}})
-                            if (const Point q(region.lo[0] + u * (region.hi[0] - region.lo[0]), region.lo[1] + v * (region.hi[1] - region.lo[1]), 0); region.state(q) == 1)
-                                points.push_back(ds.surface_of(ds.faces[piece.face]).point_at(q[0], q[1]));
+                        if (k == 0 && state == 2)
+                            for (const Point& p : places(piece))
+                                points.push_back(p);
                     }
                 } catch (const std::exception& error) {
                     report.log.push_back(std::string("classify: ") + error.what());
@@ -563,6 +580,25 @@ struct Builder {
             for (int k : group)
                 pieces[k].state = in > 0 && out > 0 && votes[k][0] != votes[k][1] ? (votes[k][0] > votes[k][1] ? 1 : -1) : state == 1 ? 1 : -1;
         }
+        // Where an edge crosses a face and no section passes, a section ends inside a piece, or faces part between their bounds, pieces may reach across the other operand uncut: each is asked again, at several places.
+        bool crossed = false;
+        const auto torn = [&](const Piece& piece) { return std::any_of(piece.internals.begin(), piece.internals.end(), [&](int i) { return ds.blocks[uses[piece.face][i].image].curve >= 0; }); };
+        if (parted || std::any_of(ds.log.begin(), ds.log.end(), [](const std::string& line) { return line.rfind("FF incomplete:", 0) == 0; }) || std::any_of(pieces.begin(), pieces.end(), torn))
+            for (Piece& piece : pieces) {
+                const brep_classify::Solid* classifier = piece.twin < 0 && !crossed ? get_solid(1 - ds.faces[piece.face].operand) : nullptr;
+                if (!classifier)
+                    continue;
+                try {
+                    for (const Point& p : places(piece)) {
+                        const brep_classify::State s = brep_classify::point(*classifier, p, std::max(ds.faces[piece.face].tolerance, 1e-7) + ds.fuzzy);
+                        crossed = crossed || s == (piece.state == 1 ? brep_classify::State::Outside : brep_classify::State::Inside);
+                    }
+                } catch (const std::exception& error) {
+                    report.log.push_back(std::string("classify: ") + error.what());
+                }
+            }
+        if (crossed)
+            report.log.push_back("classification conflict: a piece lies on both sides of the other operand");
         bool lone = false;
         for (const auto& [img, lp] : lone_sections) {
             bool benign_slit = lp.size() == 2 && lp[0] != lp[1]
@@ -1260,7 +1296,7 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
             }
         }
     }
-    if (out.failure.empty() && !result.m_solids.empty())
+    if (out.failure.empty())
         for (const std::string& line : out.log)
             if (line.rfind("EE incomplete:", 0) == 0) {
                 out.failure = "edge-edge intersection incomplete";
