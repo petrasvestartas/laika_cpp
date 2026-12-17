@@ -1118,6 +1118,15 @@ MINI_TEST("FileStep", "BRep Read Hole Across The Seam Joins The Loop") {
     MINI_CHECK(ids[0].faces == std::vector<int>({25, 89, 34, 82}) && side.wires.size() == 1);
     MINI_CHECK(wire == std::vector<int>({-64, -64, -53, -53, -16, -16, 0, 0, 0, 0, 8, 58, 69}));
 }
+MINI_TEST("FileStep", "BRep Read Edge Split On A Seam Leaves Its Pieces Only") {
+    const auto shapes = step_read_text(step_fixture("seamless_window.step"), "seamless_window_pieces.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].is_solid());
+    std::vector<int> uses(shapes[0].m_edges.size(), 0);
+    for (const BRepWire& wire : shapes[0].m_wires)
+        for (const BRepRef& edge : wire.edges)
+            uses[edge.index]++;
+    MINI_CHECK(std::count(uses.begin(), uses.end(), 2) == 11 && uses.size() == 11);
+}
 MINI_TEST("FileStep", "BRep Read Loose Circle On Cone Carries Its Distance") {
     // a circle 1e-4 wider than the cone is 1e-4 cos(semi-angle) from it along the normal, enlarged by BRepLib_ValidateEdge::UpdateTolerance
     const auto shapes = step_read_text(step_fixture("loose_cone.step"), "loose_cone.step");

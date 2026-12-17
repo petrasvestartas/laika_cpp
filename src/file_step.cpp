@@ -4688,6 +4688,35 @@ public:
         return brep.add_vertex(p);
     }
 
+    /// The split edges that no wire holds any more taken out, the others renumbered.
+    void drop_split_edges(StepIds& ids) {
+
+        std::vector<int> index(brep.m_edges.size(), 0);
+
+        for (const auto& [edge, pieces] : splits)
+            index[edge] = -1;
+
+        for (const BRepWire& w : brep.m_wires)
+            for (const BRepRef& e : w.edges)
+                index[e.index] = 0;
+
+        int count = 0;
+
+        for (size_t e = 0; e < index.size(); e++)
+            if (index[e] == 0) {
+                index[e] = count;
+                std::swap(brep.m_edges[count], brep.m_edges[e]);
+                std::swap(ids.edges[count++], ids.edges[e]);
+            }
+
+        brep.m_edges.resize(count);
+        ids.edges.resize(count);
+
+        for (BRepWire& w : brep.m_wires)
+            for (BRepRef& e : w.edges)
+                e.index = index[e.index];
+    }
+
     /// Loops of a face on a turned surface that close around the axis with no seam (as some exporters write them; other loops stay holes) joined through a seam (generator or meridian) used both ways, as ShapeFix_Face::FixMissingSeam does:
     /// two such loops at a vertex both have, else at the vertex whose angle lies nearest 0 (the other loop split there), the nearest 0 first; one such loop on a sphere to the pole it turns around, a degenerated edge there; unchanged otherwise.
     void join_seamless(std::vector<Loop>& loops, const AnFace& an, const std::vector<int>& bound_refs = {}) {
@@ -6646,6 +6675,8 @@ public:
 
         for (const auto& [edge, cut] : splits)
             ids.edges[std::get<0>(cut)] = ids.edges[std::get<1>(cut)] = -std::abs(ids.edges[edge]);
+
+        drop_split_edges(ids);
 
         if (sent->has("CLOSED_SHELL"))
             orient_shell(brep, face_refs);
