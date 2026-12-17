@@ -2058,7 +2058,7 @@ std::vector<P3> conic_hits(const laika_cpp::Curve& a, const laika_cpp::Curve& b,
     return out;
 }
 
-// Vectors whose hull, and that of their opposites, holds every derivative of a curve; a far one where none is known.
+// Vectors whose hull, and that of their opposites, holds every derivative of a curve; far ones along all three axes where none is known.
 std::vector<xyz> hodograph(const laika_cpp::Curve& c) {
     if (c.kind() == laika_cpp::Curve::Kind::Line)
         return {xyz(c.x())};
@@ -2067,7 +2067,7 @@ std::vector<xyz> hodograph(const laika_cpp::Curve& c) {
         return {a + b, a - b};
     }
     if (c.kind() != laika_cpp::Curve::Kind::Nurbs || c.nurbs().is_rational())
-        return {{1e150, 1e150, 1e150}};
+        return {{1e150, 0, 0}, {0, 1e150, 0}, {0, 0, 1e150}};
     const NurbsCurve& n = c.nurbs();
     std::vector<xyz> out;
     for (int i = 0; i + 1 < n.cv_count(); ++i)

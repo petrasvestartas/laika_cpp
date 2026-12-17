@@ -538,13 +538,34 @@ MINI_TEST("Bop FF", "Torus Patch Grazed Past Its Crest") {
     }
 }
 
+// A face over the whole domain of a surface.
+BRep face(const Surface& s) {
+    BRep b = patch(s.nurbs());
+    b.m_surfaces[0] = s;
+    return b;
+}
+
+// The length of the sections of two surfaces where dense samples lie in both their domains.
+double length_inside(const Surface& a, const Surface& b) {
+    double sum = 0.0;
+    for (const intersection_analytic::Section& s : intersection_analytic::surface_surface(a, b, 1e-7).curves) {
+        const int n = 60000;
+        const auto [t0, t1] = s.curve.domain();
+        for (int k = 0; k < n; ++k) {
+            const Point p = s.curve.point_at(t0 + (t1 - t0) * (k + 0.5) / n);
+            bool in = true;
+            for (const Surface* f : {&a, &b}) {
+                const std::pair<double, double> uv = f->closest_parameters(p);
+                in = in && uv.first <= f->domain(0).second && uv.first >= f->domain(0).first && Curve::wrapped(uv.second, f->domain(1).first, f->period(1)) <= f->domain(1).second && uv.second >= (f->period(1) > 0 ? -1e300 : f->domain(1).first);
+            }
+            sum += in ? s.curve.point_at(t0 + (t1 - t0) * k / n).distance(s.curve.point_at(t0 + (t1 - t0) * (k + 1) / n)) : 0.0;
+        }
+    }
+    return sum;
+}
+
 MINI_TEST("Bop FF", "Sections Lie Where Dense Samples Are In Both Boxes") {
     // A section is searched for the pieces inside the boxes of both faces, the ranges that cannot hold one left out: its length is that of its samples in both.
-    const auto face = [](const Surface& s) {
-        BRep b = patch(s.nurbs());
-        b.m_surfaces[0] = s;
-        return b;
-    };
     const Point o(0.1, -0.2, 0.05);
     const Vector z(0.1, 0.2, 1), x(1, 0, 0);
     const std::vector<Surface> rounds = {Surface::cylinder(o, z, x, 1, {0.4, 2.9, -0.7, 0.9}), Surface::cone(o, z, x, 1, 0.4, {0.4, 5.1, -0.9, 0.8}),
@@ -554,21 +575,7 @@ MINI_TEST("Bop FF", "Sections Lie Where Dense Samples Are In Both Boxes") {
             const double tilt = 0.21 * i;
             const Surface plane = Surface::plane(Point(0.1, 0.2, 0.7 * std::sin(1.7 * i)), Vector(std::sin(tilt), 0.3, std::cos(tilt)), Vector(0, 1, 0.1), {-1.5, 0.8, -1.2, 1.4});
             const bop_ff::Result r = bop_ff::intersect(face(round), 0, face(plane), 0, 0.0);
-            double expected = 0.0;
-            for (const intersection_analytic::Section& s : intersection_analytic::surface_surface(round, plane, 1e-7).curves) {
-                const int n = 60000;
-                const auto [t0, t1] = s.curve.domain();
-                for (int k = 0; k < n; ++k) {
-                    const Point p = s.curve.point_at(t0 + (t1 - t0) * (k + 0.5) / n);
-                    bool in = true;
-                    for (const Surface* f : {&round, &plane}) {
-                        const std::pair<double, double> uv = f->closest_parameters(p);
-                        in = in && uv.first <= f->domain(0).second && uv.first >= f->domain(0).first && Curve::wrapped(uv.second, f->domain(1).first, f->period(1)) <= f->domain(1).second && uv.second >= (f->period(1) > 0 ? -1e300 : f->domain(1).first);
-                    }
-                    expected += in ? s.curve.point_at(t0 + (t1 - t0) * k / n).distance(s.curve.point_at(t0 + (t1 - t0) * (k + 1) / n)) : 0.0;
-                }
-            }
-            MINI_CHECK(std::abs(length(r) - expected) < 3e-3 && worst_fit(face(round), 0, face(plane), 0, r) <= 1.0);
+            MINI_CHECK(std::abs(length(r) - length_inside(round, plane)) < 3e-3 && worst_fit(face(round), 0, face(plane), 0, r) <= 1.0);
         }
     // Pieces narrower than the samples of a section: an ellipse whose lowest point dips into a cylinder's patch.
     const BRep drum = face(Surface::cylinder(Point(0, 0, 0), Vector(0, 0, 1), Vector(0, 1, 0), 1, {0, 2 * Tolerance::PI, 0, 2}));
@@ -578,6 +585,21 @@ MINI_TEST("Bop FF", "Sections Lie Where Dense Samples Are In Both Boxes") {
         const double half = std::acos(1 - std::max(depth, 0.0));
         MINI_CHECK(std::abs(length(r) - 2 * half - half * half * half / 3) < 2e-5);
     }
+}
+
+MINI_TEST("Bop FF", "Parabolas And Hyperbolas Leave And Enter A Box Along Any Axis") {
+    // No bound is known for how fast these run: none may be read off an axis of the plane that happens to be square to some vector.
+    const Surface cone = Surface::cone(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 1, Tolerance::PI / 4, {0.1, 6.2, -1.3, 6});
+    int parabolas = 0, hyperbolas = 0;
+    for (const auto& [z, x] : {std::pair{Vector(-1, 0, -1), Vector(0, 1, 0)}, {Vector(1, 1, 0), Vector(1, -1, 0)}, {Vector(1, 1, 1), Vector(1, 0, -1)}, {Vector(0, 1, 0), Vector(1, 0, 1)}})
+        for (const std::array<double, 4>& box : {std::array{-3.0, 3.0, -2.0, 3.0}, {-3.0, 3.0, 0.4, 1.1}, {0.3, 1.2, -3.0, 3.0}, {-1.2, -0.3, -3.0, -0.4}}) {
+            const Surface plane = Surface::plane(Point(0.2, 0.3, 0.1), z, x, box);
+            for (const intersection_analytic::Section& s : intersection_analytic::surface_surface(cone, plane, 1e-7).curves)
+                (s.curve.kind() == Curve::Kind::Parabola ? parabolas : hyperbolas) += s.curve.kind() >= Curve::Kind::Parabola;
+            const bop_ff::Result r = bop_ff::intersect(face(cone), 0, face(plane), 0, 0.0);
+            MINI_CHECK(std::abs(length(r) - length_inside(cone, plane)) < 3e-3 && worst_fit(face(cone), 0, face(plane), 0, r) <= 1.0);
+        }
+    MINI_CHECK(parabolas > 0 && hyperbolas > 0);
 }
 
 MINI_TEST("Bop FF", "Patches Clear Of Each Other And Patches That Cross") {
