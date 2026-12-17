@@ -4,6 +4,7 @@
 #include "brep_measure.h"
 #include "brep_measure_polynomial.h"
 #include "brep_measure_plane.h"
+#include "brep_sweep.h"
 #include "file_step.h"
 #include "mini_test.h"
 #include "xform.h"
@@ -544,6 +545,25 @@ MINI_TEST("BRep Native Measure", "Loose Face Is Closed To Its Edges") {
         plane.transform(Xform::translation(out[0], out[1], out[2]));
         MINI_CHECK(std::abs(brep_measure::volume(loose, 1e-10) - 24 * 1.01) <= 24e-10);
     }
+}
+
+MINI_TEST("BRep Native Measure", "Short Arc Crossing A Bound Right At Its Start") {
+    // a ring sector 1e-4 rad wide, the bottom arcs' pcurves bulging 1e-8 over their cylinders' lower bound, which they cross 5e-13 rad from the start
+    BRep sector = brep_sweep::revolve(brep_sweep::face(brep_sweep::polygon({Point(1, 0, 0), Point(2, 0, 0), Point(2, 0, 1), Point(1, 0, 1)})), Point(0, 0, 0), Vector(0, 0, 1), 1e-4);
+    int altered = 0;
+    for (const auto& edge : sector.m_edges)
+        for (const auto& use : edge.pcurves) {
+            const auto [first, last] = sector.m_curves_2d[use.curve_2d_index].domain();
+            const Point a = sector.m_curves_2d[use.curve_2d_index].point_at(first), b = sector.m_curves_2d[use.curve_2d_index].point_at(last);
+            if (sector.m_surfaces[use.surface_index].kind() != Surface::Kind::Cylinder || a[1] != 0.0 || b[1] != 0.0)
+                continue;
+            NurbsCurve bulge = NurbsCurve::create(false, 2, {Point(a[0], -2e-16, 0), Point(0.5 * (a[0] + b[0]), 2e-8, 0), Point(b[0], 0, 0)});
+            bulge.set_domain(first, last);
+            sector.m_curves_2d[use.curve_2d_index] = Curve2d(bulge);
+            altered++;
+        }
+    MINI_CHECK(altered == 2);
+    MINI_CHECK(std::abs(sector.volume_exact() - 1.5e-4) < 1.5e-11);
 }
 
 MINI_TEST("BRep Native Measure", "Volume Closure") {
