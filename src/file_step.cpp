@@ -3040,6 +3040,29 @@ static Point chart_eval(const AnFace& an, const Window& w, const Point& q) {
     return an_eval(an, angle_of_chart_u(q[0], w.su0), angular ? angle_of_chart_u(q[1], w.sv0) : q[1]);
 }
 
+/// Twice the area the samples of a loop enclose, positive where it runs counterclockwise.
+static double loop_area(const Loop& lp) {
+
+    double a = 0.0;
+    Point before = lp.edges.back().reversed ? lp.edges.back().uv.front() : lp.edges.back().uv.back();
+
+    for (const LoopEdge& le : lp.edges)
+        for (size_t m = 0; m < le.uv.size(); m++) {
+            const Point& p = le.uv[le.reversed ? le.uv.size() - 1 - m : m];
+            a += before[0] * p[1] - p[0] * before[1];
+            before = p;
+        }
+
+    return a;
+}
+
+/// Whether a loop runs along one edge there and back: it has its seam already.
+static bool seamed(const Loop& lp) {
+    return std::any_of(lp.edges.begin(), lp.edges.end(), [&](const LoopEdge& le) {
+        return std::count_if(lp.edges.begin(), lp.edges.end(), [&](const LoopEdge& other) { return other.edge_idx == le.edge_idx; }) > 1;
+    });
+}
+
 /// Edges of a loop shifted by whole turns so each meets the one before, from an edge leaving a pole or apex on: the angle is free there, so the loop closes through it.
 /// An outer loop runs counterclockwise.
 static void align_at_poles(Loop& lp, const AnFace& an, bool outer, bool fallback_lune = false) {
@@ -3067,24 +3090,10 @@ static void align_at_poles(Loop& lp, const AnFace& an, bool outer, bool fallback
     for (size_t i = 1; first < count && i < count; i++)
         last = at_pole((first + i) % count) ? (first + i) % count : last;
 
-    const auto area = [&]() {
-        double a = 0.0;
-        Point before = lp.edges.back().reversed ? lp.edges.back().uv.front() : lp.edges.back().uv.back();
-
-        for (const LoopEdge& le : lp.edges)
-            for (size_t m = 0; m < le.uv.size(); m++) {
-                const Point& p = le.uv[le.reversed ? le.uv.size() - 1 - m : m];
-                a += before[0] * p[1] - p[0] * before[1];
-                before = p;
-            }
-
-        return a;
-    };
-
     const bool lune = last != first && (outer || (fallback_lune && std::abs(start(last)[1] - start(first)[1]) > 0.5 * PI));
 
     for (double turn : {2.0 * PI, -4.0 * PI})
-        if (lune && area() < 0.0)
+        if (lune && loop_area(lp) < 0.0)
             for (size_t k = last; k != first; k = (k + 1) % count)
                 for (Point& p : lp.edges[k].uv)
                     p[0] += turn;
@@ -4544,7 +4553,7 @@ public:
         return st;
     }
 
-    /// Seam at angle s of a turned surface from the feet of a to b on it (the iso line ShapeFix_Face::FixMissingSeam inserts): the generator of a cylinder or cone, the meridian arc of a sphere or torus.
+    /// Seam at angle s of a turned surface from the feet of a to b on it (the iso line ShapeFix_Face::FixMissingSeam inserts): the generator of a cylinder or cone, the meridian arc of a sphere or torus, its whole circle where a is b.
     static NurbsCurve seam_curve(const AnFace& an, double s, const Point& a, const Point& b) {
 
         const Point pa = an_eval(an, s, std::get<1>(an_st_of(an, a)));
@@ -4560,7 +4569,7 @@ public:
         meridian.az = meridian.ax.cross(meridian.ay);
         meridian.ok = true;
 
-        return circle_nurbs(meridian, an.kind == 4 ? an.radius : an.r2, pa, pb, 0, true);
+        return circle_nurbs(meridian, an.kind == 4 ? an.radius : an.r2, pa, pb, 0, a.distance(b) > 0.0);
     }
 
     /// Split the edge of a loop that crosses angle s (about the axis of an) there, for this loop and, through splits, for every other use.
@@ -4662,6 +4671,23 @@ public:
             }
     }
 
+    /// Vertex at p: that of a VERTEX_LOOP bound within the file's uncertainty of it, else a new one.
+    int bound_vertex(const std::vector<int>& bound_refs, const Point& p) {
+
+        for (int bid : bound_refs) {
+            const int vref = vertex_loop_ref(r, bid);
+            const auto vpt = vref > 0 ? r.get_vertex_point(vref) : std::nullopt;
+
+            if (vpt && vpt->distance(p) <= std::max(tolerance, r.uncertainty())) {
+                const int vertex = get_vertex(vref);
+                reach[vertex] = std::max(reach[vertex], brep.m_vertices[vertex].point.distance(p));
+                return vertex;
+            }
+        }
+
+        return brep.add_vertex(p);
+    }
+
     /// Loops of a face on a turned surface that close around the axis with no seam (as some exporters write them; other loops stay holes) joined through a seam (generator or meridian) used both ways, as ShapeFix_Face::FixMissingSeam does:
     /// two such loops at a vertex both have, else at the vertex whose angle lies nearest 0 (the other loop split there), the nearest 0 first; one such loop on a sphere to the pole it turns around, a degenerated edge there; unchanged otherwise.
     void join_seamless(std::vector<Loop>& loops, const AnFace& an, const std::vector<int>& bound_refs = {}) {
@@ -4686,12 +4712,7 @@ public:
             const double t = (lp.edges.back().reversed ? lp.edges.back().uv.front() : lp.edges.back().uv.back())[0] -
                 (lp.edges.front().reversed ? lp.edges.front().uv.back() : lp.edges.front().uv.front())[0];
 
-            // A loop that runs along one edge there and back has its seam already.
-            const bool seamed = std::any_of(lp.edges.begin(), lp.edges.end(), [&](const LoopEdge& le) {
-                return std::count_if(lp.edges.begin(), lp.edges.end(), [&](const LoopEdge& other) { return other.edge_idx == le.edge_idx; }) > 1;
-            });
-
-            if (std::abs(std::abs(t) - 2.0 * PI) <= 1e-2 && !seamed) {
+            if (std::abs(std::abs(t) - 2.0 * PI) <= 1e-2 && !seamed(lp)) {
                 around.push_back(k);
                 turn = t;
             }
@@ -4762,26 +4783,7 @@ public:
         const auto height = [&](const Point& p) { return std::get<1>(an_st_of(an, p)); };
         const Point pa = foot(a.edges[i]);
         const Point pb = b.edges.empty() ? pole : foot(b.edges[j]);
-        int pole_vertex = -1;
-
-        if (b.edges.empty()) {
-            const double lim = std::max(tolerance, r.uncertainty());
-
-            for (int bid : bound_refs) {
-                const int vref = vertex_loop_ref(r, bid);
-                const auto vpt = vref > 0 ? r.get_vertex_point(vref) : std::nullopt;
-
-                if (vpt && vpt->distance(pole) <= lim) {
-                    pole_vertex = get_vertex(vref);
-                    reach[pole_vertex] = std::max(reach[pole_vertex], brep.m_vertices[pole_vertex].point.distance(pole));
-                    break;
-                }
-            }
-
-            if (pole_vertex < 0)
-                pole_vertex = brep.add_vertex(pole);
-        }
-
+        const int pole_vertex = b.edges.empty() ? bound_vertex(bound_refs, pole) : -1;
         std::vector<LoopEdge> halves[2];
         std::vector<Point> cuts = {pa, pb};
         std::vector<int> ends = {start(a.edges[i]), b.edges.empty() ? pole_vertex : start(b.edges[j])};
@@ -4876,6 +4878,105 @@ public:
         loops.erase(std::remove_if(loops.begin(), loops.end(), [](const Loop& lp) { return lp.edges.empty(); }), loops.end());
     }
 
+    /// ShapeFix_Face::FixAddNaturalBound: loops on a sphere or torus that all run clockwise, none along a seam or through a pole, are holes of the whole surface. Its outer loop is the
+    /// natural bound, the seam from pole to pole and back, on a torus the two seams, at angle 0 where no hole is, else in the middle of the widest gap between them.
+    void add_natural_bound(std::vector<Loop>& loops, const AnFace& an, const std::vector<int>& bound_refs) {
+
+        const double turn = 2.0 * PI;
+
+        if (an.kind < 4 || loops.empty())
+            return;
+
+        for (const Loop& lp : loops) {
+            const LoopEdge &first = lp.edges.front(), &last = lp.edges.back();
+            const Vector open = (last.reversed ? last.uv.front() : last.uv.back()) - (first.reversed ? first.uv.back() : first.uv.front());
+            const auto [s0, s1, t0, t1] = loop_bounds(lp);
+
+            if (std::max(std::abs(open[0]), std::abs(open[1])) > PI || !(loop_area(lp) < 0.0) || seamed(lp) || (an.kind == 4 && std::max(-t0, t1) > PI_2 - 1e-9))
+                return;
+        }
+
+        // The angle of the seam across direction d; NAN where the holes cover the whole turn.
+        const auto free_angle = [&](int d) {
+            std::vector<std::pair<double, double>> spans;
+
+            for (const Loop& lp : loops) {
+                const auto [s0, s1, t0, t1] = loop_bounds(lp);
+                const double lo = d == 0 ? s0 : t0, from = lo - turn * std::floor(lo / turn);
+                spans.push_back({from, from + (d == 0 ? s1 : t1) - lo});
+            }
+
+            std::sort(spans.begin(), spans.end());
+            const size_t n = spans.size();
+            double end = -INFINITY, width = 0.0, best = NAN;
+
+            // Gaps of the second turn: the spans that reach over the first are known there.
+            for (size_t k = 0; k <= 2 * n; k++) {
+                const double next = spans[k % n].first + turn * (k / n), zero = turn * std::ceil(end / turn);
+
+                if (k > n && end + 1e-6 < zero && zero < next - 1e-6)
+                    return 0.0;
+
+                if (k > n && next - end > width) {
+                    width = next - end;
+                    best = end + 0.5 * width;
+                }
+
+                end = std::max(end, spans[k % n].second + turn * (k / n));
+            }
+
+            return best;
+        };
+        const double s = free_angle(0), t = an.kind == 5 ? free_angle(1) : 0.0;
+
+        if (std::isnan(s) || std::isnan(t))
+            throw std::runtime_error("the holes of a whole sphere or torus leave no angle free for its seam");
+
+        Loop whole;
+        whole.is_outer = whole.projected = true;
+        const auto run = [&](int edge, bool reversed, double shift) {
+            LoopEdge le;
+            le.edge_idx = edge;
+            le.reversed = reversed;
+            le.uv = use_st(an, whole, edge, reversed);
+            shift_loop_edge(le, shift, 0.0);
+            whole.edges.push_back(le);
+        };
+
+        if (an.kind == 4) {
+            const Point south = an_eval(an, s, -PI_2), north = an_eval(an, s, PI_2);
+            const int lower = bound_vertex(bound_refs, south), upper = bound_vertex(bound_refs, north);
+            const int seam = brep.add_edge(brep.add_curve_3d(seam_curve(an, s, south, north)), lower, upper);
+            run(seam, true, 0.0);
+            run(seam, false, turn);
+        } else {
+            const Point corner = an_eval(an, s, t);
+            const int vertex = bound_vertex(bound_refs, corner);
+            Axis2 ring = an.a;
+            ring.origin = ring.origin + ring.az * (an.r2 * std::sin(t));
+            const int around = brep.add_edge(brep.add_curve_3d(circle_nurbs(ring, an.radius + an.r2 * std::cos(t), corner, corner)), vertex, vertex);
+            const int tube = brep.add_edge(brep.add_curve_3d(seam_curve(an, s, corner, corner)), vertex, vertex);
+
+            for (const bool reversed : {false, true}) {
+                run(around, reversed, 0.0);
+                run(tube, reversed, 0.0);
+            }
+        }
+
+        const auto from = loop_bounds(whole);
+
+        for (Loop& lp : loops) {
+            const auto at = loop_bounds(lp);
+            lp.is_outer = false;
+
+            for (LoopEdge& le : lp.edges)
+                shift_loop_edge(le, -turn * std::floor((std::get<0>(at) - std::get<0>(from)) / turn),
+                    an.kind == 5 ? -turn * std::floor((std::get<2>(at) - std::get<2>(from)) / turn) : 0.0);
+        }
+
+        loops.insert(loops.begin(), whole);
+    }
+
     /// Loops of an analytic face, each edge use with canonical (s, t) samples of its curve unwrapped along the traversal; inner loops shifted by whole turns onto the outer one.
     std::vector<Loop> analytic_loops(const std::vector<int>& bound_refs, bool same_sense, const AnFace& an) {
 
@@ -4911,6 +5012,7 @@ public:
             align_at_poles(lp, an, lp.is_outer || bound_refs.size() == 1, none_outer);
 
         join_seamless(loops, an, bound_refs);
+        add_natural_bound(loops, an, bound_refs);
         pick_outer_loop(loops);
         split_seams(loops, 2.0 * PI, an.kind == 5 ? 2.0 * PI : 0.0);
         center_inner_loops(loops, 2.0 * PI);

@@ -1529,6 +1529,34 @@ MINI_TEST("FileStep", "Hollow Solid Writes And Reads Back As BRepWithVoids") {
     MINI_CHECK(read[0].solid_count() == 1 && read[0].shell_count() == 2 && read[0].face_count() == 12);
     MINI_CHECK(std::abs(read[0].volume_exact() - 784.0) < 1e-8 && std::abs(read[0].volume() - 784.0) < 1e-4);
 }
+MINI_TEST("FileStep", "BRep Read Sphere And Torus Bounded By Holes Alone") {
+    // a unit sphere cut at x = 1/2, the circle across the sphere's angle 0: its sense on the sphere tells the cap from the ball, with or without a VERTEX_LOOP
+    const double pi = 3.14159265358979323846;
+    const std::string cut =
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(0.5,0.,0.));#3=CARTESIAN_POINT('',(0.5,0.,0.8660254037844386));#4=DIRECTION('',(0.,0.,1.));\n"
+        "#5=DIRECTION('',(1.,0.,0.));#6=AXIS2_PLACEMENT_3D('',#1,#4,#5);#7=AXIS2_PLACEMENT_3D('',#2,#5,#4);#8=SPHERICAL_SURFACE('',#6,1.);#9=PLANE('',#7);\n"
+        "#10=CIRCLE('',#7,0.8660254037844386);#11=VERTEX_POINT('',#3);#12=EDGE_CURVE('',#11,#11,#10,.T.);#13=ORIENTED_EDGE('',*,*,#12,.F.);\n"
+        "#14=ORIENTED_EDGE('',*,*,#12,.T.);#15=EDGE_LOOP('',(#13));#16=EDGE_LOOP('',(#14));#17=CARTESIAN_POINT('',(0.,0.,1.));#18=VERTEX_POINT('',#17);\n"
+        "#19=VERTEX_LOOP('',#18);#20=FACE_BOUND('',#19,.T.);#21=FACE_BOUND('',#15,.T.);#22=FACE_BOUND('',#16,.T.);#23=CLOSED_SHELL('',(#24,#25));\n"
+        "#26=MANIFOLD_SOLID_BREP('',#23);\n";
+    const std::string end = "ENDSEC;\nEND-ISO-10303-21;\n", disc = "#25=ADVANCED_FACE('',(#22),#9,.T.);\n";
+    const std::pair<std::string, double> solids[] = {{"#24=ADVANCED_FACE('',(#22),#8,.T.);#25=ADVANCED_FACE('',(#21),#9,.F.);\n", 5.0 * pi / 24.0},
+        {"#24=ADVANCED_FACE('',(#21),#8,.T.);" + disc, 9.0 * pi / 8.0}, {"#24=ADVANCED_FACE('',(#20,#21),#8,.T.);" + disc, 9.0 * pi / 8.0}};
+    for (const auto& [faces, volume] : solids) {
+        const std::vector<BRep> read = step_read_text(cut + faces + end, "cut_sphere.step");
+        MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid() && read[0].face_count() == 2);
+        MINI_CHECK(std::abs(read[0].volume_exact() - volume) < 1e-8);
+    }
+    // a dent on top of a torus, off both its seams, which the writer gives as a VERTEX_LOOP
+    const BRep dented = bop::apply(BRep::create_torus(2, 0.5), BRep::create_sphere(0.25).transformed(Xform::translation(-2, 0, 0.5)), bop::Operation::Difference);
+    const std::string path = serialization_path("dented_torus.step");
+    MINI_CHECK(file_step::write_file_step_brep(dented, path));
+    const std::vector<BRep> read = file_step::read_file_step_breps(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid() && read[0].face_count() == 2);
+    MINI_CHECK(dented.volume_exact() > 9.8 && std::abs(read[0].volume_exact() - dented.volume_exact()) < 1e-7);
+}
 MINI_TEST("FileStep", "SurfaceOfRevolution With Circle And Line Profiles") {
     const double pi = 3.14159265358979323846;
     const auto read_inline = [](const std::string& name, const std::string& data) {
