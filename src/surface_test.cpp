@@ -2,6 +2,7 @@
 #include "primitives.h"
 #include "surface.h"
 #include <cmath>
+#include <limits>
 
 using namespace laika_cpp::mini_test;
 
@@ -292,6 +293,14 @@ MINI_TEST("Surface", "Bare Coordinates") {
                 for (size_t k = 0; k < d.size(); ++k)
                     MINI_CHECK((bare[k] - xyz(d[k])).length() <= 1e-12 * (1.0 + d[k].magnitude()));
             }
+}
+
+MINI_TEST("Surface", "Broken Freeform Point") {
+    NurbsSurface broken = Primitives::cylinder_surface(0, 0, 0, 1, 2);
+    broken.set_cv(0, 0, Point(std::numeric_limits<double>::quiet_NaN(), 0, 0));
+    const Surface s(broken);
+    const double u = s.domain(0).first, v = s.domain(1).first;
+    MINI_CHECK(s.point(u, v).length() == 0.0 && s.point_at(u, v).distance(Point(0, 0, 0)) == 0.0);
 }
 
 MINI_TEST("Surface", "Sweep Closest Parameters") {

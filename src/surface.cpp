@@ -214,7 +214,7 @@ std::array<double, 6> Surface::profile(double v) const {
 
 xyz Surface::point(double u, double v) const {
     if (m_kind == Kind::Nurbs)
-        return m_nurbs->point(u, v);
+        return m_nurbs->point_at(u, v);
     if (m_profile)
         return sweep_evaluate(u, v, 0)[0];
     const xyz o = m_origin, x = m_x, y = m_y;
