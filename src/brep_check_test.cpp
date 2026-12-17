@@ -247,6 +247,18 @@ MINI_TEST("BRep Check", "Sliver Thinner Than Its Tolerance Is Not Inside Out") {
     }
 }
 
+MINI_TEST("BRep Check", "Solid Inside Out However Loose Or Round") {
+    // a plate a hundredth thick whose edges are known to a tenth, and a ring that closes both ways, which the samples of no loop weigh
+    BRep plate = BRep::create_box(2, 2, 1e-2);
+    for (BRepEdge& edge : plate.m_edges)
+        edge.tolerance = 0.1;
+    for (BRep b : {plate, BRep::create_torus(3, 1)}) {
+        MINI_CHECK(!brep_check::check(b).has(Status::SolidInsideOut));
+        b.m_solids[0].shells[0].orientation = brep_reverse(b.m_solids[0].shells[0].orientation);
+        MINI_CHECK(brep_check::check(b).has(Status::SolidInsideOut));
+    }
+}
+
 MINI_TEST("BRep Check", "Degenerated Without PCurve") {
     BRep b = BRep::create_sphere(1);
     b.m_edges[degenerated(b)].pcurves.clear();
