@@ -328,6 +328,21 @@ MINI_TEST("Intersection Analytic", "Torus Loop Through Its Start") {
     }
 }
 
+MINI_TEST("Intersection Analytic", "Touch Met With Rounding") {
+    // A plane on the outermost point of a torus, and two cylinders side by side, crossed: one point, whichever way their places are rounded.
+    const Surface torus = surface(Kind::Torus, Point(0, 0, 0), Z, 25, 5), plane = surface(Kind::Plane, Point(30, 0, 0), X);
+    const Surface post = surface(Kind::Cylinder, Point(0, 0, 0), Z, 5), bar = surface(Kind::Cylinder, Point(8, 0, 0), Point(0, 1, 0), 3);
+    for (double turn : {0.1, 0.7, 1.9, 2.6, 4.1, 5.3}) {
+        const Xform motion = Xform::translation(124 * turn, -215, 5.5) * Xform::rotation(Vector(0.3, -0.5 + turn, 0.8), turn);
+        const Result flat = surface_surface(torus.transformed(motion), plane.transformed(motion), 3e-7), round = surface_surface(post.transformed(motion), bar.transformed(motion), 3e-7);
+        MINI_CHECK(kinds(flat, {}, 1) && flat.points[0].tangent && flat.points[0].point.distance(Point(30, 0, 0).transformed(motion)) < 3e-7);
+        MINI_CHECK(kinds(round, {}, 1) && round.points[0].tangent && round.points[0].point.distance(Point(5, 0, 0).transformed(motion)) < 3e-7);
+    }
+    // Cylinders of radius 1000 that overlap by 1e-10 meet at 4e-7 all round a loop 9e-4 wide: it stays.
+    const Result loop = surface_surface(surface(Kind::Cylinder, Point(0, 0, 0), Z, 1000), surface(Kind::Cylinder, Point(2000 - 1e-10, 0, 0), Point(0, 1, 0), 1000), 3e-7);
+    MINI_CHECK(kinds(loop, {Shape::Nurbs}) && std::abs(loop.curves[0].curve.point_at(loop.curves[0].curve.domain().first).distance(Point(1000, 0, 0)) - std::sqrt(2e-7)) < 2e-6);
+}
+
 MINI_TEST("Intersection Analytic", "Exact Sections") {
     // A cylinder and a cone about one sphere meet in two ellipses.
     const double a = pi / 6;

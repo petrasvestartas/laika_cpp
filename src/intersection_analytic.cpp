@@ -1368,9 +1368,11 @@ struct Builder {
                 if (std::abs(cosine) < 1.0)
                     cuts.insert(cuts.end(), {std::acos(cosine), two_pi - std::acos(cosine)});
             }
-            if ((loop(0.0) - loop(Tolerance::PI)).length() <= tol && (loop(0.5 * Tolerance::PI) - loop(1.5 * Tolerance::PI)).length() <= tol) {
-                if (inside(loop(0.0)))
-                    point(loop(0.0), true);
+            // So is one whose discriminant only comes up to zero, met with rounding.
+            const double wide = std::max((loop(0.0) - loop(Tolerance::PI)).length(), (loop(0.5 * Tolerance::PI) - loop(1.5 * Tolerance::PI)).length()), most = turning(from, to, -1.0);
+            if (wide <= tol || (wide <= std::sqrt(tol) && touching(most))) {
+                if (const xyz p = pencil.point(most, 0); inside(p))
+                    point(p, true);
             } else {
                 arcs(loop, cuts);
             }
