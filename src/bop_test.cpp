@@ -573,6 +573,25 @@ MINI_TEST("BRep BOP", "Solid In The Cavity Of A Solid") {
     MINI_CHECK(std::abs(both.volume_exact() - 4.0 / 3.0 * Tolerance::PI * (1000 - 512 + 216 - 64)) < 1e-4);
 }
 
+MINI_TEST("BRep BOP", "Block Through A Wall Without Thickness") {
+    // A pocket down to the plane of the bottom: its floor and the bottom are one over the other, facing apart, and the block's sides cross both. Which of the two a side meets first tells nothing.
+    const auto square = [](double lo, double hi, double z) { return Polyline(std::vector<Point>{Point(lo, lo, z), Point(hi, lo, z), Point(hi, hi, z), Point(lo, hi, z), Point(lo, lo, z)}); };
+    std::vector<Polyline> faces = {square(0, 30, 0), square(10, 20, 0), square(0, 30, 10)};
+    for (const auto& [lo, hi] : {std::pair{0.0, 30.0}, std::pair{10.0, 20.0}})
+        for (const auto& [x0, y0, x1, y1] : {std::array{lo, lo, hi, lo}, std::array{hi, lo, hi, hi}, std::array{hi, hi, lo, hi}, std::array{lo, hi, lo, lo}})
+            faces.emplace_back(std::vector<Point>{Point(x0, y0, 0), Point(x1, y1, 0), Point(x1, y1, 10), Point(x0, y0, 10), Point(x0, y0, 0)});
+    const BRep tub = BRep::from_polylines(faces, {{}, {}, {square(10, 20, 10)}}), block = moved(BRep::create_box(25, 6, 10), 27.5, 15, 0);
+    MINI_CHECK(std::abs(tub.volume_exact() - 8000) < 1e-6);
+    const std::array<bop::Operation, 4> operations = {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference};
+    const std::array<double, 4> volumes = {300, 8000 + 1500 - 300, 8000 - 300, 1500 - 300};
+    for (int i = 0; i < 4; ++i) {
+        bop::Report report;
+        const BRep result = bop::apply(tub, block, operations[i], 0.0, &report);
+        MINI_CHECK(report.solid && report.failure.empty());
+        MINI_CHECK(std::abs(result.volume_exact() - volumes[i]) < 1e-6);
+    }
+}
+
 MINI_TEST("BRep BOP", "Piece Sampled Where It Touches") {
     // A ball inscribed in a cube: the ball's face is sampled at (-5, 0, 0), where it touches a face of the cube, which tells nothing; it is asked at other places. The cavity touches the shell around it in six points and is still its cavity.
     const BRep cube = BRep::create_box(10, 10, 10), ball = BRep::create_sphere(5);

@@ -430,7 +430,11 @@ struct Builder {
                 for (const Side& q : sides)
                     if (ds.faces[pieces[q.piece].face].operand != ds.faces[pieces[p.piece].face].operand && (!nearest || p.inward.dot(q.inward) > p.inward.dot(nearest->inward)))
                         nearest = &q;
-                const double height = nearest ? p.inward.dot(nearest->outward) : 0.0;
+                // A wall without thickness, or a cusp, leaves the edge as two faces that say the opposite: it tells nothing.
+                const bool doubled = nearest && std::any_of(sides.begin(), sides.end(), [&](const Side& q) {
+                    return ds.faces[pieces[q.piece].face].operand != ds.faces[pieces[p.piece].face].operand && q.inward.dot(nearest->inward) > 1.0 - 1e-9 && q.outward.dot(nearest->outward) < 0.0;
+                });
+                const double height = nearest && !doubled ? p.inward.dot(nearest->outward) : 0.0;
                 if (!nearest && ds.blocks[image].edge < 0)
                     lone_pieces.push_back(p.piece);
                 if (std::abs(height) > 1e-3)
