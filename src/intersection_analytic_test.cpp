@@ -1,5 +1,6 @@
 #include "intersection_analytic.h"
 #include "mini_test.h"
+#include <algorithm>
 #include <cmath>
 
 using namespace laika_cpp;
@@ -391,6 +392,33 @@ MINI_TEST("Intersection Analytic", "Curve Torus Touching") {
         const Result crossing = curve_surface(Curve::circle(Point(5.5 - 1e-5, 0, 0), Xv * -1.0, Yv, 1.5).transformed(motion), t, 1e-7);
         MINI_CHECK(crossing.points.size() == 2 && !crossing.points[0].tangent && !crossing.points[1].tangent && crossing.points[0].point.distance(crossing.points[1].point) < 0.02);
     }
+}
+
+MINI_TEST("Intersection Analytic", "Curve Torus Crossings") {
+    // Between two samples of the distance with different signs lies one crossing, and no crossing lies elsewhere.
+    for (double minor : {1.0, 0.02})
+        for (int i = 0; i < 90; ++i) {
+            const Surface torus = surface(Kind::Torus, Point(0.2, 0.1, -0.3), Point(std::sin(i), 0.4, std::cos(i)), 3, minor);
+            const Vector x = Vector(std::sin(1.3 * i), std::cos(1.3 * i), std::sin(2.1 * i)).normalized(), y = x.cross(Vector(0.2, std::cos(0.7 * i), 0.9)).normalized();
+            const Point o(1.5 * std::sin(2.9 * i), 1.5 * std::cos(1.9 * i), 0.8 * std::sin(0.3 * i));
+            const Curve c = i % 3 == 0 ? Curve::line(o, x, -9, 9) : i % 3 == 1 ? Curve::circle(o, x, y, 2.7) : Curve::ellipse(o, x, y, 3.4, 1.2);
+            const auto outside = [&](const Point& p) {
+                const Vector d = p - torus.origin();
+                const double h = d.dot(torus.z());
+                return std::hypot((d - torus.z() * h).magnitude() - 3, h) > minor;
+            };
+            const Result r = curve_surface(c, torus, 1e-7);
+            const int n = 40000;
+            const auto [t0, t1] = c.domain();
+            size_t crossings = 0;
+            bool held = true;
+            for (int k = 0; k < n; ++k) {
+                const double a = t0 + (t1 - t0) * k / n, b = t0 + (t1 - t0) * (k + 1) / n;
+                if (outside(c.point_at(a)) != outside(c.point_at(b)))
+                    ++crossings, held = held && std::count_if(r.points.begin(), r.points.end(), [&](const auto& hit) { return hit.t >= a && hit.t <= b; }) == 1;
+            }
+            MINI_CHECK(r.done && held && r.points.size() == crossings);
+        }
 }
 
 MINI_TEST("Intersection Analytic", "Curve Surface") {

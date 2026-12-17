@@ -1542,14 +1542,30 @@ std::vector<double> real_roots(std::vector<double> c, std::vector<double>* turns
     return found;
 }
 
-// Roots of a distance along a curve: sign changes by bisection; where it turns toward zero between samples, two crossings if it
-// passes zero by more than tol, a touching point if it comes within tol.
-std::vector<std::pair<double, bool>> roots(const std::function<double(double)>& f, double t0, double t1, int n, bool periodic, double tol, bool& all) {
-    std::vector<double> v(n + 1);
+// Roots of a distance along a curve that changes by no more than `rate` in a unit of the parameter: sign changes by bisection; where
+// it turns toward zero between samples, two crossings if it passes zero by more than tol, a touching point if it comes within tol.
+std::vector<std::pair<double, bool>> roots(const std::function<double(double)>& f, double rate, double t0, double t1, int n, bool periodic, double tol, bool& all) {
+    std::vector<double> v(n + 1, infinity);
+    std::vector<int> near;
     all = true;
     const auto at = [&](int i) { return t0 + (t1 - t0) * i / n; };
-    for (int i = 0; i <= n; ++i)
-        v[i] = f(at(i)), all = all && std::abs(v[i]) <= tol;
+    const auto value = [&](int i) { return v[i] < infinity ? v[i] : v[i] = f(at(i)); };
+    // The samples from a to b that can lie next to a root: one far from zero speaks for those around it.
+    const std::function<void(int, int)> search = [&](int a, int b) {
+        const int m = (a + b) / 2;
+        const double d = std::abs(value(m));
+        const auto clear = [&](int reach) { return d > 1.001 * (rate * (t1 - t0) / n * (reach + 1) + tol); };
+        all = all && d <= tol;
+        if (clear(b - m))
+            return;
+        if (a < m)
+            search(a, m - 1);
+        if (!clear(0))
+            near.push_back(m);
+        if (m < b)
+            search(m + 1, b);
+    };
+    search(0, n);
     std::vector<std::pair<double, bool>> found;
     const double step = (t1 - t0) / n;
     // Between lo, where the distance is flo, and hi, where it has the other sign.
@@ -1561,12 +1577,14 @@ std::vector<std::pair<double, bool>> roots(const std::function<double(double)>& 
         }
         return flo == 0.0 ? lo : 0.5 * (lo + hi);
     };
-    for (int i = 0; i < n && !all; ++i) {
-        if (v[i] == 0.0 || v[i] * v[i + 1] < 0) {
+    for (int i : near) {
+        if (all || i == n)
+            break;
+        if (v[i] == 0.0 || v[i] * value(i + 1) < 0) {
             found.push_back({crossing(at(i), at(i + 1), v[i]), false});
             continue;
         }
-        const double before = i > 0 ? v[i - 1] : periodic ? v[n - 1] : v[i], sign = v[i] < 0 ? -1.0 : 1.0;
+        const double before = i > 0 ? value(i - 1) : periodic ? value(n - 1) : v[i], sign = v[i] < 0 ? -1.0 : 1.0;
         if (std::abs(v[i]) > std::abs(before) || std::abs(v[i]) > std::abs(v[i + 1]) || v[i] * before < 0)
             continue;
         double lo = at(i - 1), hi = at(i + 1);
@@ -1771,7 +1789,7 @@ Result curve_surface(const Curve& given, const Surface& on, double tolerance) {
     } else {
         // A torus is of degree four: the roots of the distance along the curve.
         const double reach = surface.radius + surface.minor + tolerance, at = line ? (surface.frame.o - curve.frame.o).dot(curve.frame.x) : 0.0;
-        found = roots(distance, line ? at - reach : 0.0, line ? at + reach : two_pi, 2880, !line, tolerance, inside);
+        found = roots(distance, line ? 1.0 : std::max(curve.radius, curve.minor), line ? at - reach : 0.0, line ? at + reach : two_pi, 2880, !line, tolerance, inside);
     }
     r.coincident = inside ? 1 : 0;
     std::sort(found.begin(), found.end());
