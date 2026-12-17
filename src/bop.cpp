@@ -1454,8 +1454,8 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
     }
     if (out.failure.empty())
         for (const std::string& line : out.log)
-            if (line.rfind("EE incomplete:", 0) == 0) {
-                out.failure = "edge-edge intersection incomplete";
+            if (line.rfind("EE incomplete:", 0) == 0 || line.rfind("EF incomplete:", 0) == 0) {
+                out.failure = line[1] == 'E' ? "edge-edge intersection incomplete" : "edge-face intersection incomplete";
                 break;
             }
     // A vertex that holds what is only loosely held reaches over a corner of the other operand, and the edge between them is gone.

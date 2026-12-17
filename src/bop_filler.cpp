@@ -1438,6 +1438,72 @@ struct Filler {
         return parts;
     }
 
+    /// IntTools_BeanFaceIntersector, for an edge whose exact search with a surface finds no end because it runs a hair beside it, lies on it for a stretch or ends just short of it: the crossings are where it changes sides, looked for along each of its spans. Between two places it keeps to its side where it is farther off than it bends, and off the surface where it is farther off than it runs; beyond the rim of the surface it has none. False where it cannot be followed.
+    bool follow(const Edge& edge, const Surface& s, double tolerance, std::vector<curve_surface_intersection::Hit>& hits) const {
+        struct Place {
+            Point p;
+            double t, u, v, off;
+            int side;
+        };
+        const Curve& c = ds.curve_of(edge);
+        const auto place = [&](double t) {
+            const Point p = c.point_at(t);
+            const auto [u, v] = s.closest_parameters(p);
+            const Vector off = p - s.point_at(u, v);
+            const double d = off.magnitude(), up = off.dot(s.normal_at(u, v).normalized()), side = std::abs(up) > 0.5 * d ? std::copysign(1.0, up) : 0.0;
+            return Place{p, t, u, v, side < 0.0 ? -d : d, static_cast<int>(side)};
+        };
+        std::vector<double> stops{edge.t0}, us, vs;
+        if (c.kind() == Curve::Kind::Nurbs)
+            for (double t : c.nurbs().get_span_vector())
+                if (t > edge.t0 && t < edge.t1)
+                    stops.push_back(t);
+        stops.push_back(edge.t1);
+        if (s.kind() == Surface::Kind::Nurbs)
+            us = s.nurbs().get_span_vector(0), vs = s.nurbs().get_span_vector(1);
+        else if (const Curve profile = s.profile(); profile.kind() == Curve::Kind::Nurbs)
+            (s.kind() == Surface::Kind::Extrusion ? us : vs) = profile.nurbs().get_span_vector();
+        // Whether a knot line of the surface parts two places, one they run along aside
+        const auto parted = [](const std::vector<double>& knots, double a, double b) {
+            return std::any_of(knots.begin(), knots.end(), [&](double k) { return std::min(a, b) < k && k < std::max(a, b) && std::min(std::abs(k - a), std::abs(k - b)) > 1e-6 * (knots.back() - knots.front()); });
+        };
+        Place first = place(edge.t0), last = first;
+        const double size = std::max({std::abs(first.p[0]), std::abs(first.p[1]), std::abs(first.p[2]), extent(c, edge)}), none = std::max(1e-3 * tolerance, 64.0 * std::numeric_limits<double>::epsilon() * size);
+        int left = 2000 * static_cast<int>(stops.size());
+        last.side *= std::abs(last.off) > none;
+        hits.clear();
+        const auto search = [&](const auto& self, const Place& a, const Place& b) -> void {
+            const Place m = place(0.5 * (a.t + b.t));
+            const double bend = 2.0 * std::abs(m.off - 0.5 * (a.off + b.off));
+            const auto [lo, hi] = std::minmax({std::abs(a.off), std::abs(m.off), std::abs(b.off)});
+            const bool clear = lo > 2.0 * a.p.distance(b.p) + none || (lo > none + bend && a.side == m.side && b.side == m.side && !parted(us, a.u, b.u) && !parted(vs, a.v, b.v));
+            if (--left > 0 && !clear && hi + bend > 1.01 * none && a.p.distance(b.p) > none) {
+                self(self, a, m);
+                self(self, m, b);
+                return;
+            }
+            if (std::abs(b.off) <= none)
+                return;
+            if (last.side * b.side < 0) {
+                Place from = last, to = b;
+                for (int k = 0; k < 60; ++k) {
+                    const Place mid = place(0.5 * (from.t + to.t));
+                    (mid.side == last.side ? from : to) = mid;
+                }
+                if (std::abs(to.off) <= none)
+                    hits.push_back({to.p, to.t, to.u, to.v, false});
+            }
+            last = b;
+        };
+        for (size_t k = 0; k + 1 < stops.size(); ++k)
+            for (int i = 1; i <= 16; ++i) {
+                const Place next = place(stops[k] + (stops[k + 1] - stops[k]) * i / 16);
+                search(search, first, next);
+                first = next;
+            }
+        return left > 0;
+    }
+
     void perform_ef() {
         std::vector<int> hits;
         for (int o = 0; o < 2; ++o)
@@ -1523,6 +1589,9 @@ struct Filler {
                             r.complete = false;
                             r.failure = error.what();
                         }
+                    const bool searched = r.complete;
+                    if (!searched && follow(edge, s, tolerance, r.points))
+                        r.complete = true;
                     if (!r.complete)
                         ds.log.push_back("EF incomplete: " + r.failure);
                     // A hit inside a part the edge lies on, where the search outside that part began, is no crossing.
@@ -1549,7 +1618,7 @@ struct Filler {
                                 add_pave(e, vertex_at(e, f, c.point_at(t), edge.tolerance), t);
                         }
                     // What the closed form leaves alone, a touch or a near miss, is the tolerant intersection's whatever the numeric one made of it.
-                    if (!r.complete || cut || ef_need_tolerant || tolerance > 1e-6 || (on < 5 && !exact && form(e).kind() != Curve::Kind::Nurbs && form(f, fid).kind() != Surface::Kind::Nurbs))
+                    if (!searched || cut || ef_need_tolerant || tolerance > 1e-6 || (on < 5 && !exact && form(e).kind() != Curve::Kind::Nurbs && form(f, fid).kind() != Surface::Kind::Nurbs))
                         tolerant_ef(e, fid, tolerance, r, on_edge);
                 }
             }

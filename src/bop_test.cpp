@@ -116,9 +116,34 @@ bool turned_beside(const BRep& a, double common) {
     return right;
 }
 
+NurbsCurve arch_top() {
+    NurbsCurve top = NurbsCurve::create(false, 3, {Point(5, 0, 0), Point(5, 6, 0), Point(-5, 6, 0), Point(-5, 0, 0)});
+    top.set_domain(0, 1);
+    return top;
+}
+
 /// A freeform arch over a line of ten
 BRep arch() {
-    return brep_sweep::face({Curve(NurbsCurve::create(false, 3, {Point(5, 0, 0), Point(5, 6, 0), Point(-5, 6, 0), Point(-5, 0, 0)})), Curve::line(Point(-5, 0, 0), Point(5, 0, 0))});
+    return brep_sweep::face({Curve(arch_top()), Curve::line(Point(-5, 0, 0), Point(5, 0, 0))});
+}
+
+/// A bar of one to two inside the arch extruded by three, between a floor and a top of its own
+BRep bar(const NurbsCurve& top, double floor = 0.5) {
+    const Point a = top.point_at_start(), b = top.point_at_end(), c(b[0], floor, 0), d(a[0], floor, 0);
+    return moved(brep_sweep::extrude(brep_sweep::face({Curve(top), Curve::line(b, c), Curve::line(c, d), Curve::line(d, a)}), Vector(0, 0, 1)), 0, 0, 1);
+}
+
+/// Whether the union, the intersection and the two differences of a bar and the arch are solids of the right volumes, with nothing to note
+bool noted_nothing(const BRep& bar, const BRep& arch, double outside, double away = 0.0) {
+    const double whole = arch.volume_exact(1e-7), inside = bar.volume_exact(1e-7) - outside;
+    const std::array<std::pair<bop::Operation, double>, 4> operations = {{{bop::Operation::Union, whole + outside}, {bop::Operation::Intersection, inside}, {bop::Operation::Difference, outside}, {bop::Operation::ReverseDifference, whole - inside}}};
+    bool right = true;
+    for (const auto& [operation, volume] : operations) {
+        bop::Report report;
+        const BRep result = bop::apply(moved(bar, away, 0, 0), moved(arch, away, 0, 0), operation, 0.0, &report);
+        right = right && report.failure.empty() && report.log.empty() && (volume == 0.0 ? result.face_count() == 0 : report.solid && std::abs(moved(result, -away, 0, 0).volume_exact(1e-7) - volume) < 1e-5);
+    }
+    return right;
 }
 
 }
@@ -2207,4 +2232,28 @@ MINI_TEST("BRep BOP", "Short Section Beside The End Of A Long One") {
         common = op == bop::Operation::Intersection ? volume : common;
         MINI_CHECK(std::abs(volume - (op == bop::Operation::Intersection ? common : op == bop::Operation::Union ? 2 * whole - common : op == bop::Operation::Xor ? 2 * (whole - common) : whole - common)) < 1e-4);
     }
+}
+
+MINI_TEST("BRep BOP", "Edges Ending A Hair Short Of A Face") {
+    // The edges of a STEP file end on a face to the precision of its text: 1e-9 short of it there is neither a root nor a touch.
+    const NurbsCurve top = arch_top();
+    const Vector hair(0, -1e-9, 0);
+    MINI_CHECK(noted_nothing(bar(NurbsCurve::create(false, 1, {top.point_at(0.3) + hair, top.point_at(0.6) + hair})), brep_sweep::extrude(arch(), Vector(0, 0, 3)), 0.0));
+}
+
+MINI_TEST("BRep BOP", "Edge Along A Face For A Short Stretch") {
+    // IntTools_EdgeFace: an edge on the face over a twentieth of its length touches it at one place, however many points of it are within the tolerance, and crosses it beyond or not at all.
+    NurbsCurve top = arch_top();
+    top.trim(0.15, 0.9);
+    top.insert_nurbsknot(0.6, 1);
+    top.insert_nurbsknot(0.64, 1);
+    top.set_cv(0, top.get_cv(0) - Vector(0, 0.3, 0));
+    top.set_cv(top.cv_count() - 1, top.get_cv(top.cv_count() - 1) - Vector(0, 0.3, 0));
+    MINI_CHECK(noted_nothing(bar(top), brep_sweep::extrude(arch(), Vector(0, 0, 3)), 0.0));
+}
+
+MINI_TEST("BRep BOP", "Edges Through A Face Far From The Origin") {
+    // At 1e7 the coordinates are 2e-9 apart, more than the exact search can do with.
+    const BRep whole = brep_sweep::extrude(arch(), Vector(0, 0, 3)), post = bar(NurbsCurve::create(false, 1, {Point(1, 6, 0), Point(-1, 6, 0)}));
+    MINI_CHECK(noted_nothing(post, whole, bop::apply(post, whole, bop::Operation::Difference).volume_exact(1e-7), 1e7));
 }
