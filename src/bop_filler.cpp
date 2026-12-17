@@ -715,15 +715,16 @@ struct Filler {
         return d - own;
     }
 
-    /// The pieces of a part of an edge between the rises off the other shape narrower than the steps it was measured by: one place of each span of its curve is looked at
+    /// The pieces of a part of an edge between the rises off the other shape narrower than the steps it was measured by: its knots, where a control point of a cubic pulls hardest, and the middle of each span between them are looked at
     template <class Gap> static std::vector<std::array<double, 2>> unbroken(const Curve& c, const std::array<double, 2>& part, double tolerance, const Gap& gap) {
         std::vector<std::array<double, 2>> pieces{part};
         std::vector<double> places;
         if (c.kind() == Curve::Kind::Nurbs) {
             const std::vector<double> knots = c.nurbs().get_span_vector();
             for (size_t k = 0; k + 1 < knots.size(); ++k)
-                if (const double t = 0.5 * (knots[k] + knots[k + 1]); t > part[0] && t < part[1])
-                    places.push_back(t);
+                for (const double t : {knots[k], 0.5 * (knots[k] + knots[k + 1])})
+                    if (t > part[0] && t < part[1])
+                        places.push_back(t);
         }
         places.push_back(part[1]);
         double last = part[0];

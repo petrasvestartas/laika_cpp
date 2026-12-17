@@ -2348,14 +2348,12 @@ MINI_TEST("BRep BOP", "Edge Weaving About A Face It Lies On") {
 }
 
 MINI_TEST("BRep BOP", "Edge Rising A Few Tolerances Off A Face It Lies On") {
-    // A bar on an arch, or 1e-7 under it, stands out of it by 2 to 200 tolerances between two of the places where its edge is looked at. The sliver is cut off, or the operation fails.
+    // A bar on an arch, or 1e-7 under it, rises 2 to 200 tolerances to a peak at a knot of its edge, where the middles of the spans on both sides reach less than three quarters of it. What stands out of the arch is cut off, or the operation fails.
     const BRep whole = brep_sweep::extrude(arch(), Vector(0, 0, 3));
     const NurbsCurve flat = arch_top();
     for (double under : {0.0, 1e-7})
         for (double tolerances : {2, 5, 20, 50, 110, 200})
             for (double width : {0.0005, 0.005, 0.03}) {
-                if (under > 0.0 && tolerances < 5)
-                    continue;
                 NurbsCurve top = arch_top();
                 for (int k = -2; k <= 2; ++k)
                     top.insert_nurbsknot(0.6 + width * k, 1);
