@@ -909,14 +909,7 @@ bool on_lines(const Context& c, const std::vector<MarchedLine>& lines, const xyz
         for (size_t i = 1; i < line.size(); ++i) {
             const xyz a = line[i - 1].p, ab = line[i].p - a;
             const double length = ab.length(), gap = segment_gap(p, a, line[i].p), near = 0.05 * std::min(length, reach) + std::min(2 * c.tol, 0.25 * reach);
-            if (own && gap > 2 * c.tol && gap <= 0.25 * length) {
-                bool on = false;
-                const Node at = midpoint(c, line[i - 1], line[i], &on, std::clamp((p - a).dot(ab) / (length * length), 0.0, 1.0));
-                if (on ? (at.p - p).length() <= 2 * c.tol : gap <= near)
-                    return true;
-                continue;
-            }
-            if (gap <= near)
+            if (gap <= (own && gap <= 0.25 * length ? 2 * c.tol : near))
                 return true;
             // A bent step's chord is off the line by more than that: the parabola through the line's own point between the two nodes instead.
             if (gap <= 0.25 * length) {
@@ -925,8 +918,15 @@ bool on_lines(const Context& c, const std::vector<MarchedLine>& lines, const xyz
                 if (!ml.mids[i])
                     ml.mids[i] = midpoint(c, line[i - 1], line[i]).p;
                 const double f = std::clamp((p - a).dot(ab) / (length * length), 0.0, 1.0);
-                if ((a + ab * f + (*ml.mids[i] - a - ab * 0.5) * (4 * f * (1 - f)) - p).length() <= near)
+                const double off = (a + ab * f + (*ml.mids[i] - a - ab * 0.5) * (4 * f * (1 - f)) - p).length();
+                if (off <= (own ? 2 * c.tol + 1e-3 * length : near))
                     return true;
+                if (own && std::min(gap, off) <= near) {
+                    bool on = false;
+                    const Node at = midpoint(c, line[i - 1], line[i], &on, f);
+                    if (on ? (at.p - p).length() <= 2 * c.tol : gap <= near)
+                        return true;
+                }
             }
         }
     }
