@@ -633,3 +633,20 @@ MINI_TEST("Bop FF", "Patches Clear Of Each Other And Patches That Cross") {
         }
     }
 }
+
+MINI_TEST("Bop FF", "A Contact Inside A Common Block Makes No Vertex") {
+    // PerformEF: the top of a wall weaves within the tolerance of the rim of a sheet and passes through the sheet there. The pave block is common with the rim and is not intersected with its face: a vertex on the wall alone would leave the two with different blocks.
+    std::vector<Point> points;
+    for (int i = 0; i < 10; ++i)
+        points.push_back({2.5 * (i / 2), 0, (i / 2 % 2 ? -9.4e-4 : 9.4e-4) - 1.5e-4 - 5 * (i % 2)});
+    BRep sheet = patch(NurbsSurface::create(false, false, 1, 1, 2, 2, {{0, 0, 0}, {0, 5, 0}, {10, 0, 0}, {10, 5, 0}})), wall = patch(NurbsSurface::create(false, false, 4, 1, 5, 2, points));
+    for (BRep* b : {&sheet, &wall}) {
+        b->m_edges[0].tolerance = 1e-4;
+        b->add_solid({{b->add_shell({{0, BRepOrientation::Forward}}), BRepOrientation::Forward}});
+    }
+    for (const bop::DS& ds : {bop::fill(sheet, wall, 0.0), bop::fill(wall, sheet, 0.0)}) {
+        const std::vector<int>&rim = ds.edges[0].blocks, &top = ds.edges[4].blocks;
+        MINI_CHECK(ds.ef_vertices.empty() && rim.size() == 3 && top.size() == 3);
+        MINI_CHECK(ds.commons.size() == 1 && ds.blocks[rim[1]].common == 0 && ds.blocks[top[1]].common == 0);
+    }
+}

@@ -1538,7 +1538,7 @@ struct Filler {
 
     void ef_point(int e, int fid, double t, Point uv) {
         Face& f = ds.faces[fid];
-        if (f.region.state(uv) < 0)
+        if (f.region.state(uv) < 0 || std::any_of(f.edges.begin(), f.edges.end(), [&](int g) { return held(e, g, t); }))
             return;
         const Edge& edge = ds.edges[e];
         const Curve& c = ds.curve_of(edge);
