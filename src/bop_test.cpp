@@ -162,7 +162,7 @@ MINI_TEST("BRep BOP", "Band Without Seam") {
 }
 
 MINI_TEST("BRep BOP", "State Among Many Segments") {
-    // A disc with a round and a straight hole, its circles in chords that bulge: the segments of a point's own strip tell its state as the shapes themselves do, in any turn.
+    // A disc with a round and a straight hole, its circles in chords that bulge: a point's state is told as by the shapes themselves, in any turn.
     const Curve outer = Curve::circle(Point(0, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), 1), hole = Curve::circle(Point(0.3, 0.2, 0), Vector(1, 0, 0), Vector(0, -1, 0), 0.3);
     for (int n : {8, 24, 500}) {
         bop::Region region;
@@ -174,10 +174,9 @@ MINI_TEST("BRep BOP", "State Among Many Segments") {
             for (int k = 0; k < n; ++k) {
                 const double t0 = 2 * Tolerance::PI * k / n, t1 = 2 * Tolerance::PI * (k + 1) / n;
                 loop.push_back(c->point_at(t0));
-                arcs.push_back({c, t0, t1, c->radius() * (1 - std::cos(Tolerance::PI / n)), {0, 0, 0}, {}});
+                arcs.push_back({c, t0, t1, c->radius() * (1 - std::cos(Tolerance::PI / n))});
             }
-            region.add_loop(loop);
-            region.arcs.back() = arcs;
+            region.add_loop(loop, -1, arcs);
         }
         region.add_loop({Point(-0.6, -0.5, 0), Point(-0.2, -0.5, 0), Point(-0.2, 0.1, 0)});
         bool same = true;
