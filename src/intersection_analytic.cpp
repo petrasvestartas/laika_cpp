@@ -1726,6 +1726,10 @@ Result sections(const Surface& first, const Surface& second, double tolerance, d
                 const xyz n = a.frame.z * ra.slope + b.frame.z * (side * rb.slope);
                 plane_quadric({FormKind::Plane, Axes::about(centre + n * ((ra.height + side * rb.height) / n.dot(n)), n)}, a, tolerance, out);
             }
+        } else if (const Quadric qa = quadric(a), qb = quadric(b); a.kind == FormKind::Cone && b.kind == FormKind::Cone && cross.length() <= angular && std::abs(qa.k - qb.k) <= angular * qa.k) {
+            // IntAna_QuadQuadGeo: the equations of equal cones along one direction differ by a linear one, which holds half way between their apexes: one conic, in that plane.
+            const xyz apart = qb.c - qa.c;
+            plane_quadric({FormKind::Plane, Axes::about((qa.c + qb.c) * 0.5, apart - qa.z * (qa.k * apart.dot(qa.z)))}, a, tolerance, out);
         } else if (!cylinders || cross.length() > angular) {
             // Two quadrics in general position: swept over the angle of a cylinder, else of a cone.
             const bool first = a.kind == FormKind::Cylinder || (ruled_a && b.kind != FormKind::Cylinder);

@@ -1941,7 +1941,14 @@ MINI_TEST("BRep BOP", "Cone Moved Across Its Axis By A Hair") {
     const BRep cone = BRep::create_cone(10, 20);
     const bop::DS ds = bop::fill(cone, moved(cone, 1e-6, 0, 0), 1e-7);
     MINI_CHECK(std::all_of(ds.vertices.begin(), ds.vertices.end(), [](const bop::Vertex& vertex) { return vertex.tolerance < 1; }));
-    MINI_CHECK(honest(cone, 1e-6, 0, 0, bop::Operation::Union, cone.volume_exact(1e-7) + 10 * 20 * 1e-6, 1e-3));
+    // The cones cross in one plane half way between the apexes, and each operation is right. It is weighed as it is: the NURBS of the crescents of the base, a micron wide, cross in uv.
+    const BRep other = moved(cone, 1e-6, 0, 0);
+    const double volume = Tolerance::PI * 100 * 20 / 3, sliver = 10 * 20 * 1e-6;
+    for (const auto& [a, b, operation, expected] : std::vector<std::tuple<const BRep*, const BRep*, bop::Operation, double>>{{&cone, &other, bop::Operation::Intersection, volume - sliver}, {&cone, &other, bop::Operation::Union, volume + sliver}, {&cone, &other, bop::Operation::Difference, sliver}, {&other, &cone, bop::Operation::Difference, sliver}, {&cone, &other, bop::Operation::Xor, 2 * sliver}}) {
+        bop::Report report;
+        const BRep result = bop::apply(*a, *b, operation, 1e-7, &report);
+        MINI_CHECK(report.failure.empty() && brep_check::check(result).valid() && std::abs(brep_measure::volume(result, std::min(1e-5, 1e-6 / expected)) - expected) < 1e-6);
+    }
 }
 
 MINI_TEST("BRep BOP", "Sphere Moved By Less Than A Micron") {

@@ -378,6 +378,18 @@ MINI_TEST("Intersection Analytic", "Cone Against Its Copy Turned About A Point O
             }
 }
 
+MINI_TEST("Intersection Analytic", "Cone Beside Its Copy") {
+    // Equal cones along one direction meet in one plane: in a hyperbola where one stands beside the other, not at all where one stands in the other.
+    const Surface a = Surface::cone(Point(0, 0, 0), Zv, Yv, 4.0, 0.66, {0, 2 * pi, 0, 20});
+    for (double apart : {2e-5, 2e-3, 0.5})
+        for (double turn : {0.0, 1.0}) {
+            const Surface beside = a.transformed(Xform::translation(apart, 0, 0.5 * apart) * Xform::rotation_z(turn)), within_it = a.transformed(Xform::translation(0.3 * apart, 0, 2 * apart) * Xform::rotation_z(turn));
+            const Result r = surface_surface(a, beside, 1e-7);
+            MINI_CHECK(kinds(r, {Shape::Hyperbola}) && within(r, 0.5e-7) && worst(a, beside, r) < 0.5e-7);
+            MINI_CHECK(kinds(surface_surface(a, within_it, 1e-7), {}));
+        }
+}
+
 MINI_TEST("Intersection Analytic", "Cones Along Their Rulings") {
     // Half cones of one semi-angle with axes 5 degrees apart (zip_ea0000006992revit against its turned copy): the section passes the boxes of both within a quarter of a degree of the swept angle, 10.9 long, on either side; too straight there to tell its plane.
     const Vector axis(-std::sin(pi / 36), std::cos(pi / 36), 0);
