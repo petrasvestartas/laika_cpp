@@ -1160,12 +1160,18 @@ State point(const Solid& solid, const Point& query, double tolerance) {
         Vector(1.0, 0.371, 0.529), Vector(-0.217, 1.0, 0.413), Vector(0.319, -0.271, 1.0),
         Vector(-1.0, 0.723, -0.219), Vector(0.613, -1.0, -0.417), Vector(-0.531, -0.337, -1.0), Vector(1.0, 1.0, 1.0)
     };
+    // Two rays must agree: one alone can slip between the faces a loose edge joins and miss the crossing there.
+    int inside = 0, outside = 0;
     for (const Vector& direction : directions) {
         const State current = ray_state(cast(solid, {query, direction, tolerance}, grazed), tolerance);
-        if (current != State::Unknown)
+        if (current == State::Boundary)
             return current;
+        inside += current == State::Inside;
+        outside += current == State::Outside;
+        if (std::max(inside, outside) == 2)
+            break;
     }
-    return State::Unknown;
+    return inside == outside ? State::Unknown : inside > outside ? State::Inside : State::Outside;
 }
 
 }

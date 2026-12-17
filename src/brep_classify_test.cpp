@@ -143,6 +143,27 @@ MINI_TEST("BRep Native Classification", "Bore Trims") {
     MINI_CHECK(brep_classify::point(solid, {1.5, 0, 1}, 1e-7) == brep_classify::State::Boundary);
 }
 
+MINI_TEST("BRep Native Classification", "Ray Through The Gap Of A Loose Edge") {
+    // The lid is raised a hundredth off the wall it closes, and its rim says so: a ray that leaves or enters there crosses neither face.
+    BRep can = BRep::create_cylinder(1.0, 2.0);
+    double top = -INFINITY;
+    for (const BRepVertex& v : can.m_vertices)
+        top = std::max(top, v.point[2]);
+    for (BRepEdge& edge : can.m_edges)
+        if (edge.start_vertex == edge.end_vertex && can.m_vertices[edge.start_vertex].point[2] == top)
+            edge.tolerance = can.m_vertices[edge.start_vertex].tolerance = 0.01;
+    for (Surface& surface : can.m_surfaces)
+        if (surface.kind() == Surface::Kind::Plane && std::abs(surface.origin()[2] - top) < 1e-9)
+            surface = surface.transformed(Xform::translation(0, 0, 0.01));
+    const brep_classify::Solid solid(can, 1e-7, true);
+    // The classifier's first direction, through the middle of the gap.
+    const Vector along(1.0, 0.371, 0.529);
+    const double across = std::hypot(along[0], along[1]);
+    const Point leaves(along[0] / across, along[1] / across, top + 0.005), enters(-leaves[0], -leaves[1], leaves[2]);
+    MINI_CHECK(brep_classify::point(solid, leaves + along * -0.8, 1e-7) == brep_classify::State::Inside);
+    MINI_CHECK(brep_classify::point(solid, enters + along * -0.5, 1e-7) == brep_classify::State::Outside);
+}
+
 MINI_TEST("BRep Native Classification", "Thin Torus And Cone") {
     const BRep torus = BRep::create_torus(2.0, 0.01);
     MINI_CHECK(brep_classify::point(torus, {0, 0, 0}, 1e-7) == brep_classify::State::Outside);
