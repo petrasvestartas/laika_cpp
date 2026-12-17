@@ -1054,8 +1054,8 @@ void cover_crossings(BRep& b) {
         int vertex, edge;
         double length;
         const Curve2d* curve;
-        std::vector<double> t;
-        std::vector<Point> uv;
+        std::array<double, 33> t;
+        std::array<xyz, 33> uv;
     };
     for (const BRepFace& f : b.m_faces) {
         const Surface& s = b.m_surfaces[f.surface_index];
@@ -1097,12 +1097,12 @@ void cover_crossings(BRep& b) {
                         continue;
                     ends.push_back({vtx, use.index, length, &p, {}, {}});
                     for (int k = 0; k <= 32; ++k) {
-                        ends.back().t.push_back(last ? t1 - (t1 - t0) * k * k / 2048.0 : t0 + (t1 - t0) * k * k / 2048.0);
-                        ends.back().uv.push_back(p.point_at(ends.back().t.back()));
+                        ends.back().t[k] = last ? t1 - (t1 - t0) * k * k / 2048.0 : t0 + (t1 - t0) * k * k / 2048.0;
+                        ends.back().uv[k] = p.point(ends.back().t[k]);
                     }
                 }
             }
-        const auto side = [](const Point& a, const Point& b, const Point& c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); };
+        const auto side = [](const xyz& a, const xyz& b, const xyz& c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); };
         for (size_t i = 0; i < ends.size(); ++i)
             for (size_t j = i + 1; j < ends.size(); ++j) {
                 const End &x = ends[i], &y = ends[j];
@@ -1112,10 +1112,11 @@ void cover_crossings(BRep& b) {
                 const double limit = 0.3 * std::min(x.length, y.length);
                 for (size_t k = 1; k < x.uv.size(); ++k)
                     for (size_t l = 1; l < y.uv.size(); ++l) {
-                        const double d1 = side(x.uv[k - 1], x.uv[k], y.uv[l - 1]), d2 = side(x.uv[k - 1], x.uv[k], y.uv[l]), d3 = side(y.uv[l - 1], y.uv[l], x.uv[k - 1]), d4 = side(y.uv[l - 1], y.uv[l], x.uv[k]);
+                        if (side(x.uv[k - 1], x.uv[k], y.uv[l - 1]) * side(x.uv[k - 1], x.uv[k], y.uv[l]) >= 0.0 || side(y.uv[l - 1], y.uv[l], x.uv[k - 1]) * side(y.uv[l - 1], y.uv[l], x.uv[k]) >= 0.0)
+                            continue;
                         // Chords cross where curves only run close: the curves are asked.
                         Point at;
-                        if (d1 * d2 >= 0.0 || d3 * d4 >= 0.0 || !brep_check::crossing(*x.curve, x.t[k - 1], x.t[k], *y.curve, y.t[l - 1], y.t[l], at))
+                        if (!brep_check::crossing(*x.curve, x.t[k - 1], x.t[k], *y.curve, y.t[l - 1], y.t[l], at))
                             continue;
                         const double d = s.point_at(at[0], at[1]).distance(v.point);
                         if (d > v.tolerance && d < limit)

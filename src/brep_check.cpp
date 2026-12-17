@@ -71,13 +71,13 @@ struct Checker {
     }
 
     UV uv(int curve, double s) const {
-        const Point p = b.m_curves_2d[curve].point_at(s);
+        const xyz p = b.m_curves_2d[curve].point(s);
         return {p[0], p[1]};
     }
 
-    Point lifted(int surface, int curve, double s) const {
+    xyz lifted(int surface, int curve, double s) const {
         const UV p = uv(curve, s);
-        return b.m_surfaces[surface].point_at(p[0], p[1]);
+        return b.m_surfaces[surface].point(p[0], p[1]);
     }
 
     bool references() {
@@ -122,11 +122,11 @@ struct Checker {
         return report.issues.size() == issues;
     }
 
-    void vertex_off(int vertex, int edge, const Point& end, const std::string& what) {
+    void vertex_off(int vertex, int edge, const xyz& end, const char* what, int pcurve = -1) {
         const BRepVertex& v = b.m_vertices[vertex];
-        const double d = v.point.distance(end, 0.0);
+        const double d = xyz(v.point).distance(end, 0.0);
         if (d > slack * tol(v.tolerance))
-            add(Status::VertexOffEdge, Entity::Vertex, vertex, d, "vertex " + std::to_string(vertex) + " off " + what + " of edge " + std::to_string(edge) + " by " + num(d) + " > " + num(tol(v.tolerance)));
+            add(Status::VertexOffEdge, Entity::Vertex, vertex, d, "vertex " + std::to_string(vertex) + " off " + what + (pcurve >= 0 ? " of pcurve " + std::to_string(pcurve) : "") + " of edge " + std::to_string(edge) + " by " + num(d) + " > " + num(tol(v.tolerance)));
     }
 
     void edges() {
@@ -144,11 +144,11 @@ struct Checker {
                     add(Status::BadRange, Entity::Edge, i, t1 - t0, "edge " + std::to_string(i) + " runs over an empty range");
                 continue;
             }
-            std::vector<Point> points;
+            std::vector<xyz> points;
             if (!e.degenerated) {
                 const Curve& c = b.m_curves_3d[e.curve_3d_index];
                 for (int k = 0; k <= n; ++k)
-                    points.push_back(c.point_at(t0 + (t1 - t0) * k / n));
+                    points.push_back(c.point(t0 + (t1 - t0) * k / n));
                 for (int k = 1; k <= n; ++k)
                     edge_size[i] += points[k].distance(points[k - 1], 0.0);
                 vertex_off(e.start_vertex, i, points.front(), "the start");
@@ -167,22 +167,22 @@ struct Checker {
                         continue;
                     }
                     double worst = 0.0, apart = 0.0;
-                    std::vector<Point> lift;
+                    std::vector<xyz> lift;
                     for (int k = 0; k <= n; ++k) {
                         lift.push_back(lifted(pc.surface_index, curve, s0 + (s1 - s0) * k / n));
-                        worst = std::max(worst, e.degenerated ? b.m_vertices[e.start_vertex].point.distance(lift[k], 0.0) : points[k].distance(lift[k], 0.0));
+                        worst = std::max(worst, (e.degenerated ? xyz(b.m_vertices[e.start_vertex].point) : points[k]).distance(lift[k], 0.0));
                     }
                     const double limit = tol(e.degenerated ? std::max(e.tolerance, b.m_vertices[e.start_vertex].tolerance) : e.tolerance);
                     if (worst > slack * limit && !e.degenerated)
-                        for (const Point& q : lift)
-                            apart = std::max(apart, b.m_curves_3d[e.curve_3d_index].closest_point(q).distance(q, 0.0));
+                        for (const xyz& q : lift)
+                            apart = std::max(apart, xyz(b.m_curves_3d[e.curve_3d_index].closest_point(q)).distance(q, 0.0));
                     if (worst > slack * limit && apart <= slack * limit && !e.degenerated) {
                         add(Status::SameParameter, Entity::Edge, i, worst, "edge " + std::to_string(i) + " lies on its pcurve " + std::to_string(curve) + " but apart from it in parameter by " + num(worst) + " > " + num(limit));
                         continue;
                     }
                     if (!e.degenerated) {
-                        vertex_off(e.start_vertex, i, lift.front(), "the start of pcurve " + std::to_string(curve));
-                        vertex_off(e.end_vertex, i, lift.back(), "the end of pcurve " + std::to_string(curve));
+                        vertex_off(e.start_vertex, i, lift.front(), "the start", curve);
+                        vertex_off(e.end_vertex, i, lift.back(), "the end", curve);
                     }
                     if (worst > slack * limit)
                         add(Status::EdgeOffPCurve, Entity::Edge, i, worst, "edge " + std::to_string(i) + " off its pcurve " + std::to_string(curve) + " on surface " + std::to_string(pc.surface_index) + " by " + num(worst) + " > " + num(limit));
@@ -252,8 +252,9 @@ struct Checker {
         return complete;
     }
 
-    double integrand(const Surface& s, const Vector& centre, double u, double v) const {
-        const std::vector<Vector> d = s.evaluate(u, v, 1);
+    double integrand(const Surface& s, const xyz& centre, double u, double v) const {
+        std::array<xyz, 6> d;
+        s.jet(u, v, 1, d);
         return (d[0] - centre).dot(d[2].cross(d[1])) / 3.0;
     }
 
@@ -331,10 +332,11 @@ struct Checker {
                 for (int i = 0; i < 8; ++i) {
                     const double t = a + 0.5 * h * (1.0 + x[i]);
                     if (c.kind() == Curve::Kind::Line) {
-                        const Point pt = c.point_at(t);
+                        const xyz pt = c.point(t);
                         total += sign * 0.5 * h * w[i] * primitive({pt[0], pt[1]}) * c.x()[1 - dir];
                     } else {
-                        const std::vector<Vector> d = c.evaluate(t, 1);
+                        std::array<xyz, 3> d;
+                        c.jet(t, 1, d);
                         total += sign * 0.5 * h * w[i] * primitive({d[0][0], d[0][1]}) * d[1][1 - dir];
                     }
                 }
@@ -676,8 +678,8 @@ double deviation(const BRep& b, int edge, int samples) {
             if (!(s1 > s0) || bad_range(second ? pc.range_2 : pc.range))
                 continue;
             for (int k = 0; k <= samples; ++k) {
-                const Point p = b.m_curves_2d[second ? pc.curve_2d_index_2 : pc.curve_2d_index].point_at(s0 + (s1 - s0) * k / samples);
-                worst = std::max(worst, b.m_curves_3d[e.curve_3d_index].point_at(t0 + (t1 - t0) * k / samples).distance(b.m_surfaces[pc.surface_index].point_at(p[0], p[1]), 0.0));
+                const xyz p = b.m_curves_2d[second ? pc.curve_2d_index_2 : pc.curve_2d_index].point(s0 + (s1 - s0) * k / samples);
+                worst = std::max(worst, b.m_curves_3d[e.curve_3d_index].point(t0 + (t1 - t0) * k / samples).distance(b.m_surfaces[pc.surface_index].point(p[0], p[1]), 0.0));
             }
         }
     return worst;
