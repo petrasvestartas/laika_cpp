@@ -82,7 +82,10 @@ static BRep largest(const std::vector<BRep>& breps) {
     for (size_t i = 0; i < breps.size(); ++i) {
         if (has_solid && breps[i].m_solids.empty()) continue;
         double v = std::nan("");
-        try { v = std::abs(breps[i].volume()); } catch (...) {}
+        try { v = std::abs(breps[i].volume_exact(1e-5)); } catch (...) {}
+#if __has_include("brep_check.h")
+        if (!std::isfinite(v)) v = std::abs(brep_check::solid_volume(breps[i]));
+#endif
         if (!std::isfinite(v)) {
             double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
             for (const BRepVertex& p : breps[i].m_vertices)
