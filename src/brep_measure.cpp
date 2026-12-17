@@ -1154,15 +1154,16 @@ Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance)
     return measure_unchecked(single_solid(brep, solid_index), tolerance, true);
 }
 
-std::optional<BRep> outward(const BRep& brep) {
+std::optional<BRep> outward(const BRep& brep, double* volume) {
     std::optional<BRep> turned;
+    double total = brep.m_solids.empty() ? std::nan("") : 0.0;
     for (int i = 0; i < brep.solid_count(); ++i) {
         const std::vector<BRepRef>& shells = brep.m_solids[i].shells;
-        if (!std::all_of(shells.begin(), shells.end(), [&](const BRepRef& shell) { return brep.is_closed(shell.index); }))
-            continue;
-        // The fast volume clears a solid whose volume stands well out of its faces' shares; only the exact one turns a solid over.
         double gross = 0.0;
-        if ((brep.solid_count() == 1 ? brep_check::solid_volume(brep, &gross) : brep_check::solid_volume(single_solid(brep, i), &gross)) > 0.1 * gross)
+        const double fast = brep.solid_count() == 1 ? brep_check::solid_volume(brep, &gross) : brep_check::solid_volume(single_solid(brep, i), &gross);
+        total += fast;
+        // The fast volume is good to a hundredth of its faces' shares and clears a solid that stands out of that; only the exact one turns a solid over.
+        if (fast > 0.02 * gross || !std::all_of(shells.begin(), shells.end(), [&](const BRepRef& shell) { return brep.is_closed(shell.index); }))
             continue;
         try {
             if (!(solid_volume_closure(brep, i, 1e-2).value < 0.0))
@@ -1176,6 +1177,8 @@ std::optional<BRep> outward(const BRep& brep) {
             for (BRepRef& face : turned->m_shells[shell.index].faces)
                 face.orientation = brep_reverse(face.orientation);
     }
+    if (volume)
+        *volume = total;
     return turned;
 }
 

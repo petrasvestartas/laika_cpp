@@ -23,8 +23,8 @@ Volume volume_closure(const BRep& brep, double tolerance = 1e-7);
 /// Signed volume and closure error of one solid without re-running brep_check.
 Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance = 1e-3);
 
-/// The shape with each closed solid that encloses a negative volume, as a mirror leaves one, turned over; none where there is no such solid.
-std::optional<BRep> outward(const BRep& brep);
+/// The shape with each closed solid that encloses a negative volume, as a mirror leaves one, turned over; none where there is no such solid. volume takes the fast volume of the shape as it came.
+std::optional<BRep> outward(const BRep& brep, double* volume = nullptr);
 
 /// Per face, to find where a solid's measure goes wrong: the area of its tessellation and its signed share of volume(), which add up to the volume.
 std::vector<std::array<double, 2>> faces(const BRep& brep, double tolerance = 1e-7);

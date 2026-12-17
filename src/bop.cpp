@@ -1201,7 +1201,8 @@ bool solids_only(const BRep& b) {
 BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Report* report) {
     const nurbs_memo::Scope memo_scope;
     // A solid inside out is the body it bounds: classified as it is, what lies in it would lie out of it.
-    if (const std::optional<BRep> ta = brep_measure::outward(a), tb = brep_measure::outward(b); ta || tb)
+    double volume_a = 0.0, volume_b = 0.0;
+    if (const std::optional<BRep> ta = brep_measure::outward(a, &volume_a), tb = brep_measure::outward(b, &volume_b); ta || tb)
         return apply(ta ? *ta : a, tb ? *tb : b, operation, fuzzy, report);
     Report local;
     Report& out = report ? *report : local;
@@ -1315,15 +1316,12 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
             out.failure = "result solid has negative volume";
         else if (vol > 0.0 && operation != Operation::Xor) {
             if (operation == Operation::Intersection || operation == Operation::Difference || operation == Operation::ReverseDifference) {
-                const double bound = brep_check::solid_volume(operation == Operation::ReverseDifference ? b : a);
+                const double bound = operation == Operation::ReverseDifference ? volume_b : volume_a;
                 if (std::isfinite(bound) && bound > 0.0 && vol > bound * 1.01 + 1e-3 * gross)
                     out.failure = "result volume exceeds operand";
             }
-            if (out.failure.empty() && operation == Operation::Union) {
-                const double va = brep_check::solid_volume(a), vb = brep_check::solid_volume(b);
-                if (std::isfinite(va) && std::isfinite(vb) && va > 0.0 && vb > 0.0 && vol > (va + vb) * 1.01 + 1e-3 * gross)
-                    out.failure = "union volume exceeds sum of operands";
-            }
+            if (out.failure.empty() && operation == Operation::Union && std::isfinite(volume_a) && std::isfinite(volume_b) && volume_a > 0.0 && volume_b > 0.0 && vol > (volume_a + volume_b) * 1.01 + 1e-3 * gross)
+                out.failure = "union volume exceeds sum of operands";
         }
         // Weighed exactly where samples cannot tell: a body thin against its size, or one that a vertex reaching over a thousandth of it may hold together. Its faces meet but for what the tolerances of its edges leave open, or the operands do themselves. What cannot be weighed is no result, and no operand to go by.
         const double size = std::cbrt(gross);
@@ -1351,7 +1349,7 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
             }
     // A loose edge or vertex passes for a section within its tolerance: where that is far, against the size of the smaller operand, a cut is missing.
     if (const double uncut = out.failure.empty() ? builder.uncut() : 0.0; uncut > 1e-14) {
-        const double size = std::cbrt(std::fmin(std::abs(brep_check::solid_volume(a)), std::abs(brep_check::solid_volume(b))));
+        const double size = std::cbrt(std::fmin(std::abs(volume_a), std::abs(volume_b)));
         if (uncut > 1.5e-3 * size * size)
             out.failure = "two faces cross where neither is cut";
     }
