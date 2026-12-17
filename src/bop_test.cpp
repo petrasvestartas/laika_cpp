@@ -2089,3 +2089,29 @@ MINI_TEST("BRep BOP", "A Body Held More Loosely Than It Runs") {
         MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == right.face_count() && std::abs(result.volume_exact() - right.volume_exact()) < 1e-9);
     }
 }
+
+MINI_TEST("BRep BOP", "Short Section Beside The End Of A Long One") {
+    // A bar rounded by two cylinders that meet a thousandth of a radian out of tangent, crossed with itself at the joint: there the section of the small round of one with the large round of the other has a second piece, a hundredth long, that starts within a twentieth of a step of where the first one ends.
+    const auto arc = [](double c, double r, double from, double to) { return Curve::circle(Point(c, -22, -c), Vector(1, 0, 0), Vector(0, 0, 1), r, from, to); };
+    const double small = 0.0179, large = -0.00308, half = Tolerance::PI / 2;
+    const double slack = std::atan2(small, 11.08 - small), slip = std::atan2(-large, 11.08 - large);
+    const BRep a = brep_sweep::extrude(brep_sweep::face({arc(small, std::hypot(11.08 - small, small), -half - slack, slack), arc(large, std::hypot(11.08 - large, large), -slip, 3 * half + slip)}), Vector(0, 44, 0));
+    const BRep b = a.transformed(Xform::translation(0, 0, -8.7474747) * Xform::rotation_x(30, true) * Xform::translation(0, 0, 8.7474747));
+    // The small round is face 2, the large one face 3: the two pairs mirror each other.
+    for (const auto& [f, g] : {std::pair{2, 3}, std::pair{3, 2}}) {
+        double length = 0.0;
+        for (const bop_ff::Curve& c : bop_ff::intersect(a, f, b, g, 1e-7).curves)
+            length += c.curve.nurbs().length();
+        MINI_CHECK(std::abs(length - 20.3539) < 1e-4);
+    }
+    const double whole = a.volume_exact();
+    double common = 0.0;
+    for (bop::Operation op : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor}) {
+        bop::Report report;
+        const BRep result = bop::apply(a, b, op, 1e-7, &report);
+        MINI_CHECK(report.solid && report.failure.empty());
+        const double volume = result.volume_exact();
+        common = op == bop::Operation::Intersection ? volume : common;
+        MINI_CHECK(std::abs(volume - (op == bop::Operation::Intersection ? common : op == bop::Operation::Union ? 2 * whole - common : op == bop::Operation::Xor ? 2 * (whole - common) : whole - common)) < 1e-4);
+    }
+}

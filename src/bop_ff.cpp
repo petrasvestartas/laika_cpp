@@ -902,12 +902,20 @@ struct MarchedLine {
     bool bridge = false;
 };
 
-bool on_lines(const Context& c, const std::vector<MarchedLine>& lines, const xyz& p, double reach = infinity) {
+// Whether a point of the section lies on one of the known lines; `own` where it must be a point of the line itself: another branch may pass nearer than its step tells, or begin beside its end.
+bool on_lines(const Context& c, const std::vector<MarchedLine>& lines, const xyz& p, double reach = infinity, bool own = false) {
     for (const MarchedLine& ml : lines) {
         const std::vector<Node>& line = ml.nodes;
         for (size_t i = 1; i < line.size(); ++i) {
             const xyz a = line[i - 1].p, ab = line[i].p - a;
             const double length = ab.length(), gap = segment_gap(p, a, line[i].p), near = 0.05 * std::min(length, reach) + std::min(2 * c.tol, 0.25 * reach);
+            if (own && gap > 2 * c.tol && gap <= 0.25 * length) {
+                bool on = false;
+                const Node at = midpoint(c, line[i - 1], line[i], &on, std::clamp((p - a).dot(ab) / (length * length), 0.0, 1.0));
+                if (on ? (at.p - p).length() <= 2 * c.tol : gap <= near)
+                    return true;
+                continue;
+            }
             if (gap <= near)
                 return true;
             // A bent step's chord is off the line by more than that: the parabola through the line's own point between the two nodes instead.
@@ -1729,7 +1737,7 @@ void march(const Context& c, const std::vector<std::pair<Node, double>>& found, 
     for (const auto& [seed, sine] : found) {
         double s = 0.0, reach = 0.0;
         if (sine >= c.flat) {
-            if (on_lines(c, lines, seed.p))
+            if (on_lines(c, lines, seed.p, infinity, true))
                 continue;
             queue.push_back({seed, tangent(c, seed.x, s), true});
         } else {
