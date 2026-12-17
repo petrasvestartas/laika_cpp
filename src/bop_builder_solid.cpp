@@ -250,8 +250,11 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces, const std::ve
         measured[k] = std::abs(fast) > 0.1 * gross ? 1 : 2;
         vol[k] = measured[k] == 1 ? fast : 0.0;
         try {
-            if (measured[k] == 2)
-                vol[k] = brep_measure::solid_volume(part, 0, 1e-2);
+            // The first question is the sign, which a coarse volume may answer; where two are compared within a factor of two both are weighed exactly.
+            if (bool rough = false; measured[k] == 2) {
+                vol[k] = brep_measure::solid_volume(part, 0, 1e-2, exact ? nullptr : &rough);
+                measured[k] = rough ? 1 : 2;
+            }
         } catch (const std::exception&) {
         }
         hole[k] = std::isfinite(vol[k]) && vol[k] < 0.0;

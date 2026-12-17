@@ -612,6 +612,12 @@ MINI_TEST("BRep Native Measure", "Closure Without The Volume") {
             MINI_CHECK(brep_measure::solid_volume(shape, 0, 1e-3) == brep_measure::solid_volume_closure(shape, 0, 1e-3).value);
         }
     MINI_CHECK(brep_measure::closure(leaky) > 1e-3);
+    // A coarse volume answers where it stands well clear of nothing; two layers of one face, as thin as nothing, are weighed in full.
+    bool rough = false;
+    const double coarse = brep_measure::solid_volume(leaky, 0, 1e-2, &rough), fine = brep_measure::solid_volume(leaky, 0, 1e-2);
+    MINI_CHECK(rough && std::abs(coarse - fine) <= 1e-6 * fine);
+    BRep layers = BRep::create_box(1, 1, 1e-9);
+    MINI_CHECK(!(brep_measure::solid_volume(layers, 0, 1e-2, &rough) != brep_measure::solid_volume(layers, 0, 1e-2)) && !rough);
     BRep bare = BRep::create_box(1, 1, 1);
     bare.m_edges[0].pcurves.clear();
     bool both = false;

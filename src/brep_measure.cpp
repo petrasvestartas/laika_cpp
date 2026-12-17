@@ -1044,10 +1044,10 @@ double closure_error(const Gaps& open, const Frame& bounds) {
     return (std::max(0.0, std::sqrt(open.area.dot(open.area)) - open.given) + open.ribbon) * bounds.reach / 3.0 * bounds.scale * bounds.scale;
 }
 
-Volume measure_unchecked(const BRep& brep, double tolerance, bool ribbons, const std::vector<bool>& given = {}) {
+Volume measure_unchecked(const BRep& brep, double tolerance, bool ribbons, const std::vector<bool>& given = {}, bool* rough = nullptr) {
 
     if (!brep.is_nurbs())
-        return measure_unchecked(brep.as_nurbs(), tolerance, ribbons, given);
+        return measure_unchecked(brep.as_nurbs(), tolerance, ribbons, given, rough);
 
     if (!std::isfinite(tolerance) || tolerance <= 0.0)
         throw std::invalid_argument("Native BRep volume requires positive relative tolerance");
@@ -1063,13 +1063,21 @@ Volume measure_unchecked(const BRep& brep, double tolerance, bool ribbons, const
         coarse = std::max(tolerance * 0.01, std::min(coarse * 1e-2, std::abs(estimate) * 1e-2));
         estimate = sum_volume(brep, bounds, coarse, sums);
     }
+    const double cube = bounds.scale * bounds.scale * bounds.scale;
+    // Where only the sign or a factor of two is asked, a coarse pass ten of its tolerances from zero answers it.
+    std::optional<Gaps> open;
+    if (rough) {
+        open = gaps(brep, bounds, ribbons, given);
+        if ((*rough = std::abs(estimate + open->volume) >= 10.0 * coarse))
+            return {(estimate + open->volume) * cube, closure_error(*open, bounds)};
+    }
     const double requested = tolerance * std::abs(estimate) * 0.1;
     if (estimate != 0.0 && requested < 64 * std::numeric_limits<double>::epsilon() * std::abs(estimate))
         throw std::runtime_error("Native BRep volume tolerance is below numerical resolution");
     const double refined = estimate == 0.0 ? 0.0 : sum_volume(brep, bounds, requested, sums);
-    const Gaps open = gaps(brep, bounds, ribbons, given);
-    const double cube = bounds.scale * bounds.scale * bounds.scale;
-    return {(refined + open.volume) * cube, closure_error(open, bounds)};
+    if (!open)
+        open = gaps(brep, bounds, ribbons, given);
+    return {(refined + open->volume) * cube, closure_error(*open, bounds)};
 }
 
 Volume measure(const BRep& brep, double tolerance, bool ribbons, const std::vector<bool>& given = {}) {
@@ -1188,9 +1196,9 @@ Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance)
     return measure_unchecked(single_solid(brep, solid_index), tolerance, true);
 }
 
-double solid_volume(const BRep& brep, int solid_index, double tolerance) {
+double solid_volume(const BRep& brep, int solid_index, double tolerance, bool* rough) {
     const nurbs_memo::Scope memo;
-    return measure_unchecked(single_solid(brep, solid_index), tolerance, false).value;
+    return measure_unchecked(single_solid(brep, solid_index), tolerance, false, {}, rough).value;
 }
 
 std::vector<double> vertex_gaps(const BRep& brep) {
