@@ -78,7 +78,7 @@ void fail(Result& result, const std::string& message) {
         result.failure = message;
 }
 
-bool grow(Bounds& box, const Point& point, double weight) {
+bool grow(Bounds& box, const xyz& point, double weight) {
     if (!(weight > 0.0) || !std::isfinite(weight))
         return false;
     for (int d = 0; d < 3; ++d) {
@@ -95,11 +95,11 @@ bool bounds(const NurbsCurve& curve, Bounds& box) {
     box.lo = box.hi = curve.get_cv(0);
     box.width = {};
     for (int i = 0; i < curve.cv_count(); ++i) {
-        const Point point = curve.get_cv(i);
+        const xyz point = curve.control(i);
         if (!grow(box, point, curve.weight(i)))
             return false;
         if (i > 0)
-            box.width[0] += point.distance(curve.get_cv(i - 1));
+            box.width[0] += point.distance(curve.control(i - 1));
     }
     return true;
 }
@@ -114,13 +114,13 @@ bool bounds(const NurbsSurface& surface, Bounds& box) {
     for (int i = 0; i < nu; ++i) {
         double row_len = 0.0;
         for (int j = 0; j < nv; ++j) {
-            const Point point = surface.get_cv(i, j);
+            const xyz point = surface.control(i, j);
             if (!grow(box, point, surface.weight(i, j)))
                 return false;
             if (i > 0)
-                col_len.data[j] += point.distance(surface.get_cv(i - 1, j));
+                col_len.data[j] += point.distance(surface.control(i - 1, j));
             if (j > 0)
-                row_len += point.distance(surface.get_cv(i, j - 1));
+                row_len += point.distance(surface.control(i, j - 1));
         }
         box.width[1] = std::max(box.width[1], row_len);
     }
