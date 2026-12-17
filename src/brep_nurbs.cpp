@@ -28,7 +28,7 @@ double hyperbolic(double parameter, double a0, double a1) {
 }
 
 /// A cubic curve through the values of h at nodes with its one-sided slopes there, each piece between breaks halved until it is within `slack` of h as `apart` measures two parameter points: a break may sit where the slope of h turns.
-NurbsCurve cubic(const std::function<Uv(double)>& h, const std::vector<double>& breaks, double slack, const std::function<double(const Uv&, const Uv&)>& apart) {
+NurbsCurve cubic(const std::function<Uv(double)>& h, const std::vector<double>& breaks, const std::array<bool, 2>& angular, double slack, const std::function<double(const Uv&, const Uv&)>& apart) {
     struct Node {
         double t;
         Uv f, d_in, d_out;
@@ -69,7 +69,9 @@ NurbsCurve cubic(const std::function<Uv(double)>& h, const std::vector<double>& 
                     if (error > slack)
                         break;
                 }
-            if (error > slack && depth < 10) {
+            // Beside a pole or an apex the angle turns within a hair of the range: it is halved on there.
+            const bool turns = (angular[0] && std::abs(f1[0] - f0[0]) > 0.01) || (angular[1] && std::abs(f1[1] - f0[1]) > 0.01);
+            if (error > slack && depth < (turns ? 40 : 10)) {
                 const Uv dm = central(mid, 1e-4 * dt);
                 refine(lo, f0, d0, mid, fm, dm, depth + 1);
                 refine(mid, fm, dm, hi, f1, d1, depth + 1);
@@ -197,7 +199,7 @@ NurbsCurve nurbs_pcurve(const Surface& surface, const NurbsSurface& support, con
         return c;
     }
     // Measured in 3D on the surface's NURBS, before the parameters are moved to their units.
-    const NurbsCurve c = cubic(h, breaks, slack, [&](const Uv& p, const Uv& q) { return support.point_at(p[0], p[1]).distance(support.point_at(q[0], q[1])); });
+    const NurbsCurve c = cubic(h, breaks, angular, slack, [&](const Uv& p, const Uv& q) { return support.point_at(p[0], p[1]).distance(support.point_at(q[0], q[1])); });
     deviation = gap(c);
     return c;
 }
@@ -262,7 +264,7 @@ Curve2d true_pcurve(const Surface& surface, const Curve& world, const std::funct
     }
     if (straight)
         return Curve2d::line(first[0], first[1], last[0], last[1]);
-    return cubic(h, {t0, t1}, 2e-9 + 1e-10 * surface.radius(), [&](const Uv& p, const Uv& q) { return surface.point_at(p[0], p[1]).distance(surface.point_at(q[0], q[1])); });
+    return cubic(h, {t0, t1}, {surface.period(0) > 0.0, surface.period(1) > 0.0}, 2e-9 + 1e-10 * surface.radius(), [&](const Uv& p, const Uv& q) { return surface.point_at(p[0], p[1]).distance(surface.point_at(q[0], q[1])); });
 }
 
 Curve BRep::edge_curve(int edge_index) const {

@@ -2616,4 +2616,49 @@ namespace laika_cpp {
         }
     }
 
+    MINI_TEST("BRep", "Short Arc From A Quarter Turn As Nurbs") {
+        // An arc of 2e-7 rad that starts the rounding of its angle before a quarter turn, as a cut beside a seam leaves it: the knot line crossed there cuts off no piece.
+        const double start = 0.5 * Tolerance::PI - 1e-15, end = start + 2e-7;
+        const Curve arc = Curve::circle(Point(0, 0, 0.5), Vector(1, 0, 0), Vector(0, 1, 0), 10, start, end);
+        BRep b;
+        const int surface = b.add_surface(Surface::cylinder(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 10));
+        const int edge = b.add_edge(b.add_curve_3d(arc), b.add_vertex(arc.point_at(start)), b.add_vertex(arc.point_at(end)));
+        b.add_pcurve(edge, surface, b.add_curve_2d(Curve2d::line(start, 0.5, end, 0.5)));
+        const BRep n = b.as_nurbs();
+        const Curve& world = n.m_curves_3d[n.m_edges[0].curve_3d_index];
+        const Curve2d& pcurve = n.m_curves_2d[n.m_edges[0].pcurves[0].curve_2d_index];
+        double worst = 0.0;
+        for (int i = 0; i <= 20; ++i) {
+            const double t = world.domain().first + (world.domain().second - world.domain().first) * i / 20;
+            const Point uv = pcurve.point_at(t);
+            worst = std::max(worst, n.m_surfaces[0].point_at(uv[0], uv[1]).distance(world.point_at(t)));
+        }
+        MINI_CHECK(worst < 1e-12);
+    }
+
+    MINI_TEST("BRep", "Circle Beside A Pole As Nurbs") {
+        // A circle 5e-6 beside the pole of a sphere runs half a turn about it within 1e-6 of its range: the steps of its pcurve are halved on there.
+        const double right = 0.5 * Tolerance::PI;
+        const Surface ball = Surface::sphere(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 12.5);
+        const Curve circle = Curve::circle(Point(-5e-6, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1), std::sqrt(12.5 * 12.5 - 25e-12), 0.5 * right, 1.5 * right);
+        BRep b;
+        const int surface = b.add_surface(ball);
+        const int edge = b.add_edge(b.add_curve_3d(circle), b.add_vertex(circle.point_at(0.5 * right)), b.add_vertex(circle.point_at(1.5 * right)));
+        double deviation = 0.0;
+        b.add_pcurve(edge, surface, b.add_curve_2d(true_pcurve(ball, circle, [&](double t) { const auto [u, v] = ball.closest_parameters(circle.point_at(t)); return Point(u, v, 0); }, deviation)));
+        const BRep n = b.as_nurbs();
+        double worst = 0.0;
+        for (const BRep* body : std::array<const BRep*, 2>{&b, &n}) {
+            const Curve& world = body->m_curves_3d[body->m_edges[0].curve_3d_index];
+            const Curve2d& pcurve = body->m_curves_2d[body->m_edges[0].pcurves[0].curve_2d_index];
+            const auto [t0, t1] = world.domain();
+            for (double reach = 0.5 * (t1 - t0); reach > 1e-9; reach *= 0.7)
+                for (double t : {0.5 * (t0 + t1) - reach, 0.5 * (t0 + t1) + reach}) {
+                    const Point uv = pcurve.point_at(t);
+                    worst = std::max(worst, body->m_surfaces[0].point_at(uv[0], uv[1]).distance(world.point_at(t)));
+                }
+        }
+        MINI_CHECK(worst < 1e-7);
+    }
+
 } // namespace laika_cpp
