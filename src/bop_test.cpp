@@ -2066,3 +2066,19 @@ MINI_TEST("BRep BOP", "Loose Mouths Crossing Twice") {
     // MergeSolutions, FindBestSolution: two edges that run within their tolerances of each other from one crossing past the next meet in two vertices. A section that runs on past its faces ends at both, and is not closed by the one that reaches to its two ends.
     MINI_CHECK(lost_mouths(0.195229, 0.041835, 90, 10, 1e-4) == 0);
 }
+
+MINI_TEST("BRep BOP", "A Body Held More Loosely Than It Runs") {
+    // The edge the ball crosses is stated 0.22 loose and runs as any other: the cut beside it is no part of it.
+    const BRep sound = BRep::create_box(10, 10, 10), ball = moved(BRep::create_sphere(1.89), 0.26, 3.39, 5.06);
+    BRep box = sound;
+    for (BRepVertex& v : box.m_vertices)
+        if (v.point[1] > 0 && v.point[2] > 0)
+            v.tolerance = 0.22;
+    for (BRepEdge& e : box.m_edges)
+        e.tolerance = std::min(box.m_vertices[e.start_vertex].tolerance, box.m_vertices[e.end_vertex].tolerance);
+    for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference}) {
+        bop::Report report;
+        const BRep result = bop::apply(box, ball, operation, 1e-7, &report), right = bop::apply(sound, ball, operation, 1e-7);
+        MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == right.face_count() && std::abs(result.volume_exact() - right.volume_exact()) < 1e-9);
+    }
+}

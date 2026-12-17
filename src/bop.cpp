@@ -1197,6 +1197,46 @@ bool identical(const BRep& a, const BRep& b) {
         && all(a.m_curves_3d, b.m_curves_3d, curve) && all(a.m_curves_2d, b.m_curves_2d, curve) && all(a.m_surfaces, b.m_surfaces, surface));
 }
 
+/// A body held far more loosely than it runs, by what counts against a size, as a result would hold it: the looseness stated hides cuts its curves show
+std::optional<BRep> as_it_runs(const BRep& b, double size) {
+    const auto loose = [&](const auto& part) { return part.tolerance > 1e-2 * size; };
+    if (std::none_of(b.m_edges.begin(), b.m_edges.end(), loose) && std::none_of(b.m_vertices.begin(), b.m_vertices.end(), loose))
+        return std::nullopt;
+    BRep tight = b;
+    for (BRepEdge& edge : tight.m_edges)
+        edge.tolerance = 1e-7;
+    for (BRepVertex& vertex : tight.m_vertices)
+        vertex.tolerance = 1e-7;
+    grow_tolerances(tight);
+    cover_crossings(tight);
+    bool changed = false;
+    const auto keep = [&](const auto& stated, auto& needed) {
+        if (loose(stated) && stated.tolerance > 10.0 * needed.tolerance)
+            changed = true;
+        else
+            needed.tolerance = std::max(needed.tolerance, stated.tolerance);
+    };
+    for (int i = 0; i < b.edge_count(); ++i) {
+        BRepEdge& edge = tight.m_edges[i];
+        keep(b.m_edges[i], edge);
+        for (int v : {edge.start_vertex, edge.end_vertex})
+            tight.m_vertices[v].tolerance = std::max(tight.m_vertices[v].tolerance, edge.tolerance);
+    }
+    for (int i = 0; i < b.vertex_count(); ++i)
+        keep(b.m_vertices[i], tight.m_vertices[i]);
+    return changed ? std::optional(tight) : std::nullopt;
+}
+
+/// The largest extent of a body's vertices
+double extent(const BRep& b) {
+    double size = 0.0;
+    for (int axis = 0; axis < 3; ++axis) {
+        const auto [low, high] = std::minmax_element(b.m_vertices.begin(), b.m_vertices.end(), [&](const BRepVertex& p, const BRepVertex& q) { return p.point[axis] < q.point[axis]; });
+        size = std::max(size, high->point[axis] - low->point[axis]);
+    }
+    return size;
+}
+
 /// Whether the solids of a shape take every face of it, once
 bool solids_only(const BRep& b) {
     std::vector<int> uses(b.m_faces.size(), 0);
@@ -1221,6 +1261,11 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
         const bool keep_a = !empty(a) && (operation == Operation::Union || operation == Operation::Xor || operation == Operation::Difference);
         const bool keep_b = !empty(b) && (operation == Operation::Union || operation == Operation::Xor || operation == Operation::ReverseDifference);
         return keep_a ? a : keep_b ? b : BRep();
+    }
+    const double size = std::min(extent(a), extent(b));
+    if (const std::optional<BRep> ta = as_it_runs(a, size), tb = as_it_runs(b, size); ta || tb) {
+        out.log.push_back("an operand is taken as it runs, not as loosely as it is held");
+        return apply(ta ? *ta : a, tb ? *tb : b, operation, fuzzy, report);
     }
     // BOPDS_DS::Init: a shape given as both arguments is taken once, and nothing of it interferes. What is left of it is none of it or, where it is sound, all of it.
     if (identical(a, b)) {
