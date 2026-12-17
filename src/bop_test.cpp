@@ -93,6 +93,29 @@ int lost_mouths(double radius, double held, double seam, double turn, double sla
     return lost;
 }
 
+/// A quarter of a ball about the origin, from -y round to x
+BRep quarter_ball(double radius) {
+    const Point low(0, 0, -radius), high(0, 0, radius);
+    return brep_sweep::revolve(brep_sweep::face({brep_sweep::arc(low, Point(0, -radius, 0), high), Curve::line(high, low)}), Point(0, 0, 0), Vector(0, 0, 1), 0.5 * Tolerance::PI);
+}
+
+/// Whether the five results of a body and itself turned by 5 degrees about a line 5e-8 beside the z axis are solids, `common` the volume both have in common
+bool turned_beside(const BRep& a, double common) {
+    BRep b = a;
+    b.transform(Xform::translation(5e-8, 0, 0) * Xform::rotation(Vector(0, 0, 1), 5, true) * Xform::translation(-5e-8, 0, 0));
+    const double rest = a.volume_exact(1e-9) - common;
+    const std::array<bop::Operation, 5> operations = {bop::Operation::Intersection, bop::Operation::Union,
+        bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor};
+    const std::array<double, 5> volumes = {common, common + 2 * rest, rest, rest, 2 * rest};
+    bool right = true;
+    for (int i = 0; i < 5; ++i) {
+        bop::Report report;
+        const BRep result = bop::apply(a, b, operations[i], 1e-7, &report);
+        right = right && report.solid && report.failure.empty() && std::abs(result.volume_exact(1e-9) - volumes[i]) < 1e-6;
+    }
+    return right;
+}
+
 /// A freeform arch over a line of ten
 BRep arch() {
     return brep_sweep::face({Curve(NurbsCurve::create(false, 3, {Point(5, 0, 0), Point(5, 6, 0), Point(-5, 6, 0), Point(-5, 0, 0)})), Curve::line(Point(-5, 0, 0), Point(5, 0, 0))});
@@ -1939,6 +1962,12 @@ MINI_TEST("BRep BOP", "Projected Pcurve Beside A Pole") {
             worst = std::max(worst, ball.point_at(uv[0], uv[1]).distance(circle.point_at(t)));
         }
     MINI_CHECK(worst < 1e-6);
+}
+
+MINI_TEST("BRep BOP", "Quarter Ball Turned Beside Its Axis") {
+    // The flat side of the copy passes 4e-9 beside the pole: its circle on the ball keeps its angle there (ProjLib_Sphere) and cuts the quarter in two.
+    const BRep ball = quarter_ball(1.5);
+    MINI_CHECK(turned_beside(ball, ball.volume_exact(1e-9) * 85 / 90));
 }
 
 MINI_TEST("BRep BOP", "Sections Meeting Beside A Pole") {

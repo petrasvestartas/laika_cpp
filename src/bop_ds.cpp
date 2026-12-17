@@ -463,13 +463,14 @@ NurbsCurve fitted(std::vector<Point> points, double t0, double t1, const Surface
 Curve project_true(const Curve& curve, double t0, double t1, const Surface& surface) {
     const int n = 16;
     const std::array<double, 2> period = surface_period(surface);
+    const bool turned = surface.kind() >= Surface::Kind::Cone && surface.kind() <= Surface::Kind::Revolution;
     const auto preimage = [&](double t, bool& singular) {
         const auto [u, v] = surface.closest_parameters(curve.point_at(t));
         const std::vector<Vector> d = surface.evaluate(u, v, 1);
-        singular = std::min(d[1].magnitude(), d[2].magnitude()) <= 1e-9 * std::max(d[1].magnitude(), d[2].magnitude());
+        singular = std::min(d[1].magnitude(), d[2].magnitude()) <= 1e-9 * std::max(d[1].magnitude(), d[2].magnitude()) || (turned && d[2].magnitude() <= 1e-7);
         return Point(u, v, 0);
     };
-    // At a pole or an apex the angle is the one the curve arrives at; elsewhere each sample is on the turn of its neighbour.
+    // At a pole or an apex, and within 1e-7 of one (ProjLib_Sphere), the angle is the one the curve arrives at; elsewhere each sample is on the turn of its neighbour.
     const auto beside = [&](Point p, bool singular, const Point& neighbour) {
         for (int d = 0; d < 2; ++d)
             if (singular && d == 0)
