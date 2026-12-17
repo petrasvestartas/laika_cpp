@@ -530,6 +530,21 @@ MINI_TEST("Bop FF", "Walk Cut Back Onto Its Own Branch") {
         MINI_CHECK(std::abs(turned_tubes(angle, x, 0, z) - whole) < 0.01);
 }
 
+MINI_TEST("Bop FF", "Walk Straight On Where The Surfaces Touch") {
+    // Two branches cross where the tubes of two half rings touch. A step there lands on either: the walk goes straight on from the crossing, and a step past a bound onto the other one is no end.
+    const double pi = Tolerance::PI;
+    const auto ring = [&](double u) { return patch(Surface::torus(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 1.995, 0.025, {u, u + pi, 0.5 * pi, pi})); };
+    const auto whole = [&](double angle, const Vector& axis, double z) {
+        const BRep a = ring(0), b = ring(pi).transformed(Xform::translation(0, 0, z) * Xform::rotation(axis, angle, true) * Xform::translation(0, 0, -z));
+        const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 1e-7);
+        return worst_fit(a, 0, b, 0, r) <= 1.0 ? length(r) : 0.0;
+    };
+    for (const auto& [angle, expected] : {std::pair(20, 0.1760), std::pair(30, 0.1452), std::pair(45, 0.1265), std::pair(75, 0.1193)})
+        MINI_CHECK(std::abs(whole(angle, Vector(1, 0, 0), 0.345) - expected) < 1e-3);
+    for (const auto& [angle, expected] : {std::pair(3, 0.0833), std::pair(4, 0.0723), std::pair(5, 0.0657), std::pair(7, 0.0582)})
+        MINI_CHECK(std::abs(whole(angle, Vector(-1, 0, 1), 0.0325) - expected) < 1e-3);
+}
+
 MINI_TEST("Bop FF", "Torus Moved By A Hair Meets Itself Along Four Circles") {
     // Two circles of the tube, the top and the bottom. They meet at sines below 1e-6 all along, and still the angle tells the one a walk is on where they cross; an end on a seam is where the circle crosses it, not a third of a unit along.
     const BRep ring = BRep::create_torus(30, 8);

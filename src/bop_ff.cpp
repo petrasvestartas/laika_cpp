@@ -746,6 +746,7 @@ enum class Stop { Stuck, Closed, Exit };
 
 Node midpoint(const Context& c, const Node& a, const Node& b, bool* on = nullptr, double f = 0.5);
 bool level(const Context& c, const X& x, double sine);
+bool touch(const Context& c, Node& n);
 
 // IntWalk_PWalking: march from nodes.back() along dir until a box bound, back to loop's start, or no step converges.
 Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop, int& exit, xyz& last) {
@@ -777,12 +778,17 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
                     return 0;
                 Node own = cur, other{y, p};
                 bool apart = true;
-                for (int it = 0; it < 48 && apart && (other.p - own.p).length() > c.eps; ++it) {
+                for (int it = 0; it < 48 && (other.p - own.p).length() > c.eps; ++it) {
                     const Node mid = midpoint(c, own, other);
                     const xyz tm = tangent(c, mid.x, sm);
                     const bool on = half_gap(c, mid.x) <= 1e3 * c.eps;
-                    apart = !on || sm >= c.flat;
+                    apart = apart && (!on || sm >= c.flat);
                     (on && (tm.dot(t) < 0) == against ? own : other) = mid;
+                }
+                if (Node at = own; touch(c, at) && (at.p - cur.p).dot(t) > c.hmin) {
+                    last = unit(at.p - cur.p), dir = last * (2 * t.dot(last)) - t, moved = true;
+                    nodes.push_back(at);
+                    return 2;
                 }
                 if (!apart)
                     return 0;
@@ -817,11 +823,11 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
                         }
                     snap_corner(c, k, y, gap, &cur.p, &t);
                     const xyz p = point(c, y), d = p - cur.p;
-                    if (const int cut = cut_back(y, p)) {
-                        h *= cut == 1 ? 0.5 : 1.0;
-                        continue;
-                    }
                     if (d.dot(t) > 0.5 * d.length() && d.length() <= 2 * h && d.length() > 0) {
+                        if (const int cut = cut_back(y, p)) {
+                            h *= cut == 1 ? 0.5 : 1.0;
+                            continue;
+                        }
                         nodes.push_back({y, p});
                         exit = k, last = unit(d);
                         return Stop::Exit;
@@ -1232,6 +1238,30 @@ bool contact(const Context& c, const X& x, Contact& k) {
     k.v1 = e1 * cs + e2 * sn, k.v2 = e2 * cs - e1 * sn;
     k.l1 = D[0] * cs * cs + 2 * D[1] * cs * sn + D[2] * sn * sn, k.l2 = D[0] * sn * sn - 2 * D[1] * cs * sn + D[2] * cs * cs;
     return true;
+}
+
+// The point where the surfaces touch and two branches of the section cross, by Newton on their distance from a node within the tolerance of there; false where they part.
+bool touch(const Context& c, Node& n) {
+    X& x = n.x;
+    for (int it = 0; it < 5; ++it) {
+        Contact k;
+        if (!contact(c, x, k) || !(k.l1 * k.l2 < 0))
+            return false;
+        const Jet j = jet(c.b.nurbs(), x[2], x[3]);
+        const xyz nb = unit(j.du.cross(j.dv));
+        const double w = nb.dot(k.v1.cross(k.v2)), g1 = nb.dot(k.v1) / w, g2 = nb.dot(k.v2) / w;
+        if (it == 0 && !(std::max(std::abs(g1 * g1 / k.l1), std::abs(g2 * g2 / k.l2)) <= 2 * c.tol))
+            return false;
+        x = predict(c, x, k.v1 * (-g1 / k.l1) - k.v2 * (g2 / k.l2));
+        const X foot = predict(c, x, c.a.nurbs().point(x[0], x[1]) - c.b.nurbs().point(x[2], x[3]));
+        x[2] = foot[2], x[3] = foot[3];
+    }
+    X in = x;
+    clamp(c, in);
+    double sine = 0.0;
+    tangent(c, x, sine);
+    n.p = point(c, x);
+    return in == x && sine < c.flat && half_gap(c, x) <= 1e3 * c.eps;
 }
 
 // Whether a section has no direction of its own at a point: the surfaces meet so flat that a hundredth of a step on their bend parts them, not their angle.
