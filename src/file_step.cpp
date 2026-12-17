@@ -911,7 +911,7 @@ static std::vector<double> quarter_knots(int nspans) {
     return knots;
 }
 
-/// Canonical (s, t) of a 3D point; radial_ok is false at a pole or apex where the angle is undefined.
+/// Canonical (s, t) of a 3D point; radial_ok is false at a pole or apex and within 1e-7 of it, where the angle means nothing.
 static std::tuple<double, double, bool> an_st_of(const AnFace& an, const Point& p) {
 
     const Vector d = p - an.a.origin;
@@ -920,7 +920,7 @@ static std::tuple<double, double, bool> an_st_of(const AnFace& an, const Point& 
     const double z = d.dot(an.a.az);
     const double rho = std::sqrt(x * x + y * y);
     const double s = std::atan2(y, x);
-    const bool radial_ok = rho > 1e-9;
+    const bool radial_ok = rho > 1e-7;
 
     if (an.kind == 2)
         return {s, z, radial_ok};
@@ -2728,7 +2728,7 @@ struct SupportView {
     }
 };
 
-/// Whether coordinate dir is collapsed (a pole) at uv on srf.
+/// Whether coordinate dir is collapsed at uv on srf: at a pole, or so near one that the circle around it there is no wider than 1e-7 (ShapeAnalysis_Surface::ProjectDegenerated).
 static bool collapsed_dir(const SupportView& srf, const Point& uv, int dir) {
 
     if (!srf.is_valid())
@@ -2736,7 +2736,7 @@ static bool collapsed_dir(const SupportView& srf, const Point& uv, int dir) {
 
     const std::vector<Vector> d = srf.evaluate(uv[0], uv[1], 1);
 
-    return d.size() == 3 && d[2 - dir].magnitude() <= 1e-9 * d[1 + dir].magnitude();
+    return d.size() == 3 && d[2 - dir].magnitude() <= std::max(1e-9 * d[1 + dir].magnitude(), 2e-7 * PI / (srf.domain(dir).second - srf.domain(dir).first));
 }
 
 /// Shift a loop edge's sampled polyline and exact pcurve control points in (u, v).
@@ -3534,13 +3534,16 @@ static NurbsCurve fit_pcurve(const NurbsCurve& world, const SupportView& srf, co
     if (off >= budget)
         return NurbsCurve();
 
-    // At a pole the collapsed coordinate of an end follows the curve leaving it.
+    // At a pole the collapsed coordinate of an end follows the curve leaving it: just after it where the end is on the pole, else from far enough for the angle an end beside it has to mean nothing.
     for (Point* end : {&at.front(), &at.back()}) {
-        const Point near = value(end == &at.front() ? a + (b - a) * 1e-7 : b - (b - a) * 1e-7);
+        const bool front = end == &at.front();
+        const double beside = Point(srf.point((*end)[0], (*end)[1])).distance(front ? first : last);
+        const double step = std::min(beside * 1e7, 0.375) * (front ? breaks[1] - a : b - breaks[breaks.size() - 2]), least = (b - a) * 1e-7;
+        const auto past = [&](double h) { return value(front ? a + h : b - h); };
 
         for (int dir = 0; dir < 2; dir++)
             if (collapsed_dir(srf, *end, dir))
-                (*end)[dir] = near[dir];
+                (*end)[dir] = step <= least ? past(least)[dir] : 2.0 * past(step)[dir] - past(2.0 * step)[dir];
     }
 
     const auto deviation = [&](const NurbsCurve& pc, double t0, double t1) {

@@ -2025,4 +2025,36 @@ MINI_TEST("FileStep", "Curve With An End Knot Above Its Order Loses The Surplus 
     MINI_CHECK(read[0].point_at_start().distance(Point(1, 2, 0)) < 1e-15 && read[0].point_at_end().distance(Point(3, 0, 1)) < 1e-15);
     MINI_CHECK(read[0].point_at_middle().distance(Point(2, 5.0 / 3.0, 1.0 / 6.0)) < 1e-15);
 }
+MINI_TEST("FileStep", "BRep Read Seam To An Apex Off Its Vertex Keeps Its Angle") {
+    // the apex vertex and the seam's end 5e-8 beside the apex, where an angle of its own means nothing
+    for (BRep cone : {BRep::create_cone(1.0, 2.0), BRep::create_cone(1.0, 2.0).as_nurbs()}) {
+        const auto beside = [](const Point& p) { return std::hypot(p[0], p[1]) < 1e-9 ? Point(p[0] - 4e-8, p[1] + 3e-8, p[2]) : p; };
+        for (BRepVertex& v : cone.m_vertices)
+            v.point = beside(v.point);
+        for (BRepEdge& e : cone.m_edges) {
+            e.pcurves.clear();
+            if (!e.degenerated && e.start_vertex != e.end_vertex) {
+                NurbsCurve seam = cone.m_curves_3d[e.curve_3d_index].nurbs();
+                for (int i = 0; i < seam.cv_count(); ++i)
+                    seam.set_cv(i, beside(seam.get_cv(i)));
+                cone.m_curves_3d[e.curve_3d_index] = Curve(seam);
+            }
+        }
+        const std::string path = serialization_path("apex_beside_vertex.step");
+        MINI_CHECK(file_step::write_file_step_brep(cone, path));
+        const auto read = nurbs_breps(file_step::read_file_step_breps(path));
+        std::filesystem::remove(path);
+        MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
+        double off = 0.0;
+        for (const BRepEdge& e : read[0].m_edges)
+            for (const BRepCurveOnSurface& pc : e.pcurves)
+                for (const int image : {pc.curve_2d_index, pc.curve_2d_index_2})
+                    for (int i = 0; i <= 1000 && image >= 0 && !e.degenerated; ++i) {
+                        const NurbsCurve &world = read[0].m_curves_3d[e.curve_3d_index].nurbs(), &flat = read[0].m_curves_2d[image].nurbs();
+                        const Point uv = flat.point_at(flat.domain_start() + (flat.domain_end() - flat.domain_start()) * i / 1000);
+                        off = std::max(off, read[0].m_surfaces[pc.surface_index].point_at(uv[0], uv[1]).distance(world.point_at(world.domain_start() + (world.domain_end() - world.domain_start()) * i / 1000)));
+                    }
+        MINI_CHECK(off < 1e-7);
+    }
+}
 }
