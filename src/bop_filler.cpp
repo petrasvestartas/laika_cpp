@@ -3024,18 +3024,16 @@ struct Filler {
             return false;
         };
         // PutBoundPaveOnCurve makes a vertex at an end only where it lies in both faces, and IntPatch walks on past their bounds: an end on a bound is where the section has left a face, and only a vertex met there ends it.
-        const auto left = [&](double t) {
-            for (int side = 0; side < 2; ++side) {
-                const Region& region = ds.faces[side ? ib : ia].region;
-                const Point uv = (side ? c.pcurve_b : c.pcurve_a)->point_at(t);
-                for (int d = 0; d < 2; ++d) {
-                    const double period = region.period[d], lo = region.lo[d], hi = region.hi[d];
-                    if (period > 0.0 && hi - lo >= period - region.eps)
-                        continue;
-                    const double x = period > 0.0 ? lo + std::remainder(uv[d] - lo, period) : uv[d];
-                    if (std::abs(x - lo) <= region.eps || std::abs(x - hi) <= region.eps || (period > 0.0 && std::abs(x + period - hi) <= region.eps))
-                        return true;
-                }
+        const auto left = [&](double t, int side) {
+            const Region& region = ds.faces[side ? ib : ia].region;
+            const Point uv = (side ? c.pcurve_b : c.pcurve_a)->point_at(t);
+            for (int d = 0; d < 2; ++d) {
+                const double period = region.period[d], lo = region.lo[d], hi = region.hi[d];
+                if (period > 0.0 && hi - lo >= period - region.eps)
+                    continue;
+                const double x = period > 0.0 ? lo + std::remainder(uv[d] - lo, period) : uv[d];
+                if (std::abs(x - lo) <= region.eps || std::abs(x - hi) <= region.eps || (period > 0.0 && std::abs(x + period - hi) <= region.eps))
+                    return true;
             }
             return false;
         };
@@ -3156,8 +3154,16 @@ struct Filler {
         }
         const size_t made = ds.vertices.size();
         // PutBoundPaveOnCurve: PerformPlanes clips the line at the faces' own uv boxes, so its end is a vertex wherever it is valid for both.
+        // A curve of the closed form is cut where it crosses the bound of a face (IntPatch_RstInt): an end on the bound of one face only is a vertex too, where the piece runs inside both; on the bounds of both it is where their edges meet, and theirs is the vertex, and a piece along the bound of one is where the faces only graze.
         const bool planes = form(ds.faces[ia], ia).kind() == Surface::Kind::Plane && form(ds.faces[ib], ib).kind() == Surface::Kind::Plane;
-        const auto ends = [&](double t) { return !near(t) && runs(t) && valid(t) && (planes || !left(t)); };
+        const auto deep = [&](double t) {
+            double next = t0 + t1 - t;
+            for (const Pave& p : c.paves)
+                next = (p.t - t) * (next - t) > 0.0 && std::abs(p.t - t) < std::abs(next - t) ? p.t : next;
+            const double mid = 0.5 * (t + next);
+            return ds.faces[ia].region.state(c.pcurve_a->point_at(mid)) > 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(mid)) > 0;
+        };
+        const auto ends = [&](double t) { return !near(t) && runs(t) && valid(t) && (planes || (w.kind() == Curve::Kind::Nurbs ? !left(t, 0) && !left(t, 1) : (!left(t, 0) || !left(t, 1)) && deep(t))); };
         if (ends(t0)) {
             const int v = ds.add_vertex(w.point_at(t0), c.tolerance);
             ds.vertices[v].joint = !ps.bound[0];

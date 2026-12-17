@@ -909,6 +909,27 @@ MINI_TEST("BRep BOP", "Blocks Between The Same Vertices") {
     MINI_CHECK(report.solid && report.failure.empty() && std::abs(both.volume_exact() - 2 * Tolerance::PI) < 1e-3);
 }
 
+MINI_TEST("BRep BOP", "Ellipse Ending On The Bound Of One Face") {
+    // PutBoundPaveOnCurve: equal cylinders of two half faces each cross at 30 degrees through their middles. The halves part along loose lines beside the points where the cylinders touch; an ellipse of the section ends where it crosses such a line, inside the other face, and no edge meets the face there. That end is a vertex.
+    const Curve half = Curve::circle(Point(0, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), 10, 0, Tolerance::PI), other_half = Curve::circle(Point(0, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), 10, Tolerance::PI, 2 * Tolerance::PI);
+    BRep a = brep_sweep::extrude(brep_sweep::face({half, other_half}), Vector(0, 0, 50)).transformed(Xform::rotation_z(-1e-4));
+    for (BRepEdge& e : a.m_edges)
+        if (Curve& line = a.m_curves_3d[e.curve_3d_index]; line.kind() == Curve::Kind::Line) {
+            const Point p = line.point_at(line.domain().first);
+            line = line.transformed(Xform::translation(p[0] * 2.5e-5, p[1] * 2.5e-5, 0));
+            e.tolerance = a.m_vertices[e.start_vertex].tolerance = a.m_vertices[e.end_vertex].tolerance = 3e-4;
+        }
+    const Xform tilt = Xform::translation(0, 0, 25) * Xform::rotation_x(30, true) * Xform::translation(0, 0, -25);
+    const BRep b = a.transformed(tilt), plain = BRep::create_cylinder(10, 50), turned = plain.transformed(tilt);
+    for (int k = 0; k < 5; ++k) {
+        const bop::Operation operation = k == 0 ? bop::Operation::Intersection : k == 1 ? bop::Operation::Union : k == 4 ? bop::Operation::Xor : bop::Operation::Difference;
+        bop::Report report;
+        const BRep result = k == 3 ? bop::apply(b, a, operation, 1e-7, &report) : bop::apply(a, b, operation, 1e-7, &report);
+        const BRep expected = k == 3 ? bop::apply(turned, plain, operation, 1e-7) : bop::apply(plain, turned, operation, 1e-7);
+        MINI_CHECK(report.failure.empty() && std::abs(brep_measure::volume(result, 1e-7) - brep_measure::volume(expected, 1e-7)) < 1e-3);
+    }
+}
+
 MINI_TEST("BRep BOP", "Edge Lying On A Face Over A Part") {
     // IntTools_EdgeFace: a freeform cylinder and itself lifted half its height and turned 30 degrees. The seam of each lies on the side of the other over half its length and leaves it at a rim: a vertex is made at the rims alone.
     const BRep a = BRep::create_cylinder(1, 2).as_nurbs(false), b = a.transformed(Xform::translation(0, 0, 1) * Xform::rotation_z(30, true));
