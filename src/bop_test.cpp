@@ -1923,3 +1923,56 @@ MINI_TEST("BRep BOP", "Narrow Bar Touches A Pipe From Inside") {
         MINI_CHECK(std::abs(result.volume_exact() - volume) < 1e-6);
     }
 }
+
+/// A slab with one long edge rounded by a parabola that touches its top c off the edge's line at y = 0 and d more at y = 3; the surface goes on past that edge and lies h above the parabola for y in 0.7 to 2.3, h below it elsewhere
+static BRep rounded_slab(double r, double c, double d, double h = 0.0, double tolerance = 0.0) {
+    const auto z = [&](double s, double q) { return -s * q / (2 * r); };
+    const auto profile = [&](double y) {
+        const double s = c + d * y / 3;
+        return std::vector<Curve>{Curve::line(Point(-2, y, -1), Point(-2, y, 0)), Curve::line(Point(-2, y, 0), Point(s, y, 0)), Curve(NurbsCurve::create(false, 2, {Point(s, y, z(s, s)), Point((s + r) / 2, y, z(s, r)), Point(r, y, z(r, r))})), Curve::line(Point(r, y, -r / 2), Point(r, y, -1)), Curve::line(Point(r, y, -1), Point(-2, y, -1))};
+    };
+    BRep body = brep_sweep::loft(profile(-3), profile(3));
+    const double lo = -0.1;
+    const int n = 33;
+    std::vector<Point> points;
+    for (double q : {0.0, 0.5, 1.0})
+        for (int j = 0; j < n; ++j) {
+            double y = 0.0;
+            for (int k = 1; k <= 3; ++k)
+                y += std::clamp((j + k - 3.0) / (n - 3), 0.0, 1.0) * 2 - 1;
+            points.push_back(Point(lo + q * (r - lo), y, (q == 0.0 ? z(lo, lo) : q == 1.0 ? z(r, r) : z(lo, r)) + (y > 0.7 && y < 2.3 ? h : -h)));
+        }
+    NurbsSurface round = NurbsSurface::create(false, false, 2, 3, 3, n, points);
+    round.set_domain(0, lo, r);
+    round.set_domain(1, -3, 3);
+    const auto it = std::find_if(body.m_surfaces.begin(), body.m_surfaces.end(), [](const Surface& s) { return s.kind() != Surface::Kind::Plane; });
+    *it = Surface(round);
+    for (BRepEdge& e : body.m_edges) {
+        e.tolerance = std::max(e.tolerance, tolerance);
+        for (BRepCurveOnSurface& p : e.pcurves)
+            if (p.surface_index == it - body.m_surfaces.begin()) {
+                const Point a = body.m_vertices[e.start_vertex].point, b = body.m_vertices[e.end_vertex].point;
+                p.curve_2d_index = static_cast<int>(body.m_curves_2d.size());
+                p.range = {0.0, 0.0};
+                body.m_curves_2d.push_back(NurbsCurve::create(false, 1, {Point(a[0], a[1], 0), Point(b[0], b[1], 0)}));
+            }
+    }
+    for (BRepVertex& v : body.m_vertices)
+        v.tolerance = std::max(v.tolerance, tolerance);
+    return body;
+}
+
+MINI_TEST("BRep BOP", "Roundings Touch Where Their Edges Cross") {
+    // The roundings' section has two branches there, a lift moves them past each other: the one outside both faces does not hold the edges' vertex, and the other one ends in it as far as the roundings are one. Volumes of a numeric integration.
+    const BRep a = rounded_slab(0.5, 8e-6, 2.6e-4);
+    for (double lift : {0.0, 1e-9, 4e-8}) {
+        const BRep b = rounded_slab(0.5, 4e-6, -1.4e-4).transformed(Xform::translation(0, 0, lift) * Xform::rotation_z(5.6, true));
+        for (const auto& [op, faces, edges, vertices, volume] : {std::tuple{bop::Operation::Intersection, 12, 29, 19, 13.728851688}, std::tuple{bop::Operation::Union, 32, 67, 37, 15.771148312}, std::tuple{bop::Operation::Difference, 20, 41, 27, 1.021148312},
+                                                                 std::tuple{bop::Operation::ReverseDifference, 20, 41, 27, 1.021148312}, std::tuple{bop::Operation::Xor, 40, 71, 37, 2.042296624}}) {
+            bop::Report report;
+            const BRep result = bop::apply(a, b, op, 1e-7, &report);
+            MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == faces && result.edge_count() == edges && result.vertex_count() == vertices);
+            MINI_CHECK(std::abs(result.volume_exact() - volume) < 1e-6);
+        }
+    }
+}

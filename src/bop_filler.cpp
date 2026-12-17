@@ -2720,23 +2720,24 @@ struct Filler {
             nb.normalize_self();
             return 1.0 - std::abs(na.dot(nb)) <= 5e-9;
         };
-        // Whether the section lies in both faces from an end to its next pave.
-        const auto runs = [&](double t) {
-            double next = t0 + t1 - t;
-            for (const Pave& p : c.paves)
-                next = std::abs(p.t - t) < std::abs(next - t) ? p.t : next;
+        // Whether a section of the pair lies in both faces from a place on it to its next pave, towards one of its ends.
+        const auto inside = [&](const Section& s, double t, double next) {
+            for (const Pave& p : s.paves)
+                next = (p.t - t) * (next - t) > 0.0 && std::abs(p.t - t) < std::abs(next - t) ? p.t : next;
             const double mid = 0.5 * (t + next);
-            return ds.faces[ia].region.state(c.pcurve_a->point_at(mid)) >= 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(mid)) >= 0;
+            return ds.faces[ia].region.state(s.pcurve_a->point_at(mid)) >= 0 && ds.faces[ib].region.state(s.pcurve_b->point_at(mid)) >= 0;
         };
+        const auto runs = [&](double t) { return inside(c, t, t0 + t1 - t); };
         const std::array<std::vector<int>, 2> held = {face_vertices(ds.faces[ia]), face_vertices(ds.faces[ib])};
         const auto shared = [&](int v) {
             return std::none_of(c.paves.begin(), c.paves.end(), [&](const Pave& p) { return ds.real(p.vertex) == v; })
                 && std::all_of(held.begin(), held.end(), [&](const std::vector<int>& list) { return std::find(list.begin(), list.end(), v) != list.end(); });
         };
+        // RemoveUsedVertices: a section holds a vertex where it goes on from there in both faces, not where it only passes it outside them.
         const auto loose = [&](int v) {
             for (size_t k = ds.curves.size(); k-- > 0 && ds.curves[k].face_a == ia && ds.curves[k].face_b == ib;)
                 for (const Pave& p : ds.curves[k].paves)
-                    if (ds.real(p.vertex) == v)
+                    if (const auto [from, to] = ds.curves[k].world->domain(); ds.real(p.vertex) == v && (inside(ds.curves[k], p.t, from) || inside(ds.curves[k], p.t, to)))
                         return false;
             return true;
         };
@@ -2758,16 +2759,19 @@ struct Filler {
             const bool overrun = !on_end && (ds.faces[ia].region.state(c.pcurve_a->point_at(t)) < 0 || ds.faces[ib].region.state(c.pcurve_b->point_at(t)) < 0);
             if (!on_end && !overrun)
                 continue;
+            double place = t;
+            off = 1e300;
             for (int v : candidates) {
-                const double d = at(v).distance(w.point_at(t));
-                if (d * d > 2e-7 || !shared(v) || !loose(v))
+                if (!shared(v) || !loose(v))
                     continue;
-                const double tp = on_end ? t : parameter(w, at(v), t0, t1);
-                if (!on_end && !crease(tp))
-                    continue;
-                put(v, on_end ? d : w.point_at(tp).distance(at(v)));
-                c.paves.push_back({v, tp});
-                break;
+                const double far = at(v).distance(w.point_at(t)), tp = on_end ? t : parameter(w, at(v), t0, t1), d = w.point_at(tp).distance(at(v));
+                // Where the faces are one from the section to the vertex it may as well pass through it.
+                if (d < off && ((far * far <= 2e-7 && (on_end || crease(tp))) || one(c, w.point_at(tp), at(v))))
+                    closest = v, place = tp, off = d;
+            }
+            if (closest >= 0) {
+                put(closest, off);
+                c.paves.push_back({closest, place});
             }
         }
         // PutEFPavesOnCurve: the only section of a pair, a freeform curve, takes each vertex an edge of one face made crossing the other that is no pave of it yet, where it is nearest and however far: the vertex grows to reach it. Only where the curve turns towards the vertex or away somewhere (GeomAPI_ProjectPointOnCurve has a point).
@@ -2882,6 +2886,15 @@ struct Filler {
             within = within && (p.distance(at(piece.first.vertex)) <= std::max(tol(piece.first.vertex), held) || p.distance(at(piece.last.vertex)) <= std::max(tol(piece.last.vertex), held));
         }
         return within;
+    }
+
+    /// Whether the faces of a section are one between two places, as far as it can tell: there it may run anywhere
+    bool one(const Section& c, const Point& p, const Point& q) const {
+        bool met = p.distance(q) <= 1e-3;
+        for (double k : {0.25, 0.5, 0.75})
+            for (int f : {c.face_a, c.face_b})
+                met = met && ds.surface_of(ds.faces[f]).distance(p + (q - p) * k) <= c.tolerance + ds.fuzzy;
+        return met;
     }
 
     /// IsValidBlockForFaces
