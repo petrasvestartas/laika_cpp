@@ -82,6 +82,13 @@ BRep patch(const NurbsSurface& s, BRep brep = {}) {
     return brep;
 }
 
+// A face over the whole of an analytic surface.
+BRep patch(const Surface& s) {
+    BRep brep = patch(s.nurbs());
+    brep.m_surfaces[0] = s;
+    return brep;
+}
+
 // A face over the whole of a surface given by its degrees, nurbsknots and control points x, y, z, w.
 BRep face(int degree_u, int degree_v, const std::vector<double>& knots_u, const std::vector<double>& knots_v, const std::vector<std::array<double, 4>>& cvs) {
     NurbsSurface s;
@@ -159,6 +166,15 @@ BRep cutter(double angle, bool round) {
                    : patch(NurbsSurface::create(false, false, 1, 1, 2, 2, {Point(-0.01, -0.01, 0.02), Point(-0.01, 0.04, 0.02), Point(0.04, -0.01, 0.02), Point(0.04, 0.04, 0.02)}));
     b.add_solid({{b.add_shell({{0, BRepOrientation::Forward}}), BRepOrientation::Forward}});
     return b;
+}
+
+// How long the section is of a quarter tube around a half ring and its copy turned about a point of the ring's axis: two branches that cross, or pass beside each other where the copy is moved by a hair as well.
+double turned_tubes(double angle, double x, double y, double z) {
+    const double pi = Tolerance::PI;
+    const BRep a = patch(Surface::torus(Point(0, 0, 0), Vector(0, -1, 0), Vector(-1, 0, 0), 6.25, 0.5, {-pi, 0, 0, 0.5 * pi}));
+    const BRep b = a.transformed(Xform::translation(x, y + 23.6, z) * Xform::rotation_z(angle, true) * Xform::translation(0, -23.6, 0));
+    const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 1e-7);
+    return worst_fit(a, 0, b, 0, r) <= 1.0 ? length(r) : 0.0;
 }
 
 NurbsSurface bump() {
@@ -496,6 +512,16 @@ MINI_TEST("Bop FF", "Vertex Of Crossing Edges Reaches Their Faces' Sections") {
                 ++sections, from_cut += k.first.vertex == cut || k.last.vertex == cut;
         MINI_CHECK(sections == 4 && from_cut == 4);
     }
+}
+
+MINI_TEST("Bop FF", "Branches Beside Others Are Drawn") {
+    // A branch that passes 1e-7 beside a drawn one, or runs between the bounds where others cross it, is no drawn one: two points a quarter of its length apart tell.
+    const double pi = Tolerance::PI;
+    const auto ring = [&](double u) { return patch(Surface::torus(Point(0.67, 0, 0), Vector(-1, 0, 0), Vector(0, 0, 1), 1.26, 0.24, {u, u + pi, -0.5 * pi, 0})); };
+    const BRep a = ring(-2 * pi), b = ring(-pi).transformed(Xform::rotation_z(5, true));
+    MINI_CHECK(std::abs(length(bop_ff::intersect(a, 0, b, 0, 1e-7)) - 0.8915929) < 1e-4);
+    for (double y : {-3e-7, -1e-7, 3e-7})
+        MINI_CHECK(std::abs(turned_tubes(2, 0, y, 0) - 4.600) < 0.01);
 }
 
 MINI_TEST("Bop FF", "Quadrics Swept Through The Angle Origin") {

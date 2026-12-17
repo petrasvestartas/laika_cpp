@@ -744,7 +744,7 @@ int touched(const Context& c, const X& x, const X& y) {
 
 enum class Stop { Stuck, Closed, Exit };
 
-Node midpoint(const Context& c, const Node& a, const Node& b, bool* on = nullptr);
+Node midpoint(const Context& c, const Node& a, const Node& b, bool* on = nullptr, double f = 0.5);
 
 // IntWalk_PWalking: march from nodes.back() along dir until a box bound, back to loop's start, or no step converges.
 Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop, int& exit, xyz& last) {
@@ -1423,13 +1423,13 @@ void perform_planes(const std::array<double, 4>& box_a, bool analytic_a, const P
 }
 
 // The node halfway between two nodes of a line, corrected onto both surfaces.
-Node midpoint(const Context& c, const Node& a, const Node& b, bool* on) {
+Node midpoint(const Context& c, const Node& a, const Node& b, bool* on, double f) {
     X x;
     for (int k = 0; k < 4; ++k)
-        x[k] = 0.5 * (a.x[k] + b.x[k]);
+        x[k] = (1.0 - f) * a.x[k] + f * b.x[k];
     const xyz chord = b.p - a.p;
     double gap = 0.0;
-    const bool found = correct(c, x, {-1, 0.0, a.p, unit(chord), 0.5 * chord.length()}, gap);
+    const bool found = correct(c, x, {-1, 0.0, a.p, unit(chord), f * chord.length()}, gap);
     if (on)
         *on = found;
     return {x, point(c, x)};
@@ -1694,9 +1694,15 @@ void march(const Context& c, const std::vector<std::pair<Node, double>>& found, 
                 sb = walk(c, backward, -start.dir, nullptr, kb, lb);
             std::vector<Node> nodes(backward.rbegin(), backward.rend());
             nodes.insert(nodes.end(), forward.begin() + 1, forward.end());
-            // A short line between two seams has only its ends for nodes, and they are other lines' ends: its middle tells it apart.
-            if (nodes.size() < 2 || (nodes.size() < 5 ? on_lines(c, lines, midpoint(c, nodes[(nodes.size() - 1) / 2], nodes[(nodes.size() - 1) / 2 + 1]).p, (nodes.back().p - nodes.front().p).length())
-                : on_lines(c, lines, nodes[nodes.size() / 2].p) && on_lines(c, lines, nodes[nodes.size() / 4].p)))
+            std::vector<double> at = {0.0};
+            for (size_t i = 1; i < nodes.size(); ++i)
+                at.push_back(at.back() + (nodes[i].p - nodes[i - 1].p).length());
+            // Two points by its length tell a line from the known ones: its ends are other lines' ends, its nodes crowd where it turns, and another line may cross it at one point.
+            const auto known = [&](double f) {
+                const size_t i = std::lower_bound(at.begin() + 1, at.end() - 1, f * at.back()) - at.begin();
+                return on_lines(c, lines, midpoint(c, nodes[i - 1], nodes[i], nullptr, (f * at.back() - at[i - 1]) / (at[i] - at[i - 1])).p, at.back());
+            };
+            if (!(at.back() > 0.0) || (known(0.5) && known(0.25)))
                 continue;
             const bool bridge = sf == Stop::Exit && (!start.both || sb == Stop::Exit);
             lines.push_back({std::move(nodes), {}, bridge});
