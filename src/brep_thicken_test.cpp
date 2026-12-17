@@ -255,7 +255,7 @@ void check_interior(
 ) {
     const NurbsSurface& surface = source.m_surfaces[source.m_faces[0].surface_index].nurbs();
     const double orientation = source.face_orientation(0) == Forward ? 1 : -1;
-    for (const Point uv : {Point(3.8, -0.7, 0), Point(6.1, 2.6, 0), Point(5.9, -0.8, 0)}) {
+    for (const Point& uv : {Point(3.8, -0.7, 0), Point(6.1, 2.6, 0), Point(5.9, -0.8, 0)}) {
         const Point point = surface.point_at(uv[0], uv[1]);
         const Vector normal = surface.normal_at(uv[0], uv[1]) * orientation;
         for (double distance : {0.5, -0.25, 1.25})

@@ -154,11 +154,19 @@ BRep hollow_warped_box() {
     };
     for (BRepVertex& vertex : result.m_vertices)
         vertex.point = warp(vertex.point);
-    for (Curve& curve_ : result.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
-            MINI_CHECK(curve.set_cv(i, warp(curve.get_cv(i)))); curve_ = curve; }
-    for (Surface& surface_ : result.m_surfaces) { NurbsSurface surface = surface_.nurbs(); for (int i = 0; i < surface.cv_count(0); ++i)
+    for (Curve& curve_ : result.m_curves_3d) {
+        NurbsCurve curve = curve_.nurbs();
+        for (int i = 0; i < curve.cv_count(); ++i)
+            MINI_CHECK(curve.set_cv(i, warp(curve.get_cv(i))));
+        curve_ = curve;
+    }
+    for (Surface& surface_ : result.m_surfaces) {
+        NurbsSurface surface = surface_.nurbs();
+        for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j)
-                MINI_CHECK(surface.set_cv(i, j, warp(surface.get_cv(i, j)))); surface_ = surface; }
+                MINI_CHECK(surface.set_cv(i, j, warp(surface.get_cv(i, j))));
+        surface_ = surface;
+    }
     hollow_boundary(result);
     return result;
 }
@@ -487,10 +495,10 @@ MINI_TEST("BRep Native Hollow", "Concave Prism Physical Semicylinder Mouth") {
         const double actual = result.volume_exact(tolerance * .1);
         MINI_CHECK(actual > 0 && expected > 0);
         MINI_CHECK(std::abs(actual - expected) <= tolerance * std::max(1., expected));
-        for (const Point p : {Point(.5, 1.5, 1), Point(1.5, .5, 1), Point(1.5, 1.5, 1),
+        for (const Point& p : {Point(.5, 1.5, 1), Point(1.5, .5, 1), Point(1.5, 1.5, 1),
                               Point(1 + .8 * h, 1 - .8 * h, 1), Point(1 - 1.1 * h, 1.2, 1)})
             MINI_CHECK(brep_classify::point(result, p, tolerance) == brep_classify::State::Outside);
-        for (const Point p :
+        for (const Point& p :
              {Point(1 + .6 * h, 1 - .6 * h, 1), Point(1 - .5 * h, 1.2, 1), Point(.5, h * .5, 1)})
             MINI_CHECK(brep_classify::point(result, p, tolerance) == brep_classify::State::Inside);
         int mouths = 0;
