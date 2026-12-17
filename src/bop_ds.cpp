@@ -33,130 +33,94 @@ int Region::band() const {
     return axis;
 }
 
-void Region::add_loop(std::vector<Point> loop, int winding) {
+void Region::add_loop(std::vector<Point> loop, int winding, std::vector<Arc> pieces) {
     winds.push_back(winding);
     for (const Point& p : loop)
         for (int d = 0; d < 2; ++d) {
             lo[d] = std::min(lo[d], p[d]);
             hi[d] = std::max(hi[d], p[d]);
         }
+    for (const Arc& arc : pieces)
+        bulge = std::max(bulge, arc.bulge);
     loops.push_back(std::move(loop));
-    arcs.emplace_back();
-    strips.reset();
+    arcs.push_back(std::move(pieces));
 }
 
-static double segment_distance(const xyz& p, const xyz& a, const xyz& b) {
-    const double dx = b[0] - a[0], dy = b[1] - a[1], len = dx * dx + dy * dy;
-    double s = len > 0 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len : 0.0;
-    s = std::clamp(s, 0.0, 1.0);
-    return std::hypot(p[0] - a[0] - s * dx, p[1] - a[1] - s * dy);
-}
+namespace {
 
-int Region::Strips::strip(double v) const {
-    const double at = (v - base) * scale;
-    const int last = static_cast<int>(first.size()) - 2;
-    return at > 0.0 ? at < last ? static_cast<int>(at) : last : 0;
-}
+using Uv = std::array<double, 2>;
 
-static Region::Strips in_strips(const Region& r) {
-    Region::Strips out;
-    std::vector<Region::Strips::Segment> all;
-    for (size_t l = 0; l < r.loops.size(); ++l)
-        for (size_t k = 0; k < r.loops[l].size(); ++k) {
-            const Region::Arc* arc = r.arcs[l].size() == r.loops[l].size() ? &r.arcs[l][k] : nullptr;
-            const bool line = !arc || (arc->curve && (arc->curve->kind() == Curve::Kind::Line || (arc->curve->kind() == Curve::Kind::Nurbs && arc->curve->nurbs().cv_count() == 2)));
-            all.push_back({xyz(r.loops[l][k]), xyz(r.loops[l][(k + 1) % r.loops[l].size()]), line ? -1.0 : 2.0 * arc->bulge + r.eps, static_cast<int>(l), static_cast<int>(k)});
-        }
-    const auto grow = [&](const Region::Strips::Segment& s) { return std::max(s.reach, 0.0) + 2.0 * r.eps; };
-    // Four segments a strip, fewer strips where many run through most of them.
-    const double height = r.hi[1] - r.lo[1];
-    double run = 0.0;
-    for (const Region::Strips::Segment& s : all)
-        run += std::abs(s.b[1] - s.a[1]) + 2.0 * grow(s);
-    const double wanted = height > 0.0 ? std::min(0.25 * all.size(), 4.0 * all.size() * height / run) : 1.0;
-    const int count = wanted > 1.0 ? static_cast<int>(std::min(wanted, 1024.0)) : 1;
-    out.first.assign(count + 1, 0);
-    out.base = r.lo[1];
-    out.scale = height > 0.0 ? count / height : 0.0;
-    const auto over = [&](const Region::Strips::Segment& s, const auto& visit) {
-        for (int k = out.strip(std::min(s.a[1], s.b[1]) - grow(s)), last = out.strip(std::max(s.a[1], s.b[1]) + grow(s)); k <= last; ++k)
-            visit(k);
-    };
-    for (const Region::Strips::Segment& s : all)
-        over(s, [&](int k) { ++out.first[k + 1]; });
-    for (int k = 0; k < count; ++k)
-        out.first[k + 1] += out.first[k];
-    out.segments.resize(out.first.back());
-    std::vector<int> next(out.first.begin(), out.first.end() - 1);
-    for (const Region::Strips::Segment& s : all)
-        over(s, [&](int k) { out.segments[next[k]++] = s; });
-    return out;
-}
+/// A point against the loops about it: on one within the tolerance, else inside while the ray from it along the parameter that is not held has crossed them an odd number of times
+struct Probe {
+    Uv q, speed;
+    double tolerance;
+    int held;
+    bool inside = false, on = false;
 
-int Region::state(const Point& uv) const {
-    if (const int axis = band(); axis >= 0) {
-        // A band around a periodic surface: a ray across it from the point, against the loops and their copies one period either way.
-        const int other = 1 - axis;
-        xyz q = uv;
-        q[axis] -= std::floor((q[axis] - lo[axis]) / period[axis]) * period[axis];
-        bool inside = false;
-        for (size_t l = 0; l < loops.size(); ++l)
-            for (size_t k = 0; k + (winds[l] >= 0 ? 1 : 0) < loops[l].size(); ++k)
-                for (int copy = -1; copy <= 1; ++copy) {
-                    xyz a = loops[l][k], b = loops[l][(k + 1) % loops[l].size()];
-                    a[axis] += copy * period[axis];
-                    b[axis] += copy * period[axis];
-                    if (segment_distance(q, a, b) <= eps)
-                        return 0;
-                    if ((a[axis] > q[axis]) != (b[axis] > q[axis]) && q[other] < a[other] + (q[axis] - a[axis]) / (b[axis] - a[axis]) * (b[other] - a[other]))
-                        inside = !inside;
-                }
-        return inside ? 1 : -1;
+    double off(const Uv& a, const Uv& b) const {
+        const double px = (q[0] - a[0]) * speed[0], py = (q[1] - a[1]) * speed[1], dx = (b[0] - a[0]) * speed[0], dy = (b[1] - a[1]) * speed[1], length = dx * dx + dy * dy;
+        const double s = length > 0.0 ? std::clamp((px * dx + py * dy) / length, 0.0, 1.0) : 0.0;
+        return std::hypot(px - s * dx, py - s * dy);
     }
-    if (!strips)
-        strips = in_strips(*this);
+
+    void pass(const Uv& a, const Uv& b) {
+        const int run = 1 - held;
+        if (off(a, b) <= tolerance)
+            on = true;
+        else if ((a[held] > q[held]) != (b[held] > q[held]) && q[run] < a[run] + (q[held] - a[held]) / (b[held] - a[held]) * (b[run] - a[run]))
+            inside = !inside;
+    }
+
+    /// A chord stands for a piece that bulges less than the point lies off; a nearer one is halved until its chord is the curve, which beside a pole may turn at its very end.
+    void pass(const Curve& curve, const Uv& turn, double t0, double t1, const Uv& a, const Uv& b, double bulge) {
+        const double t = 0.5 * (t0 + t1);
+        if (bulge <= 0.01 * tolerance || off(a, b) > bulge + tolerance || t == t0 || t == t1)
+            return pass(a, b);
+        const Point p = curve.point_at(t);
+        const Uv m{p[0] + turn[0], p[1] + turn[1]};
+        bulge = std::max(0.3 * bulge, std::min(bulge, std::hypot((m[0] - 0.5 * (a[0] + b[0])) * speed[0], (m[1] - 0.5 * (a[1] + b[1])) * speed[1])));
+        pass(curve, turn, t0, t, a, m, bulge);
+        pass(curve, turn, t, t1, m, b, bulge);
+    }
+};
+
+}
+
+int Region::state(const Point& uv, double su, double sv, double tolerance) const {
+    // A band around a periodic surface is looked at once, its loops with their copies one period either way; any other region from the point and its own copies.
+    const int axis = band(), held = axis >= 0 ? axis : 1, run = 1 - held, copies = axis >= 0 ? 1 : 0;
+    const Uv speed{su, sv}, pad{tolerance / std::max(su, 1e-300), tolerance / std::max(sv, 1e-300)};
     // On an analytic surface the point may come from any turn: first into the one the loops start in.
-    xyz base = uv;
-    for (int d = 0; d < 2 && whole; ++d)
-        if (period[d] > 0.0 && lo[d] <= hi[d])
+    Uv base{uv[0], uv[1]};
+    for (int d = 0; d < 2; ++d)
+        if ((whole || d == axis) && period[d] > 0.0 && lo[d] <= hi[d])
             base[d] -= std::floor((base[d] - lo[d]) / period[d]) * period[d];
     int best = -1;
     for (int i = -1; i <= 1; ++i)
         for (int j = -1; j <= 1; ++j) {
-            if ((i && !period[0]) || (j && !period[1]))
+            if ((i && (axis == 0 || !(period[0] > 0.0))) || (j && (axis == 1 || !(period[1] > 0.0))))
                 continue;
-            const xyz q{base[0] + i * period[0], base[1] + j * period[1], 0.0};
-            if (q[0] < lo[0] - eps || q[0] > hi[0] + eps || q[1] < lo[1] - eps || q[1] > hi[1] + eps)
+            Probe probe{{base[0] + i * period[0], base[1] + j * period[1]}, speed, tolerance, held};
+            const Uv& q = probe.q;
+            const auto clear = [&](int d) { return q[d] < lo[d] - bulge - pad[d] || q[d] > hi[d] + bulge + pad[d]; };
+            if (clear(run) || (axis < 0 && clear(held)))
                 continue;
-            bool inside = false, on = false;
-            const auto near = [&](const xyz& a, const xyz& b, double reach) {
-                const double grow = reach + eps;
-                return q[0] >= std::min(a[0], b[0]) - grow && q[0] <= std::max(a[0], b[0]) + grow && q[1] >= std::min(a[1], b[1]) - grow && q[1] <= std::max(a[1], b[1]) + grow
-                    && segment_distance(q, a, b) <= reach;
-            };
-            const auto visit = [&](const xyz& a, const xyz& b) {
-                if (near(a, b, eps))
-                    on = true;
-                else if ((a[1] > q[1]) != (b[1] > q[1]) && q[0] < a[0] + (q[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]))
-                    inside = !inside;
-            };
-            const int strip = strips->strip(q[1]);
-            for (int n = strips->first[strip]; n < strips->first[strip + 1] && !on; ++n) {
-                const Strips::Segment& s = strips->segments[n];
-                // Near a segment that stands for a bulging pcurve, the pcurve itself decides.
-                if (s.reach < 0.0 || !near(s.a, s.b, s.reach)) {
-                    visit(s.a, s.b);
-                    continue;
-                }
-                const Arc& arc = arcs[s.loop][s.at];
-                const int pieces = 64;
-                if (arc.sub.empty())
-                    for (int m = 1; m < pieces; ++m)
-                        arc.sub.push_back(arc.curve->point(arc.t0 + (arc.t1 - arc.t0) * m / pieces) + xyz(arc.turn));
-                for (int m = 1; m <= pieces && !on; ++m)
-                    visit(m == 1 ? s.a : arc.sub[m - 2], m == pieces ? s.b : arc.sub[m - 1]);
-            }
-            best = std::max(best, on ? 0 : inside ? 1 : -1);
+            for (size_t l = 0; l < loops.size(); ++l)
+                for (size_t k = 0; k + (winds[l] >= 0 ? 1 : 0) < loops[l].size() && !probe.on; ++k)
+                    for (int copy = -copies; copy <= copies; ++copy) {
+                        const Point &from = loops[l][k], &to = loops[l][(k + 1) % loops[l].size()];
+                        const Arc* arc = k < arcs[l].size() ? &arcs[l][k] : nullptr;
+                        const double move = copy * period[held], reach = (arc ? arc->bulge : 0.0) + pad[held];
+                        if (std::min(from[held], to[held]) + move > q[held] + reach || std::max(from[held], to[held]) + move < q[held] - reach)
+                            continue;
+                        Uv a{from[0], from[1]}, b{to[0], to[1]}, turn = arc ? arc->turn : Uv{};
+                        a[held] += move, b[held] += move, turn[held] += move;
+                        if (arc)
+                            probe.pass(*arc->curve, turn, arc->t0, arc->t1, a, b, std::max(su, sv) * arc->bulge);
+                        else
+                            probe.pass(a, b);
+                    }
+            best = std::max(best, probe.on ? 0 : probe.inside ? 1 : -1);
         }
     return best;
 }
@@ -172,10 +136,24 @@ double Region::area() const {
     return 0.5 * sum;
 }
 
-bool Region::interior(Point& uv) const {
-    // Scanlines of constant v; across a band, of constant position around it.
+bool Region::interior(Point& uv, std::vector<Point>* middles) const {
+    // BOPTools_AlgoTools3D::PointInFace: scanlines of constant v, cut where the curves themselves cross them; across a band, of constant position around it.
     const int axis = band(), held = axis >= 0 ? axis : 1, run = 1 - held;
     const double span = axis >= 0 ? period[axis] : hi[held] - lo[held];
+    const auto crossing = [&](size_t l, size_t k, double level) {
+        Point a = loops[l][k], b = loops[l][(k + 1) % loops[l].size()];
+        const Arc arc = k < arcs[l].size() ? arcs[l][k] : Arc{};
+        double t0 = arc.t0, t1 = arc.t1;
+        for (int it = 0; it < 20 && arc.bulge > 0.0 && a[held] != level && b[held] != level; ++it) {
+            const double t = t0 + (it % 2 ? 0.5 : (level - a[held]) / (b[held] - a[held])) * (t1 - t0);
+            Point p = arc.curve->point_at(t);
+            p[0] += arc.turn[0], p[1] += arc.turn[1];
+            const bool past = (p[held] > level) == (b[held] > level);
+            (past ? b : a) = p;
+            (past ? t1 : t0) = t;
+        }
+        return a[run] + (level - a[held]) / (b[held] - a[held]) * (b[run] - a[run]);
+    };
     double widest = 0.0;
     for (double f : {0.5, 0.37, 0.63, 0.23, 0.77, 0.11, 0.89, 0.03, 0.97}) {
         const double v = lo[held] + f * span;
@@ -183,24 +161,28 @@ bool Region::interior(Point& uv) const {
         for (size_t l = 0; l < loops.size(); ++l)
             for (size_t k = 0; k + (winds[l] >= 0 ? 1 : 0) < loops[l].size(); ++k)
                 for (int copy = axis >= 0 ? -1 : 0; copy <= (axis >= 0 ? 1 : 0); ++copy) {
-                    xyz a = loops[l][k], b = loops[l][(k + 1) % loops[l].size()];
-                    a[held] += axis >= 0 ? copy * period[axis] : 0.0;
-                    b[held] += axis >= 0 ? copy * period[axis] : 0.0;
-                    if ((a[held] > v) != (b[held] > v))
-                        xs.push_back(a[run] + (v - a[held]) / (b[held] - a[held]) * (b[run] - a[run]));
+                    const double level = v - (axis >= 0 ? copy * period[axis] : 0.0);
+                    if ((loops[l][k][held] > level) != (loops[l][(k + 1) % loops[l].size()][held] > level))
+                        xs.push_back(crossing(l, k, level));
                 }
         std::sort(xs.begin(), xs.end());
+        double longest = middles ? 0.0 : widest;
+        Point middle;
         for (size_t k = 0; k + 1 < xs.size(); k += 2)
-            if (xs[k + 1] - xs[k] > widest) {
+            if (xs[k + 1] - xs[k] > longest) {
                 Point mid(0, 0, 0);
                 mid[run] = 0.5 * (xs[k] + xs[k + 1]);
                 mid[held] = v;
                 if (state(mid) == 1) {
-                    widest = xs[k + 1] - xs[k];
-                    uv = mid;
+                    longest = xs[k + 1] - xs[k];
+                    middle = mid;
                 }
             }
-        if (widest > 0.2 * (hi[run] - lo[run]))
+        if (longest > widest)
+            widest = longest, uv = middle;
+        if (middles && longest > 0.0)
+            middles->push_back(middle);
+        else if (!middles && widest > 0.2 * (hi[run] - lo[run]))
             break;
     }
     return widest > 0.0;
@@ -276,6 +258,27 @@ std::array<double, 2> surface_period(const NurbsSurface& s) {
     return period;
 }
 
+Point sample(const Curve& curve, double t0, double t1, const std::array<double, 2>& turn, std::vector<Point>& loop, std::vector<Region::Arc>& pieces) {
+    const int n = samples(curve);
+    const size_t first = loop.size(), piece = pieces.size();
+    for (int k = 0; k <= n; ++k) {
+        loop.push_back(curve.point_at(t0 + (t1 - t0) * k / n));
+        loop.back()[0] += turn[0], loop.back()[1] += turn[1];
+        if (k < n)
+            pieces.push_back({&curve, t0 + (t1 - t0) * k / n, t0 + (t1 - t0) * (k + 1) / n, 0.0, turn});
+    }
+    // Half the second difference of the samples: four times the sagitta of an even bend.
+    for (int k = 1; k < n; ++k) {
+        const Point &a = loop[first + k - 1], &b = loop[first + k], &c = loop[first + k + 1];
+        const double bend = 0.5 * std::hypot(a[0] - 2.0 * b[0] + c[0], a[1] - 2.0 * b[1] + c[1]);
+        for (size_t s : {piece + k - 1, piece + k})
+            pieces[s].bulge = std::max(pieces[s].bulge, bend);
+    }
+    const Point last = loop.back();
+    loop.pop_back();
+    return last;
+}
+
 Region face_region(const BRep& brep, int face, double tolerance) {
     Region region;
     const Surface& s = brep.m_surfaces[brep.m_faces[face].surface_index];
@@ -291,41 +294,23 @@ Region face_region(const BRep& brep, int face, double tolerance) {
             const Span whole = pcurve_span(brep, use.index, face, use.orientation);
             if (!whole.curve)
                 continue;
-            const Curve& p = *whole.curve;
-            const int n = samples(p);
-            const double t0 = whole.t0, span = whole.t1 - t0;
             const bool back = use.orientation == BRepOrientation::Reversed;
+            const double t0 = back ? whole.t1 : whole.t0, t1 = back ? whole.t0 : whole.t1;
             // On an analytic surface each edge starts in the turn the one before it ends in.
-            Vector turn(0, 0, 0);
+            std::array<double, 2> turn{0.0, 0.0};
             for (int d = 0; d < 2 && region.whole && !loop.empty(); ++d)
                 if (region.period[d] > 0.0)
-                    turn[d] = std::round((last[d] - p.point_at(back ? whole.t1 : t0)[d]) / region.period[d]) * region.period[d];
-            const auto at = [&](double f) { return p.point(t0 + f * span) + xyz(turn); };
-            xyz b = at(back ? 1.0 : 0.0);
-            for (int i = 0; i < n; ++i) {
-                const double f = back ? 1.0 - double(i) / n : double(i) / n, g = back ? 1.0 - double(i + 1) / n : double(i + 1) / n;
-                const xyz a = b;
-                b = at(g);
-                double bulge = 0.0;
-                if (!straight(p))
-                    for (double k : {0.25, 0.5, 0.75})
-                        bulge = std::max(bulge, segment_distance(at(f + k * (g - f)), a, b));
-                loop.push_back(Point(a));
-                arcs.push_back({&p, t0 + f * span, t0 + g * span, bulge, turn, {}});
-                last = Point(b);
-            }
+                    turn[d] = std::round((last[d] - whole.curve->point_at(t0)[d]) / region.period[d]) * region.period[d];
+            last = sample(*whole.curve, t0, t1, turn, loop, arcs);
         }
         if (loop.empty())
             continue;
         // A wire without a seam edge around a periodic surface does not close in uv: it ends one period from where it began.
-        const int winding = loop.empty() ? -1 : region.winding(loop.front(), last);
-        if (winding >= 0) {
+        const int winding = region.winding(loop.front(), last);
+        if (winding >= 0)
             loop.push_back(last);
-            region.add_loop(std::move(loop), winding);
-        } else if (loop.size() > 2) {
-            region.add_loop(std::move(loop));
-            region.arcs.back() = std::move(arcs);
-        }
+        if (winding >= 0 || loop.size() > 2)
+            region.add_loop(std::move(loop), winding, std::move(arcs));
     }
     const double u = 0.5 * (s.domain(0).first + s.domain(0).second), v = 0.5 * (s.domain(1).first + s.domain(1).second);
     const std::vector<Vector> d = s.evaluate(u, v, 1);

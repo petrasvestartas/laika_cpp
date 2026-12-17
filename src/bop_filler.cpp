@@ -2825,6 +2825,10 @@ struct Filler {
                         continue;
                     if (at(v).distance(at(old.first.vertex)) <= tol(v) + tol(old.first.vertex) || at(v).distance(at(old.last.vertex)) <= tol(v) + tol(old.last.vertex))
                         continue;
+                    // Where the section runs along the block, its joint cuts neither (join_pieces).
+                    const double reach = c.tolerance + ds.block_tolerance(old) + ds.fuzzy;
+                    if (ds.vertices[v].joint && on_block(old, w.point_at(0.5 * (t0 + t1)), reach) && on_block(old, w.point_at(0.25 * t0 + 0.75 * t1), reach) && on_block(old, w.point_at(0.75 * t0 + 0.25 * t1), reach))
+                        continue;
                     split_block(b, v);
                     ds.vertices[v].joint = false;
                 }

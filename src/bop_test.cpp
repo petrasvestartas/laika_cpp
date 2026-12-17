@@ -22,6 +22,22 @@ BRep moved(BRep b, double x, double y, double z) {
     return b;
 }
 
+/// Whether the five results of a body and itself moved by a step far below its size hold what the step sweeps: half the integral of |n.e| over the skin, times the step.
+bool crescents(const BRep& a, double x, double y, double z, double swept) {
+    const BRep b = moved(a, x, y, z);
+    const double whole = a.volume_exact(1e-5);
+    const std::array<bop::Operation, 5> operations = {bop::Operation::Intersection, bop::Operation::Union,
+        bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor};
+    const std::array<double, 5> volumes = {whole - swept, whole + swept, swept, swept, 2 * swept};
+    bool right = true;
+    for (int i = 0; i < 5; ++i) {
+        bop::Report report;
+        const BRep result = bop::apply(a, b, operations[i], 0.0, &report);
+        right = right && report.solid && report.failure.empty() && std::abs(result.volume_exact(1e-5) - volumes[i]) < 1e-2 * swept;
+    }
+    return right;
+}
+
 }
 
 MINI_TEST("BRep BOP", "Offset Boxes") {
@@ -1479,4 +1495,31 @@ MINI_TEST("BRep BOP", "Closed Section Beside A Loose Corner") {
         MINI_CHECK(report.solid && report.failure.empty());
         MINI_CHECK(std::abs(brep_check::solid_volume(result) - volume) < 1e-6);
     }
+}
+
+MINI_TEST("BRep BOP", "Region Beside A Curved Bound") {
+    // PointInFace on the curves themselves: 1e-6 to either side of a cap's circle, where 64 chords of a quarter cut off 2e-5.
+    const BRep b = BRep::create_cylinder(12.7, 20);
+    int told = 0, caps = 0;
+    for (int f = 0; f < b.face_count(); ++f) {
+        const Surface& s = b.m_surfaces[b.m_faces[f].surface_index];
+        if (s.kind() != Surface::Kind::Plane)
+            continue;
+        ++caps;
+        const bop::Region region = bop::face_region(b, f, 1e-9);
+        for (int i = 0; i < 97; ++i)
+            for (double step : {-1e-6, 1e-6}) {
+                const double angle = 2 * Tolerance::PI * i / 97;
+                const auto [u, v] = s.closest_parameters(Point((12.7 + step) * std::cos(angle), (12.7 + step) * std::sin(angle), s.point_at(0, 0)[2]));
+                told += region.state(Point(u, v, 0)) == (step < 0 ? 1 : -1);
+            }
+    }
+    MINI_CHECK(caps == 2 && told == 4 * 97);
+}
+
+MINI_TEST("BRep BOP", "Cylinder Moved By A Hair") {
+    // The caps are cut by the rims of the other body, 1e-5 beside their own: points between the two circles are told from the circles.
+    const Xform turn = Xform::rotation(Vector(1, 2, 3), 40, true);
+    const double along = std::abs(turn.transform_vector(Vector(0, 0, 1))[0]), across = std::sqrt(1 - along * along);
+    MINI_CHECK(crescents(BRep::create_cylinder(38.1, 71).transformed(turn), 1e-5, 0, 0, (2 * 38.1 * 71 * across + Tolerance::PI * 38.1 * 38.1 * along) * 1e-5));
 }

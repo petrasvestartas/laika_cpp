@@ -27,30 +27,53 @@ double area(const std::vector<Point>& polygon) {
     return 0.5 * sum;
 }
 
+/// The area a pcurve piece sweeps about a point, halved until two estimates agree: beside a pole it turns within a hair of its range
+double swept(const Region::Arc& arc, const Point& about, double t0, double t1, double slack, int depth) {
+    const auto estimate = [&](double a, double b) {
+        double sum = 0.0;
+        for (const auto& [at, weight] : {std::pair{-0.5 * std::sqrt(0.6), 5.0 / 36.0}, std::pair{0.0, 8.0 / 36.0}, std::pair{0.5 * std::sqrt(0.6), 5.0 / 36.0}}) {
+            const std::vector<Vector> d = arc.curve->evaluate(0.5 * (a + b) + at * (b - a), 1);
+            sum += weight * (b - a) * ((d[0][0] + arc.turn[0] - about[0]) * d[1][1] - (d[0][1] + arc.turn[1] - about[1]) * d[1][0]);
+        }
+        return sum;
+    };
+    const double mid = 0.5 * (t0 + t1), halves = estimate(t0, mid) + estimate(mid, t1);
+    if (depth == 0 || std::abs(halves - estimate(t0, t1)) <= slack)
+        return halves;
+    return swept(arc, about, t0, mid, slack, depth - 1) + swept(arc, about, mid, t1, slack, depth - 1);
 }
 
-std::vector<Point> loop_polygon(const std::vector<EdgeUse>& uses, const std::vector<int>& loop, const std::array<double, 2>& period, Point* end, std::vector<std::array<double, 2>>* turns) {
+/// The area of a loop: its polygon's, and of a thin one, whose chords cut off more than it holds, also that between the chords and their curves
+double area(const std::vector<Point>& polygon, const std::vector<Region::Arc>& pieces) {
+    double sum = area(polygon), round = 0.0;
+    for (size_t k = 0; k < polygon.size(); ++k)
+        round += polygon[k].distance(polygon[(k + 1) % polygon.size()]);
+    const bool thin = std::abs(sum) < 4e-3 * round * round;
+    for (size_t k = 0; k < pieces.size() && thin; ++k)
+        sum += swept(pieces[k], polygon[k], pieces[k].t0, pieces[k].t1, 1e-12 * round * round, 40);
+    return sum;
+}
+
+}
+
+std::vector<Point> loop_polygon(const std::vector<EdgeUse>& uses, const std::vector<int>& loop, const std::array<double, 2>& period, Point* end, std::vector<std::array<double, 2>>* turns, std::vector<Region::Arc>* pieces) {
     std::vector<Point> polygon;
+    std::vector<Region::Arc> arcs;
     Point last;
     for (int i : loop) {
         const Span& c = uses[i].pcurve;
-        const int n = samples(*c.curve);
         std::array<double, 2> turn{0.0, 0.0};
         for (int d = 0; d < 2 && !polygon.empty(); ++d)
             if (period[d] > 0.0)
                 turn[d] = std::round((last[d] - c.at(0.0)[d]) / period[d]) * period[d];
-        for (int k = 0; k <= n; ++k) {
-            last = c.at(double(k) / n);
-            last[0] += turn[0];
-            last[1] += turn[1];
-            if (k < n)
-                polygon.push_back(last);
-        }
+        last = sample(*c.curve, c.t0, c.t1, {c.shift[0] + turn[0], c.shift[1] + turn[1]}, polygon, arcs);
         if (turns)
             turns->push_back(turn);
     }
     if (end)
         *end = last;
+    if (pieces)
+        *pieces = std::move(arcs);
     return polygon;
 }
 
@@ -258,14 +281,15 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             log.push_back("face split: open loop");
     }
     std::vector<std::vector<Point>> polygons;
+    std::vector<std::vector<Region::Arc>> pieces(loops.size());
     std::vector<Point> ends(loops.size());
     std::vector<double> areas;
     const std::array<double, 2> turn = region.whole ? region.period : std::array<double, 2>{0.0, 0.0};
     for (size_t i = 0; i < loops.size(); ++i) {
-        polygons.push_back(loop_polygon(uses, loops[i], turn, &ends[i]));
+        polygons.push_back(loop_polygon(uses, loops[i], turn, &ends[i], nullptr, &pieces[i]));
         if (!region.whole)
             ends[i] = p1[loops[i].back()];
-        areas.push_back(area(polygons.back()));
+        areas.push_back(area(polygons.back(), pieces[i]));
     }
     const auto images = [&](const std::vector<int>& loop) {
         std::vector<int> result;
@@ -303,8 +327,8 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             Region band;
             band.eps = near;
             band.period = region.period;
-            band.add_loop(polygons[i], d);
-            band.add_loop(polygons[partner], d);
+            band.add_loop(polygons[i], d, pieces[i]);
+            band.add_loop(polygons[partner], d, pieces[partner]);
             bands.push_back(std::move(band));
             ++k;
         } else
@@ -324,7 +348,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             outer_regions[f].whole = region.whole;
             if (region.whole)
                 outer_regions[f].period = region.period;
-            outer_regions[f].add_loop(polygons[outer_of[f]]);
+            outer_regions[f].add_loop(polygons[outer_of[f]], -1, pieces[outer_of[f]]);
         } else
             outer_regions[f] = bands[-outer_of[f] - 1];
     for (size_t i = 0; i < loops.size(); ++i) {

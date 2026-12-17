@@ -224,6 +224,7 @@ struct Builder {
     /// The loops of a piece as polygons, where each arrives and which periodic direction it runs around. On an analytic surface every loop is in one piece, its uses moved by whole periods (turns), and the holes of a piece that closes lie in the turn of its outer loop.
     struct Layout {
         std::vector<std::vector<Point>> polygons;
+        std::vector<std::vector<Region::Arc>> pieces;
         std::vector<Point> ends;
         std::vector<int> winds;
         std::vector<std::vector<std::array<double, 2>>> turns;
@@ -236,7 +237,8 @@ struct Builder {
         for (const auto& loop : piece.loops) {
             l.ends.emplace_back();
             l.turns.emplace_back();
-            l.polygons.push_back(loop.empty() ? std::vector<Point>{} : loop_polygon(uses[piece.face], loop, whole.whole ? whole.period : std::array<double, 2>{0.0, 0.0}, &l.ends.back(), &l.turns.back()));
+            l.pieces.emplace_back();
+            l.polygons.push_back(loop.empty() ? std::vector<Point>{} : loop_polygon(uses[piece.face], loop, whole.whole ? whole.period : std::array<double, 2>{0.0, 0.0}, &l.ends.back(), &l.turns.back(), &l.pieces.back()));
             l.winds.push_back(loop.empty() ? -1 : whole.winding(l.polygons.back().front(), l.ends.back()));
             l.band = l.band || l.winds.back() >= 0;
         }
@@ -251,6 +253,8 @@ struct Builder {
                 const double move = whole.period[d] > 0.0 ? std::round((middle(l.polygons[0], d) - middle(l.polygons[k], d)) / whole.period[d]) * whole.period[d] : 0.0;
                 for (Point& p : l.polygons[k])
                     p[d] += move;
+                for (Region::Arc& arc : l.pieces[k])
+                    arc.turn[d] += move;
                 for (std::array<double, 2>& turn : l.turns[k])
                     turn[d] += move;
                 l.ends[k][d] += move;
@@ -276,7 +280,7 @@ struct Builder {
                 l.polygons[k].push_back(l.ends[k]);
                 region.period = f.region.period;
             }
-            region.add_loop(std::move(l.polygons[k]), l.winds[k]);
+            region.add_loop(std::move(l.polygons[k]), l.winds[k], std::move(l.pieces[k]));
         }
         return piece.region.emplace(std::move(region));
     }

@@ -4,7 +4,6 @@
 #include <array>
 #include <map>
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,24 +18,11 @@ struct Box {
 
 /// Sampled loops of a face in its surface parameters: the uv classifier of the filler and builders
 struct Region {
-    /// The pcurve piece a loop segment samples and how far it bulges from the segment
+    /// The pcurve piece a loop segment samples and how far at most it runs off the segment, as the samples about it bend
     struct Arc {
         const Curve* curve = nullptr;
         double t0 = 0.0, t1 = 0.0, bulge = 0.0;
-        Vector turn{0, 0, 0}; // whole periods the piece is moved by
-        mutable std::vector<xyz> sub{};
-    };
-    /// The segments of the loops by strips of v: a point can only lie on, beside or near those of its own strip
-    struct Strips {
-        struct Segment {
-            xyz a, b;
-            double reach; // a point nearer than this is told by the pcurve the segment stands for, -1 where the segment is the pcurve
-            int loop, at;
-        };
-        double base = 0.0, scale = 0.0;
-        std::vector<int> first{0, 0}; // per strip, its first segment
-        std::vector<Segment> segments;
-        int strip(double v) const;
+        std::array<double, 2> turn{0.0, 0.0}; // whole periods the piece is moved by
     };
     std::vector<std::vector<Point>> loops;
     std::vector<std::vector<Arc>> arcs; // per loop, one per segment or none
@@ -44,18 +30,20 @@ struct Region {
     double eps = 1e-9; // uv distance that counts as on a loop
     std::array<double, 2> period{0.0, 0.0}; // the surface's period per direction, else 0
     bool whole = false; // an analytic surface: its parameters run on past a period, and a loop may lie in any turn
-    std::array<double, 2> lo{1e300, 1e300}, hi{-1e300, -1e300};
-    mutable std::optional<Strips> strips; // made by the first state()
-    void add_loop(std::vector<Point> loop, int winding = -1);
+    std::array<double, 2> lo{1e300, 1e300}, hi{-1e300, -1e300}; // of the samples: a pcurve runs on past them by up to `bulge`
+    double bulge = 0.0;
+    void add_loop(std::vector<Point> loop, int winding = -1, std::vector<Arc> pieces = {});
     /// The periodic direction a wire runs once around, given where its uv ends against where it started; -1 when it closes
     int winding(const Point& from, const Point& to) const;
     /// The direction the loops wind around, -1 when all close: the region is then a band and is classified across it
     int band() const;
-    /// 1 inside, 0 on a loop, -1 outside; a closed direction is tried shifted by its period
-    int state(const Point& uv) const;
+    /// 1 inside, 0 on a loop, -1 outside, told from the pcurves themselves; a closed direction is tried shifted by its period
+    int state(const Point& uv) const { return state(uv, 1.0, 1.0, eps); }
+    /// The same with lengths measured at the surface's speeds along u and v
+    int state(const Point& uv, double su, double sv, double tolerance) const;
     double area() const;
-    /// A point well inside: the middle of the widest inside run of a few scanlines
-    bool interior(Point& uv) const;
+    /// A point well inside: the middle of the widest inside run of a few scanlines; given `middles`, also the one of each of them
+    bool interior(Point& uv, std::vector<Point>* middles = nullptr) const;
 };
 
 /// The parameter step after which a surface repeats itself, per direction: its span when closed, less when a patch of revolution overlaps itself, else 0
@@ -63,6 +51,9 @@ std::array<double, 2> surface_period(const NurbsSurface& s);
 
 /// Surface::period of an analytic surface; of a freeform one, as above
 std::array<double, 2> surface_period(const Surface& s);
+
+/// Adds the samples of a pcurve piece moved by whole periods to a loop, all but the last, which is returned, and the pieces between them
+Point sample(const Curve& curve, double t0, double t1, const std::array<double, 2>& turn, std::vector<Point>& loop, std::vector<Region::Arc>& pieces);
 
 /// The loops of a face in its surface parameters, uv tolerance from the face tolerance and the surface's speed
 Region face_region(const BRep& brep, int face, double tolerance);
