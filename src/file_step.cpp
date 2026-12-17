@@ -4432,8 +4432,18 @@ public:
             return arc.is_valid() ? arc : edge_curve(r.basis_curve_of(first_ref(trim->params)), vs, ve, edge_sense, depth + 1);
         }
 
-        if (e->has("LINE"))
-            return NurbsCurve::create(false, 1, {vs, ve});
+        // A vertex beside the file's line stays there and its tolerance reaches the edge; a line as far from both is shifted onto them.
+        if (e->has("LINE")) {
+            const std::optional<Curve> line = r.curve_of(curve_id);
+            const double precision = std::max(tolerance, r.uncertainty());
+            Point a = line ? line->closest_point(vs) : vs, b = line ? line->closest_point(ve) : ve;
+            const double off_a = a.distance(vs), off_b = b.distance(ve);
+
+            if (std::max(off_a, off_b) > precision && std::abs(off_a - off_b) < precision && std::abs(a.distance(b) - vs.distance(ve)) < tolerance)
+                b = vs + (b - a), a = vs;
+
+            return NurbsCurve::create(false, 1, {a.distance(vs) > tolerance ? a : vs, b.distance(ve) > tolerance ? b : ve});
+        }
 
         if (const StepSubEntity* polyline = e->find("POLYLINE")) {
             std::vector<Point> pts;

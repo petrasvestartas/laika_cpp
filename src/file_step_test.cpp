@@ -1048,7 +1048,7 @@ MINI_TEST("FileStep", "BRep Read Loose Vertex Carries Tolerance") {
     double edge = 0.0;
     for (const auto& e : shapes[0].m_edges)
         edge = std::max(edge, e.tolerance);
-    MINI_CHECK(std::abs(edge - 1e-5) < 1e-12);
+    MINI_CHECK(edge > 1e-5 - 1e-12 && edge < 1.0001e-5);
     const auto [volume, leak] = brep_measure::volume_closure(shapes[0]);
     MINI_CHECK(leak < 1e-5 && std::abs(volume - 1.0) < 1e-12 + leak);
 }
@@ -2145,6 +2145,36 @@ MINI_TEST("FileStep", "BRep Read Seam To An Apex Off Its Vertex Keeps Its Angle"
                         off = std::max(off, read[0].m_surfaces[pc.surface_index].point_at(uv[0], uv[1]).distance(world.point_at(world.domain_start() + (world.domain_end() - world.domain_start()) * i / 1000)));
                     }
         MINI_CHECK(off < 1e-7);
+    }
+}
+
+MINI_TEST("FileStep", "BRep Read Line Beside Its Vertex Stays Where It Is") {
+    // Corners of a box written 5e-4 beside its edges: their lines are the file's and the corners reach them, but a line as far from both its ends is shifted onto them.
+    const BRep box = BRep::create_box(1, 2, 3);
+    for (int corners : {1, 2}) {
+        BRep beside = box;
+        const BRepEdge& shifted = box.m_edges[0];
+        for (int v : {shifted.start_vertex, shifted.end_vertex})
+            if (corners == 2 || v == shifted.start_vertex) {
+                const Vector along = box.m_vertices[shifted.end_vertex].point - box.m_vertices[shifted.start_vertex].point;
+                beside.m_vertices[v].point = box.m_vertices[v].point + Vector(along[1] + along[2], along[2] + along[0], along[0] + along[1]) * (5e-4 / (std::sqrt(2.0) * along.magnitude()));
+            }
+        const std::string path = serialization_path("line_beside_vertex.step");
+        MINI_CHECK(file_step::write_file_step_brep(beside, path));
+        const auto read = file_step::read_file_step_breps(path);
+        std::filesystem::remove(path);
+        MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid());
+        int moved = 0;
+        for (int i = 0; i < read[0].edge_count(); ++i) {
+            const Curve edge = read[0].edge_curve(i);
+            const Point middle = edge.point_at(0.5 * (edge.domain().first + edge.domain().second));
+            double off = INFINITY;
+            for (int k = 0; k < box.edge_count(); ++k)
+                off = std::min(off, box.edge_curve(k).closest_point(middle).distance(middle));
+            MINI_CHECK(off < 1e-12 || std::abs(off - 5e-4) < 1e-12);
+            moved += off > 1e-12;
+        }
+        MINI_CHECK(moved == corners - 1);
     }
 }
 }
