@@ -1821,25 +1821,7 @@ struct Filler {
         return {std::min(v, w), std::max(v, w)};
     }
 
-    /// How far a point lies from a block, between its paves
-    double off_block(const PaveBlock& b, const Point& p) const {
-        if (b.edge >= 0 && ds.edges[b.edge].degenerated)
-            return 1e300;
-        const Curve& c = ds.block_curve(b);
-        const double lo = std::min(b.first.t, b.last.t), hi = std::max(b.first.t, b.last.t);
-        if (c.kind() != Curve::Kind::Nurbs)
-            return c.point_at(parameter(c, p, lo, hi)).distance(p);
-        double t = c.closest_parameter(p);
-        if (t < lo || t > hi) {
-            // A closest point outside the range may still have a near twin inside it on a closed curve.
-            NurbsCurve piece = c.nurbs();
-            if (!piece.trim(lo, hi))
-                return 1e300;
-            t = piece.closest_parameter(p);
-            return piece.point_at(t).distance(p);
-        }
-        return c.point_at(t).distance(p);
-    }
+    double off_block(const PaveBlock& b, const Point& p) const { return ds.off_block(b, p); }
 
     /// Whether a point lies on a block within the tolerance, strictly between its paves
     bool on_block(const PaveBlock& b, const Point& p, double tolerance) const { return off_block(b, p) <= tolerance; }

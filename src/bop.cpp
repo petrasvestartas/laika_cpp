@@ -600,6 +600,40 @@ struct Builder {
             report.log.push_back("classification undecided: a section splits the faces of one operand only");
     }
 
+    /// Where two faces cross and neither is cut: half the square of how far each stretch of a section inside both its faces, no edge of theirs, gets from them all
+    double uncut() const {
+        double area = 0.0;
+        for (size_t k = 0; k < ds.curves.size(); ++k) {
+            const Section& c = ds.curves[k];
+            std::vector<double> stops{c.world->domain().first};
+            for (const Pave& p : c.paves)
+                stops.push_back(p.t);
+            stops.push_back(c.world->domain().second);
+            for (size_t i = 0; i + 1 < stops.size(); ++i) {
+                const double t = 0.5 * (stops[i] + stops[i + 1]);
+                const auto made = [&](const EdgeUse& u) {
+                    const PaveBlock& block = ds.blocks[u.image];
+                    return block.curve == static_cast<int>(k) && (block.first.t <= t) != (block.last.t <= t);
+                };
+                const Point a = c.pcurve_a->point_at(t), b = c.pcurve_b->point_at(t);
+                if (std::any_of(uses[c.face_a].begin(), uses[c.face_a].end(), made) || ds.faces[c.face_a].region.state(a) != 1 || ds.faces[c.face_b].region.state(b) != 1
+                    || std::abs(ds.surface_of(ds.faces[c.face_a]).normal_at(a[0], a[1]).normalized().dot(ds.surface_of(ds.faces[c.face_b]).normal_at(b[0], b[1]).normalized())) > 1.0 - 1e-4)
+                    continue;
+                double off = 0.0;
+                for (double step : {0.25, 0.5, 0.75}) {
+                    const Point p = c.world->point_at(stops[i] + step * (stops[i + 1] - stops[i]));
+                    double nearest = 1e300;
+                    for (int f : {c.face_a, c.face_b})
+                        for (const EdgeUse& u : uses[f])
+                            nearest = std::min(nearest, ds.off_block(ds.blocks[u.image], p));
+                    off = std::max(off, nearest);
+                }
+                area += 0.5 * off * off;
+            }
+        }
+        return area;
+    }
+
     int emit_vertex(int v) {
         const auto found = vertex_image.find(v);
         if (found != vertex_image.end())
@@ -1232,6 +1266,12 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
                 out.failure = "edge-edge intersection incomplete";
                 break;
             }
+    // A loose edge or vertex passes for a section within its tolerance: where that is far, against the size of the smaller operand, a cut is missing.
+    if (const double uncut = out.failure.empty() ? builder.uncut() : 0.0; uncut > 1e-14) {
+        const double size = std::cbrt(std::fmin(std::abs(brep_check::solid_volume(a)), std::abs(brep_check::solid_volume(b))));
+        if (uncut > 1.5e-3 * size * size)
+            out.failure = "two faces cross where neither is cut";
+    }
     // Where the analytic operands do not give a solid, their NURBS may: the result is then NURBS.
     const auto has_nurbs_face = [](const BRep& m) {
         return std::any_of(m.m_faces.begin(), m.m_faces.end(), [&](const BRepFace& f) {

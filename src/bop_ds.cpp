@@ -363,6 +363,25 @@ Point DS::block_point(const PaveBlock& b, double s) const {
     return block_curve(b).point_at(b.first.t + s * (b.last.t - b.first.t));
 }
 
+double DS::off_block(const PaveBlock& b, const Point& p) const {
+    if (b.edge >= 0 && edges[b.edge].degenerated)
+        return 1e300;
+    const Curve& c = block_curve(b);
+    const double lo = std::min(b.first.t, b.last.t), hi = std::max(b.first.t, b.last.t);
+    if (c.kind() != Curve::Kind::Nurbs)
+        return c.point_at(parameter(c, p, lo, hi)).distance(p);
+    double t = c.closest_parameter(p);
+    if (t < lo || t > hi) {
+        // A closest point outside the range may still have a near twin inside it on a closed curve.
+        NurbsCurve piece = c.nurbs();
+        if (!piece.trim(lo, hi))
+            return 1e300;
+        t = piece.closest_parameter(p);
+        return piece.point_at(t).distance(p);
+    }
+    return c.point_at(t).distance(p);
+}
+
 namespace {
 
 NurbsCurve interpolated(const std::vector<Point>& points, double t0, double t1) {

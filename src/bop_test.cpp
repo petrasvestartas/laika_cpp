@@ -1539,3 +1539,38 @@ MINI_TEST("BRep BOP", "Cylinder Moved By A Hair") {
     const double along = std::abs(turn.transform_vector(Vector(0, 0, 1))[0]), across = std::sqrt(1 - along * along);
     MINI_CHECK(crescents(BRep::create_cylinder(38.1, 71).transformed(turn), 1e-5, 0, 0, (2 * 38.1 * 71 * across + Tolerance::PI * 38.1 * 38.1 * along) * 1e-5));
 }
+
+MINI_TEST("BRep BOP", "Cut Across A Loose Edge Is No Silent Solid") {
+    // A box whose top stops `gap` short of the edge it shares with the side y = 5, as its tolerance allows.
+    const auto loose = [](double gap) {
+        BRep box = BRep::create_box(10, 10, 10);
+        const std::array<std::array<double, 4>, 3> lines = {{{10, 0, 10, 10 - gap}, {10, 10 - gap, 0, 10 - gap}, {0, 0, 0, 10 - gap}}};
+        for (int k = 0; k < 3; ++k) {
+            BRepEdge& e = box.m_edges[5 + k];
+            e.tolerance = gap;
+            box.m_vertices[e.start_vertex].tolerance = box.m_vertices[e.end_vertex].tolerance = gap;
+            for (BRepCurveOnSurface& c : e.pcurves)
+                if (c.surface_index == box.m_faces[1].surface_index) {
+                    box.m_curves_2d[c.curve_2d_index] = NurbsCurve::create(false, 1, {Point(lines[k][0], lines[k][1], 0), Point(lines[k][2], lines[k][3], 0)});
+                    c.range = {0, 0};
+                }
+        }
+        return box;
+    };
+    const auto failure = [&](double gap, double y, bop::Operation op, BRep* result = nullptr) {
+        bop::Report report;
+        const BRep r = bop::apply(loose(gap), moved(BRep::create_sphere(1), 0.2, y, 5), op, 1e-7, &report);
+        if (result)
+            *result = r;
+        return report.failure;
+    };
+    MINI_CHECK(brep_check::check(loose(0.3)).valid());
+    for (bop::Operation op : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference}) {
+        // The circle of a ball that touches the side leaves the top at no vertex; the half circle on the side lies within the tolerance of the loose edge between its ends.
+        MINI_CHECK(!failure(0.01, 4.0, op).empty());
+        MINI_CHECK(!failure(0.3, 4.9, op).empty());
+    }
+    BRep cut;
+    MINI_CHECK(failure(0.01, 4.9, bop::Operation::Intersection, &cut).empty());
+    MINI_CHECK(std::abs(brep_check::solid_volume(cut) - 1.203812) < 1e-2);
+}
