@@ -215,6 +215,7 @@ Curve2d plane_pcurve(const Surface& plane, const Curve& c) {
     case Curve::Kind::Line: return Curve::line(origin, uv(c.x()), t.first, t.second);
     case Curve::Kind::Circle: return Curve::circle(origin, uv(c.x()), uv(c.y()), c.radius(), t.first, t.second);
     case Curve::Kind::Ellipse: return Curve::ellipse(origin, uv(c.x()), uv(c.y()), c.radius(), c.minor(), t.first, t.second);
+    case Curve::Kind::Hyperbola: return Curve::hyperbola(origin, uv(c.x()), uv(c.y()), c.radius(), c.minor(), t.first, t.second);
     default: break;
     }
     // Any other curve: the affine image of its controls.

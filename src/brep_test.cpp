@@ -2616,6 +2616,17 @@ namespace laika_cpp {
         }
     }
 
+    MINI_TEST("BRep", "Pcurve Of A Hyperbola On Its Plane") {
+        // Point by point at the parameter of the curve, as a line's, a circle's and an ellipse's are.
+        const Surface plane = Surface::plane(Point(1, 2, 3), Vector(1, 0, 0), Vector(0, 1, 0));
+        const Curve hyperbola = Curve::hyperbola(Point(1, 5, 7), Vector(0, 0.6, 0.8), Vector(0, -0.8, 0.6), 2, 1.5, -1, 2);
+        const Curve2d pcurve = plane_pcurve(plane, hyperbola);
+        for (double t : {-1.0, -0.3, 0.4, 1.1, 2.0}) {
+            const Point uv = pcurve.point_at(t);
+            MINI_CHECK(plane.point_at(uv[0], uv[1]).distance(hyperbola.point_at(t)) < 1e-13);
+        }
+    }
+
     MINI_TEST("BRep", "Short Arc From A Quarter Turn As Nurbs") {
         // An arc of 2e-7 rad that starts the rounding of its angle before a quarter turn, as a cut beside a seam leaves it: the knot line crossed there cuts off no piece.
         const double start = 0.5 * Tolerance::PI - 1e-15, end = start + 2e-7;
