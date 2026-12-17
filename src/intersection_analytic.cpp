@@ -148,6 +148,17 @@ Quadric quadric(const Form& s) {
     return {s.frame.o - s.frame.z * (s.radius / std::tan(s.angle)), s.frame.z, 1.0 / (std::cos(s.angle) * std::cos(s.angle)), 0.0};
 }
 
+// A cylinder or cone seen from a point p0 of its axis: |p - p0|^2 = radius^2 + (slope z.(p - p0) - height)^2, with the radius of the sphere about p0 that it touches all round.
+struct Envelope {
+    double radius, slope, height;
+};
+
+Envelope envelope(const Form& s, const xyz& p0) {
+    const Quadric q = quadric(s);
+    const double slope = std::sqrt(q.k), h = (q.c - p0).dot(q.z);
+    return {std::sqrt(q.r2 + h * h * (q.k - 1) / q.k), slope, h * (q.k - 1) / slope};
+}
+
 // ElSLib::Parameters; on a cone the nearer nappe, with the opposite angle beyond the apex.
 std::pair<double, double> parameters(const Surface& surface, const xyz& p) {
     if (surface.kind() != Surface::Kind::Cone)
@@ -1684,8 +1695,14 @@ Result sections(const Surface& first, const Surface& second, double tolerance, d
             return r;
         const xyz cross = a.frame.z.cross(b.frame.z);
         const bool cylinders = a.kind == FormKind::Cylinder && b.kind == FormKind::Cylinder;
-        // IntAna_QuadQuadGeo: axes that miss each other by more than 1e-7 do not cross, whatever the tolerance: the two branches pass each other.
-        const bool crossing = cylinders && cross.length() > angular && std::abs(a.radius - b.radius) <= 1e-13 * std::max(a.radius, b.radius) && std::abs(d.dot(unit(cross))) <= std::min(tolerance, 1e-7);
+        // Two about one sphere, whose axes cross at its centre. IntAna_QuadQuadGeo has the equal cylinders: axes that miss each other by more than 1e-7 do not cross, whatever the tolerance: the two branches pass each other.
+        const double k = a.frame.z.dot(b.frame.z);
+        const xyz centre = a.frame.o + a.frame.z * ((d.dot(a.frame.z) - d.dot(b.frame.z) * k) / (1 - k * k));
+        bool crossing = ruled_a && (b.kind == FormKind::Cylinder || b.kind == FormKind::Cone) && cross.length() > angular;
+        if (crossing) {
+            const double miss = std::abs(d.dot(unit(cross))), apart = std::abs(envelope(a, centre).radius - envelope(b, centre).radius);
+            crossing = cylinders ? apart <= 1e-13 * std::max(a.radius, b.radius) && miss <= std::min(tolerance, 1e-7) : miss + apart <= 0.5 * tolerance;
+        }
         const xyz apex = singular(first).empty() ? a.frame.o : singular(first)[0];
         if (a.kind == FormKind::Cone && b.kind == FormKind::Cone && (singular(second)[0] - apex).length() <= tolerance) {
             // Cones from one apex meet in the rulings they share: directions at the two semi-angles from the two axes, on either
@@ -1701,25 +1718,24 @@ Result sections(const Surface& first, const Surface& second, double tolerance, d
                         out.curve(Conic{ConicKind::Line, {apex, along, about.x, about.y}}, out2 <= 1e-14);
                     }
             }
-        } else if (!cylinders || (cross.length() > angular && !crossing)) {
+        } else if (crossing) {
+            // Both hold where their linear parts agree or are opposite: a conic in each of two planes. Those of equal cylinders halve the angle between the axes.
+            const Envelope ra = envelope(a, centre), rb = envelope(b, centre);
+            for (double side : {1.0, -1.0}) {
+                const xyz n = a.frame.z * ra.slope + b.frame.z * (side * rb.slope);
+                plane_quadric({FormKind::Plane, Axes::about(centre + n * ((ra.height + side * rb.height) / n.dot(n)), n)}, a, tolerance, out);
+            }
+        } else if (!cylinders || cross.length() > angular) {
             // Two quadrics in general position: swept over the angle of a cylinder, else of a cone.
             const bool first = a.kind == FormKind::Cylinder || (ruled_a && b.kind != FormKind::Cylinder);
             out.sweep(first ? ruled(a, b) : ruled(b, a));
-        } else if (cross.length() <= angular) {
+        } else {
             // Parallel cylinders: two circles in the plane across the axes.
             const xyz offset = d - a.frame.z * d.dot(a.frame.z);
             std::vector<std::pair<P2, bool>> found;
             meet({true, {0, 0}, {}, a.radius}, {true, {offset.length(), 0}, {}, b.radius}, tolerance, slack, found);
             for (const auto& [p, tangent] : found)
                 out.curve(make(ConicKind::Line, a.frame.o + unit(offset) * p[0] + a.frame.z.cross(unit(offset)) * p[1], a.frame.z, unit(offset)), tangent);
-            r.done = true;
-        } else if (crossing) {
-            // Equal cylinders whose axes cross: an ellipse in each plane that halves the angle between the axes.
-            const double k = a.frame.z.dot(b.frame.z), f = (d.dot(a.frame.z) - d.dot(b.frame.z) * k) / (1 - k * k);
-            const Form half{FormKind::Plane, Axes::about(a.frame.o + a.frame.z * f, a.frame.z + b.frame.z)}, other_half{FormKind::Plane, Axes::about(half.frame.o, a.frame.z - b.frame.z)};
-            plane_quadric(half, a, tolerance, out);
-            plane_quadric(other_half, a, tolerance, out);
-            r.done = true;
         }
     }
     return r;

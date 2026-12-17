@@ -355,13 +355,27 @@ MINI_TEST("Intersection Analytic", "Exact Sections") {
     const Vector lean(-std::sin(a), 0, std::cos(a));
     const Surface touching = Surface::cone(Point(1, 0, -2) + lean * (0.5 / std::tan(a)), lean, Yv, 0.5, a, {0, 2 * pi, -10, 10});
     const Result ruling = surface_surface(cylinder.transformed(Xform::rotation_z(0.3)), touching.transformed(Xform::rotation_z(0.3)), 1e-7);
-    MINI_CHECK(kinds(ruling, {Shape::Line, Shape::Line, Shape::Ellipse}) && ruling.curves[0].tangent && ruling.curves[1].tangent && !ruling.curves[2].tangent && within(ruling, 1e-8));
+    MINI_CHECK(kinds(ruling, {Shape::Ellipse, Shape::Line, Shape::Line}) && !ruling.curves[0].tangent && ruling.curves[1].tangent && ruling.curves[2].tangent && within(ruling, 1e-8));
     // Cones from one apex share two rulings, each cut at the apex.
     const Surface upright = surface(Kind::Cone, Point(0, 0, 0), Z, 1, 0.4);
     const Vector slant(std::sin(0.5), 0, std::cos(0.5));
     const Surface leaning = Surface::cone(Point(0, 0, -1 / std::tan(0.4)) + slant * (0.5 / std::tan(0.3)), slant, Yv, 0.5, 0.3, {0, 2 * pi, -10, 10});
     const Result rulings = surface_surface(upright, leaning, 1e-7);
     MINI_CHECK(kinds(rulings, {Shape::Line, Shape::Line, Shape::Line, Shape::Line}) && within(rulings, 1e-12) && straight(rulings.curves[0].on_a) && straight(rulings.curves[0].on_b));
+}
+
+MINI_TEST("Intersection Analytic", "Cone Against Its Copy Turned About A Point Of Its Axis") {
+    // Both touch one sphere about that point: a whole ellipse and a whole hyperbola, at any size and tolerance and also where the turned axis misses the other by a hair.
+    for (double size : {1.0, 1000.0})
+        for (double turn : {5.0, 30.0})
+            for (double miss : {0.0, 1e-10}) {
+                const Surface a = Surface::cone(Point(0, 0, 0), Zv, Yv, 2.69 * size, 0.2685, {0, 2 * pi, 0, 3.09 * size});
+                const Surface b = a.transformed(Xform::translation(miss, 0, 1.6 * size) * Xform::rotation(Xv, turn, true) * Xform::translation(0, 0, -1.6 * size));
+                for (double tolerance : {1e-7, 2e-7}) {
+                    const Result r = surface_surface(a, b, tolerance);
+                    MINI_CHECK(kinds(r, {Shape::Ellipse, Shape::Hyperbola}) && within(r, 0.5 * tolerance) && worst(a, b, r) < 0.5 * tolerance);
+                }
+            }
 }
 
 MINI_TEST("Intersection Analytic", "Cones Along Their Rulings") {
