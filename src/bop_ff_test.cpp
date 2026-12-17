@@ -719,3 +719,20 @@ MINI_TEST("Bop FF", "A Contact Inside A Common Block Makes No Vertex") {
         MINI_CHECK(ds.commons.size() == 1 && ds.blocks[rim[1]].common == 0 && ds.blocks[top[1]].common == 0);
     }
 }
+
+MINI_TEST("Bop FF", "Spheres Cut Beside Their Poles") {
+    // Two spheres 1e-5 apart meet in a circle 5e-6 beside the poles, where it turns half about each axis within a hair: it is cut where it passes the angle origin, and each piece has its own pcurve.
+    const BRep a = BRep::create_sphere(12.5);
+    for (const Vector& step : {Vector(1e-5, 0, 0), Vector(0, 1e-5, 0), Vector(6e-6, 8e-6, 0)}) {
+        const BRep b = a.transformed(Xform::translation(step[0], step[1], step[2]));
+        const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 0.0);
+        double worst = 0.0;
+        for (const bop_ff::Curve& c : r.curves)
+            for (double s = 0.5; s > 1e-9; s *= 0.7)
+                for (double t : {c.curve.domain().first + s * (c.curve.domain().second - c.curve.domain().first), c.curve.domain().second - s * (c.curve.domain().second - c.curve.domain().first)}) {
+                    const Point p = c.curve.point_at(t), ua = c.pcurve_a.point_at(t), ub = c.pcurve_b.point_at(t);
+                    worst = std::max({worst, p.distance(a.m_surfaces[0].point_at(ua[0], ua[1])), p.distance(b.m_surfaces[0].point_at(ub[0], ub[1]))});
+                }
+        MINI_CHECK(std::abs(length(r) - 25 * Tolerance::PI) < 1e-4 && worst < 1e-7);
+    }
+}

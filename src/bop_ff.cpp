@@ -1238,6 +1238,10 @@ std::vector<xyz> branches(const Context& c, const X& x, double& reach) {
     if (!contact(c, x, k))
         return {};
     const double weak = std::min(std::abs(k.l1), std::abs(k.l2)), strong = std::max(std::abs(k.l1), std::abs(k.l2));
+    // Surfaces that part over the first step by their angle rather than by their bend cross there, however flat.
+    double sine = 0.0;
+    if (const xyz along = tangent(c, x, sine); sine > 0.25 * c.h0 * strong)
+        return {along};
     if (k.l1 * k.l2 < 0 && weak > 1e-6 * strong)
         return {unit(k.v1 * std::sqrt(std::abs(k.l2)) + k.v2 * std::sqrt(std::abs(k.l1))), unit(k.v1 * std::sqrt(std::abs(k.l2)) - k.v2 * std::sqrt(std::abs(k.l1)))};
     reach = weak > 0 ? std::sqrt(8 * c.tol / weak) : 0.0;
@@ -1859,7 +1863,7 @@ bool exact_curve(const Context& c, const laika_cpp::Curve& c3d, const std::array
     for (int s = 0; s < 2; ++s)
         if (given[s])
             on[s] = *given[s];
-    for (int round = 0; round < 12 && !(given[0] && given[1]); ++round) {
+    for (int round = 0; round < 25 && !(given[0] && given[1]); ++round) {
         const size_t n = t.size(), mid = n / 2;
         for (int s = 0; s < 2; ++s) {
             if (given[s])
@@ -2259,7 +2263,7 @@ bool closed_form(const Context& c, Result& result) {
                 const UV uv = form[k / 2].closest_parameters(s.curve.point(t));
                 return length(k / 2, k % 2, uv, form[k / 2].point(uv.first, uv.second));
             };
-            cuts[i].push_back(own(in) > 0 ? bisect(in, far, [&](double t) { return own(t) >= 0; }) : far);
+            cuts[i].push_back(own(in) >= -1e-12 * c.size ? bisect(in, far, [&](double t) { return own(t) >= 0; }) : far);
         };
         cuts[i] = {t0, t1};
         const Paces pace = {paces(form[0], s.curve), paces(form[1], s.curve)};
@@ -2318,22 +2322,29 @@ bool closed_form(const Context& c, Result& result) {
                 continue;
             const auto off = [&](const UVs& uv) { return std::remainder((seam.d ? uv[seam.side].second : uv[seam.side].first) - seam.angle, box[seam.side][seam.d].period); };
             const double first = off(sample(0)), last = off(sample(n));
-            seamed[i] = seamed[i] || std::abs(first) <= 1e-9;
+            seamed[i] = seamed[i] || std::abs(first) <= 1e-9 || (s.curve.is_closed() && std::abs(first) < 1.0 && (first < 0) != (last < 0));
             // A sweep that starts or stops on the origin has its end where the walked line is cut.
             if (seam.walked && std::abs(first) <= 1e-9)
                 kept[i].push_back(t0);
             if (seam.walked && std::abs(last) <= 1e-9)
                 kept[i].push_back(t1);
+            // Beside a pole or an apex the angle turns between two samples: they are halved until it is told which way.
+            const std::function<void(double, double, double, double, int)> cross = [&](double lo, double g0, double hi, double g1, int depth) {
+                if (std::max(std::abs(g0), std::abs(g1)) >= 1.0 && std::abs(std::remainder(g1 - g0, box[seam.side][seam.d].period)) > 0.5 && depth < 40) {
+                    const double mid = 0.5 * (lo + hi), gm = off(parameters(s.curve.point(mid)));
+                    cross(lo, g0, mid, gm, depth + 1);
+                    cross(mid, gm, hi, g1, depth + 1);
+                } else if ((g0 < 0) != (g1 < 0) && std::abs(g0) < 1.0 && std::abs(g1) < 1.0) {
+                    cuts[i].push_back(bisect(lo, hi, [&](double t) { return (off(parameters(s.curve.point(t))) < 0) == (g0 < 0); }));
+                    if (seam.walked)
+                        kept[i].push_back(cuts[i].back());
+                }
+            };
             const std::vector<int> clear = settled([&](const UVs& uv, double reach) { return far(pace, seam.side, seam.d, uv, off(uv), reach) ? 1 : 0; });
             for (int k = 0; k < n; ++k) {
                 if (clear[k] || clear[k + 1])
                     continue;
-                const double g0 = off(sample(k)), g1 = off(sample(k + 1));
-                if ((g0 < 0) != (g1 < 0) && std::abs(g0) < 1.0 && std::abs(g1) < 1.0) {
-                    cuts[i].push_back(bisect(at(k), at(k + 1), [&](double t) { return (off(parameters(s.curve.point(t))) < 0) == (g0 < 0); }));
-                    if (seam.walked)
-                        kept[i].push_back(cuts[i].back());
-                }
+                cross(at(k), off(sample(k)), at(k + 1), off(sample(k + 1)), 0);
             }
         }
         for (size_t j = 0; j < i && has_inside[i]; ++j)
@@ -2408,7 +2419,7 @@ bool closed_form(const Context& c, Result& result) {
             std::sort(cuts[i].begin(), cuts[i].end());
         }
         const auto at_start = [&](double t) { return (origin && std::abs(std::remainder(t - start, s.curve.period())) <= 1e-12) || (swept && (t == first || t == last)) || std::find(kept[i].begin(), kept[i].end(), t) != kept[i].end(); };
-        if (cuts[i].size() > 2 && s.curve.period() > 0 && s.curve.is_closed() && !singular(s.curve.point_at(first))) {
+        if (cuts[i].size() > 2 && !seamed[i] && s.curve.period() > 0 && s.curve.is_closed() && std::min(cuts[i][1] - first, last - cuts[i][cuts[i].size() - 2]) > 1e-8 * (last - first) && !singular(s.curve.point_at(first))) {
             cuts[i].erase(cuts[i].begin());
             cuts[i].back() = cuts[i].front() + s.curve.period();
         }
@@ -2438,8 +2449,18 @@ bool closed_form(const Context& c, Result& result) {
                 piece = laika_cpp::Curve(piece.nurbs());
             std::array<Curve2d, 2> on;
             std::array<const Curve2d*, 2> given{};
+            // BuildPCurves runs over the piece: the pcurve of the whole section, near enough in space, may miss the parameters of an end beside a pole, and the piece is then fitted by itself.
+            const auto ends_there = [&](const Side& side, const Curve2d& p) {
+                for (double t : {a, b}) {
+                    const P3 uv = p.point_at(t);
+                    std::array<double, 2> near{uv[0], uv[1]};
+                    if (uv_at(side, s.curve.point_at(t), &near, c.tol).distance(uv) > 1e-6 * std::hypot(side.box[1] - side.box[0], side.box[3] - side.box[2]))
+                        return false;
+                }
+                return true;
+            };
             for (int k = 0; k < 2; ++k)
-                if (sides[k]->analytic && pcurve_piece(k ? s.on_b : s.on_a, *sides[k], a, b, on[k]))
+                if (sides[k]->analytic && pcurve_piece(k ? s.on_b : s.on_a, *sides[k], a, b, on[k]) && ends_there(*sides[k], on[k]))
                     given[k] = &on[k];
             if (exact_curve(c, piece, given, s.fit + rec_fit, curve)) {
                 // A piece its pcurves cannot follow is not of these patches: the form's extent is not the face's.

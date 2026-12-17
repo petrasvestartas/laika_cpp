@@ -1532,6 +1532,25 @@ MINI_TEST("BRep BOP", "Region Beside A Curved Bound") {
     MINI_CHECK(caps == 2 && told == 4 * 97);
 }
 
+MINI_TEST("BRep BOP", "Sphere Moved By A Hair") {
+    // The section of two spheres 1e-5 apart is a circle that passes 5e-6 beside the poles.
+    const BRep ball = BRep::create_sphere(12.5);
+    const double swept = Tolerance::PI * 12.5 * 12.5 * 1e-5;
+    MINI_CHECK(crescents(ball, 1e-5, 0, 0, swept));
+    MINI_CHECK(crescents(ball, 0, 1e-5, 0, swept));
+    MINI_CHECK(crescents(ball, 0, 0, 1e-5, swept));
+    MINI_CHECK(crescents(ball, 6e-6, 8e-6, 0, swept));
+}
+
+MINI_TEST("BRep BOP", "Half Sphere Moved By A Hair") {
+    // Where the section leaves both faces a vertex beside it is an end of the half that runs inside them, never of the other.
+    const BRep half = bop::apply(BRep::create_sphere(12.5), moved(BRep::create_box(30, 30, 30), 15, 0, 0), bop::Operation::Intersection);
+    const double disc = 0.5 * Tolerance::PI * 12.5 * 12.5 * 1e-5;
+    MINI_CHECK(crescents(half, 1e-5, 0, 0, 2 * disc));
+    MINI_CHECK(crescents(half, 0, 1e-5, 0, disc));
+    MINI_CHECK(crescents(half, 6e-6, 8e-6, 0, 1.6 * disc));
+}
+
 MINI_TEST("BRep BOP", "Cylinder Moved By A Hair") {
     // The caps are cut by the rims of the other body, 1e-5 beside their own: points between the two circles are told from the circles.
     const Xform turn = Xform::rotation(Vector(1, 2, 3), 40, true);
@@ -1577,6 +1596,19 @@ MINI_TEST("BRep BOP", "Cut Across A Loose Edge Is No Silent Solid") {
 MINI_TEST("BRep BOP", "Cone Moved Along Its Axis By A Hair") {
     // One base cuts a ring 5e-6 wide off the other: the hole of a face is told at the face's own tolerance.
     MINI_CHECK(crescents(BRep::create_cone(10, 20), 0, 0, 1e-5, Tolerance::PI * 10 * 10 * 1e-5));
+}
+
+MINI_TEST("BRep BOP", "Torus Moved By A Hair") {
+    // The two meet at angles below 1e-6 but cross all the same: a section has one direction there, not the two of a saddle.
+    const BRep ring = BRep::create_torus(30, 8);
+    MINI_CHECK(crescents(ring, 1e-5, 0, 0, 8 * 30 * 8 * 1e-5));
+    MINI_CHECK(crescents(ring, 6e-6, 8e-6, 0, 8 * 30 * 8 * 1e-5));
+    MINI_CHECK(crescents(ring.transformed(Xform::rotation(Vector(1, 2, 3), 50, true)), 1e-5, 0, 0, 0.0230839355));
+}
+
+MINI_TEST("BRep BOP", "Freeform Sphere Moved By A Hair") {
+    // PostTreatFF fuses the vertices of the sections' ends before it cuts the sections: two that end on one seam a tolerance apart share their vertex.
+    MINI_CHECK(crescents(BRep::create_sphere(12.5).as_nurbs(false), 1e-5, 0, 0, Tolerance::PI * 12.5 * 12.5 * 1e-5));
 }
 
 MINI_TEST("BRep BOP", "Projected Pcurve Beside A Pole") {
