@@ -3105,13 +3105,7 @@ struct Filler {
         const size_t made = ds.vertices.size();
         // PutBoundPaveOnCurve: PerformPlanes clips the line at the faces' own uv boxes, so its end is a vertex wherever it is valid for both.
         const bool planes = form(ds.faces[ia], ia).kind() == Surface::Kind::Plane && form(ds.faces[ib], ib).kind() == Surface::Kind::Plane;
-        const auto ends = [&](double t) {
-            if (near(t) || !runs(t))
-                return false;
-            if (planes)
-                return ds.faces[ia].region.state(c.pcurve_a->point_at(t)) >= 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(t)) >= 0;
-            return !left(t);
-        };
+        const auto ends = [&](double t) { return !near(t) && runs(t) && valid(t) && (planes || !left(t)); };
         if (ends(t0)) {
             const int v = ds.add_vertex(w.point_at(t0), c.tolerance);
             ds.vertices[v].joint = !ps.bound[0];

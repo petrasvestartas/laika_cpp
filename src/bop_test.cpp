@@ -2372,3 +2372,22 @@ MINI_TEST("BRep BOP", "Bar Turned And Tilted By A Hair") {
         }
     }
 }
+
+MINI_TEST("BRep BOP", "A Loop That Starts Past A Loose Edge") {
+    // PutBoundPaveOnCurve: an egg dips 2e-4 through the top of a prism beside its slanting edge, which runs 5e-4 below the top. The loop it cuts starts past that edge, outside the top, and takes no vertex there.
+    BRep wedge = bop::apply(moved(BRep::create_box(4, 4, 1), 0, 0, -0.5), BRep::create_box(8, 8, 2).transformed(Xform::rotation_z(45, true) * Xform::translation(4, 0, 0)), bop::Operation::Difference);
+    for (BRepEdge& e : wedge.m_edges) {
+        BRepVertex &p = wedge.m_vertices[e.start_vertex], &q = wedge.m_vertices[e.end_vertex];
+        if (std::min(p.point[2], q.point[2]) < -1e-9 || std::max(std::abs(p.point[0] + p.point[1]), std::abs(q.point[0] + q.point[1])) > 1e-9)
+            continue;
+        e.curve_3d_index = wedge.add_curve_3d(Curve(NurbsCurve::create(false, 2, {p.point, Point(0, 0, -1e-3), q.point})));
+        e.range = {0.0, 0.0};
+        e.tolerance = p.tolerance = q.tolerance = 5.1e-4;
+    }
+    const BRep egg = BRep::create_sphere(1).transformed(Xform::translation(0.005, 0, 1 - 2e-4) * Xform::rotation_z(30, true) * Xform::scale_xyz(1.3, 0.8, 1) * Xform::rotation_x(90, true) * Xform::rotation_z(40, true));
+    for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor}) {
+        bop::Report report;
+        bop::apply(wedge, egg, operation, 1e-7, &report);
+        MINI_CHECK(report.failure.empty());
+    }
+}
