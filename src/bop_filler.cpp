@@ -1803,6 +1803,12 @@ struct Filler {
                 const auto [u, v] = s.closest_parameters(c.point_at(t));
                 uv = Point(u, v, 0);
             }
+            // A stretch that lies on the surface and ends inside the block has no place where it touches, and no vertex: a touch is as near as that at its middle alone.
+            int on = 0;
+            for (int k = 1; k < 8 && !through && part[0] > pb.t0 && part[1] < pb.t1; ++k)
+                on += gap(c.point_at(part[0] + 0.125 * k * (part[1] - part[0]))) <= 0.01 * tolerance;
+            if (on > 3)
+                return;
             reach = reach_of(c, t, part);
         }
         const int state = f.region.state(uv);

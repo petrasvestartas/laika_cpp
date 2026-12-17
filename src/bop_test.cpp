@@ -2242,7 +2242,7 @@ MINI_TEST("BRep BOP", "Edges Ending A Hair Short Of A Face") {
 }
 
 MINI_TEST("BRep BOP", "Edge Along A Face For A Short Stretch") {
-    // IntTools_EdgeFace: an edge on the face over a twentieth of its length touches it at one place, however many points of it are within the tolerance, and crosses it beyond or not at all.
+    // An edge on the face over a twentieth of its length touches it at no one place, however many points of it are within the tolerance, and crosses it beyond or not at all.
     NurbsCurve top = arch_top();
     top.trim(0.15, 0.9);
     top.insert_nurbsknot(0.6, 1);
