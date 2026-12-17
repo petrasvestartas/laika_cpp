@@ -318,6 +318,27 @@ struct Builder {
 
     bool parted = false; // two faces with the same bounds meet at a point and lie apart at others
 
+    /// Whether a piece and a surface that cross in ripples hold no more between them, on either side, than a layer of some thickness
+    bool within(const Piece& piece, const Surface& other, double thickness) const {
+        const Region& region = region_of(piece);
+        const Surface& s = ds.surface_of(ds.faces[piece.face]);
+        constexpr int n = 24;
+        double over = 0.0, under = 0.0, area = 0.0;
+        for (int i = 0; i < n * n; ++i) {
+            const double u = region.lo[0] + (i / n + 0.5) * (region.hi[0] - region.lo[0]) / n, v = region.lo[1] + (i % n + 0.5) * (region.hi[1] - region.lo[1]) / n;
+            if (region.state(Point(u, v, 0)) != 1)
+                continue;
+            const std::vector<Vector> d = s.evaluate(u, v, 1);
+            const double cell = d[1].cross(d[2]).magnitude();
+            const Point p = s.point_at(u, v);
+            const auto [x, y] = other.closest_parameters(p);
+            const double off = (p - other.point_at(x, y)).dot(other.normal_at(x, y).normalized());
+            (off > 0.0 ? over : under) += cell * std::abs(off);
+            area += cell;
+        }
+        return std::max(over, under) <= thickness * area;
+    }
+
     Vector normal(const Piece& piece, const Point& p) const {
         const Face& f = ds.faces[piece.face];
         const Surface& s = ds.surface_of(f);
@@ -369,9 +390,9 @@ struct Builder {
                         const auto [u, v] = sb.closest_parameters(a.point);
                         if (sb.point_at(u, v).distance(a.point) > reach || region_of(b).state(Point(u, v, 0)) < 0)
                             continue;
-                        // Faces that cross between their bounds, and no section was found, may meet right at the point.
+                        // Faces that cross between their bounds, and no section was found, may meet right at the point. Those of which none is drawn are one where what lies between them is within their tolerance.
                         const std::vector<Point> spread = places(a);
-                        if (std::any_of(spread.begin(), spread.end(), [&](const Point& p) { return sb.distance(p) > reach; })) {
+                        if (std::any_of(spread.begin(), spread.end(), [&](const Point& p) { return sb.distance(p) > reach; }) && !(ds.alike_faces.count({a.face, b.face}) && within(a, sb, reach))) {
                             parted = true;
                             continue;
                         }

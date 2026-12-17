@@ -3034,7 +3034,7 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
         bool rippled = false;
         if (overlap(c, found, rippled))
             result.same_domain = true;
-        else if (!rippled && !parallel(c)) {
+        else if (result.alike = rippled || parallel(c); !result.alike) {
             march(c, found, result);
             cut_crossings(result.curves);
             // A plane's sections IntPatch has in closed form: they are not walked.

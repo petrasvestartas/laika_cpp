@@ -32,6 +32,7 @@ struct Point {
 /// IntTools_FaceFace: same_domain (TangentFaces) leaves curves and points empty; certified where the curves are exact by construction (two planes).
 struct Result {
     bool same_domain = false;
+    bool alike = false; // freeform faces that run along each other and may cross in ripples: no section of them is drawn
     bool certified = false;
     std::vector<Curve> curves;
     std::vector<Point> points;
