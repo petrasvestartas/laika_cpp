@@ -145,6 +145,39 @@ MINI_TEST("BRep BOP", "Band Without Seam") {
     MINI_CHECK(uses[2].pcurve.shift[0] == 0.0 && uses[2].pcurve.at(1.0).distance(Point(5, 0.5, 0)) < 1e-12);
 }
 
+MINI_TEST("BRep BOP", "State Among Many Segments") {
+    // A disc with a round and a straight hole, its circles in chords that bulge: the segments of a point's own strip tell its state as the shapes themselves do, in any turn.
+    const Curve outer = Curve::circle(Point(0, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), 1), hole = Curve::circle(Point(0.3, 0.2, 0), Vector(1, 0, 0), Vector(0, -1, 0), 0.3);
+    for (int n : {8, 24, 500}) {
+        bop::Region region;
+        region.period = {2.5, 0.0};
+        region.whole = true;
+        for (const Curve* c : {&outer, &hole}) {
+            std::vector<Point> loop;
+            std::vector<bop::Region::Arc> arcs;
+            for (int k = 0; k < n; ++k) {
+                const double t0 = 2 * Tolerance::PI * k / n, t1 = 2 * Tolerance::PI * (k + 1) / n;
+                loop.push_back(c->point_at(t0));
+                arcs.push_back({c, t0, t1, c->radius() * (1 - std::cos(Tolerance::PI / n)), {0, 0, 0}, {}});
+            }
+            region.add_loop(loop);
+            region.arcs.back() = arcs;
+        }
+        region.add_loop({Point(-0.6, -0.5, 0), Point(-0.2, -0.5, 0), Point(-0.2, 0.1, 0)});
+        bool same = true;
+        for (int i = 0; i <= 90; ++i)
+            for (int j = 0; j <= 90; ++j) {
+                const Point p(-1.1 + 2.2 * i / 90, -1.1 + 2.2 * j / 90, 0);
+                const double ring = 1 - std::hypot(p[0], p[1]), round = std::hypot(p[0] - 0.3, p[1] - 0.2) - 0.3, corner = std::max({p[0] + 0.2, -0.5 - p[1], p[1] + 0.5 - 1.5 * (p[0] + 0.6)});
+                if (std::min({std::abs(ring), std::abs(round), std::abs(corner)}) < 2e-3)
+                    continue;
+                const int state = ring > 0 && round > 0 && corner > 0 ? 1 : -1;
+                same = same && region.state(p) == state && region.state(Point(p[0] + 2.5, p[1], 0)) == state;
+            }
+        MINI_CHECK(same && region.state(Point(1, 0, 0)) == 0 && region.state(Point(-0.4, -0.5, 0)) == 0 && region.state(Point(-0.2, -0.1, 0)) == 0);
+    }
+}
+
 MINI_TEST("BRep BOP", "Face Over Two Turns") {
     // A face that runs twice around its surface, as a thread flank does: a cut given in the first turn belongs to the turn of the vertices it ends on.
     const auto line = [](double u0, double v0, double u1, double v1) { return bop::owned(NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)})); };

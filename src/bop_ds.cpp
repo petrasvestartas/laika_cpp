@@ -42,26 +42,68 @@ void Region::add_loop(std::vector<Point> loop, int winding) {
         }
     loops.push_back(std::move(loop));
     arcs.emplace_back();
+    strips.reset();
 }
 
-static double segment_distance(const Point& p, const Point& a, const Point& b) {
+static double segment_distance(const xyz& p, const xyz& a, const xyz& b) {
     const double dx = b[0] - a[0], dy = b[1] - a[1], len = dx * dx + dy * dy;
     double s = len > 0 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len : 0.0;
     s = std::clamp(s, 0.0, 1.0);
     return std::hypot(p[0] - a[0] - s * dx, p[1] - a[1] - s * dy);
 }
 
+int Region::Strips::strip(double v) const {
+    const double at = (v - base) * scale;
+    const int last = static_cast<int>(first.size()) - 2;
+    return at > 0.0 ? at < last ? static_cast<int>(at) : last : 0;
+}
+
+static Region::Strips in_strips(const Region& r) {
+    Region::Strips out;
+    std::vector<Region::Strips::Segment> all;
+    for (size_t l = 0; l < r.loops.size(); ++l)
+        for (size_t k = 0; k < r.loops[l].size(); ++k) {
+            const Region::Arc* arc = r.arcs[l].size() == r.loops[l].size() ? &r.arcs[l][k] : nullptr;
+            const bool line = !arc || (arc->curve && (arc->curve->kind() == Curve::Kind::Line || (arc->curve->kind() == Curve::Kind::Nurbs && arc->curve->nurbs().cv_count() == 2)));
+            all.push_back({xyz(r.loops[l][k]), xyz(r.loops[l][(k + 1) % r.loops[l].size()]), line ? -1.0 : 2.0 * arc->bulge + r.eps, static_cast<int>(l), static_cast<int>(k)});
+        }
+    const auto grow = [&](const Region::Strips::Segment& s) { return std::max(s.reach, 0.0) + 2.0 * r.eps; };
+    // Four segments a strip, fewer strips where many run through most of them.
+    const double height = r.hi[1] - r.lo[1];
+    double run = 0.0;
+    for (const Region::Strips::Segment& s : all)
+        run += std::abs(s.b[1] - s.a[1]) + 2.0 * grow(s);
+    const double wanted = height > 0.0 ? std::min(0.25 * all.size(), 4.0 * all.size() * height / run) : 1.0;
+    const int count = wanted > 1.0 ? static_cast<int>(std::min(wanted, 1024.0)) : 1;
+    out.first.assign(count + 1, 0);
+    out.base = r.lo[1];
+    out.scale = height > 0.0 ? count / height : 0.0;
+    const auto over = [&](const Region::Strips::Segment& s, const auto& visit) {
+        for (int k = out.strip(std::min(s.a[1], s.b[1]) - grow(s)), last = out.strip(std::max(s.a[1], s.b[1]) + grow(s)); k <= last; ++k)
+            visit(k);
+    };
+    for (const Region::Strips::Segment& s : all)
+        over(s, [&](int k) { ++out.first[k + 1]; });
+    for (int k = 0; k < count; ++k)
+        out.first[k + 1] += out.first[k];
+    out.segments.resize(out.first.back());
+    std::vector<int> next(out.first.begin(), out.first.end() - 1);
+    for (const Region::Strips::Segment& s : all)
+        over(s, [&](int k) { out.segments[next[k]++] = s; });
+    return out;
+}
+
 int Region::state(const Point& uv) const {
     if (const int axis = band(); axis >= 0) {
         // A band around a periodic surface: a ray across it from the point, against the loops and their copies one period either way.
         const int other = 1 - axis;
-        Point q = uv;
+        xyz q = uv;
         q[axis] -= std::floor((q[axis] - lo[axis]) / period[axis]) * period[axis];
         bool inside = false;
         for (size_t l = 0; l < loops.size(); ++l)
             for (size_t k = 0; k + (winds[l] >= 0 ? 1 : 0) < loops[l].size(); ++k)
                 for (int copy = -1; copy <= 1; ++copy) {
-                    Point a = loops[l][k], b = loops[l][(k + 1) % loops[l].size()];
+                    xyz a = loops[l][k], b = loops[l][(k + 1) % loops[l].size()];
                     a[axis] += copy * period[axis];
                     b[axis] += copy * period[axis];
                     if (segment_distance(q, a, b) <= eps)
@@ -71,8 +113,10 @@ int Region::state(const Point& uv) const {
                 }
         return inside ? 1 : -1;
     }
+    if (!strips)
+        strips = in_strips(*this);
     // On an analytic surface the point may come from any turn: first into the one the loops start in.
-    Point base = uv;
+    xyz base = uv;
     for (int d = 0; d < 2 && whole; ++d)
         if (period[d] > 0.0 && lo[d] <= hi[d])
             base[d] -= std::floor((base[d] - lo[d]) / period[d]) * period[d];
@@ -81,43 +125,36 @@ int Region::state(const Point& uv) const {
         for (int j = -1; j <= 1; ++j) {
             if ((i && !period[0]) || (j && !period[1]))
                 continue;
-            const Point q(base[0] + i * period[0], base[1] + j * period[1], 0);
+            const xyz q{base[0] + i * period[0], base[1] + j * period[1], 0.0};
             if (q[0] < lo[0] - eps || q[0] > hi[0] + eps || q[1] < lo[1] - eps || q[1] > hi[1] + eps)
                 continue;
             bool inside = false, on = false;
-            const auto visit = [&](const Point& a, const Point& b) {
-                if (segment_distance(q, a, b) <= eps)
+            const auto near = [&](const xyz& a, const xyz& b, double reach) {
+                const double grow = reach + eps;
+                return q[0] >= std::min(a[0], b[0]) - grow && q[0] <= std::max(a[0], b[0]) + grow && q[1] >= std::min(a[1], b[1]) - grow && q[1] <= std::max(a[1], b[1]) + grow
+                    && segment_distance(q, a, b) <= reach;
+            };
+            const auto visit = [&](const xyz& a, const xyz& b) {
+                if (near(a, b, eps))
                     on = true;
                 else if ((a[1] > q[1]) != (b[1] > q[1]) && q[0] < a[0] + (q[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]))
                     inside = !inside;
             };
-            for (size_t l = 0; l < loops.size(); ++l) {
-                const auto& loop = loops[l];
-                for (size_t k = 0; k < loop.size() && !on; ++k) {
-                    const Point& a = loop[k];
-                    const Point& b = loop[(k + 1) % loop.size()];
-                    // Near a segment that stands for a bulging pcurve, the pcurve itself decides.
-                    const bool line_seg = arcs[l].size() == loop.size() && arcs[l][k].curve &&
-                        (arcs[l][k].curve->kind() == Curve::Kind::Line ||
-                         (arcs[l][k].curve->kind() == Curve::Kind::Nurbs && arcs[l][k].curve->nurbs().cv_count() == 2));
-                    if (arcs[l].size() != loop.size() || line_seg || segment_distance(q, a, b) > 2.0 * arcs[l][k].bulge + eps) {
-                        visit(a, b);
-                        continue;
-                    }
-                    const Arc& arc = arcs[l][k];
-                    const int n = 64;
-                    if (arc.sub.empty()) {
-                        arc.sub.reserve(n - 1);
-                        for (int m = 1; m < n; ++m)
-                            arc.sub.push_back(arc.curve->point_at(arc.t0 + (arc.t1 - arc.t0) * m / n) + arc.turn);
-                    }
-                    Point from = a;
-                    for (int m = 1; m <= n && !on; ++m) {
-                        const Point& to = m == n ? b : arc.sub[m - 1];
-                        visit(from, to);
-                        from = to;
-                    }
+            const int strip = strips->strip(q[1]);
+            for (int n = strips->first[strip]; n < strips->first[strip + 1] && !on; ++n) {
+                const Strips::Segment& s = strips->segments[n];
+                // Near a segment that stands for a bulging pcurve, the pcurve itself decides.
+                if (s.reach < 0.0 || !near(s.a, s.b, s.reach)) {
+                    visit(s.a, s.b);
+                    continue;
                 }
+                const Arc& arc = arcs[s.loop][s.at];
+                const int pieces = 64;
+                if (arc.sub.empty())
+                    for (int m = 1; m < pieces; ++m)
+                        arc.sub.push_back(arc.curve->point(arc.t0 + (arc.t1 - arc.t0) * m / pieces) + xyz(arc.turn));
+                for (int m = 1; m <= pieces && !on; ++m)
+                    visit(m == 1 ? s.a : arc.sub[m - 2], m == pieces ? s.b : arc.sub[m - 1]);
             }
             best = std::max(best, on ? 0 : inside ? 1 : -1);
         }
@@ -146,7 +183,7 @@ bool Region::interior(Point& uv) const {
         for (size_t l = 0; l < loops.size(); ++l)
             for (size_t k = 0; k + (winds[l] >= 0 ? 1 : 0) < loops[l].size(); ++k)
                 for (int copy = axis >= 0 ? -1 : 0; copy <= (axis >= 0 ? 1 : 0); ++copy) {
-                    Point a = loops[l][k], b = loops[l][(k + 1) % loops[l].size()];
+                    xyz a = loops[l][k], b = loops[l][(k + 1) % loops[l].size()];
                     a[held] += axis >= 0 ? copy * period[axis] : 0.0;
                     b[held] += axis >= 0 ? copy * period[axis] : 0.0;
                     if ((a[held] > v) != (b[held] > v))
@@ -263,16 +300,19 @@ Region face_region(const BRep& brep, int face, double tolerance) {
             for (int d = 0; d < 2 && region.whole && !loop.empty(); ++d)
                 if (region.period[d] > 0.0)
                     turn[d] = std::round((last[d] - p.point_at(back ? whole.t1 : t0)[d]) / region.period[d]) * region.period[d];
+            const auto at = [&](double f) { return p.point(t0 + f * span) + xyz(turn); };
+            xyz b = at(back ? 1.0 : 0.0);
             for (int i = 0; i < n; ++i) {
                 const double f = back ? 1.0 - double(i) / n : double(i) / n, g = back ? 1.0 - double(i + 1) / n : double(i + 1) / n;
-                const Point a = p.point_at(t0 + f * span) + turn, b = p.point_at(t0 + g * span) + turn;
+                const xyz a = b;
+                b = at(g);
                 double bulge = 0.0;
                 if (!straight(p))
                     for (double k : {0.25, 0.5, 0.75})
-                        bulge = std::max(bulge, segment_distance(p.point_at(t0 + (f + k * (g - f)) * span) + turn, a, b));
-                loop.push_back(a);
+                        bulge = std::max(bulge, segment_distance(at(f + k * (g - f)), a, b));
+                loop.push_back(Point(a));
                 arcs.push_back({&p, t0 + f * span, t0 + g * span, bulge, turn, {}});
-                last = b;
+                last = Point(b);
             }
         }
         if (loop.empty())

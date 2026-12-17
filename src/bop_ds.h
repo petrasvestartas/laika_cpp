@@ -4,6 +4,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,19 @@ struct Region {
         const Curve* curve = nullptr;
         double t0 = 0.0, t1 = 0.0, bulge = 0.0;
         Vector turn{0, 0, 0}; // whole periods the piece is moved by
-        mutable std::vector<Point> sub{};
+        mutable std::vector<xyz> sub{};
+    };
+    /// The segments of the loops by strips of v: a point can only lie on, beside or near those of its own strip
+    struct Strips {
+        struct Segment {
+            xyz a, b;
+            double reach; // a point nearer than this is told by the pcurve the segment stands for, -1 where the segment is the pcurve
+            int loop, at;
+        };
+        double base = 0.0, scale = 0.0;
+        std::vector<int> first{0, 0}; // per strip, its first segment
+        std::vector<Segment> segments;
+        int strip(double v) const;
     };
     std::vector<std::vector<Point>> loops;
     std::vector<std::vector<Arc>> arcs; // per loop, one per segment or none
@@ -32,6 +45,7 @@ struct Region {
     std::array<double, 2> period{0.0, 0.0}; // the surface's period per direction, else 0
     bool whole = false; // an analytic surface: its parameters run on past a period, and a loop may lie in any turn
     std::array<double, 2> lo{1e300, 1e300}, hi{-1e300, -1e300};
+    mutable std::optional<Strips> strips; // made by the first state()
     void add_loop(std::vector<Point> loop, int winding = -1);
     /// The periodic direction a wire runs once around, given where its uv ends against where it started; -1 when it closes
     int winding(const Point& from, const Point& to) const;
