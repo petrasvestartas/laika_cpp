@@ -531,10 +531,13 @@ MINI_TEST("Bop FF", "Walk Cut Back Onto Its Own Branch") {
 }
 
 MINI_TEST("Bop FF", "Torus Moved By A Hair Meets Itself Along Four Circles") {
-    // Two circles of the tube, the top and the bottom. From a point of one, four tenths short of where they cross at 2e-8, a walk along the other added a line that belongs to neither.
+    // Two circles of the tube, the top and the bottom. They meet at sines below 1e-6 all along, and still the angle tells the one a walk is on where they cross; an end on a seam is where the circle crosses it, not a third of a unit along.
     const BRep ring = BRep::create_torus(30, 8);
-    const bop_ff::Result r = bop_ff::intersect(ring, 0, ring.transformed(Xform::translation(0, -1e-5, 0)), 0, 1e-7);
-    MINI_CHECK(std::abs(length(r) - 4 * Tolerance::PI * (30 + 8)) < 1.0);
+    for (int degrees : {40, 90, 130, 230, 270, 310}) {
+        const double angle = degrees * Tolerance::PI / 180;
+        const bop_ff::Result r = bop_ff::intersect(ring, 0, ring.transformed(Xform::translation(1e-5 * std::cos(angle), 1e-5 * std::sin(angle), 0)), 0, 1e-7);
+        MINI_CHECK(std::abs(length(r) - 4 * Tolerance::PI * (30 + 8)) < 0.01);
+    }
 }
 
 MINI_TEST("Bop FF", "Quadrics Swept Through The Angle Origin") {

@@ -745,6 +745,7 @@ int touched(const Context& c, const X& x, const X& y) {
 enum class Stop { Stuck, Closed, Exit };
 
 Node midpoint(const Context& c, const Node& a, const Node& b, bool* on = nullptr, double f = 0.5);
+bool level(const Context& c, const X& x, double sine);
 
 // IntWalk_PWalking: march from nodes.back() along dir until a box bound, back to loop's start, or no step converges.
 Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop, int& exit, xyz& last) {
@@ -755,7 +756,8 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
         double sine = 0.0;
         xyz t = tangent(c, cur.x, sine);
         const bool against = t.dot(dir) < 0;
-        if (sine < c.flat)
+        // Beside a flat crossing of two branches a direction well off the chord walked so far is the other branch's.
+        if (level(c, cur.x, sine) || (sine < c.flat && std::abs(t.dot(dir)) < 0.98))
             t = dir;
         else if (against)
             t = -t;
@@ -829,7 +831,9 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
                 continue;
             }
             X y = guess;
-            if (!correct(c, y, {-1, 0.0, cur.p, t, h}, gap)) {
+            const bool stepped = correct(c, y, {-1, 0.0, cur.p, t, h}, gap);
+            // A step that came onto a bound keeps its length there, and flat surfaces part too little to tell: the section ends where it crosses the bound.
+            if (const int on = stepped ? touched(c, cur.x, y) : -1; !stepped || (on >= 0 && !correct(c, y, {on, y[on]}, gap))) {
                 h *= 0.5;
                 continue;
             }
@@ -845,7 +849,7 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
             }
             double s2 = 0.0;
             xyz t2 = tangent(c, y, s2);
-            if (s2 >= c.flat) {
+            if (!level(c, y, s2)) {
                 if (t2.dot(t) < 0)
                     t2 = -t2;
                 if (t2.dot(t) < 0.98) {
@@ -1228,6 +1232,12 @@ bool contact(const Context& c, const X& x, Contact& k) {
     k.v1 = e1 * cs + e2 * sn, k.v2 = e2 * cs - e1 * sn;
     k.l1 = D[0] * cs * cs + 2 * D[1] * cs * sn + D[2] * sn * sn, k.l2 = D[0] * sn * sn - 2 * D[1] * cs * sn + D[2] * cs * cs;
     return true;
+}
+
+// Whether a section has no direction of its own at a point: the surfaces meet so flat that a hundredth of a step on their bend parts them, not their angle.
+bool level(const Context& c, const X& x, double sine) {
+    Contact k;
+    return sine < c.flat && (!contact(c, x, k) || sine <= 0.01 * c.h0 * std::max(std::abs(k.l1), std::abs(k.l2)));
 }
 
 // Where the form is indefinite the section crosses itself along its two null directions; otherwise only its weak axis can carry

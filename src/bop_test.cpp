@@ -1689,6 +1689,7 @@ MINI_TEST("BRep BOP", "Torus Moved By A Hair") {
     // The two meet at angles below 1e-6 but cross all the same: a section has one direction there, not the two of a saddle.
     const BRep ring = BRep::create_torus(30, 8);
     MINI_CHECK(crescents(ring, 1e-5, 0, 0, 8 * 30 * 8 * 1e-5));
+    MINI_CHECK(crescents(ring, 0, 1e-5, 0, 8 * 30 * 8 * 1e-5));
     MINI_CHECK(crescents(ring, 6e-6, 8e-6, 0, 8 * 30 * 8 * 1e-5));
     MINI_CHECK(crescents(ring.transformed(Xform::rotation(Vector(1, 2, 3), 50, true)), 1e-5, 0, 0, 0.0230839355));
 }
