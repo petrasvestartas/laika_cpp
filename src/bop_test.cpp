@@ -1734,3 +1734,15 @@ MINI_TEST("BRep BOP", "Sections Meeting Beside A Pole") {
     const auto faces = bop::build_faces(uses, region, log);
     MINI_CHECK(log.empty() && faces.size() == 2 && faces[0][0].size() + faces[1][0].size() == 8);
 }
+
+MINI_TEST("BRep BOP", "Corner Cut By A Hair") {
+    // A plane that passes a millionth inside the edge of a box cuts triangles of 6e-12 off its ends: a loop is told from nothing by its own size, not by that of its face.
+    const BRep box = BRep::create_box(10, 10, 10);
+    const BRep slab = BRep::create_box(40, 40, 40).transformed(Xform::translation(5 - 20 * std::cos(Tolerance::TO_RADIANS * 5) - 1e-6, 5 - 20 * std::sin(Tolerance::TO_RADIANS * 5), 0) * Xform::rotation_z(5, true));
+    const std::array<std::pair<bop::Operation, int>, 3> operations = {{{bop::Operation::Intersection, 7}, {bop::Operation::Difference, 5}, {bop::Operation::Union, 10}}};
+    for (const auto& [operation, faces] : operations) {
+        bop::Report report;
+        const BRep result = bop::apply(box, slab, operation, 1e-7, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == faces);
+    }
+}

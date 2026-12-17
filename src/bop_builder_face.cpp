@@ -18,16 +18,6 @@ double heading(const Span& c, bool at_end) {
     return 0.0;
 }
 
-double area(const std::vector<Point>& polygon) {
-    double sum = 0.0;
-    for (size_t k = 0; k < polygon.size(); ++k) {
-        const Point& a = polygon[k];
-        const Point& b = polygon[(k + 1) % polygon.size()];
-        sum += a[0] * b[1] - b[0] * a[1];
-    }
-    return 0.5 * sum;
-}
-
 /// The area a pcurve piece sweeps about a point, halved until two estimates agree: beside a pole it turns within a hair of its range
 double swept(const Region::Arc& arc, const Point& about, double t0, double t1, double slack, int depth) {
     const auto estimate = [&](double a, double b) {
@@ -44,15 +34,19 @@ double swept(const Region::Arc& arc, const Point& about, double t0, double t1, d
     return swept(arc, about, t0, mid, slack, depth - 1) + swept(arc, about, mid, t1, slack, depth - 1);
 }
 
-/// The area of a loop: its polygon's, and of a thin one, whose chords cut off more than it holds, also that between the chords and their curves
+/// The area of a loop: its polygon's, and of a thin one, whose chords cut off more than it holds, also that between the chords and their curves. Zero only within the rounding of its own length: PerformAreas makes a face of the smallest loop
 double area(const std::vector<Point>& polygon, const std::vector<Region::Arc>& pieces) {
-    double sum = area(polygon), round = 0.0;
-    for (size_t k = 0; k < polygon.size(); ++k)
-        round += polygon[k].distance(polygon[(k + 1) % polygon.size()]);
+    double sum = 0.0, round = 0.0, reach = 0.0;
+    for (size_t k = 0; k < polygon.size(); ++k) {
+        const Vector a = polygon[k] - polygon[0], b = polygon[(k + 1) % polygon.size()] - polygon[0];
+        sum += 0.5 * (a[0] * b[1] - b[0] * a[1]);
+        round += (b - a).magnitude();
+        reach = std::max({reach, std::abs(polygon[k][0]), std::abs(polygon[k][1])});
+    }
     const bool thin = std::abs(sum) < 4e-3 * round * round;
     for (size_t k = 0; k < pieces.size() && thin; ++k)
         sum += swept(pieces[k], polygon[k], pieces[k].t0, pieces[k].t1, 1e-12 * round * round, 40);
-    return sum;
+    return std::abs(sum) > round * (1e-12 * round + 1e-15 * reach) ? sum : 0.0;
 }
 
 }
@@ -144,13 +138,17 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
     }
     const double diag = std::hypot(region.hi[0] - region.lo[0], region.hi[1] - region.lo[1]);
     const double near = 1e-6 * diag + 10.0 * region.eps, node = 1e-3 * diag + 10.0 * region.eps;
-    const double small = 1e-12 * diag * diag;
+    const auto encloses = [&](int use) {
+        std::vector<Region::Arc> arcs;
+        const std::vector<Point> polygon = loop_polygon(uses, {use}, {0.0, 0.0}, nullptr, nullptr, &arcs);
+        return area(polygon, arcs) != 0.0;
+    };
     std::vector<bool> alive(n, true);
     for (size_t i = 0; i < n; ++i)
         if (alive[i] && uses[i].internal && twin[i] >= 0 && uses[i].start == uses[i].end
             && p0[i].distance(p1[i]) <= near
             && uses[i].pcurve.at(0.5).distance(p0[i]) <= near
-            && std::abs(area(loop_polygon(uses, {static_cast<int>(i)}))) <= small)
+            && !encloses(static_cast<int>(i)))
             alive[i] = alive[twin[i]] = false;
     const auto degree = [&](int v, const Point& q) {
         int count = 0;
@@ -225,7 +223,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             for (size_t i = loop.size(); i-- > 0;) {
                 if (uses[loop[i]].start != uses[cur].end || apart(uses[cur].end, p0[loop[i]], p1[cur], uses[cur].gap, nullptr, false) > near)
                     continue;
-                if (i + 1 == loop.size() && std::abs(area(loop_polygon(uses, {cur}))) <= small)
+                if (i + 1 == loop.size() && !encloses(cur))
                     continue;
                 std::vector<int> sub(loop.begin() + static_cast<std::ptrdiff_t>(i), loop.end());
                 loop.resize(i);
@@ -343,7 +341,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             log.push_back("face split: a loop around the surface without its partner");
     }
     for (size_t i = 0; i < loops.size(); ++i)
-        if (winds[i] < 0 && areas[i] > small) {
+        if (winds[i] < 0 && areas[i] > 0.0) {
             outer_of.push_back(static_cast<int>(i));
             faces.push_back({loops[i]});
         }
@@ -360,7 +358,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
         } else
             outer_regions[f] = bands[-outer_of[f] - 1];
     for (size_t i = 0; i < loops.size(); ++i) {
-        if (winds[i] >= 0 || areas[i] >= -small)
+        if (winds[i] >= 0 || areas[i] >= 0.0)
             continue;
         int best = -1;
         const std::vector<int> own = images(loops[i]);
