@@ -22,12 +22,19 @@ using X = std::array<double, 4>;
 using P3 = laika_cpp::Point;
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
+// The most |Su|, |Sv|, |Suu|, |Suv| and |Svv| reach over each span of a NURBS surface.
+struct Paces {
+    std::array<std::vector<double>, 2> knots;
+    std::vector<std::array<double, 5>> most;
+};
+
 struct Side {
     const Surface* raw = nullptr;
     mutable const NurbsSurface* full = nullptr;
     mutable NurbsSurface surface;
     mutable bool has_surface = false;
     mutable double hull_flat = -1.0;
+    mutable Paces paces;
     Surface form; // an analytic surface over the box of the face, `surface` its NURBS
     bool analytic = false;
     std::array<double, 4> box{};
@@ -77,6 +84,7 @@ struct Side {
             }
         return hull_flat = worst;
     }
+    bool elementary() const { return analytic && form.kind() <= Surface::Kind::Torus; }
     /// The true parameters under (u, v) of `surface`
     P3 true_uv(double u, double v) const { return analytic ? bop::true_parameters(form, u, v) : P3(u, v, 0); }
     /// The point at true parameters
@@ -902,6 +910,174 @@ bool on_lines(const Context& c, const std::vector<MarchedLine>& lines, const xyz
     return false;
 }
 
+// From the control vectors of the homogeneous derivatives about the middle of a span's control points, by the quotient rule.
+const Paces& paces(const Side& side) {
+    Paces& out = side.paces;
+    if (!out.most.empty())
+        return out;
+    using H = std::array<double, 4>;
+    const NurbsSurface& s = side.nurbs();
+    const std::array<int, 2> n = {s.cv_count(0), s.cv_count(1)}, p = {s.degree(0), s.degree(1)};
+    // The control points, then the control vectors of Su, Sv, Suu, Suv and Svv, net k made from net (k - 1) / 2.
+    constexpr std::array<std::array<int, 2>, 6> order = {{{0, 0}, {1, 0}, {0, 1}, {2, 0}, {1, 1}, {0, 2}}};
+    std::array<std::vector<H>, 6> nets;
+    nets.fill(std::vector<H>(n[0] * n[1]));
+    for (int i = 0; i < n[0]; ++i)
+        for (int j = 0; j < n[1]; ++j) {
+            const double* cv = s.m_cv.data() + i * s.m_cv_stride[0] + j * s.m_cv_stride[1];
+            nets[0][i * n[1] + j] = {cv[0], cv[1], cv[2], s.m_is_rat ? cv[3] : 1.0};
+        }
+    for (int k = 1; k < 6; ++k) {
+        const int d = k == 1 || k == 3 ? 0 : 1, times = order[k][d] - 1;
+        for (int i = 0; i < n[0] - order[k][0]; ++i)
+            for (int j = 0; j < n[1] - order[k][1]; ++j) {
+                const double* knot = s.m_nurbsknot[d].data() + (d ? j : i);
+                const double span = knot[p[d]] - knot[times], f = span > 0.0 ? (p[d] - times) / span : 0.0;
+                const H &lo = nets[(k - 1) / 2][i * n[1] + j], &hi = nets[(k - 1) / 2][(d ? i : i + 1) * n[1] + (d ? j + 1 : j)];
+                for (int l = 0; l < 4; ++l)
+                    nets[k][i * n[1] + j][l] = (hi[l] - lo[l]) * f;
+            }
+    }
+    std::array<std::vector<int>, 2> spans;
+    for (int d = 0; d < 2; ++d)
+        for (int i = 0; i + p[d] < n[d]; ++i)
+            if (const double* knot = s.m_nurbsknot[d].data() + i + p[d]; knot[0] > knot[-1]) {
+                if (spans[d].empty())
+                    out.knots[d].push_back(knot[-1]);
+                out.knots[d].push_back(knot[0]);
+                spans[d].push_back(i);
+            }
+    for (int i0 : spans[0])
+        for (int j0 : spans[1]) {
+            const auto each = [&](int k, const auto& visit) {
+                for (int i = i0; i <= i0 + p[0] - order[k][0]; ++i)
+                    for (int j = j0; j <= j0 + p[1] - order[k][1]; ++j)
+                        visit(xyz{nets[k][i * n[1] + j][0], nets[k][i * n[1] + j][1], nets[k][i * n[1] + j][2]}, nets[k][i * n[1] + j][3]);
+            };
+            xyz o{};
+            double least = infinity, r = 0.0;
+            each(0, [&](const xyz& h, double w) { o += h / (w * (p[0] + 1) * (p[1] + 1)), least = std::min(least, w); });
+            each(0, [&](const xyz& h, double w) { r = std::max(r, (h / w - o).length()); });
+            std::array<double, 6> a{}, w{};
+            for (int k = 1; k < 6; ++k)
+                each(k, [&](const xyz& h, double hw) { a[k] = std::max(a[k], (h - o * hw).length() + r * std::abs(hw)), w[k] = std::max(w[k], std::abs(hw)); });
+            const double su = a[1] / least, sv = a[2] / least;
+            out.most.push_back({su, sv, (a[3] + 2.0 * w[1] * su) / least, (a[4] + w[1] * sv + w[2] * su) / least, (a[5] + 2.0 * w[2] * sv) / least});
+            if (!(least > 0.0))
+                out.most.back().fill(infinity);
+        }
+    return out;
+}
+
+// A piece of a patch: no farther than bend[0] + bend[1] from the parallelogram p + a d[0] + b d[1], |a|, |b| <= 1.
+struct Piece {
+    std::array<double, 4> box;
+    xyz p;
+    std::array<xyz, 2> d{};
+    std::array<double, 2> bend{};
+};
+
+Piece piece(const Side& side, const std::array<double, 4>& box) {
+    const double hu = 0.5 * (box[1] - box[0]), hv = 0.5 * (box[3] - box[2]);
+    std::array<double, 5> most{};
+    std::array<xyz, 6> j{};
+    bool smooth = true;
+    if (side.elementary()) {
+        const Surface& f = side.form;
+        const double r = std::abs(f.radius()), q = std::abs(f.minor()), s = std::sin(f.minor()), rho = std::max(std::abs(f.radius() + box[2] * s), std::abs(f.radius() + box[3] * s));
+        switch (f.kind()) {
+        case Surface::Kind::Plane: most = {1, 1, 0, 0, 0}; break;
+        case Surface::Kind::Cylinder: most = {r, 1, r, 0, 0}; break;
+        case Surface::Kind::Cone: most = {rho, 1, rho, std::abs(s), 0}; break;
+        case Surface::Kind::Sphere: most = {r, r, r, r, r}; break;
+        default: most = {r + q, q, r + q, q, q}; break;
+        }
+        f.jet(box[0] + hu, box[2] + hv, 1, j);
+    } else {
+        const Paces& own = paces(side);
+        std::array<std::pair<size_t, size_t>, 2> over;
+        for (int d = 0; d < 2; ++d) {
+            const std::vector<double>& k = own.knots[d];
+            over[d].first = std::clamp<ptrdiff_t>(std::upper_bound(k.begin(), k.end(), box[2 * d]) - k.begin() - 1, 0, k.size() - 2);
+            over[d].second = std::clamp<ptrdiff_t>(std::lower_bound(k.begin(), k.end(), box[2 * d + 1]) - k.begin() - 1, over[d].first, k.size() - 2);
+            smooth = smooth && over[d].first == over[d].second;
+        }
+        for (size_t a = over[0].first; a <= over[0].second; ++a)
+            for (size_t b = over[1].first; b <= over[1].second; ++b)
+                for (int k = 0; k < 5; ++k)
+                    most[k] = std::max(most[k], own.most[a * (own.knots[1].size() - 1) + b][k]);
+        side.nurbs().jet(box[0] + hu, box[2] + hv, 1, j);
+    }
+    const double twist = 0.5 * most[3] * hu * hv;
+    const std::array<double, 2> bend = {0.5 * most[2] * hu * hu + twist, 0.5 * most[4] * hv * hv + twist}, ball = {most[0] * hu, most[1] * hv};
+    if (smooth && bend[0] + bend[1] < 0.5 * (ball[0] + ball[1]))
+        return {box, j[0], {j[2] * hu, j[1] * hv}, bend};
+    return {box, j[0], {}, ball};
+}
+
+// Certified: the two patches over these boxes stay farther apart than `clear`. A pair of pieces is parted along the line between
+// their middles or across one of them; what is not is halved where it reaches farthest along the best of these, the nearer half
+// first. False where `budget` halvings do not settle it.
+bool apart(const Context& c, const std::array<double, 4>& box_a, const std::array<double, 4>& box_b, double clear, int budget) {
+    struct Pair {
+        std::array<Piece, 2> pieces;
+        xyz axis;
+        double gap;
+    };
+    const std::array<const Side*, 2> sides = {&c.a, &c.b};
+    std::vector<Pair> open;
+    const auto meet = [&](const std::array<Piece, 2>& pieces) {
+        const auto& [a, b] = pieces;
+        const xyz between = b.p - a.p;
+        Pair pair{pieces, {}, -infinity};
+        for (const xyz& n : {between, a.d[0].cross(a.d[1]), b.d[0].cross(b.d[1])})
+            if (const double l = std::sqrt(n.length_squared()); l > 0.0) {
+                const double reach = std::abs(n.dot(a.d[0])) + std::abs(n.dot(a.d[1])) + std::abs(n.dot(b.d[0])) + std::abs(n.dot(b.d[1]));
+                const double gap = (std::abs(n.dot(between)) - reach) / l - a.bend[0] - a.bend[1] - b.bend[0] - b.bend[1];
+                if (gap > clear)
+                    return;
+                if (gap > pair.gap)
+                    pair.gap = gap, pair.axis = n / l;
+            }
+        open.push_back(pair);
+    };
+    meet({piece(c.a, box_a), piece(c.b, box_b)});
+    while (!open.empty()) {
+        const Pair pair = open.back();
+        open.pop_back();
+        double size = 0.0, most = 0.0;
+        int s = 0, d = 0;
+        for (int i = 0; i < 4; ++i) {
+            const Piece& own = pair.pieces[i / 2];
+            const double length = std::sqrt(own.d[i % 2].length_squared()), reach = std::abs(pair.axis.dot(own.d[i % 2])) + own.bend[i % 2] + 0.1 * length;
+            size += length + own.bend[i % 2];
+            if (reach > most)
+                most = reach, s = i / 2, d = i % 2;
+        }
+        if (--budget < 0 || !(size > std::max(4.0 * clear, 1e-3 * c.size)) || !std::isfinite(size))
+            return false;
+        // At the knot nearest the middle, else there.
+        std::array<double, 4> box = pair.pieces[s].box;
+        const double lo = box[2 * d], hi = box[2 * d + 1];
+        double cut = lo;
+        for (double knot : sides[s]->paces.knots[d])
+            if (knot > lo && knot < hi && std::abs(knot - 0.5 * (lo + hi)) < std::abs(cut - 0.5 * (lo + hi)))
+                cut = knot;
+        if (cut == lo)
+            cut = 0.5 * (lo + hi);
+        const size_t before = open.size();
+        for (int half = 0; half < 2; ++half) {
+            std::array<Piece, 2> pieces = pair.pieces;
+            box[2 * d] = half ? cut : lo, box[2 * d + 1] = half ? hi : cut;
+            pieces[s] = piece(*sides[s], box);
+            meet(pieces);
+        }
+        if (open.size() == before + 2 && open[before].gap < open[before + 1].gap)
+            std::swap(open[before], open[before + 1]);
+    }
+    return true;
+}
+
 // Seeds, IntPolyh in short: on a grid of each face, every grid line against the other surface near the cell holding its point,
 // and every cell centre to its nearest point of the other surface.
 std::vector<std::pair<Node, double>> seeds(const Context& c) {
@@ -998,13 +1174,19 @@ std::vector<std::pair<Node, double>> seeds(const Context& c) {
         for (const X& centre : g.centres)
             attempt(s, centre, {});
         for (int d = 0; d < 2; ++d)
-            for (int i = 0; i <= g.n[d]; ++i)
+            for (int i = 0; i <= g.n[d]; ++i) {
+                X own{side.box[0], side.box[2], 0, 0};
+                own[d] = line(side, d, i, g.n[d]);
+                // A start that closes lies within tol of the line and of the other surface.
+                std::array<double, 4> on = side.box;
+                on[2 * d] = on[2 * d + 1] = side.elementary() ? side.true_uv(own[0], own[1])[d] : own[d];
+                if (apart(c, s ? c.a.box : on, s ? on : c.b.box, 3.0 * c.tol + 1e-9 * c.size, 4 * g.n[1 - d]))
+                    continue;
                 for (int j = 0; j < g.n[1 - d]; ++j) {
-                    X own{};
-                    own[d] = line(side, d, i, g.n[d]);
                     own[1 - d] = line(side, 1 - d, j, g.n[1 - d]) + 0.5 * (side.box[3 - 2 * d] - side.box[2 - 2 * d]) / g.n[1 - d];
                     attempt(s, own, {2 * s + d, own[d]});
                 }
+            }
     }
     std::stable_sort(found.begin(), found.end(), [](const auto& l, const auto& r) { return l.second > r.second; });
     return found;
@@ -2422,67 +2604,6 @@ bool exact_algebraic(const Side& sa, const Side& sb, double tol) {
         && std::abs(a.radius() - b.radius()) <= 1e-13 * std::max(a.radius(), b.radius()) && std::abs(d.dot(cr.normalized())) <= std::min(0.5 * tol, 1e-7);
 }
 
-// Certified: two analytic patches stay farther apart than tol, so no start of seeds() can close. A cell of a box is a ball about its
-// middle (the surface moves no faster than `speed` per unit of a parameter); a pair of cells whose balls, or one ball and the other
-// whole surface, keep the distance is clear, any other is halved, the nearer half first. False where that is not settled.
-bool apart(const Context& c) {
-    constexpr double pi = 3.14159265358979323846;
-    const std::array<const Side*, 2> sides = {&c.a, &c.b};
-    std::array<nurbs_implicit::Implicit, 2> whole;
-    for (int s = 0; s < 2; ++s) {
-        const Surface& f = sides[s]->form;
-        if (!sides[s]->analytic || !(whole[s] = analytic_implicit(f)).kind)
-            return false;
-    }
-    struct Cell {
-        std::array<double, 4> box;
-        xyz p;
-        double ru, rv, r;
-    };
-    const auto cell = [&](int s, const std::array<double, 4>& box) {
-        const Surface& f = sides[s]->form;
-        const P3 p = f.point_at(0.5 * (box[0] + box[1]), 0.5 * (box[2] + box[3]));
-        const double du = box[1] - box[0], dv = box[3] - box[2];
-        const double r = std::abs(f.radius()), m = std::abs(f.minor());
-        const double su = 2.0 * std::sin(0.5 * std::min(0.5 * du, pi));
-        const double sv = 2.0 * std::sin(0.5 * std::min(0.5 * dv, pi));
-        double ru = 0.5 * du, rv = 0.5 * dv, rad = 0.0;
-        switch (f.kind()) {
-        case Surface::Kind::Plane: rad = 0.5 * std::hypot(du, dv); break;
-        case Surface::Kind::Cylinder: ru = r * su; rv = 0.5 * dv; rad = ru + rv; break;
-        case Surface::Kind::Cone: {
-            const double rho = std::max(std::abs(f.radius() + box[2] * std::sin(f.minor())), std::abs(f.radius() + box[3] * std::sin(f.minor())));
-            ru = rho * su; rv = 0.5 * dv; rad = ru + rv; break;
-        }
-        case Surface::Kind::Sphere: ru = r * su; rv = r * sv; rad = ru + rv; break;
-        default: ru = (r + m) * su; rv = m * sv; rad = ru + rv; break;
-        }
-        return Cell{box, xyz{p[0], p[1], p[2]}, ru, rv, rad};
-    };
-    const double clear = c.tol + 1e-9 * c.size;
-    std::vector<std::array<Cell, 2>> stack = {{cell(0, c.a.box), cell(1, c.b.box)}};
-    for (int budget = 2400; !stack.empty();) {
-        const std::array<Cell, 2> pair = stack.back();
-        stack.pop_back();
-        const double reach = pair[0].r + pair[1].r + clear;
-        if ((pair[0].p - pair[1].p).length() > reach || implicit_gap(whole[1], pair[0].p) > pair[0].r + clear || implicit_gap(whole[0], pair[1].p) > pair[1].r + clear)
-            continue;
-        if (--budget < 0 || reach < 2.0 * clear)
-            return false;
-        const int s = pair[1].r > pair[0].r, d = pair[s].rv > pair[s].ru;
-        std::array<std::array<Cell, 2>, 2> halves = {pair, pair};
-        for (int h = 0; h < 2; ++h) {
-            std::array<double, 4> box = pair[s].box;
-            box[2 * d + 1 - h] = 0.5 * (box[2 * d] + box[2 * d + 1]);
-            halves[h][s] = cell(s, box);
-        }
-        const bool first = (halves[0][s].p - pair[1 - s].p).length() - halves[0][s].r < (halves[1][s].p - pair[1 - s].p).length() - halves[1][s].r;
-        stack.push_back(halves[first]);
-        stack.push_back(halves[!first]);
-    }
-    return true;
-}
-
 bool iso_curve(const Surface& f, int dir, double fixed, double a, double b, laika_cpp::Curve& out, P3& single) {
     if (!(b > a))
         return false;
@@ -2827,7 +2948,7 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
             }
             result = {};
         }
-        const bool is_apart = apart(c);
+        const bool is_apart = apart(c, sa.box, sb.box, c.tol + 1e-9 * c.size, 6400);
         if (is_apart && through.empty())
             return result;
         const bool quadric_pair = sa.analytic && sb.analytic && sa.form.kind() >= Surface::Kind::Plane && sa.form.kind() <= Surface::Kind::Sphere

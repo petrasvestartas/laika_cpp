@@ -5,6 +5,8 @@
 #include "mini_test.h"
 #include "xform.h"
 #include <cmath>
+#include <numeric>
+#include <random>
 
 using namespace laika_cpp;
 using namespace laika_cpp::mini_test;
@@ -568,5 +570,59 @@ MINI_TEST("Bop FF", "Sections Lie Where Dense Samples Are In Both Boxes") {
         MINI_CHECK(r.curves.size() == (depth > 0 ? 1 : 0));
         const double half = std::acos(1 - std::max(depth, 0.0));
         MINI_CHECK(std::abs(length(r) - 2 * half - half * half * half / 3) < 2e-5);
+    }
+}
+
+MINI_TEST("Bop FF", "Patches Clear Of Each Other And Patches That Cross") {
+    std::mt19937 random(5);
+    const auto number = [&](double lo, double hi) { return lo + (hi - lo) * random() / 4294967295.0; };
+    // Two height fields over one square cross where their difference changes its sign; creased where an inner nurbsknot is as multiple as the degree.
+    const auto field = [&] {
+        const int degree = 1 + random() % 3, multiple = 1 + random() % degree;
+        std::vector<double> knots(degree, 0.0);
+        for (double inner : {0.3, 0.6})
+            knots.insert(knots.end(), multiple, inner);
+        knots.insert(knots.end(), degree, 1.0);
+        std::vector<double> at;
+        for (size_t i = 0; i + degree <= knots.size(); ++i)
+            at.push_back(std::accumulate(knots.begin() + i, knots.begin() + i + degree, 0.0) / degree);
+        std::vector<std::array<double, 4>> cvs;
+        for (double x : at)
+            for (double y : at)
+                cvs.push_back({x, y, number(-0.2, 0.2), 1.0});
+        return face(degree, degree, knots, knots, cvs).m_surfaces[0].nurbs();
+    };
+    for (int i = 0; i < 40; ++i) {
+        const NurbsSurface low = field(), high = field();
+        double most = -1e300;
+        for (int j = 0; j <= 120; ++j)
+            for (int k = 0; k <= 120; ++k)
+                most = std::max(most, low.point_at(j / 120.0, k / 120.0)[2] - high.point_at(j / 120.0, k / 120.0)[2]);
+        for (double gap : {0.002, -0.03}) {
+            const BRep a = patch(low), b = patch(high.transformed(Xform::translation(0, 0, most + gap)));
+            const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 0.0);
+            MINI_CHECK(r.points.empty() && !r.same_domain && r.curves.empty() == (gap > 0) && worst_fit(a, 0, b, 0, r) <= 1.0);
+        }
+    }
+    // A small patch through a face of any kind, wherever on it, and the same patch beside it.
+    const Point o(0.1, -0.2, 0.05);
+    const Vector z(0.1, 0.2, 1), x(1, 0, 0);
+    const Curve arc = Curve::ellipse(Point(1, 0, 0), Vector(1, 0, 0), Vector(0, 0, 1), 0.5, 0.3, 0.2, 2.6);
+    for (const Surface& s : {Surface::plane(o, z, x, {-1, 1, -1, 1}), Surface::cylinder(o, z, x, 1, {0.4, 2.9, -0.7, 0.9}), Surface::cone(o, z, x, 1, 0.4, {0.4, 5.1, -0.9, 0.8}), Surface::sphere(o, z, x, 1, {0.4, 4.2, -0.8, 1.1}),
+                            Surface::torus(o, z, x, 1, 0.3, {0.4, 5.5, -1, 2.5}), Surface::extrusion(arc, Vector(0, 1, 0), 0, 1), Surface::revolution(Point(0, 0, 0), Vector(0, 0, 1), arc, 0.3, 5.0)}) {
+        BRep whole = patch(s.nurbs());
+        whole.m_surfaces[0] = s;
+        for (int i = 0; i < 8; ++i) {
+            const double u = number(s.domain(0).first, s.domain(0).second), v = number(s.domain(1).first, s.domain(1).second), turn = number(0, 3);
+            const Vector n = s.normal_at(u, v), e = Vector(std::abs(n[0]) < 0.9 ? 1 : 0, std::abs(n[0]) < 0.9 ? 0 : 1, 0).cross(n).normalized();
+            const Vector t = e * std::cos(turn) + n.cross(e) * std::sin(turn);
+            const Point p = s.point_at(u, v);
+            for (double lift : {0.0, 0.06}) {
+                const Point q = p + n * lift;
+                const BRep small = patch(NurbsSurface::create(false, false, 1, 1, 2, 2, {q - t * 0.05 - n * 0.05, q - t * 0.05 + n * 0.05, q + t * 0.05 - n * 0.05, q + t * 0.05 + n * 0.05}));
+                const bop_ff::Result r = bop_ff::intersect(whole, 0, small, 0, 0.0);
+                MINI_CHECK(lift > 0 ? r.curves.empty() : nearest_on_curves(r, p) < 1e-7);
+            }
+        }
     }
 }
