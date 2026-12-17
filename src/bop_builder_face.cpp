@@ -50,7 +50,7 @@ double area(const std::vector<xyz>& polygon, const std::vector<Region::Arc>& pie
     }
     const bool thin = std::abs(sum) < 4e-3 * round * round;
     for (size_t k = 0; k < pieces.size() && thin; ++k)
-        sum += swept(pieces[k], polygon[k], pieces[k].t0, pieces[k].t1, 1e-12 * round * round, 40);
+        sum += !pieces[k].curve ? 0.0 : swept(pieces[k], polygon[k], pieces[k].t0, pieces[k].t1, 1e-12 * round * round, 40);
     return std::abs(sum) > round * (1e-12 * round + 1e-15 * reach) ? sum : 0.0;
 }
 
@@ -59,19 +59,20 @@ double area(const std::vector<xyz>& polygon, const std::vector<Region::Arc>& pie
 std::vector<xyz> loop_polygon(const std::vector<EdgeUse>& uses, const std::vector<int>& loop, const std::array<double, 2>& period, xyz* end, std::vector<std::array<double, 2>>* turns, std::vector<Region::Arc>* pieces) {
     std::vector<xyz> polygon;
     std::vector<Region::Arc> arcs;
-    xyz last{0, 0, 0};
     for (int i : loop) {
         const Span& c = uses[i].pcurve;
         std::array<double, 2> turn{0.0, 0.0};
         for (int d = 0; d < 2 && !polygon.empty(); ++d)
             if (period[d] > 0.0)
-                turn[d] = std::round((last[d] - c.at(0.0)[d]) / period[d]) * period[d];
-        last = sample(*c.curve, c.t0, c.t1, {c.shift[0] + turn[0], c.shift[1] + turn[1]}, polygon, arcs);
+                turn[d] = std::round((polygon.back()[d] - c.at(0.0)[d]) / period[d]) * period[d];
+        sample(*c.curve, c.t0, c.t1, {c.shift[0] + turn[0], c.shift[1] + turn[1]}, polygon, arcs);
         if (turns)
             turns->push_back(turn);
     }
     if (end)
-        *end = last;
+        *end = polygon.back();
+    if (met(polygon.back(), polygon.front()))
+        polygon.pop_back();
     if (pieces)
         *pieces = std::move(arcs);
     return polygon;
@@ -322,7 +323,6 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
         winds[i] = region.winding(polygons[i].front(), ends[i]);
         if (winds[i] < 0)
             continue;
-        polygons[i].push_back(ends[i]);
         double level = 0.0;
         for (const xyz& p : polygons[i])
             level += p[1 - winds[i]] / polygons[i].size();

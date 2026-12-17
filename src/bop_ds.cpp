@@ -124,7 +124,7 @@ int Region::state(const xyz& uv, double su, double sv, double tolerance) const {
                             continue;
                         }
                         const xyz &from = loops[l][k], &to = loops[l][(k + 1) % loops[l].size()];
-                        const Arc* arc = k < arcs[l].size() ? &arcs[l][k] : nullptr;
+                        const Arc* arc = k < arcs[l].size() && arcs[l][k].curve ? &arcs[l][k] : nullptr;
                         if (apart(std::min(from[held], to[held]), std::max(from[held], to[held]), arc ? arc->bulge : 0.0))
                             continue;
                         Uv a{from[0], from[1]}, b{to[0], to[1]}, turn = arc ? arc->turn : Uv{};
@@ -277,12 +277,23 @@ std::array<double, 2> surface_period(const NurbsSurface& s) {
     return period;
 }
 
-xyz sample(const Curve& curve, double t0, double t1, const std::array<double, 2>& turn, std::vector<xyz>& loop, std::vector<Region::Arc>& pieces) {
+bool met(const xyz& p, const xyz& q) {
+    return std::abs(p[0] - q[0]) <= 1e-12 * std::max(1.0, std::abs(p[0])) && std::abs(p[1] - q[1]) <= 1e-12 * std::max(1.0, std::abs(p[1]));
+}
+
+void sample(const Curve& curve, double t0, double t1, const std::array<double, 2>& turn, std::vector<xyz>& loop, std::vector<Region::Arc>& pieces) {
     const int n = samples(curve);
+    const auto at = [&](int k) {
+        const xyz p = curve.point(t0 + (t1 - t0) * k / n);
+        return xyz{p[0] + turn[0], p[1] + turn[1], p[2]};
+    };
+    if (!loop.empty() && met(loop.back(), at(0)))
+        loop.pop_back();
+    else if (!loop.empty())
+        pieces.push_back({});
     const size_t first = loop.size(), piece = pieces.size();
     for (int k = 0; k <= n; ++k) {
-        loop.push_back(curve.point(t0 + (t1 - t0) * k / n));
-        loop.back()[0] += turn[0], loop.back()[1] += turn[1];
+        loop.push_back(at(k));
         if (k < n)
             pieces.push_back({&curve, t0 + (t1 - t0) * k / n, t0 + (t1 - t0) * (k + 1) / n, 0.0, turn});
     }
@@ -293,9 +304,6 @@ xyz sample(const Curve& curve, double t0, double t1, const std::array<double, 2>
         for (size_t s : {piece + k - 1, piece + k})
             pieces[s].bulge = std::max(pieces[s].bulge, bend);
     }
-    const xyz last = loop.back();
-    loop.pop_back();
-    return last;
 }
 
 std::array<double, 2> join_turn(const std::vector<xyz>& outer, const std::array<double, 2>& period, std::vector<xyz>& hole, std::vector<Region::Arc>& pieces) {
@@ -323,7 +331,6 @@ Region face_region(const BRep& brep, int face, double tolerance) {
     for (const BRepRef& wire : brep.m_faces[face].wires) {
         std::vector<xyz> loop;
         std::vector<Region::Arc> arcs;
-        xyz last{0, 0, 0};
         for (const BRepRef& use : brep.wire_edges(wire)) {
             if (use.orientation == BRepOrientation::Internal || use.orientation == BRepOrientation::External)
                 continue;
@@ -336,16 +343,16 @@ Region face_region(const BRep& brep, int face, double tolerance) {
             std::array<double, 2> turn{0.0, 0.0};
             for (int d = 0; d < 2 && region.whole && !loop.empty(); ++d)
                 if (region.period[d] > 0.0)
-                    turn[d] = std::round((last[d] - whole.curve->point(t0)[d]) / region.period[d]) * region.period[d];
-            last = sample(*whole.curve, t0, t1, turn, loop, arcs);
+                    turn[d] = std::round((loop.back()[d] - whole.curve->point(t0)[d]) / region.period[d]) * region.period[d];
+            sample(*whole.curve, t0, t1, turn, loop, arcs);
         }
         if (loop.empty())
             continue;
         // A wire without a seam edge around a periodic surface does not close in uv: it ends one period from where it began.
-        const int winding = region.winding(loop.front(), last);
-        if (winding >= 0)
-            loop.push_back(last);
-        else if (region.whole && !region.loops.empty() && region.band() < 0)
+        const int winding = region.winding(loop.front(), loop.back());
+        if (met(loop.back(), loop.front()))
+            loop.pop_back();
+        if (winding < 0 && region.whole && !region.loops.empty() && region.band() < 0)
             join_turn(region.loops[0], region.period, loop, arcs);
         if (winding >= 0 || loop.size() > 2)
             region.add_loop(std::move(loop), winding, std::move(arcs));

@@ -281,10 +281,8 @@ struct Builder {
         for (size_t k = 0; k < l.polygons.size(); ++k) {
             if (l.polygons[k].empty())
                 continue;
-            if (l.winds[k] >= 0) {
-                l.polygons[k].push_back(l.ends[k]);
+            if (l.winds[k] >= 0)
                 region.period = f.region.period;
-            }
             region.add_loop(std::move(l.polygons[k]), l.winds[k], std::move(l.pieces[k]));
         }
         return piece.region.emplace(std::move(region));

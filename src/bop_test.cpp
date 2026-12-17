@@ -2510,3 +2510,25 @@ MINI_TEST("BRep BOP", "Round Body Turned In Itself") {
         }
     }
 }
+
+MINI_TEST("BRep BOP", "A Pcurve Beside The Next Keeps Its End") {
+    // BRepTopAdaptor_FClass2d samples every edge of a wire up to its last point: a face whose pcurve ends 1e-3 beside the next holds the strip up to it, where a polygon of all but the last points cuts the corner from the last sample but one.
+    BRep box = BRep::create_box(1, 1, 1);
+    const BRepRef use = box.wire_edges(box.m_faces[0].wires[0])[0];
+    const bop::Span span = bop::pcurve_span(box, use.index, 0, use.orientation);
+    const bool back = use.orientation == BRepOrientation::Reversed;
+    const Point p0 = span.at(back ? 1.0 : 0.0), p1 = span.at(back ? 0.0 : 1.0);
+    const Vector along = p1 - p0;
+    Vector out = Vector(along[1], -along[0], 0) * (1.0 / along.magnitude());
+    const auto at = [&](double s, double off) { return p0 + along * s + out * off; };
+    if (bop::face_region(box, 0, 1e-7).state(at(0.5, 1e-2)) == 1)
+        out = out * -1.0;
+    const double d = 1e-3;
+    for (BRepCurveOnSurface& pc : box.m_edges[use.index].pcurves)
+        if (pc.surface_index == box.m_faces[0].surface_index) {
+            pc.curve_2d_index = box.add_curve_2d(Curve2d(NurbsCurve::create(false, 1, back ? std::vector<Point>{at(1, d), at(0, d)} : std::vector<Point>{at(0, d), at(1, d)})));
+            pc.range = {0.0, 0.0};
+        }
+    const bop::Region region = bop::face_region(box, 0, 1e-7);
+    MINI_CHECK(region.state(at(0.5, -1e-2)) == 1 && region.state(at(15.0 / 16.0, 0.75 * d)) == 1 && region.state(at(15.0 / 16.0, 2 * d)) == -1);
+}
