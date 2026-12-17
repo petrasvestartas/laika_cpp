@@ -410,6 +410,30 @@ MINI_TEST("BRep BOP", "Loose Corner Beside The End Of A Section") {
     }
 }
 
+MINI_TEST("BRep BOP", "Vertex Of Crossing Edges Keeps Off What Is Held") {
+    // Where the edge of one body runs along a face of the other, the vertex on it reaches for a section that stops beside it, not for one that another vertex ends.
+    const auto counts = [](const BRep& a, bop::Operation operation, int faces, int edges, int vertices) {
+        bop::Report report;
+        const BRep r = bop::apply(a, a.transformed(Xform::rotation_x(30, true)), operation, 1e-7, &report);
+        return report.solid && report.failure.empty() && r.face_count() == faces && r.edge_count() == edges && r.vertex_count() == vertices;
+    };
+    // Two ridges whose edges lie a hair under their widest place, where four branches of the section meet: one of them ends at the vertex.
+    for (double below : {1.3e-3, 1.5e-3}) {
+        const BRep rod = moved(BRep::create_cylinder(2.5, 40), 0, 0, -20).transformed(Xform::rotation_z(-90, true));
+        MINI_CHECK(counts(bop::apply(rod, moved(BRep::create_box(20, 20, 100), 0, 10 - below, 0), bop::Operation::Intersection), bop::Operation::Intersection, 8, 15, 9));
+    }
+    // Two plates, a narrow side of each leaning out to a loose edge 3e-4 off it: the section of the sides has the crossings of like edges at its ends, 0.39 from where a loose edge crosses the other's tight one.
+    BRep plate = BRep::create_box(6, 0.2, 12);
+    const double off = 3.28e-4, lean = std::atan(off / 0.2);
+    plate.m_surfaces[plate.m_faces[3].surface_index] = Surface::plane(Point(3, -0.1, -6), Vector(std::cos(lean), std::sin(lean), 0), Vector(-std::sin(lean), std::cos(lean), 0), {0, 0.2, 0, 12});
+    for (int e : {2, 5, 10}) {
+        BRepEdge& edge = plate.m_edges[e];
+        edge.tolerance = plate.m_vertices[edge.start_vertex].tolerance = plate.m_vertices[edge.end_vertex].tolerance = off;
+    }
+    MINI_CHECK(brep_check::check(plate).valid());
+    MINI_CHECK(counts(plate, bop::Operation::Union, 23, 45, 24));
+}
+
 MINI_TEST("BRep BOP", "Conic Origin Of A Rounded Normal") {
     // DirToAx2 takes a direction as a file gives it: (1.2e-16, -1, 0) has its X along (1, 0, 0), where (0, -1, 0) has it along (0, 0, -1).
     Point origin;

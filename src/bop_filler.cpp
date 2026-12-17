@@ -296,10 +296,10 @@ struct Filler {
     struct Extent {
         int s1, s2, vertex;
         double reach;
-        bool ef;
+        int kind; // 1 a vertex of two edges, 2 one of an edge and a face, 3 one that was there where an edge crosses a face
     };
     std::vector<Extent> extents{};
-    std::vector<int> avoid_extension{};
+    std::vector<std::pair<int, bool>> avoid_extension{}; // a vertex, and whether it grew to hold the crossing
     std::vector<double> ff_held{};
     std::vector<std::pair<int, int>> micro{};
 
@@ -309,15 +309,15 @@ struct Filler {
         const double d = at(rv).distance(q);
         if (d <= 2.0 * (current_tol + ctol + ds.fuzzy))
             return true;
-        if (mode != 0 && std::any_of(avoid_extension.begin(), avoid_extension.end(), [&](int x) { return ds.real(x) == rv; }))
+        if (mode != 0 && std::any_of(avoid_extension.begin(), avoid_extension.end(), [&](const auto& x) { return ds.real(x.first) == rv; }))
             return false;
         const auto has_edge = [&](int f, int e) {
             const std::vector<int>& edges = ds.faces[f].edges;
             return std::find(edges.begin(), edges.end(), e) != edges.end();
         };
         for (const Extent& r : extents)
-            if (ds.real(r.vertex) == rv && (mode != 2 || r.ef)) {
-                const bool match = r.ef
+            if (ds.real(r.vertex) == rv && (mode == 0 ? r.kind < 3 : r.kind == mode)) {
+                const bool match = r.kind > 1
                     ? ((r.s2 == ia && has_edge(ib, r.s1)) || (r.s2 == ib && has_edge(ia, r.s1)))
                     : ((has_edge(ia, r.s1) && has_edge(ib, r.s2)) || (has_edge(ib, r.s1) && has_edge(ia, r.s2)));
                 if (match && d <= 2.0 * (std::max(base_tol, r.reach) + ctol + ds.fuzzy))
@@ -328,7 +328,7 @@ struct Filler {
 
     double extended_reach(int v, int ia, int ib, int mode) const {
         const int rv = ds.real(v);
-        if (mode != 0 && std::any_of(avoid_extension.begin(), avoid_extension.end(), [&](int x) { return ds.real(x) == rv; }))
+        if (mode != 0 && std::any_of(avoid_extension.begin(), avoid_extension.end(), [&](const auto& x) { return ds.real(x.first) == rv && (mode != 3 || x.second); }))
             return 0.0;
         const auto has_edge = [&](int f, int e) {
             const std::vector<int>& edges = ds.faces[f].edges;
@@ -336,8 +336,8 @@ struct Filler {
         };
         double out = 0.0;
         for (const Extent& r : extents)
-            if (ds.real(r.vertex) == rv && (mode != 2 || r.ef)) {
-                const bool match = r.ef
+            if (ds.real(r.vertex) == rv && (mode == 0 ? r.kind < 3 : r.kind == mode)) {
+                const bool match = r.kind > 1
                     ? ((r.s2 == ia && has_edge(ib, r.s1)) || (r.s2 == ib && has_edge(ia, r.s1)))
                     : ((has_edge(ia, r.s1) && has_edge(ib, r.s2)) || (has_edge(ib, r.s1) && has_edge(ia, r.s2)));
                 if (match)
@@ -1276,7 +1276,7 @@ struct Filler {
         Vertex& made = ds.vertices[ds.real(v)];
         if (made.operand < 0) {
             made.reach = std::max(made.reach, reach);
-            extents.push_back({ea, eb, v, reach, false});
+            extents.push_back({ea, eb, v, reach, 1});
         }
     }
 
@@ -1626,13 +1626,13 @@ struct Filler {
             }
             if (!in_face)
                 continue;
-            // The sections of the edge's faces with this one leave them within the common part: there they end at the vertex, unless an operand has it (ExtendedTolerance, IsNewShape).
+            // The sections of the edge's faces with this one leave them within the common part: one that ends there takes the vertex, unless an operand has it (ExtendedTolerance, IsNewShape).
             if (d <= tol(v) && ds.vertices[ds.real(v)].operand < 0)
-                extents.push_back({e, fid, v, reach, true});
+                extents.push_back({e, fid, v, reach, 3});
             if (d < limit && s.point_at(uv[0], uv[1]).distance(p) < std::max(1e-9, 1e-11 * extent(c, pb))) {
-                // PerformEF meets the paves as it found them: a vertex of its own making is fused there instead (TreatNewVertices) and extends still, as does one whose ball holds the crossing.
-                if (d > tol(v) && std::any_of(extents.begin(), extents.end(), [&](const Extent& r) { return !r.ef && ds.real(r.vertex) == ds.real(v); }))
-                    avoid_extension.push_back(ds.real(v));
+                // PerformEF meets the paves as it found them: a vertex of its own making is fused there instead (TreatNewVertices) and extends still.
+                if (std::any_of(extents.begin(), extents.end(), [&](const Extent& r) { return r.kind == 1 && ds.real(r.vertex) == ds.real(v); }))
+                    avoid_extension.push_back({ds.real(v), d > tol(v)});
                 grow(v, d);
             }
             return;
@@ -1647,7 +1647,7 @@ struct Filler {
         Vertex& made = ds.vertices[ds.real(v)];
         if (made.operand < 0) {
             made.reach = std::max(made.reach, reach);
-            extents.push_back({e, fid, v, reach, true});
+            extents.push_back({e, fid, v, reach, 2});
         }
         if (state == 1 && std::find(f.in_vertices.begin(), f.in_vertices.end(), v) == f.in_vertices.end())
             f.in_vertices.push_back(v);
@@ -2730,14 +2730,21 @@ struct Filler {
             return std::none_of(c.paves.begin(), c.paves.end(), [&](const Pave& p) { return ds.real(p.vertex) == v; })
                 && std::all_of(held.begin(), held.end(), [&](const std::vector<int>& list) { return std::find(list.begin(), list.end(), v) != list.end(); });
         };
+        const auto loose = [&](int v) {
+            for (size_t k = ds.curves.size(); k-- > 0 && ds.curves[k].face_a == ia && ds.curves[k].face_b == ib;)
+                for (const Pave& p : ds.curves[k].paves)
+                    if (ds.real(p.vertex) == v)
+                        return false;
+            return true;
+        };
         for (double t : {t0, t1}) {
             if (near(t) || !runs(t))
                 continue;
-            // IsVertexOnLine: a vertex within 1e-5 of a freeform section, 1e-6 of any other, is on it.
+            // IsVertexOnLine: a vertex within 1e-5 of a freeform section, 1e-6 of any other, is on it; one that no section of the pair holds, where an edge of one face crosses the other, as far as they run together.
             int closest = -1;
-            double off = w.kind() == Curve::Kind::Nurbs ? 1e-5 : 1e-6;
+            double off = 1e300;
             for (int v : candidates)
-                if (const double d = at(v).distance(w.point_at(t)); d < off && shared(v))
+                if (const double d = at(v).distance(w.point_at(t)); d < off && shared(v) && (d < (w.kind() == Curve::Kind::Nurbs ? 1e-5 : 1e-6) || (d <= extended_reach(v, ia, ib, 3) && loose(v))))
                     closest = v, off = d;
             if (closest >= 0) {
                 put(closest, off);
@@ -2750,11 +2757,7 @@ struct Filler {
                 continue;
             for (int v : candidates) {
                 const double d = at(v).distance(w.point_at(t));
-                bool free = d * d <= 2e-7 && shared(v);
-                for (size_t k = ds.curves.size(); free && k-- > 0 && ds.curves[k].face_a == ia && ds.curves[k].face_b == ib;)
-                    for (const Pave& p : ds.curves[k].paves)
-                        free = free && ds.real(p.vertex) != v;
-                if (!free)
+                if (d * d > 2e-7 || !shared(v) || !loose(v))
                     continue;
                 const double tp = on_end ? t : parameter(w, at(v), t0, t1);
                 if (!on_end && !crease(tp))
