@@ -2472,3 +2472,27 @@ MINI_TEST("BRep BOP", "Flared Bar Beside A Straight One") {
         }
     }
 }
+
+MINI_TEST("BRep BOP", "Boxes With A Cap Off Its Rim") {
+    // A unit box whose cap lies 0.002 above the edges around it, against itself turned by a few degrees: where a rim crosses the other's walls at a shallow angle the sections end ten times as far from it as it is loose, and their vertex covers that strip. No face is lost in it.
+    const double loose = 0.002;
+    BRep box = BRep::create_box(1, 1, 1);
+    for (const BRepFace& f : box.m_faces)
+        if (Surface& s = box.m_surfaces[f.surface_index]; s.distance(Point(0, 0, 0.5)) < 1e-9)
+            s = s.transformed(Xform::translation(0, 0, loose));
+    box.update_tolerances();
+    MINI_CHECK(box.is_valid());
+    const double whole = box.volume_exact(1e-6);
+    for (const auto& [z, x, y] : {std::array{1, 5, 0}, std::array{1, 6, 0}, std::array{2, 2, 1}}) {
+        const BRep turned = box.transformed(Xform::rotation_z(z, true) * Xform::rotation_x(x, true) * Xform::rotation_y(y, true));
+        std::array<double, 3> volume{};
+        std::array<bop::Operation, 3> operations{bop::Operation::Intersection, bop::Operation::Difference, bop::Operation::Union};
+        for (size_t k = 0; k < 3; ++k) {
+            bop::Report report;
+            const BRep result = bop::apply(box, turned, operations[k], 0.0, &report);
+            MINI_CHECK(report.solid && report.failure.empty() && (k > 0 || result.face_count() == 12));
+            volume[k] = result.volume_exact(1e-6);
+        }
+        MINI_CHECK(std::abs(volume[0] + volume[1] - whole) < 1e-5 && std::abs(volume[2] - volume[1] - whole) < 1e-5);
+    }
+}
