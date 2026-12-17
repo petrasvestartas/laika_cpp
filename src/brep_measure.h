@@ -17,8 +17,9 @@ struct Volume {
 };
 
 /// volume() and how far it can move where the faces do not close: (|A| + a) R / 3 for their net vector area A, the area a of the
-/// ribbons between the lifts of each edge's pcurves, and R the largest distance of a control point from their mean.
-Volume volume_closure(const BRep& brep, double tolerance = 1e-7);
+/// ribbons between the lifts of each edge's pcurves, and R the largest distance of a control point from their mean. The ribbons of the
+/// edges in `given` are none of it, nor what they leave of the net area, whichever way the faces beside them are turned.
+Volume volume_closure(const BRep& brep, double tolerance = 1e-7, const std::vector<bool>& given = {});
 
 /// Signed volume and closure error of one solid without re-running brep_check.
 Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance = 1e-3);

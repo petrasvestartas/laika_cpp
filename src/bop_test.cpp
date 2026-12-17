@@ -1772,6 +1772,41 @@ MINI_TEST("BRep BOP", "Cut Across A Loose Edge Is No Silent Solid") {
     }
 }
 
+MINI_TEST("BRep BOP", "Operand Open Along Its Own Edges") {
+    // A plate whose top lies 5e-3 above its edges, as their tolerance allows: a cut that leaves them as they were, or crosses one, makes it no more open than it was.
+    BRep plate = BRep::create_box(10, 10, 0.1);
+    const int top = plate.m_faces[1].surface_index;
+    plate.m_surfaces[top] = plate.m_surfaces[top].transformed(Xform::translation(0, 0, 5e-3));
+    for (BRepEdge& e : plate.m_edges)
+        if (std::any_of(e.pcurves.begin(), e.pcurves.end(), [&](const BRepCurveOnSurface& c) { return c.surface_index == top; }))
+            e.tolerance = plate.m_vertices[e.start_vertex].tolerance = plate.m_vertices[e.end_vertex].tolerance = 5e-3;
+    MINI_CHECK(brep_check::check(plate).valid());
+    for (double z : {-0.05, 0.0}) {
+        bop::Report report;
+        const BRep result = bop::apply(plate, moved(BRep::create_box(1, 1, z < 0.0 ? 0.1 : 1.0), 4.8, 4.8, z), bop::Operation::Difference, 1e-7, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && brep_check::check(result).valid());
+        MINI_CHECK(std::abs(result.volume_exact(1e-7) - plate.volume_exact(1e-7) + 0.7 * 0.7 * (z < 0.0 ? 0.05 : 0.1)) < (z < 0.0 ? 1e-9 : 3e-3));
+    }
+}
+
+MINI_TEST("BRep BOP", "Loose Bars Crossed At Their Ends") {
+    // The top of each bar lies 2e-3 above its edges. Their symmetric difference leaves open what both differences do, over a larger body: it is weighed as the two.
+    BRep bar = BRep::create_box(100, 1, 1);
+    for (Surface& s : bar.m_surfaces)
+        if (s.point_at(0, 0)[2] > 0.4 && std::abs(s.normal_at(0, 0)[2]) > 0.5)
+            s.transform(Xform::translation(0, 0, 2e-3));
+    for (BRepEdge& e : bar.m_edges)
+        e.tolerance = 3e-3;
+    for (BRepVertex& v : bar.m_vertices)
+        v.tolerance = 2e-2;
+    const BRep post = bar.transformed(Xform::translation(49.6, 49.7, 0.3) * Xform::rotation_z(90, true));
+    for (bop::Operation op : {bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor}) {
+        bop::Report report;
+        const BRep result = bop::apply(bar, post, op, 1e-7, &report);
+        MINI_CHECK(report.solid && report.failure.empty());
+    }
+}
+
 MINI_TEST("BRep BOP", "Cone Moved Along Its Axis By A Hair") {
     // One base cuts a ring 5e-6 wide off the other: the hole of a face is told at the face's own tolerance.
     MINI_CHECK(crescents(BRep::create_cone(10, 20), 0, 0, 1e-5, Tolerance::PI * 10 * 10 * 1e-5));

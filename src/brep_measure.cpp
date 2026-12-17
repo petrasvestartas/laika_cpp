@@ -900,14 +900,16 @@ double sum_volume(const BRep& brep, const Frame& frame, double tolerance, Sums& 
 
 /// Where the faces do not close, in the frame: their net vector area, half the integral of r x dr along each loop lifted from its pcurves
 /// and junctions; the volume that closes them, each lifted loop ruled to the curves of its edges and at their ends to the vertices, which
-/// faces that meet there share; and where asked the area of the ribbons between the lifts of each edge's pcurves that bound a face.
+/// faces that meet there share; and where asked the area of the ribbons between the lifts of each edge's pcurves that bound a face, apart
+/// from that of the edges that came open.
 struct Gaps {
     xyz area{0.0, 0.0, 0.0};
     double volume = 0.0;
     double ribbon = 0.0;
+    double given = 0.0;
 };
 
-Gaps gaps(const BRep& brep, const Frame& frame, bool ribbons) {
+Gaps gaps(const BRep& brep, const Frame& frame, bool ribbons, const std::vector<bool>& given) {
     Gaps result;
     xyz& area = result.area;
     std::vector<bool> bounding(brep.m_curves_2d.size(), false);
@@ -1011,7 +1013,7 @@ Gaps gaps(const BRep& brep, const Frame& frame, bool ribbons) {
             const xyz along = (at[0][2] * pc[0][1][0] + at[0][1] * pc[0][1][1]) * (last - first);
             for (size_t i = 1; i < lifts.size(); ++i) {
                 const xyz apart = at[i][0] - at[0][0];
-                result.ribbon += 0.5 * weights[k / 2] * std::sqrt(apart.dot(apart) * along.dot(along));
+                (e < given.size() && given[e] ? result.given : result.ribbon) += 0.5 * weights[k / 2] * std::sqrt(apart.dot(apart) * along.dot(along));
             }
         }
     }
@@ -1022,10 +1024,10 @@ Gaps gaps(const BRep& brep, const Frame& frame, bool ribbons) {
 
 namespace {
 
-Volume measure_unchecked(const BRep& brep, double tolerance, bool ribbons) {
+Volume measure_unchecked(const BRep& brep, double tolerance, bool ribbons, const std::vector<bool>& given = {}) {
 
     if (!brep.is_nurbs())
-        return measure_unchecked(brep.as_nurbs(), tolerance, ribbons);
+        return measure_unchecked(brep.as_nurbs(), tolerance, ribbons, given);
 
     if (!std::isfinite(tolerance) || tolerance <= 0.0)
         throw std::invalid_argument("Native BRep volume requires positive relative tolerance");
@@ -1045,12 +1047,12 @@ Volume measure_unchecked(const BRep& brep, double tolerance, bool ribbons) {
     if (estimate != 0.0 && requested < 64 * std::numeric_limits<double>::epsilon() * std::abs(estimate))
         throw std::runtime_error("Native BRep volume tolerance is below numerical resolution");
     const double refined = estimate == 0.0 ? 0.0 : sum_volume(brep, bounds, requested, sums);
-    const Gaps open = gaps(brep, bounds, ribbons);
+    const Gaps open = gaps(brep, bounds, ribbons, given);
     const double cube = bounds.scale * bounds.scale * bounds.scale;
-    return {(refined + open.volume) * cube, (std::sqrt(open.area.dot(open.area)) + open.ribbon) * bounds.reach / 3.0 * bounds.scale * bounds.scale};
+    return {(refined + open.volume) * cube, (std::max(0.0, std::sqrt(open.area.dot(open.area)) - open.given) + open.ribbon) * bounds.reach / 3.0 * bounds.scale * bounds.scale};
 }
 
-Volume measure(const BRep& brep, double tolerance, bool ribbons) {
+Volume measure(const BRep& brep, double tolerance, bool ribbons, const std::vector<bool>& given = {}) {
     const nurbs_memo::Scope memo;
     if (!std::isfinite(tolerance) || tolerance <= 0.0)
         throw std::invalid_argument("Native BRep volume requires positive relative tolerance");
@@ -1058,7 +1060,7 @@ Volume measure(const BRep& brep, double tolerance, bool ribbons) {
         return {0.0, 0.0};
     if (!brep.is_solid())
         throw std::invalid_argument("Native BRep volume requires a closed oriented solid");
-    return measure_unchecked(brep.is_nurbs() ? brep : brep.as_nurbs(), tolerance, ribbons);
+    return measure_unchecked(brep.is_nurbs() ? brep : brep.as_nurbs(), tolerance, ribbons, given);
 }
 
 BRep single_solid(const BRep& brep, int solid_index) {
@@ -1145,8 +1147,8 @@ double volume(const BRep& brep, double tolerance) {
     return measure(brep, tolerance, false).value;
 }
 
-Volume volume_closure(const BRep& brep, double tolerance) {
-    return measure(brep, tolerance, true);
+Volume volume_closure(const BRep& brep, double tolerance, const std::vector<bool>& given) {
+    return measure(brep, tolerance, true, given);
 }
 
 Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance) {

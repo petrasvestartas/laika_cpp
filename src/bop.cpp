@@ -63,6 +63,7 @@ struct Builder {
     BRep result;
     std::map<int, int> vertex_image, edge_image;
     std::map<std::pair<int, int>, int> surface_image;
+    std::vector<int> surface_operand; // of each surface of the result
     std::map<std::pair<int, int>, std::array<std::vector<Span>, 2>> slots;
     std::map<const Curve*, int> curve_image, pcurve_image; // shared curves of the operands and sections -> result pools // (result edge, result surface) -> pcurves of forward and reversed uses
 
@@ -786,6 +787,7 @@ struct Builder {
                 found = surface_image.emplace(std::make_pair(f.operand, source), result.add_surface(s)).first;
             surface = found->second;
         }
+        surface_operand.resize(result.m_surfaces.size(), f.operand);
         std::vector<BRepRef> wires;
         std::vector<int> held_vertices;
         for (size_t i = 0; i < piece.loops.size(); ++i) {
@@ -1393,23 +1395,45 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
             if (out.failure.empty() && operation == Operation::Union && std::isfinite(volume_a) && std::isfinite(volume_b) && volume_a > 0.0 && volume_b > 0.0 && vol > (volume_a + volume_b) * 1.01 + 1e-3 * gross)
                 out.failure = "union volume exceeds sum of operands";
         }
-        // Weighed exactly where samples cannot tell: a body thin against its size, or one that a vertex reaching over a thousandth of it may hold together. Its faces meet but for what the tolerances of its edges leave open, or the operands do themselves. What cannot be weighed is no result, and no operand to go by.
+        // Weighed exactly where samples cannot tell: a body thin against its size, or one that a vertex reaching over a thousandth of it may hold together. Its faces meet but for what the tolerances of the new edges leave open; what an operand leaves open along an edge between two faces of its own is none of the result's. What cannot be weighed is no result, and no operand to go by.
         const double size = std::cbrt(gross);
         double loosest_edge = 0.0, loosest_vertex = 0.0;
-        for (const BRepEdge& edge : result.m_edges)
-            loosest_edge = edge.degenerated ? loosest_edge : std::max(loosest_edge, edge.tolerance);
+        std::vector<bool> given(result.edge_count(), false);
+        for (int e = 0; e < result.edge_count(); ++e) {
+            const std::vector<BRepCurveOnSurface>& sides = result.m_edges[e].pcurves;
+            given[e] = std::all_of(sides.begin(), sides.end(), [&](const BRepCurveOnSurface& side) { return builder.surface_operand[side.surface_index] == builder.surface_operand[sides[0].surface_index]; });
+            loosest_edge = given[e] || result.m_edges[e].degenerated ? loosest_edge : std::max(loosest_edge, result.m_edges[e].tolerance);
+        }
         for (const BRepVertex& vertex : result.m_vertices)
             loosest_vertex = std::max(loosest_vertex, vertex.tolerance);
-        const auto open = [](const BRep& body) {
-            try {
-                return brep_measure::volume_closure(body, 1e-3).closure_error;
-            } catch (const std::exception&) {
-                return std::numeric_limits<double>::quiet_NaN();
-            }
-        };
-        if (out.failure.empty() && (std::abs(vol) < 1e-4 * gross || loosest_vertex > 1e-3 * size))
-            if (const double left = open(result); !(left <= (1e-5 * size + 6.0 * loosest_edge) * size * size) && !(left <= open(a) + open(b)))
+        if (out.failure.empty() && (std::abs(vol) < 1e-4 * gross || loosest_vertex > 1e-3 * size)) {
+            const auto open = [](const BRep& body, const std::vector<bool>& edges) {
+                try {
+                    return brep_measure::volume_closure(body, 1e-3, edges).closure_error;
+                } catch (const std::exception&) {
+                    return std::numeric_limits<double>::quiet_NaN();
+                }
+            };
+            const double left = open(result, given);
+            double allowed = (1e-5 * size + 6.0 * loosest_edge) * size * size;
+            if (left > allowed)
+                for (const BRep* body : {&a, &b}) {
+                    // What an operand leaves open at its vertices, and the stretch of a loose edge of its own that a vertex on it covers.
+                    allowed += open(*body, std::vector<bool>(body->edge_count(), true));
+                    for (const BRepVertex& vertex : result.m_vertices) {
+                        double loose = 0.0;
+                        for (int e = 0; e < body->edge_count(); ++e)
+                            if (const BRepEdge& edge = body->m_edges[e]; !edge.degenerated && edge.tolerance > loose && vertex.tolerance > 1e-3 * size) {
+                                const Curve curve = body->edge_curve(e);
+                                const auto [lo, hi] = curve.domain();
+                                loose = curve.point_at(parameter(curve, vertex.point, lo, hi)).distance(vertex.point) <= edge.tolerance ? edge.tolerance : loose;
+                            }
+                        allowed += 6.0 * vertex.tolerance * loose * size;
+                    }
+                }
+            if (!(left <= allowed))
                 out.failure = "the faces of the result do not meet";
+        }
         // A face gone into a vertex leaves its outline there, which loose edges may hide from the weighing: a vertex covers no more than the vertices and edges of the operands it touches may.
         const std::vector<double> gaps = out.failure.empty() ? brep_measure::vertex_gaps(result) : std::vector<double>();
         for (size_t v = 0; v < gaps.size(); ++v)
