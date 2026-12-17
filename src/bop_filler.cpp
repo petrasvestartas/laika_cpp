@@ -1589,10 +1589,11 @@ struct Filler {
         if (state < 0)
             return;
         const Point p = c.point_at(t);
-        // A hit where the edge lies on the surface to both sides is no vertex. An edge that crosses at an angle is within a wide tolerance for longer than the probe: it is looked at past that reach.
+        // IntTools_EdgeFace::MakeType: a hit where the edge lies on the surface to the ends of its block is no vertex. An edge that crosses at an angle is within a wide tolerance for longer than the probe: it is looked at past that reach.
         const double step = std::max(probe(c, pb, tolerance), sine > 0.05 ? 1.5 * reach * (pb.t1 - pb.t0) / std::max(extent(c, pb), 1e-300) : 0.0);
         if (!through && t - step > pb.t0 && t + step < pb.t1 && gap(c.point_at(t - step)) <= tolerance && gap(c.point_at(t + step)) <= tolerance)
-            return;
+            if (const std::array<double, 2> part = common_part(c, pb, t, tolerance, gap); part[0] <= pb.t0 && part[1] >= pb.t1)
+                return;
         // PerformEF, a common part that reaches a pave of its block (CheckFacePaves, ForceInterfVF): an edge between two vertices of the face is an In block; else no new vertex, and where the edge truly meets the surface the nearest pave on the face grows to cover it.
         const std::vector<int> known = face_vertices(f);
         const auto in_known = [&](int v) { return std::find(known.begin(), known.end(), v) != known.end(); };

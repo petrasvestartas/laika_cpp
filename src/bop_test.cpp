@@ -1669,12 +1669,13 @@ MINI_TEST("BRep BOP", "Cut Across A Loose Edge Is No Silent Solid") {
         return report.failure;
     };
     MINI_CHECK(brep_check::check(loose(0.3)).valid());
-    for (bop::Operation op : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference}) {
-        // The circle of a ball that touches the side leaves the top at no vertex; the half circle on the side lies within the tolerance of the loose edge between its ends.
-        MINI_CHECK(!failure(0.01, 4.0, op).empty());
+    BRep cut;
+    const double half = 2.0 / 3.0 * Tolerance::PI;
+    for (const auto& [op, volume] : {std::pair{bop::Operation::Intersection, half}, std::pair{bop::Operation::Union, 1000 + half}, std::pair{bop::Operation::Difference, 1000 - half}, std::pair{bop::Operation::ReverseDifference, half}}) {
+        // The circle of a ball that touches the side leaves the top where it touches the loose edge; the half circle on the side lies within the tolerance of that edge between its ends.
+        MINI_CHECK(failure(0.01, 4.0, op, &cut).empty() && std::abs(cut.volume_exact() - volume) < 1e-6);
         MINI_CHECK(!failure(0.3, 4.9, op).empty());
     }
-    BRep cut;
     MINI_CHECK(failure(0.01, 4.9, bop::Operation::Intersection, &cut).empty());
     MINI_CHECK(std::abs(brep_check::solid_volume(cut) - 1.203812) < 1e-2);
 }
@@ -1864,4 +1865,19 @@ MINI_TEST("BRep BOP", "An Operand Inside Out Is The Body It Bounds") {
             const BRep other = bop::apply(box, a, swapped, 0.0, &report);
             MINI_CHECK(report.failure.empty() && other.is_solid() && std::abs(other.volume_exact() - volume) < 1e-9);
         }
+}
+
+MINI_TEST("BRep BOP", "Narrow Bar Touches A Pipe From Inside") {
+    // IntTools_EdgeFace::MakeType: an edge that stays within the tolerance of a face for a part of its length touches it in a vertex, however short the edge. A bar with a round top, 1.2 wide at one end and 0.24 at the other, touches a wider cylinder along a line.
+    BRep round = BRep::create_cylinder(2.29, 10), pipe = BRep::create_cylinder(2.4, 20);
+    round.transform(Xform::rotation(Vector(0, 0, 1), 100, true));
+    pipe.transform(Xform::rotation(Vector(0, 0, 1), 80, true));
+    const BRep bar = bop::apply(moved(round, 0.11, 0, 5), moved(BRep::create_pyramid(1.2, 12.5), 2.4, 0, 5), bop::Operation::Intersection);
+    const double small = bar.volume_exact(), whole = pipe.volume_exact();
+    for (const auto& [op, faces, edges, vertices, volume] : {std::tuple{bop::Operation::Intersection, 7, 15, 10, small}, std::tuple{bop::Operation::Union, 3, 4, 4, whole}, std::tuple{bop::Operation::ReverseDifference, 10, 18, 12, whole - small}}) {
+        bop::Report report;
+        const BRep result = bop::apply(bar, pipe, op, 0.0, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == faces && result.edge_count() == edges && result.vertex_count() == vertices);
+        MINI_CHECK(std::abs(result.volume_exact() - volume) < 1e-6);
+    }
 }
