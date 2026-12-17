@@ -4191,14 +4191,35 @@ public:
             return in;
         };
 
+        // Whether a loop lies in no other, nor would a turn away (ShapeFix_Face::FixOrientation); the others are drawn finely, as a hole may lie close to their edge.
+        const auto apart = [&](size_t k) {
+            const auto form = forms.find(si);
+            const std::pair<double, double> span = surface_periods(brep.m_surfaces[si].nurbs());
+            // The chart of a round surface runs in quarter arcs, that of a swept one in its own parameters.
+            const auto turn = [&](int d) { return form == forms.end() ? (d == 0 ? span.first : span.second) : form->second.period(d) / (form->second.kind() < Surface::Kind::Revolution ? PI_2 : 1.0); };
+            for (size_t j = 0; j < loops.size(); j++) {
+                if (j == k)
+                    continue;
+                std::vector<Point> fine;
+                for (const PendingEdge& pe : loops[j])
+                    for (int i = 0; i < 256; i++)
+                        fine.push_back(pe.c2d.point_at(pe.c2d.domain_start() + (pe.c2d.domain_end() - pe.c2d.domain_start()) * i / 256.0));
+                for (const Point& p : polygons[k])
+                    for (int t = 0; t < 9; t++)
+                        if (inside(fine, Point(p[0] + (t % 3 - 1) * turn(0), p[1] + (t / 3 - 1) * turn(1), 0.0)))
+                            return false;
+            }
+            return std::find(closed.begin(), closed.end(), 0) == closed.end();
+        };
+        // A counterclockwise loop inside another is turned around into its hole, a clockwise one apart from all others into a boundary.
         for (size_t k = 1; k < loops.size(); k++) {
-            if (!closed[k] || !(areas[k] > 0.0))
+            if (!closed[k] || areas[k] == 0.0)
                 continue;
             int depth = 0;
             for (size_t j = 0; j < loops.size(); j++)
                 if (j != k && closed[j] && inside(polygons[j], polygons[k][0]))
                     depth++;
-            if (depth % 2 == 1) {
+            if (areas[k] > 0.0 ? depth % 2 == 1 : depth == 0 && apart(k)) {
                 reverse_loop(loops[k]);
                 std::reverse(polygons[k].begin(), polygons[k].end());
                 areas[k] = -areas[k];

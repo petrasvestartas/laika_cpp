@@ -1251,6 +1251,22 @@ MINI_TEST("FileStep", "BRep Read Face Of Two Outer Loops As Two Faces") {
     for (const auto& face : shapes[0].m_faces)
         MINI_CHECK(face.wires.size() == 1);
 }
+MINI_TEST("FileStep", "BRep Read Clockwise Loop Outside The Others As A Face") {
+    // the second patch turned around: it lies in no other loop, so it bounds a face and is no hole, as ShapeFix_Face::FixOrientation turns it
+    std::string text = step_fixture("two_patches.step");
+    text.replace(text.find("#68=FACE_BOUND('',#67,.T.)"), 26, "#68=FACE_BOUND('',#67,.F.)");
+    const auto shapes = step_read_text(text, "turned_patch.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].face_count() == 2);
+    for (const auto& face : shapes[0].m_faces)
+        MINI_CHECK(face.wires.size() == 1);
+}
+MINI_TEST("FileStep", "BRep Read Hole Drawn Outside Its Boundary As A Hole") {
+    // a hole of a torus patch across the angle where the tube's begins, so drawn a turn away from the boundary, and one of a disc closer to the rim than the chords of a coarse polygon
+    const auto shapes = step_read_text(step_fixture("holes_apart.step"), "holes_apart.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].face_count() == 2);
+    for (const auto& face : shapes[0].m_faces)
+        MINI_CHECK(face.wires.size() == 2);
+}
 MINI_TEST("FileStep", "BRep Read Loop Back Through Its Vertex As Two Wires") {
     // one loop around a square and on from the same vertex around a clockwise triangle: the boundary and a hole touching it, as
     // ShapeFix_Face::FixLoopWire splits them
