@@ -103,7 +103,7 @@ NurbsCurve cubic(const std::function<Uv(double)>& h, const std::vector<double>& 
     return c;
 }
 
-/// A pcurve given in a surface's true parameters, in the parameter of the surface's nurbs() and over the parameter of the edge's own NURBS: what a consumer of NURBS reads. Exact where the image is a line with a rational-linear parameter (a circle or a ruling of the surface, a line on a plane), else a cubic through values and slopes refined to `slack`; `deviation` is the distance in 3D left between the two.
+/// A pcurve given in a surface's true parameters, in the parameter of the surface's nurbs() and over the parameter of the edge's own NURBS: what a consumer of NURBS reads. Exact where the image is a line with a rational-linear parameter (a circle or a ruling of the surface, a line on a plane), or a NURBS pcurve of a NURBS edge on a surface without an angle, else a cubic through values and slopes refined to `slack`; `deviation` is the distance in 3D left between the two.
 NurbsCurve nurbs_pcurve(const Surface& surface, const NurbsSurface& support, const Curve* world, const Curve2d& pcurve, double slack, double& deviation) {
     const auto [p0, p1] = pcurve.domain();
     const double a = world ? world->domain().first : p0, b = world ? world->domain().second : p1;
@@ -195,6 +195,13 @@ NurbsCurve nurbs_pcurve(const Surface& surface, const NurbsSurface& support, con
             else
                 c.set_cv(static_cast<int>(i), Point(ends[i][0], ends[i][1], 0.0));
         }
+        deviation = gap(c);
+        return c;
+    }
+    // Where neither holds, a NURBS pcurve of a NURBS edge on a plane or a freeform surface is its own NURBS, carried linearly over the edge's parameter as `truth` carries it: a cubic through its values would lose a rise narrower than its probes.
+    if (!angular[0] && !angular[1] && world && world->kind() == Curve::Kind::Nurbs && !round && pcurve.kind() == Curve::Kind::Nurbs) {
+        NurbsCurve c = pcurve.nurbs();
+        c.set_domain(a, b);
         deviation = gap(c);
         return c;
     }

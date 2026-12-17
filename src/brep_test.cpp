@@ -4,6 +4,8 @@
 #include "mini_test.h"
 #include "brep.h"
 #include "brep.pb.h"
+#include "brep_check.h"
+#include "brep_sweep.h"
 #include "file_step.h"
 #include "nurbssurface.h"
 #include "nurbscurve.h"
@@ -2520,6 +2522,23 @@ namespace laika_cpp {
         MINI_CHECK(!BRep::jsonload(nlohmann::json::parse(box.jsondump().dump())).has_ranges() && !box.jsondump().dump().contains("range"));
         const BRep restored = BRep::pb_loads(shared.pb_dumps());
         MINI_CHECK(!restored.has_ranges() && std::abs(restored.volume_exact() - 8.0) < 1e-9);
+    }
+
+    MINI_TEST("BRep", "As NURBS Keeps A Narrow Rise Of An Edge On A Plane") {
+        // A plane face under a cubic that rises 2.2e-5 over 0.27 % or 16 % of its edge: read through as_nurbs, its pcurve rises with the edge.
+        for (double width : {0.0005, 0.03}) {
+            NurbsCurve top = NurbsCurve::create(false, 3, {Point(5, 0, 0), Point(5, 6, 0), Point(-5, 6, 0), Point(-5, 0, 0)});
+            top.set_domain(0, 1);
+            for (int k = -2; k <= 2; ++k)
+                top.insert_nurbsknot(0.6 + width * k, 1);
+            top.set_cv(4, top.get_cv(4) + Vector(0, 3.3e-5, 0));
+            top.trim(0.15, 0.9);
+            const Point a = top.point_at_start(), b = top.point_at_end(), c(b[0], 0.5, 0), d(a[0], 0.5, 0);
+            const BRep face = brep_sweep::face({Curve(top), Curve::line(b, c), Curve::line(c, d), Curve::line(d, a)}), plain = face.as_nurbs();
+            MINI_CHECK(plain.is_nurbs() && brep_check::check(plain).valid());
+            for (int e = 0; e < plain.edge_count(); ++e)
+                MINI_CHECK(brep_check::deviation(plain, e, 4096) < 1e-9);
+        }
     }
 
     MINI_TEST("BRep", "Analytic Primitives") {
