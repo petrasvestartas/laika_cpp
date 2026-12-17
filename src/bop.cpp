@@ -1134,6 +1134,14 @@ namespace {
 brep_check::Report checked(const DS& ds, const BRep& result) {
     brep_check::Options options;
     options.reference_tolerance = operand_tolerance(ds);
+    const brep_check::Report report = brep_check::check(result, options);
+    if (std::ranges::none_of(report.issues, &brep_check::Issue::reference))
+        return report;
+    // The 23 points an edge's tolerance is measured at may all miss where it runs off its faces; more find it, and twice as far is the most a piece of it is loose.
+    for (const BRep* o : ds.operands)
+        for (int e = 0; e < o->edge_count(); ++e)
+            if (const int c = o->m_edges[e].curve_3d_index; c >= 0 && o->m_curves_3d[c].kind() == Curve::Kind::Nurbs)
+                options.reference_tolerance = std::max(options.reference_tolerance, 2.0 / options.reference_factor * brep_check::deviation(*o, e, 4096));
     return brep_check::check(result, options);
 }
 

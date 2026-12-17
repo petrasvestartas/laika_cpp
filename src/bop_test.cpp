@@ -597,6 +597,25 @@ MINI_TEST("BRep BOP", "Solid In The Cavity Of A Solid") {
     MINI_CHECK(std::abs(both.volume_exact() - 4.0 / 3.0 * Tolerance::PI * (1000 - 512 + 216 - 64)) < 1e-4);
 }
 
+MINI_TEST("BRep BOP", "Operand Edge Off Its Faces Between Its Control Points") {
+    // An edge of a box with a bump a thousandth high between two of the 23 points its tolerance is measured at; the cut puts a point on it. The piece is as loose as the edge was, not looser.
+    BRep box = BRep::create_box(10, 10, 10);
+    for (BRepEdge& e : box.m_edges)
+        if (const Point a = box.m_vertices[e.start_vertex].point, b = box.m_vertices[e.end_vertex].point; a[1] == b[1] && a[2] == b[2] && a[1] < 0 && a[2] > 0) {
+            const double sign = b[0] > a[0] ? 1.0 : -1.0;
+            const auto [t0, t1] = box.edge_range(static_cast<int>(&e - box.m_edges.data()));
+            std::vector<Point> points{a, Point(0.2 - 0.1 * sign, a[1], a[2]), Point(0.2, a[1], a[2] + 1e-3), Point(0.2 + 0.1 * sign, a[1], a[2]), b};
+            NurbsCurve bump = NurbsCurve::create(false, 1, points);
+            for (int i = 0; i < 5; ++i)
+                bump.set_nurbsknot(i, t0 + (t1 - t0) * std::abs(points[i][0] - a[0]) / 10.0);
+            e.curve_3d_index = box.add_curve_3d(Curve(bump));
+        }
+    bop::Report report;
+    const BRep rest = bop::apply(box, moved(BRep::create_box(10, 20, 20), 7.15, 0, 0), bop::Operation::Difference, 0.0, &report);
+    MINI_CHECK(std::any_of(rest.m_edges.begin(), rest.m_edges.end(), [](const BRepEdge& e) { return e.tolerance > 9e-4; }));
+    MINI_CHECK(report.solid && report.failure.empty() && std::abs(rest.volume_exact() - 715) < 1e-6);
+}
+
 MINI_TEST("BRep BOP", "Block Through A Wall Without Thickness") {
     // A pocket down to the plane of the bottom: its floor and the bottom are one over the other, facing apart, and the block's sides cross both. Which of the two a side meets first tells nothing.
     const auto square = [](double lo, double hi, double z) { return Polyline(std::vector<Point>{Point(lo, lo, z), Point(hi, lo, z), Point(hi, hi, z), Point(lo, hi, z), Point(lo, lo, z)}); };
