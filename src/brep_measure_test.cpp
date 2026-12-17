@@ -515,6 +515,37 @@ MINI_TEST("BRep Native Measure", "Loop Open In UV Is Closed Along The Gap") {
     MINI_CHECK(std::abs(measured.value - 24) <= 24e-10);
 }
 
+MINI_TEST("BRep Native Measure", "Internal Slit Bounds Nothing") {
+    BRep box = BRep::create_box(2, 3, 4);
+    const int surface = box.m_faces[0].surface_index;
+    const Surface plane = box.m_surfaces[surface];
+    const auto u = plane.domain(0), v = plane.domain(1);
+    const auto at = [&](double s, double t) { return Point(u.first + s * (u.second - u.first), v.first + t * (v.second - v.first), 0); };
+    const std::vector<Point> uv = {at(0.25, 0.25), at(0.25, 0.75), at(0.75, 0.75)};
+    std::vector<Point> points;
+    for (const Point& p : uv)
+        points.push_back(plane.point_at(p[0], p[1]));
+    const int slit = box.add_edge(box.add_curve_3d(Curve(NurbsCurve::create(false, 2, points))), box.add_vertex(points[0]), box.add_vertex(points[2]));
+    box.add_pcurve(slit, surface, box.add_curve_2d(Curve2d(NurbsCurve::create(false, 2, uv))));
+    box.add_pcurve(slit, box.m_faces[1].surface_index, box.add_curve_2d(Curve2d(NurbsCurve::create(false, 2, uv))));
+    box.m_faces[0].wires.push_back({box.add_wire({{slit, BRepOrientation::Internal}}), BRepOrientation::Forward});
+    const brep_measure::Volume measured = brep_measure::volume_closure(box, 1e-10);
+    MINI_CHECK(box.is_solid() && std::abs(measured.value - 24) <= 24e-10 && measured.closure_error <= 24e-10);
+}
+
+MINI_TEST("BRep Native Measure", "Loose Face Is Closed To Its Edges") {
+    const BRep box = BRep::create_box(2, 3, 4);
+    const Point centre = box.m_vertices[0].point + (box.m_vertices[6].point - box.m_vertices[0].point) * 0.5;
+    for (int face = 0; face < 6; ++face) {
+        BRep loose = box;
+        Surface& plane = loose.m_surfaces[loose.m_faces[face].surface_index];
+        const auto u = plane.domain(0), v = plane.domain(1);
+        const Vector out = (plane.point_at(0.5 * (u.first + u.second), 0.5 * (v.first + v.second)) - centre) * 0.02;
+        plane.transform(Xform::translation(out[0], out[1], out[2]));
+        MINI_CHECK(std::abs(brep_measure::volume(loose, 1e-10) - 24 * 1.01) <= 24e-10);
+    }
+}
+
 MINI_TEST("BRep Native Measure", "Volume Closure") {
     BRep shape = BRep::create_box(2, 3, 4);
     const brep_measure::Volume closed = brep_measure::volume_closure(shape, 1e-10);

@@ -6,7 +6,8 @@
 
 namespace laika_cpp::brep_measure {
 
-/// Integrate signed trimmed NURBS volume without tessellation; tolerance is relative.
+/// Integrate signed trimmed NURBS volume without tessellation; tolerance is relative. Where faces stand off their edges, ruled surfaces
+/// from their trims to the edges and vertices close it, so that a loose solid is the sum of its parts too.
 double volume(const BRep& brep, double tolerance = 1e-7);
 
 struct Volume {
