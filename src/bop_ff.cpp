@@ -1873,6 +1873,51 @@ std::vector<P3> conic_hits(const laika_cpp::Curve& a, const laika_cpp::Curve& b,
     return out;
 }
 
+// Vectors whose hull, and that of their opposites, holds every derivative of a curve; a far one where none is known.
+std::vector<xyz> hodograph(const laika_cpp::Curve& c) {
+    if (c.kind() == laika_cpp::Curve::Kind::Line)
+        return {xyz(c.x())};
+    if (c.kind() == laika_cpp::Curve::Kind::Circle || c.kind() == laika_cpp::Curve::Kind::Ellipse) {
+        const xyz a = xyz(c.x()) * c.radius(), b = xyz(c.y()) * (c.kind() == laika_cpp::Curve::Kind::Circle ? c.radius() : c.minor());
+        return {a + b, a - b};
+    }
+    if (c.kind() != laika_cpp::Curve::Kind::Nurbs || c.nurbs().is_rational())
+        return {{1e150, 1e150, 1e150}};
+    const NurbsCurve& n = c.nurbs();
+    std::vector<xyz> out;
+    for (int i = 0; i + 1 < n.cv_count(); ++i)
+        if (const double span = n.m_nurbsknot[i + n.degree()] - n.m_nurbsknot[i]; span > 0.0)
+            out.push_back((xyz(n.get_cv(i + 1)) - xyz(n.get_cv(i))) * (n.degree() / span));
+    return out;
+}
+
+// The most each parameter's foot on a surface moves per unit of the parameter of a curve on it.
+std::array<double, 2> paces(const Surface& f, const laika_cpp::Curve& c) {
+    const xyz x(f.x()), y(f.y()), z(f.z());
+    xyz most{};
+    double across = 0.0;
+    for (const xyz& h : hodograph(c)) {
+        const xyz v{std::abs(h.dot(x)), std::abs(h.dot(y)), std::abs(h.dot(z))};
+        most = {std::max(most[0], v[0]), std::max(most[1], v[1]), std::max(most[2], v[2])};
+        across = std::max(across, std::hypot(v[0], v[1]));
+    }
+    if (f.kind() == Surface::Kind::Plane)
+        return {most[0], most[1]};
+    // A circle about the axis keeps its distance from it.
+    double out = across;
+    if (c.kind() == laika_cpp::Curve::Kind::Circle) {
+        const xyz d = xyz(c.origin()) - xyz(f.origin());
+        const double off = (d - z * d.dot(z)).length(), tilt = xyz(c.z()).cross(z).length();
+        if (off < 0.25 * c.radius() && tilt < 0.5)
+            out = std::min(out, 2.0 * (off + c.radius() * tilt * tilt));
+    }
+    switch (f.kind()) {
+    case Surface::Kind::Cylinder: return {across, most[2]};
+    case Surface::Kind::Cone: return {across, out * std::abs(std::sin(f.minor())) + most[2] * std::abs(std::cos(f.minor()))};
+    default: return {across, std::hypot(out, most[2])};
+    }
+}
+
 // IntPatch_ImpImpIntersection with GeomInt_LineConstructor: the closed-form sections of two recognised surfaces, each kept where it
 // passes the uv boxes of both faces and cut where it crosses a seam of a face that closes around it or another section of the pair.
 // False where no closed form applies.
@@ -1901,32 +1946,92 @@ bool closed_form(const Context& c, Result& result) {
             if (origin_cut(*sides[s], form[1 - s], s, d))
                 seams.push_back({s, d, 0.0, true});
         }
-    const intersection_analytic::Result exact = intersection_analytic::surface_surface(form[0], form[1], c.tol);
-    if (!exact.done || exact.coincident)
-        return false;
-    // How far inside the uv box of a face a point of a section lies, negative outside, and beside which bound of it.
-    const auto margin = [&](int s, const P3& p, std::array<int, 2>* bound = nullptr, std::array<double, 2>* each = nullptr) {
-        const std::pair<double, double> uv = form[s].closest_parameters(p);
-        double least = infinity;
+    // How far inside the uv box of a face a parameter of a point of a section lies, negative outside.
+    struct Bounds {
+        double lo, hi, period, slack;
+    };
+    std::array<std::array<Bounds, 2>, 2> box;
+    for (int s = 0; s < 2; ++s)
         for (int d = 0; d < 2; ++d) {
             const auto [lo, hi] = form[s].domain(d);
-            const double period = form[s].period(d), w = d ? uv.second : uv.first, e = 1e-9 * (hi - lo);
-            const double inside = e + (period > 0 && w > hi ? -std::min(w - hi, lo + period - w) : std::min(w - lo, hi - w));
-            least = std::min(least, inside);
-            if (each)
-                (*each)[d] = (inside - e) * form[s].point_at(uv.first + (d ? 0.0 : 1e-3 * (hi - lo)), uv.second + (d ? 1e-3 * (hi - lo) : 0.0)).distance(form[s].point_at(uv.first, uv.second)) / (1e-3 * (hi - lo));
-            if (bound)
-                (*bound)[d] = std::abs(std::remainder(w - lo, period > 0 ? period : 1e300)) <= e ? 0 : std::abs(std::remainder(w - hi, period > 0 ? period : 1e300)) <= e ? 1 : -1;
+            box[s][d] = {lo, hi, form[s].period(d), 1e-9 * (hi - lo)};
         }
-        return least;
+    using UV = std::pair<double, double>;
+    const auto inside = [&](int s, int d, const UV& uv) {
+        const auto& [lo, hi, period, slack] = box[s][d];
+        const double w = d ? uv.second : uv.first;
+        return slack + (period > 0 && w > hi ? -std::min(w - hi, lo + period - w) : std::min(w - lo, hi - w));
     };
-    const auto both = [&](const intersection_analytic::Section& s, double t) { return std::min(margin(0, s.curve.point_at(t)), margin(1, s.curve.point_at(t))); };
-    const auto bisect = [](double lo, double hi, const auto& low) {
-        for (int it = 0; it < 60; ++it)
-            (low(0.5 * (lo + hi)) ? lo : hi) = 0.5 * (lo + hi);
-        return 0.5 * (lo + hi);
+    using UVs = std::array<UV, 2>;
+    const auto parameters = [&](const xyz& p) { return UVs{form[0].closest_parameters(p), form[1].closest_parameters(p)}; };
+    const auto least = [&](const UVs& uv) { return std::min(std::min(inside(0, 0, uv[0]), inside(0, 1, uv[0])), std::min(inside(1, 0, uv[1]), inside(1, 1, uv[1]))); };
+    const auto both = [&](const intersection_analytic::Section& s, double t) { return least(parameters(s.curve.point(t))); };
+    // The bound of the box a point lies on along each parameter, -1 for none.
+    const auto beside = [&](int s, const xyz& p) {
+        const UV uv = form[s].closest_parameters(p);
+        std::array<int, 2> bound{};
+        for (int d = 0; d < 2; ++d) {
+            const auto& [lo, hi, period, slack] = box[s][d];
+            const double w = d ? uv.second : uv.first, turn = period > 0 ? period : 1e300;
+            bound[d] = std::abs(std::remainder(w - lo, turn)) <= slack ? 0 : std::abs(std::remainder(w - hi, turn)) <= slack ? 1 : -1;
+        }
+        return bound;
+    };
+    // How far the foot of a point of a section moves at least before a parameter of it changes by `by`: nothing to go by next to an axis.
+    const auto travel = [&](int s, int d, const UV& uv, double by) {
+        const Surface& f = form[s];
+        const Surface::Kind kind = f.kind();
+        if (kind == Surface::Kind::Plane || (d && (kind == Surface::Kind::Cylinder || kind == Surface::Kind::Cone)))
+            return std::abs(by);
+        const double arm = kind == Surface::Kind::Cylinder ? f.radius() : kind == Surface::Kind::Cone ? std::abs(f.radius() + uv.second * std::sin(f.minor()))
+            : d ? (kind == Surface::Kind::Torus ? f.minor() : f.radius()) : kind == Surface::Kind::Sphere ? f.radius() * std::cos(uv.second) : std::abs(f.radius() + f.minor() * std::cos(uv.second));
+        return arm > 1e3 * c.tol ? 0.99 * arm * std::sin(std::min(std::abs(by), Tolerance::PI / 2)) : 0.0;
+    };
+    // A sample farther from where its parameters change sides than a section runs to the ends of a range settles the range: it is left out of the search.
+    using Paces = std::array<std::array<double, 2>, 2>;
+    const auto far = [&](const Paces& pace, int side, int d, const UVs& uv, double by, double reach) { return travel(side, d, uv[side], by) > 1.001 * pace[side][d] * reach + 1e-3 * c.tol; };
+    // 1 and -1 for parameters that stay inside or leave the boxes wherever the section goes within `reach`, 0 for neither.
+    const auto stays = [&](const Paces& pace, const UVs& uv, double reach) {
+        bool in = true;
+        for (int side = 0; side < 2; ++side)
+            for (int d = 0; d < 2; ++d) {
+                const double by = inside(side, d, uv[side]);
+                const bool settled = (box[side][d].period > 0 && box[side][d].hi - box[side][d].lo >= box[side][d].period) || far(pace, side, d, uv, by, reach);
+                if (settled && by < 0)
+                    return -1;
+                in = in && settled;
+            }
+        return in ? 1 : 0;
     };
     const int n = 256;
+    const intersection_analytic::Result exact = intersection_analytic::surface_surface(form[0], form[1], c.tol, [&](const laika_cpp::Curve& section) {
+        const Paces pace = {paces(form[0], section), paces(form[1], section)};
+        const double step = (section.domain().second - section.domain().first) / n;
+        std::vector<std::pair<double, double>> open = {section.domain()};
+        while (!open.empty()) {
+            const auto [lo, hi] = open.back();
+            open.pop_back();
+            const double t = 0.5 * (lo + hi);
+            const UVs uv = parameters(section.point(t));
+            if (least(uv) >= 0 || hi - lo < step)
+                return true;
+            if (stays(pace, uv, 0.5 * (hi - lo)) == 0)
+                open.insert(open.end(), {{lo, t}, {t, hi}});
+        }
+        return false;
+    });
+    if (!exact.done || exact.coincident)
+        return false;
+    const auto bisect = [](double lo, double hi, const auto& low) {
+        for (int it = 0; it < 60; ++it) {
+            const double middle = 0.5 * (lo + hi);
+            double& end = low(middle) ? lo : hi;
+            if (end == middle)
+                break;
+            end = middle;
+        }
+        return 0.5 * (lo + hi);
+    };
     std::vector<std::vector<double>> cuts(exact.curves.size()), kept(exact.curves.size());
     std::vector<bool> seamed(exact.curves.size(), false); // a closed section that starts on a seam
     std::vector<bool> has_inside(exact.curves.size(), false);
@@ -1935,56 +2040,101 @@ bool closed_form(const Context& c, Result& result) {
         const auto [t0, t1] = s.curve.domain();
         const auto at = [&](int k) { return t0 + (t1 - t0) * k / n; };
         // A section ends on the bound it crosses, to rounding: the bound it is furthest outside of where it has left the boxes. Where it grazes one bound, the rounding of a file putting it outside by less than a tenth of the tolerance, and crosses another beside it, that other ends it.
-        const auto lengths = [&](double t) {
-            std::array<std::array<double, 2>, 2> g{};
-            margin(0, s.curve.point_at(t), nullptr, &g[0]);
-            margin(1, s.curve.point_at(t), nullptr, &g[1]);
-            return std::array<double, 4>{g[0][0], g[0][1], g[1][0], g[1][1]};
+        const auto length = [&](int side, int d, const UV& uv, const xyz& foot) {
+            const double step = 1e-3 * (box[side][d].hi - box[side][d].lo);
+            return (inside(side, d, uv) - box[side][d].slack) * form[side].point(uv.first + (d ? 0.0 : step), uv.second + (d ? step : 0.0)).distance(foot) / step;
         };
-        const auto least = [&](double t) { const std::array<double, 4> g = lengths(t); return std::min_element(g.begin(), g.end()) - g.begin(); };
+        const auto lengths = [&](double t) {
+            const UVs uv = parameters(s.curve.point(t));
+            std::array<double, 4> g{};
+            for (int side = 0; side < 2; ++side) {
+                const xyz foot = form[side].point(uv[side].first, uv[side].second);
+                for (int d = 0; d < 2; ++d)
+                    g[2 * side + d] = length(side, d, uv[side], foot);
+            }
+            return g;
+        };
         const auto leave = [&](double in, double out) {
-            const double far = lengths(out)[least(out)] < -0.1 * c.tol ? bisect(in, out, [&](double t) { return lengths(t)[least(t)] >= -0.1 * c.tol; }) : bisect(in, out, [&](double t) { return both(s, t) >= 0; });
-            const size_t k = least(far);
-            cuts[i].push_back(lengths(in)[k] > 0 ? bisect(in, far, [&](double t) { return lengths(t)[k] >= 0; }) : far);
+            const auto shortest = [&](double t) { const std::array<double, 4> g = lengths(t); return *std::min_element(g.begin(), g.end()); };
+            const double far = shortest(out) < -0.1 * c.tol ? bisect(in, out, [&](double t) { return shortest(t) >= -0.1 * c.tol; }) : bisect(in, out, [&](double t) { return both(s, t) >= 0; });
+            const std::array<double, 4> g = lengths(far);
+            const int k = static_cast<int>(std::min_element(g.begin(), g.end()) - g.begin());
+            const auto own = [&](double t) {
+                const UV uv = form[k / 2].closest_parameters(s.curve.point(t));
+                return length(k / 2, k % 2, uv, form[k / 2].point(uv.first, uv.second));
+            };
+            cuts[i].push_back(own(in) > 0 ? bisect(in, far, [&](double t) { return own(t) >= 0; }) : far);
         };
         cuts[i] = {t0, t1};
-        std::vector<double> m(n + 1);
-        for (int k = 0; k <= n; ++k) {
-            m[k] = both(s, at(k));
-            has_inside[i] = has_inside[i] || m[k] >= 0.0;
-        }
+        const Paces pace = {paces(form[0], s.curve), paces(form[1], s.curve)};
+        std::vector<std::optional<UVs>> samples(n + 1);
+        const auto sample = [&](int k) -> const UVs& {
+            if (!samples[k])
+                samples[k] = parameters(s.curve.point(at(k)));
+            return *samples[k];
+        };
+        const auto settled = [&](const auto& settles) {
+            std::vector<int> sign(n + 1, 0);
+            std::vector<std::array<int, 2>> open = {{0, n}};
+            while (!open.empty()) {
+                const auto [lo, hi] = open.back();
+                open.pop_back();
+                const int k = (lo + hi) / 2;
+                if (lo > hi)
+                    continue;
+                if (const int found = settles(sample(k), (std::max(k - lo, hi - k) + 1) * (t1 - t0) / n))
+                    std::fill(sign.begin() + lo, sign.begin() + hi + 1, found);
+                else
+                    open.insert(open.end(), {{lo, k - 1}, {k + 1, hi}});
+            }
+            return sign;
+        };
+        const std::vector<int> sign = settled([&](const UVs& uv, double reach) { return stays(pace, uv, reach); });
+        const auto within = [&](int k) { return sign[k] ? sign[k] > 0 : least(sample(k)) >= 0; };
+        for (int k = 0; k <= n; ++k)
+            has_inside[i] = has_inside[i] || within(k);
         for (int k = 0; k < n; ++k) {
-            if ((m[k] >= 0) != (m[k + 1] >= 0))
-                leave(m[k] >= 0 ? at(k) : at(k + 1), m[k] >= 0 ? at(k + 1) : at(k));
+            if (within(k) != within(k + 1))
+                leave(within(k) ? at(k) : at(k + 1), within(k) ? at(k + 1) : at(k));
             // A piece shorter than the sampling: the margin peaks between two samples outside.
-            if (k > 0 && m[k] < 0 && m[k] >= m[k - 1] && m[k] >= m[k + 1] && (m[k] > m[k - 1] || m[k] > m[k + 1])) {
+            if (k == 0 || sign[k] || within(k))
+                continue;
+            const double here = least(sample(k)), before = least(sample(k - 1)), after = least(sample(k + 1));
+            if (here >= before && here >= after && (here > before || here > after)) {
                 double lo = at(k - 1), hi = at(k + 1);
                 const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
-                for (int it = 0; it < 60; ++it) {
+                bool out = false;
+                for (int it = 0; it < 60 && !out; ++it) {
                     const double m1 = hi - golden * (hi - lo), m2 = lo + golden * (hi - lo);
-                    (both(s, m1) > both(s, m2) ? hi : lo) = both(s, m1) > both(s, m2) ? m2 : m1;
+                    const UVs uv = parameters(s.curve.point(m1));
+                    out = stays(pace, uv, hi - m1) < 0;
+                    const bool left = least(uv) > both(s, m2);
+                    (left ? hi : lo) = left ? m2 : m1;
                 }
-                if (both(s, 0.5 * (lo + hi)) >= 0) {
+                if (!out && both(s, 0.5 * (lo + hi)) >= 0) {
                     has_inside[i] = true;
                     leave(0.5 * (lo + hi), at(k - 1)), leave(0.5 * (lo + hi), at(k + 1));
                 }
             }
-            for (const Seam& seam : seams) {
-                if (seam.walked && s.curve.kind() != laika_cpp::Curve::Kind::Nurbs)
+        }
+        for (const Seam& seam : seams) {
+            if (seam.walked && s.curve.kind() != laika_cpp::Curve::Kind::Nurbs)
+                continue;
+            const auto off = [&](const UVs& uv) { return std::remainder((seam.d ? uv[seam.side].second : uv[seam.side].first) - seam.angle, box[seam.side][seam.d].period); };
+            const double first = off(sample(0)), last = off(sample(n));
+            seamed[i] = seamed[i] || std::abs(first) <= 1e-9;
+            // A sweep that starts or stops on the origin has its end where the walked line is cut.
+            if (seam.walked && std::abs(first) <= 1e-9)
+                kept[i].push_back(t0);
+            if (seam.walked && std::abs(last) <= 1e-9)
+                kept[i].push_back(t1);
+            const std::vector<int> clear = settled([&](const UVs& uv, double reach) { return far(pace, seam.side, seam.d, uv, off(uv), reach) ? 1 : 0; });
+            for (int k = 0; k < n; ++k) {
+                if (clear[k] || clear[k + 1])
                     continue;
-                const auto side_of = [&](double t) {
-                    const std::pair<double, double> uv = form[seam.side].closest_parameters(s.curve.point_at(t));
-                    return std::remainder((seam.d ? uv.second : uv.first) - seam.angle, form[seam.side].period(seam.d));
-                };
-                const double g0 = side_of(at(k)), g1 = side_of(at(k + 1));
-                seamed[i] = seamed[i] || (k == 0 && std::abs(g0) <= 1e-9);
-                // A sweep that starts or stops on the origin has its end where the walked line is cut.
-                if (seam.walked && k == 0 && std::abs(g0) <= 1e-9)
-                    kept[i].push_back(t0);
-                if (seam.walked && k == n - 1 && std::abs(g1) <= 1e-9)
-                    kept[i].push_back(t1);
+                const double g0 = off(sample(k)), g1 = off(sample(k + 1));
                 if ((g0 < 0) != (g1 < 0) && std::abs(g0) < 1.0 && std::abs(g1) < 1.0) {
-                    cuts[i].push_back(bisect(at(k), at(k + 1), [&](double t) { return (side_of(t) < 0) == (g0 < 0); }));
+                    cuts[i].push_back(bisect(at(k), at(k + 1), [&](double t) { return (off(parameters(s.curve.point(t))) < 0) == (g0 < 0); }));
                     if (seam.walked)
                         kept[i].push_back(cuts[i].back());
                 }
@@ -2075,13 +2225,10 @@ bool closed_form(const Context& c, Result& result) {
             bool edge = false;
             for (int side = 0; side < 2 && s.tangent; ++side)
                 for (int d = 0; d < 2; ++d) {
-                    std::array<int, 2> first{}, bound{};
-                    margin(side, s.curve.point_at(a), &first);
+                    const std::array<int, 2> first = beside(side, s.curve.point(a));
                     bool along = first[d] >= 0 && !(form[side].period(d) > 0 && form[side].domain(d).second - form[side].domain(d).first >= (1.0 - 1e-9) * form[side].period(d));
-                    for (int m = 1; m <= 8 && along; ++m) {
-                        margin(side, s.curve.point_at(a + (b - a) * m / 8), &bound);
-                        along = bound[d] == first[d];
-                    }
+                    for (int m = 1; m <= 8 && along; ++m)
+                        along = beside(side, s.curve.point(a + (b - a) * m / 8))[d] == first[d];
                     edge = edge || along;
                 }
             if (edge)
@@ -2110,7 +2257,7 @@ bool closed_form(const Context& c, Result& result) {
         }
     }
     for (const intersection_analytic::Hit& hit : exact.points)
-        if (margin(0, hit.point) >= 0 && margin(1, hit.point) >= 0)
+        if (least(parameters(hit.point)) >= 0)
             result.points.push_back({hit.point, uv_at(c.a, hit.point, nullptr, c.tol), uv_at(c.b, hit.point, nullptr, c.tol), c.tol});
     result.certified = true;
     return true;

@@ -769,6 +769,7 @@ struct Builder {
     std::vector<Conic> conics;
     std::vector<Conic>* collect = nullptr; // where curve() leaves its conics instead of making sections
     std::vector<xyz> specks; // points a sweep met that may stand alone
+    std::function<bool(const Curve&)> wanted;
 
     // The parameters where an open section passes the boxes of both surfaces' domains.
     std::pair<double, double> reach(const Conic& c) const {
@@ -884,6 +885,8 @@ struct Builder {
     }
 
     void piece(const Curve& section, const Conic* c, bool tangent) {
+        if (wanted && !wanted(section))
+            return;
         Section made{section, pcurve(section, c, sa, tol), pcurve(section, c, sb, tol), tangent, 0.0, 0.0, 0.0};
         made.deviation_a = deviation(section, made.on_a, sa), made.deviation_b = deviation(section, made.on_b, sb);
         result.curves.push_back(std::move(made));
@@ -915,7 +918,7 @@ struct Builder {
             planar = std::abs((samples[i] - p0).dot(normal)) <= tol;
         if (planar) {
             std::vector<Conic> found;
-            Builder probe{sa, sb, a, b, tol, {}, {}, &found, {}};
+            Builder probe{sa, sb, a, b, tol, {}, {}, &found, {}, {}};
             plane_quadric({FormKind::Plane, Axes::about(p0, normal)}, a, tol, probe);
             for (const Conic& c : found) {
                 bool on = true;
@@ -1581,11 +1584,11 @@ std::vector<std::pair<double, bool>> roots(const std::function<double(double)>& 
     return found;
 }
 
-Result sections(const Surface& first, const Surface& second, double tolerance) {
+Result sections(const Surface& first, const Surface& second, double tolerance, const std::function<bool(const Curve&)>& wanted) {
     Result none;
     if (first.kind() == Surface::Kind::Nurbs || second.kind() == Surface::Kind::Nurbs)
         return none;
-    Builder out{first, second, form(first), form(second), tolerance, {}, {}, nullptr, {}};
+    Builder out{first, second, form(first), form(second), tolerance, {}, {}, nullptr, {}, wanted};
     const Form &a = out.a, &b = out.b;
     Result& r = out.result;
     r.done = true;
@@ -1673,10 +1676,10 @@ Result sections(const Surface& first, const Surface& second, double tolerance) {
 
 }
 
-Result surface_surface(const Surface& a, const Surface& b, double tolerance) {
+Result surface_surface(const Surface& a, const Surface& b, double tolerance, const std::function<bool(const Curve&)>& wanted) {
     if (a.kind() > Surface::Kind::Torus || b.kind() > Surface::Kind::Torus)
         return intersection_sweep::surface_surface(a, b, tolerance);
-    Result r = sections(a, b, tolerance);
+    Result r = sections(a, b, tolerance, wanted);
     // A section that measures off its surfaces or its pcurves by more than the tolerance is not an answer.
     for (const Section& s : r.curves)
         r.done = r.done && std::max({s.fit, s.deviation_a, s.deviation_b}) <= tolerance;

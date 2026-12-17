@@ -1,6 +1,7 @@
 #include "bop_ds.h"
 #include "bop_ff.h"
 #include "closest.h"
+#include "intersection_analytic.h"
 #include "mini_test.h"
 #include "xform.h"
 #include <cmath>
@@ -526,4 +527,46 @@ MINI_TEST("Bop FF", "Torus Patch Grazed Past Its Crest") {
     const bop_ff::Result r = bop_ff::intersect(torus, 0, plane, 0, 1e-7);
     MINI_CHECK(!r.same_domain && r.curves.size() == 1 && r.curves[0].curve.kind() == Curve::Kind::Circle);
     MINI_CHECK(r.curves.size() == 1 && r.curves[0].curve.radius() > 177.8 + 6e-6 && worst_fit(torus, 0, plane, 0, r) <= 1.0);
+}
+
+MINI_TEST("Bop FF", "Sections Lie Where Dense Samples Are In Both Boxes") {
+    // A section is searched for the pieces inside the boxes of both faces, the ranges that cannot hold one left out: its length is that of its samples in both.
+    const auto face = [](const Surface& s) {
+        BRep b = patch(s.nurbs());
+        b.m_surfaces[0] = s;
+        return b;
+    };
+    const Point o(0.1, -0.2, 0.05);
+    const Vector z(0.1, 0.2, 1), x(1, 0, 0);
+    const std::vector<Surface> rounds = {Surface::cylinder(o, z, x, 1, {0.4, 2.9, -0.7, 0.9}), Surface::cone(o, z, x, 1, 0.4, {0.4, 5.1, -0.9, 0.8}),
+        Surface::sphere(o, z, x, 1, {0.4, 4.2, -0.8, 1.1}), Surface::torus(o, z, x, 1, 0.3, {0.4, 5.5, -1, 2.5})};
+    for (const Surface& round : rounds)
+        for (int i = 0; i < 16; ++i) {
+            const double tilt = 0.21 * i;
+            const Surface plane = Surface::plane(Point(0.1, 0.2, 0.7 * std::sin(1.7 * i)), Vector(std::sin(tilt), 0.3, std::cos(tilt)), Vector(0, 1, 0.1), {-1.5, 0.8, -1.2, 1.4});
+            const bop_ff::Result r = bop_ff::intersect(face(round), 0, face(plane), 0, 0.0);
+            double expected = 0.0;
+            for (const intersection_analytic::Section& s : intersection_analytic::surface_surface(round, plane, 1e-7).curves) {
+                const int n = 60000;
+                const auto [t0, t1] = s.curve.domain();
+                for (int k = 0; k < n; ++k) {
+                    const Point p = s.curve.point_at(t0 + (t1 - t0) * (k + 0.5) / n);
+                    bool in = true;
+                    for (const Surface* f : {&round, &plane}) {
+                        const std::pair<double, double> uv = f->closest_parameters(p);
+                        in = in && uv.first <= f->domain(0).second && uv.first >= f->domain(0).first && Curve::wrapped(uv.second, f->domain(1).first, f->period(1)) <= f->domain(1).second && uv.second >= (f->period(1) > 0 ? -1e300 : f->domain(1).first);
+                    }
+                    expected += in ? s.curve.point_at(t0 + (t1 - t0) * k / n).distance(s.curve.point_at(t0 + (t1 - t0) * (k + 1) / n)) : 0.0;
+                }
+            }
+            MINI_CHECK(std::abs(length(r) - expected) < 3e-3 && worst_fit(face(round), 0, face(plane), 0, r) <= 1.0);
+        }
+    // Pieces narrower than the samples of a section: an ellipse whose lowest point dips into a cylinder's patch.
+    const BRep drum = face(Surface::cylinder(Point(0, 0, 0), Vector(0, 0, 1), Vector(0, 1, 0), 1, {0, 2 * Tolerance::PI, 0, 2}));
+    for (double depth : {1e-3, 1e-5, 1e-6, -1e-6, -1e-3}) {
+        const bop_ff::Result r = bop_ff::intersect(drum, 0, face(Surface::plane(Point(0, 0, 3 - depth), Vector(1, 0.2, std::hypot(1.0, 0.2)), Vector(0, 1, 0), {-3, 3, -3, 3})), 0, 0.0);
+        MINI_CHECK(r.curves.size() == (depth > 0 ? 1 : 0));
+        const double half = std::acos(1 - std::max(depth, 0.0));
+        MINI_CHECK(std::abs(length(r) - 2 * half - half * half * half / 3) < 2e-5);
+    }
 }

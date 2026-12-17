@@ -419,7 +419,6 @@ struct Filler {
             hits.push_back({hit_pt, t, u, v, false});
         }
         // Where the edge comes nearest to the surface without a crossing there, it must stay clear of the tolerance.
-        const auto gap = [&](double t) { return surface.distance(c.point_at(t)); };
         if (curve.kind() == Curve::Kind::Line && surface.kind() == Surface::Kind::Plane) {
             for (double t : {edge.t0, edge.t1}) {
                 const Point p = c.point_at(t);
@@ -432,24 +431,32 @@ struct Filler {
             r.points = std::move(hits);
             return true;
         }
+        // The distance to the surface changes no faster than the edge runs: one sample tells a range around it clear, or within reach of a crossing.
+        const double speed = c.kind() == Curve::Kind::Line ? 1.0 : c.kind() == Curve::Kind::Circle ? c.radius() : c.kind() == Curve::Kind::Ellipse ? std::max(c.radius(), c.minor()) : 1e300;
+        const auto clear = [&](double gap, double reach) { return gap - speed * std::abs(reach) > 1.001 * tolerance; };
+        const auto crossed = [&](const xyz& p, double reach) {
+            return std::any_of(hits.begin(), hits.end(), [&](const curve_surface_intersection::Hit& hit) { return (xyz(hit.point) - p).length() + speed * std::abs(reach) <= 100.0 * tolerance; });
+        };
         const int n = 32;
-        std::vector<double> d(n + 1);
-        for (int i = 0; i <= n; ++i)
-            d[i] = gap(edge.t0 + (edge.t1 - edge.t0) * i / n);
-        for (int i = 0; i <= n && !need_tolerant; ++i) {
-            if ((i > 0 && d[i] > d[i - 1]) || (i < n && d[i] > d[i + 1]))
+        const double range = edge.t1 - edge.t0;
+        std::array<double, n + 1> d{};
+        const bool away = need_tolerant || clear(surface.distance(c.point(edge.t0 + 0.5 * range)), 0.5 * range);
+        for (int i = 0; i <= n && !away; ++i)
+            d[i] = surface.distance(c.point(edge.t0 + range * i / n));
+        for (int i = 0; i <= n && !away && !need_tolerant; ++i) {
+            if ((i > 0 && d[i] > d[i - 1]) || (i < n && d[i] > d[i + 1]) || clear(d[i], range / n))
                 continue;
-            double lo = edge.t0 + (edge.t1 - edge.t0) * std::max(i - 1, 0) / n, hi = edge.t0 + (edge.t1 - edge.t0) * std::min(i + 1, n) / n;
-            for (int k = 0; k < 50; ++k) {
+            double lo = edge.t0 + range * std::max(i - 1, 0) / n, hi = edge.t0 + range * std::min(i + 1, n) / n;
+            bool crossing = false;
+            for (int k = 0; k < 50 && !crossing; ++k) {
                 const double m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
-                (gap(m1) < gap(m2) ? hi : lo) = gap(m1) < gap(m2) ? m2 : m1;
+                const xyz p1 = c.point(m1);
+                const double g1 = surface.distance(p1), g2 = surface.distance(c.point(m2));
+                crossing = clear(std::min(g1, g2), (hi - lo) / 3) || crossed(p1, hi - lo);
+                (g1 < g2 ? hi : lo) = g1 < g2 ? m2 : m1;
             }
-            const Point p = c.point_at(0.5 * (lo + hi));
-            bool crossing = surface.distance(p) > tolerance;
-            for (const curve_surface_intersection::Hit& hit : hits)
-                crossing = crossing || hit.point.distance(p) <= 100.0 * tolerance;
-            if (!crossing)
-                need_tolerant = true;
+            const xyz p = c.point(0.5 * (lo + hi));
+            need_tolerant = !crossing && !(surface.distance(p) > tolerance) && !crossed(p, 0.0);
         }
         r.points = std::move(hits);
         return true;
