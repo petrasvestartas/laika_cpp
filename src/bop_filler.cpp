@@ -2906,6 +2906,10 @@ struct Filler {
                 const bool same_ends = key(old) == key(block);
                 const double fat = (same_ends ? std::max({tol(block.first.vertex), tol(block.last.vertex), tol(old.first.vertex), tol(old.last.vertex)}) : std::max(tol(old.first.vertex), tol(old.last.vertex))) + ds.fuzzy;
                 double reach = ds.block_tolerance(old) + c.tolerance + ds.fuzzy;
+                // Most blocks lie farther off than the most any of them may.
+                const double off = off_block(old, mid);
+                if (off > std::max(std::max(reach, fat) * (in_both ? 2.0 : 1.0), same_ends ? 1e-3 : 0.0))
+                    continue;
                 bool shared = old.common >= 0;
                 for (const Face& g : ds.faces)
                     shared = shared || std::find(g.in_blocks.begin(), g.in_blocks.end(), b) != g.in_blocks.end();
@@ -2945,7 +2949,6 @@ struct Filler {
                 if (bounds && !in_both)
                     for (int v : {old.first.vertex, old.last.vertex})
                         on = on && (ds.real(v) == ds.real(block.first.vertex) || ds.real(v) == ds.real(block.last.vertex) || std::min(at(v).distance(at(block.first.vertex)), at(v).distance(at(block.last.vertex))) <= reach + tol(v) + fat);
-                const double off = on ? off_block(old, mid) : 1e300;
                 if (on && off <= reach && off < best_off)
                     existing = b, best_off = off;
             }
