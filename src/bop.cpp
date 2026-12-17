@@ -5,10 +5,12 @@
 #include "brep_check.h"
 #include "brep_boolean.h"
 #include "brep_classify.h"
+#include "brep_measure.h"
 #include "nurbs_memo.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -1295,6 +1297,23 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
                     out.failure = "union volume exceeds sum of operands";
             }
         }
+        // Weighed exactly where samples cannot tell: a body thin against its size, or one that a vertex reaching over a thousandth of it may hold together. Its faces meet but for what the tolerances of its edges leave open, or the operands do themselves.
+        const double size = std::cbrt(gross);
+        double loosest_edge = 0.0, loosest_vertex = 0.0;
+        for (const BRepEdge& edge : result.m_edges)
+            loosest_edge = edge.degenerated ? loosest_edge : std::max(loosest_edge, edge.tolerance);
+        for (const BRepVertex& vertex : result.m_vertices)
+            loosest_vertex = std::max(loosest_vertex, vertex.tolerance);
+        const auto open = [](const BRep& body) {
+            try {
+                return brep_measure::volume_closure(body, 1e-3).closure_error;
+            } catch (const std::exception&) {
+                return std::numeric_limits<double>::infinity();
+            }
+        };
+        if (out.failure.empty() && (std::abs(vol) < 1e-4 * gross || loosest_vertex > 1e-3 * size))
+            if (const double left = open(result); !(left <= (1e-5 * size + 6.0 * loosest_edge) * size * size) && !(left <= open(a) + open(b)))
+                out.failure = "the faces of the result do not meet";
     }
     if (out.failure.empty())
         for (const std::string& line : out.log)

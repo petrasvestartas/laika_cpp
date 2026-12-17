@@ -1656,6 +1656,18 @@ MINI_TEST("BRep BOP", "Cone Moved Across Its Axis By A Hair") {
     MINI_CHECK(honest(cone, 1e-6, 0, 0, bop::Operation::Union, cone.volume_exact(1e-7) + 10 * 20 * 1e-6, 1e-3));
 }
 
+MINI_TEST("BRep BOP", "Sphere Moved By Less Than A Micron") {
+    // The NURBS of the spheres close about a vertex of tolerance 8 that holds together what does not meet.
+    const BRep ball = BRep::create_sphere(12.5);
+    MINI_CHECK(honest(ball, 8.728715609439697e-07, 4.364357804719848e-07, -2.182178902359924e-07, bop::Operation::Intersection, ball.volume_exact(1e-7), 1e-2));
+}
+
+MINI_TEST("BRep BOP", "Turned Cone Moved By Less Than A Micron") {
+    // Two layers of one face are a closed shell, but nothing is in it that could be weighed.
+    const BRep cone = BRep::create_cone(10, 20).transformed(Xform::rotation(Vector(1, 2, 3), 50, true));
+    MINI_CHECK(honest(cone, 0, -6e-7, 8e-7, bop::Operation::ReverseDifference, 2.7e-4, 1e-4));
+}
+
 MINI_TEST("BRep BOP", "Freeform Sphere Moved By A Hair") {
     // PostTreatFF fuses the vertices of the sections' ends before it cuts the sections: two that end on one seam a tolerance apart share their vertex.
     MINI_CHECK(crescents(BRep::create_sphere(12.5).as_nurbs(false), 1e-5, 0, 0, Tolerance::PI * 12.5 * 12.5 * 1e-5));
