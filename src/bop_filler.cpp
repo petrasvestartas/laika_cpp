@@ -917,31 +917,33 @@ struct Filler {
         return false;
     }
 
-    /// Two faces are one by samples that stop an eighteenth short of their bounds: there they may part by a fifth more than the tolerance, and their edges are still one. A common part runs on to the next end of either edge, whose vertex lies on both.
+    /// Two faces are one by samples that stop an eighteenth short of their bounds: there they may part by a fifth more than the tolerance, and their edges are still one. A common part runs on to the next end of either edge, whose vertex lies on both, and past it where the other edge is closed.
     void carry_on(int ex, int ey, double tolerance, std::array<double, 2>& part) {
+        const Edge &x = ds.edges[ex], &y = ds.edges[ey];
+        const Curve& c = ds.curve_of(x);
         for (int side = 0; side < 2; ++side) {
-            const Edge &x = ds.edges[ex], &y = ds.edges[ey];
-            const Curve& c = ds.curve_of(x);
-            double to = side ? x.t1 : x.t0;
-            int v = x.paves[side].vertex, onto = ey;
-            if (part[side] == to)
-                continue;
-            for (int w : {y.paves[0].vertex, y.paves[1].vertex})
-                if (const double t = parameter(c, at(w), x.t0, x.t1); side ? t > part[1] && t < to : t < part[0] && t > to)
-                    to = t, v = w, onto = ex;
-            const Edge& other = ds.edges[onto];
-            bool on = has_pave(onto, v) || std::min(at(v).distance(at(other.paves[0].vertex)), at(v).distance(at(other.paves[1].vertex))) > 2.0 * tolerance;
-            for (int k = 1; on && k <= 24; ++k) {
-                const Point p = c.point_at(part[side] + (to - part[side]) * k / 24);
-                on = nearest(y, p).distance(p) <= 1.2 * tolerance;
+            const double end = side ? x.t1 : x.t0;
+            for (bool on = true; on && part[side] != end;) {
+                double to = end;
+                int v = x.paves[side].vertex, onto = ey;
+                for (int w : {y.paves[0].vertex, y.paves[1].vertex})
+                    if (const double t = parameter(c, at(w), x.t0, x.t1); side ? t > part[1] && t < to : t < part[0] && t > to)
+                        to = t, v = w, onto = ex;
+                const Edge& other = ds.edges[onto];
+                on = has_pave(onto, v) || std::min(at(v).distance(at(other.paves[0].vertex)), at(v).distance(at(other.paves[1].vertex))) > 2.0 * tolerance;
+                for (int k = 1; on && k <= 24; ++k) {
+                    const Point p = c.point_at(part[side] + (to - part[side]) * k / 24);
+                    on = nearest(y, p).distance(p) <= 1.2 * tolerance;
+                }
+                if (!on)
+                    break;
+                part[side] = to;
+                const double t = parameter(ds.curve_of(other), at(v), other.t0, other.t1);
+                if (!has_pave(onto, v))
+                    grow(v, ds.curve_of(other).point_at(t).distance(at(v)) + other.tolerance);
+                add_pave(onto, v, t);
+                on = ds.real(y.paves[0].vertex) == ds.real(y.paves[1].vertex);
             }
-            if (!on)
-                continue;
-            part[side] = to;
-            const double t = parameter(ds.curve_of(other), at(v), other.t0, other.t1);
-            if (!has_pave(onto, v))
-                grow(v, ds.curve_of(other).point_at(t).distance(at(v)) + other.tolerance);
-            add_pave(onto, v, t);
         }
     }
 
@@ -1074,7 +1076,11 @@ struct Filler {
                             if (y_part[0] > y_part[1])
                                 std::swap(y_part[0], y_part[1]);
                             lying[{ex, ey}].push_back(part);
-                            if (y_part[1] > y_part[0])
+                            // Over the seam of a closed edge the part is two ranges, or the whole of it.
+                            if (const double mid = parameter(cy, cx.point_at(0.5 * (part[0] + part[1])), ey_e.t0, ey_e.t1); ds.real(ey_e.paves[0].vertex) == ds.real(ey_e.paves[1].vertex) && (mid <= y_part[0] || mid >= y_part[1])) {
+                                lying[{ey, ex}].push_back({ey_e.t0, y_part[0]});
+                                lying[{ey, ex}].push_back({y_part[1], ey_e.t1});
+                            } else if (y_part[1] > y_part[0])
                                 lying[{ey, ex}].push_back(y_part);
                         }
                     }
@@ -1254,8 +1260,9 @@ struct Filler {
             return true;
         Vector along = between - na * height;
         const double d = along.magnitude(), sum = a.radius() + b.radius(), difference = std::abs(a.radius() - b.radius());
-        if (d <= tolerance && difference <= tolerance)
-            return true;
+        // One circle, unless the two offsets add up past the tolerance somewhere: there the part the arcs have in common is looked for.
+        if (std::array<double, 2> part; d <= tolerance && difference <= tolerance)
+            return d + difference <= tolerance || !(coincident_part(ea, eb, tolerance, part) || coincident_part(eb, ea, tolerance, part));
         if (d < sum && d > difference) {
             along.normalize_self();
             const Vector across = na.cross(along);

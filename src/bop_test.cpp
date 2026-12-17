@@ -2447,3 +2447,30 @@ MINI_TEST("BRep BOP", "Bodies Moved Within The Fuzzy Value") {
             }
         }
 }
+
+MINI_TEST("BRep BOP", "Flared Bar Beside A Straight One") {
+    // One bar flares by a hair within its last twentieth, past the samples that tell two faces for one. Up to a fifth more than the tolerance its rim is one with the other as the sides are. Farther off the rims part, and what lies between them is a refusal or the sliver that is there.
+    const auto bar = [](double flare) {
+        std::vector<Point> poles;
+        for (double z : {0.0, 50.0, 340.0 / 3, 558.5 / 3, 638.5 / 3, 678.5 / 3, 230.0})
+            poles.push_back(Point(z < 230 ? 6.5 : 6.5 + flare, 0, z));
+        const Curve side = flare > 0 ? Curve(NurbsCurve::create_from_parameters(poles, std::vector<double>(7, 1.0), {0, 150, 190, 218.5, 230}, {4, 1, 1, 1, 4}, 3)) : Curve::line(poles.front(), poles.back());
+        const Point o(0, 0, 0), top(0, 0, 230);
+        return brep_sweep::revolve(brep_sweep::face({Curve::line(o, poles.front()), side, Curve::line(poles.back(), top), Curve::line(top, o)}), o, Vector(0, 0, 1));
+    };
+    const double whole = bar(0).volume_exact(1e-3);
+    for (const auto& [shift, flare] : {std::pair(1e-7, 2.2e-7), std::pair(1.5e-7, 2e-7), std::pair(2e-7, 1.5e-7), std::pair(2.5e-7, 1e-7), std::pair(2e-7, 1.7e-7), std::pair(2.9e-7, 0.8e-7)}) {
+        const bool one = shift + flare < 1.2 * 3e-7;
+        const BRep wide = bar(flare), other = bar(0).transformed(Xform::translation(-shift, 0, 0) * Xform::rotation_z(30, true));
+        for (bop::Operation operation : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference}) {
+            const bool common = operation == bop::Operation::Intersection || operation == bop::Operation::Union;
+            if (!one && operation != bop::Operation::Union && operation != bop::Operation::Difference)
+                continue;
+            bop::Report report;
+            const BRep result = bop::apply(wide, other, operation, 1e-7, &report);
+            const double sliver = one ? 0.0 : 2 * 3.14159265358979323846 * 6.5 * flare * 11.5 / 4;
+            MINI_CHECK(!one || (report.failure.empty() && report.log.empty() && result.face_count() == (common ? 4 : 0)));
+            MINI_CHECK(!report.failure.empty() || (common ? std::abs(result.volume_exact(1e-3) - whole) < 1e-3 : std::abs(result.volume_exact(1e-3) - sliver) <= 0.01 * sliver));
+        }
+    }
+}
