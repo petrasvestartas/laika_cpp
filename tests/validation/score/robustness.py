@@ -539,7 +539,10 @@ def main():
         for p, r, iss in wrong_lines[:30]:
             sys.stderr.write('  %s [%s] %s\n' % (p, r, iss))
         sys.exit(1)
-    sys.stderr.write('\n*** ALL PASSED: 0 wrong solids ***\n')
+    if tot_ok == 0:
+        sys.stderr.write('\nNOTHING TESTED: no boolean came back ok\n')
+        sys.exit(2)
+    sys.stderr.write('\n0 wrong solids among %d results\n' % tot_ok)
 
 
 if __name__ == '__main__':
