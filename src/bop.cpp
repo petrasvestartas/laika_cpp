@@ -1410,6 +1410,23 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
         if (out.failure.empty() && (std::abs(vol) < 1e-4 * gross || loosest_vertex > 1e-3 * size))
             if (const double left = open(result); !(left <= (1e-5 * size + 6.0 * loosest_edge) * size * size) && !(left <= open(a) + open(b)))
                 out.failure = "the faces of the result do not meet";
+        // A face gone into a vertex leaves its outline there, which loose edges may hide from the weighing: a vertex covers no more than the vertices and edges of the operands it touches may.
+        const std::vector<double> gaps = out.failure.empty() ? brep_measure::vertex_gaps(result) : std::vector<double>();
+        for (size_t v = 0; v < gaps.size(); ++v)
+            if (!(gaps[v] <= 1e-5 * size * size)) {
+                const BRepVertex& vertex = result.m_vertices[v];
+                double reach = 0.0;
+                for (const BRep* body : {&a, &b}) {
+                    for (const BRepVertex& near : body->m_vertices)
+                        if (near.tolerance > reach && near.point.distance(vertex.point) <= near.tolerance + vertex.tolerance)
+                            reach = near.tolerance;
+                    for (const BRepEdge& near : body->m_edges)
+                        if (near.tolerance > reach && near.curve_3d_index >= 0 && body->m_curves_3d[near.curve_3d_index].closest_point(vertex.point).distance(vertex.point) <= near.tolerance + vertex.tolerance)
+                            reach = near.tolerance;
+                }
+                if (!(gaps[v] <= std::numbers::pi * reach * reach))
+                    out.failure = "a vertex of the result covers a hole";
+            }
     }
     if (out.failure.empty())
         for (const std::string& line : out.log)

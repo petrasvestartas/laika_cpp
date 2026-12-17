@@ -23,6 +23,9 @@ Volume volume_closure(const BRep& brep, double tolerance = 1e-7);
 /// Signed volume and closure error of one solid without re-running brep_check.
 Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance = 1e-3);
 
+/// The area each vertex covers: that of the polygon the curves of its edges end in, around it. A face swallowed by a vertex leaves its own there, which volume() closes and volume_closure() may lose among loose edges.
+std::vector<double> vertex_gaps(const BRep& brep);
+
 /// The shape with each closed solid that encloses a negative volume, as a mirror leaves one, turned over; none where there is no such solid. volume takes the fast volume of the shape as it came.
 std::optional<BRep> outward(const BRep& brep, double* volume = nullptr);
 

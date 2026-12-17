@@ -1154,6 +1154,39 @@ Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance)
     return measure_unchecked(single_solid(brep, solid_index), tolerance, true);
 }
 
+std::vector<double> vertex_gaps(const BRep& brep) {
+    std::vector<Vector> open(brep.m_vertices.size(), Vector(0, 0, 0));
+    // Where an edge's curve ends at the vertex a use of it comes to, or leaves, from that vertex.
+    const auto arm = [&](const BRepRef& use, bool arrives) {
+        const BRepEdge& edge = brep.m_edges[use.index];
+        const bool last = arrives == (use.orientation != BRepOrientation::Reversed);
+        const int vertex = last ? edge.end_vertex : edge.start_vertex;
+        if (edge.curve_3d_index < 0)
+            return std::pair{vertex, Vector(0, 0, 0)};
+        const Curve& curve = brep.m_curves_3d[edge.curve_3d_index];
+        const auto [first, second] = edge.range[0] == edge.range[1] ? curve.domain() : std::pair{edge.range[0], edge.range[1]};
+        return std::pair{vertex, curve.point_at(last ? second : first) - brep.m_vertices[vertex].point};
+    };
+    for (const BRepSolid& solid : brep.m_solids)
+        for (const BRepRef& shell : solid.shells)
+            for (const BRepRef& face : brep.m_shells[shell.index].faces) {
+                const BRepOrientation orientation = brep_compose(shell.orientation, face.orientation);
+                if (orientation == BRepOrientation::Internal || orientation == BRepOrientation::External)
+                    continue;
+                for (const BRepRef& wire : brep.m_faces[face.index].wires) {
+                    const std::vector<BRepRef> edges = bounding_edges(brep, wire);
+                    for (size_t i = 0; i < edges.size(); ++i) {
+                        const auto [vertex, in] = arm(edges[i], true);
+                        open[vertex] += in.cross(arm(edges[(i + 1) % edges.size()], false).second) * (orientation == BRepOrientation::Reversed ? -0.5 : 0.5);
+                    }
+                }
+            }
+    std::vector<double> areas;
+    for (const Vector& area : open)
+        areas.push_back(area.magnitude());
+    return areas;
+}
+
 std::optional<BRep> outward(const BRep& brep, double* volume) {
     std::optional<BRep> turned;
     double total = brep.m_solids.empty() ? std::nan("") : 0.0;

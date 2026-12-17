@@ -1,3 +1,5 @@
+#include "bop.h"
+#include "brep_check.h"
 #include "brep_classify.h"
 #include "brep_assemble.h"
 #include "tolerance.h"
@@ -8,6 +10,7 @@
 #include "file_step.h"
 #include "mini_test.h"
 #include "xform.h"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -719,4 +722,34 @@ MINI_TEST("BRep Native Measure", "Faces Area And Volume Share") {
         volume += part[1];
     }
     MINI_CHECK(parts.size() == 3 && std::abs(volume - pi * 9.0) < 1e-6 && std::abs(area - (2.0 * pi * 2.25 + 2.0 * pi * 1.5 * 4.0)) < 0.6);
+}
+
+MINI_TEST("BRep Measure", "Face Swallowed By A Vertex") {
+    // A box whose corner is cut off, and the same without the triangle of the cut, its corners one vertex that reaches over them all: the body passes for closed and keeps its volume, but the vertex covers the triangle.
+    const double leg = 0.3, area = std::sqrt(3.0) / 2 * leg * leg;
+    const BRep half = BRep::create_box(40, 40, 40).transformed(Xform::rotation_z(45, true) * Xform::rotation_y(std::atan(std::sqrt(2.0))) * Xform::translation(0, 0, 20 + (6 - leg) / std::sqrt(3.0)));
+    const BRep cut = bop::apply(BRep::create_box(4, 4, 4), half, bop::Operation::Difference);
+    const auto widest = [](const BRep& b) { return std::ranges::max(brep_measure::vertex_gaps(b)); };
+    MINI_CHECK(cut.face_count() == 7 && widest(cut) < 1e-12);
+    BRep body = cut;
+    const auto triangle = std::find_if(body.m_faces.begin(), body.m_faces.end(), [&](const BRepFace& f) { return body.m_wires[f.wires[0].index].edges.size() == 3; });
+    std::vector<int> edges, corners;
+    for (const BRepRef& use : body.m_wires[triangle->wires[0].index].edges) {
+        edges.push_back(use.index);
+        corners.push_back(use.orientation == BRepOrientation::Reversed ? body.m_edges[use.index].end_vertex : body.m_edges[use.index].start_vertex);
+    }
+    std::erase_if(body.m_shells[0].faces, [&](const BRepRef& f) { return f.index == triangle - body.m_faces.begin(); });
+    for (const BRepRef& face : body.m_shells[0].faces)
+        for (const BRepRef& wire : body.m_faces[face.index].wires)
+            std::erase_if(body.m_wires[wire.index].edges, [&](const BRepRef& use) { return std::find(edges.begin(), edges.end(), use.index) != edges.end(); });
+    for (BRepEdge& edge : body.m_edges)
+        for (int* v : {&edge.start_vertex, &edge.end_vertex})
+            if (std::find(corners.begin(), corners.end(), *v) != corners.end())
+                *v = corners[0];
+    Point mean(0, 0, 0);
+    for (int v : corners)
+        mean += (body.m_vertices[v].point - Point(0, 0, 0)) / 3.0;
+    body.m_vertices[corners[0]] = {mean, leg};
+    MINI_CHECK(brep_check::check(body).valid() && std::abs(body.volume_exact() - cut.volume_exact()) < 1e-9);
+    MINI_CHECK(std::abs(widest(body) - area) < 1e-9);
 }
