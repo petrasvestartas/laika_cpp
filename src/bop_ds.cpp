@@ -384,29 +384,40 @@ double DS::off_block(const PaveBlock& b, const Point& p) const {
 
 namespace {
 
-NurbsCurve interpolated(const std::vector<Point>& points, double t0, double t1) {
-    NurbsCurve uv = NurbsCurve::create_interpolated(points, CurveNurbsKnotStyle::Uniform);
-    uv.set_domain(t0, t1);
-    return uv;
-}
-
-/// The pcurve through preimages at equal parameter steps, the steps halved until what the points give between them lies within 1e-7 of the preimage there, 1024 steps at most: what is left of a deviation goes into the edge's tolerance. sample(t, neighbour) is the preimage at t on the turn of a neighbour's.
+/// The pcurve through preimages, a step between them halved while what the points give in its middle lies farther than 1e-7 from the preimage there, as beside a pole, where the angle turns within a hair of the edge; 1024 steps at most: what is left of a deviation goes into the edge's tolerance. sample(t, neighbour) is the preimage at t on the turn of a neighbour's.
 template <class Sample>
 NurbsCurve fitted(std::vector<Point> points, double t0, double t1, const Surface& surface, const Sample& sample) {
-    for (;;) {
-        const int n = static_cast<int>(points.size()) - 1;
-        const NurbsCurve coarse = interpolated(points, t0, t1);
+    std::vector<double> steps;
+    for (size_t i = 0; i < points.size(); ++i)
+        steps.push_back(static_cast<double>(i));
+    for (int round = 0;; ++round) {
+        NurbsCurve uv = NurbsCurve::create_interpolated(points, steps, false, CurveInterpStyle::Rhino);
+        const size_t n = points.size() - 1;
+        if (round < 0) {
+            uv.set_domain(t0, t1);
+            return uv;
+        }
+        std::vector<Point> middle;
+        std::vector<bool> off;
+        for (size_t i = 0; i < n; ++i) {
+            const double s = 0.5 * (steps[i] + steps[i + 1]);
+            middle.push_back(sample(t0 + (t1 - t0) * s / steps.back(), points[i]));
+            const Point guess = uv.point_at(s);
+            off.push_back(surface.point_at(middle[i][0], middle[i][1]).distance(surface.point_at(guess[0], guess[1])) > 1e-7);
+        }
+        // The last time all are halved: the curve comes out finer than it was found good.
+        const bool last = n >= 512 || round == 24 || std::find(off.begin(), off.end(), true) == off.end();
         std::vector<Point> finer{points[0]};
-        double worst = 0.0;
-        for (int i = 0; i < n; ++i) {
-            const double t = t0 + (t1 - t0) * (i + 0.5) / n;
-            const Point exact = sample(t, points[i]), guess = coarse.point_at(t);
-            worst = std::max(worst, surface.point_at(exact[0], exact[1]).distance(surface.point_at(guess[0], guess[1])));
-            finer.insert(finer.end(), {exact, points[i + 1]});
+        std::vector<double> finer_steps{steps[0]};
+        for (size_t i = 0; i < n; ++i) {
+            if (last || off[i])
+                finer.push_back(middle[i]), finer_steps.push_back(0.5 * (steps[i] + steps[i + 1]));
+            finer.push_back(points[i + 1]), finer_steps.push_back(steps[i + 1]);
         }
         points = std::move(finer);
-        if (worst <= 1e-7 || n >= 512)
-            return interpolated(points, t0, t1);
+        steps = std::move(finer_steps);
+        if (last)
+            round = -2;
     }
 }
 

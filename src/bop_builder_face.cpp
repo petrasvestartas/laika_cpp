@@ -1,6 +1,7 @@
 #include "bop_builder_face.h"
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <tuple>
 
 namespace laika_cpp::bop {
@@ -87,12 +88,19 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             if (region.period[d] > 0.0)
                 use.pcurve.shift[d] -= std::floor((mid[d] - region.lo[d] + region.eps) / region.period[d]) * region.period[d];
     }
-    // How far two ends at one vertex lie apart in uv beyond its tolerance in u and in v, whole periods aside where the surface may have turned.
-    const auto apart = [&](const Point& p, const Point& q, const std::array<double, 2>& a, const std::array<double, 2>* b = nullptr, bool turned = true) {
+    // WireSplitter's aVertMap: only a vertex of a seam, of a closed or of a degenerated edge has several places in uv.
+    std::set<int> places;
+    for (size_t i = 0; i < n; ++i)
+        for (size_t j = i; j < n; ++j)
+            if (i == j ? uses[i].start == uses[i].end : !uses[i].internal && !uses[j].internal && uses[i].image == uses[j].image)
+                places.insert({uses[i].start, uses[i].end});
+    // How far two ends at vertex v lie apart in uv beyond its tolerance in u and in v, whole periods aside where the surface may have turned.
+    const auto apart = [&](int v, const Point& p, const Point& q, const std::array<double, 2>& a, const std::array<double, 2>* b = nullptr, bool turned = true) {
         double d[2];
         for (int k = 0; k < 2; ++k) {
-            d[k] = turned && region.period[k] > 0.0 ? std::remainder(p[k] - q[k], region.period[k]) : p[k] - q[k];
-            d[k] = std::max(std::abs(d[k]) - a[k] - (b ? (*b)[k] : 0.0), 0.0);
+            d[k] = std::abs(turned && region.period[k] > 0.0 ? std::remainder(p[k] - q[k], region.period[k]) : p[k] - q[k]);
+            const bool met = !places.count(v) && (region.period[k] <= 0.0 || d[k] < 0.5 * region.period[k]);
+            d[k] = met ? 0.0 : std::max(d[k] - a[k] - (b ? (*b)[k] : 0.0), 0.0);
         }
         return std::hypot(d[0], d[1]);
     };
@@ -115,7 +123,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
                                 turn[d] = std::round((other[d] - own[d]) / region.period[d]) * region.period[d];
                         if ((turn[0] != 0.0 || turn[1] != 0.0) != (far == 1))
                             continue;
-                        if (apart(other, Point(own[0] + turn[0], own[1] + turn[1], 0), uses[i].gap, &uses[k].gap, false) > 1e-3 * std::hypot(region.hi[0] - region.lo[0], region.hi[1] - region.lo[1]) + 10.0 * region.eps)
+                        if (apart(ends & 1 ? uses[i].end : uses[i].start, other, Point(own[0] + turn[0], own[1] + turn[1], 0), uses[i].gap, &uses[k].gap, false) > 1e-3 * std::hypot(region.hi[0] - region.lo[0], region.hi[1] - region.lo[1]) + 10.0 * region.eps)
                             continue;
                         uses[i].pcurve.shift[0] += turn[0];
                         uses[i].pcurve.shift[1] += turn[1];
@@ -148,7 +156,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
         int count = 0;
         for (size_t k = 0; k < n; ++k)
             if (alive[k])
-                count += (uses[k].start == v && apart(p0[k], q, uses[k].gap) <= node) + (uses[k].end == v && apart(p1[k], q, uses[k].gap) <= node);
+                count += (uses[k].start == v && apart(v, p0[k], q, uses[k].gap) <= node) + (uses[k].end == v && apart(v, p1[k], q, uses[k].gap) <= node);
         return count;
     };
     for (bool pruned = true; pruned;) {
@@ -174,7 +182,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
         for (size_t k = 0; k < n; ++k) {
             if (!alive[k])
                 continue;
-            const bool leaves = uses[k].start == uses[i].start && apart(p0[k], p0[i], uses[k].gap) <= node, arrives = uses[k].end == uses[i].start && apart(p1[k], p0[i], uses[k].gap) <= node;
+            const bool leaves = uses[k].start == uses[i].start && apart(uses[i].start, p0[k], p0[i], uses[k].gap) <= node, arrives = uses[k].end == uses[i].start && apart(uses[i].start, p1[k], p0[i], uses[k].gap) <= node;
             if (uses[k].internal)
                 inner += leaves;
             else {
@@ -215,7 +223,7 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
         for (size_t step = 0; step <= 2 * n; ++step) {
             bool popped = false;
             for (size_t i = loop.size(); i-- > 0;) {
-                if (uses[loop[i]].start != uses[cur].end || apart(p0[loop[i]], p1[cur], uses[cur].gap, nullptr, false) > near)
+                if (uses[loop[i]].start != uses[cur].end || apart(uses[cur].end, p0[loop[i]], p1[cur], uses[cur].gap, nullptr, false) > near)
                     continue;
                 if (i + 1 == loop.size() && std::abs(area(loop_polygon(uses, {cur}))) <= small)
                     continue;
@@ -239,9 +247,9 @@ std::vector<std::vector<std::vector<int>>> build_faces(std::vector<EdgeUse>& use
             double onward = 1e300, nearest = 1e300;
             for (size_t k = 0; k < n; ++k)
                 if (alive[k] && (!used[k] || static_cast<int>(k) == head) && uses[k].start == uses[cur].end && static_cast<int>(k) != twin[cur])
-                    onward = std::min(onward, apart(p0[k], p1[cur], uses[cur].gap, nullptr, false));
+                    onward = std::min(onward, apart(uses[cur].end, p0[k], p1[cur], uses[cur].gap, nullptr, false));
             const bool wrapped = onward > node;
-            const auto distance = [&](size_t k) { return apart(p0[k], p1[cur], uses[k].gap, &uses[cur].gap, wrapped); };
+            const auto distance = [&](size_t k) { return apart(uses[cur].end, p0[k], p1[cur], uses[k].gap, &uses[cur].gap, wrapped); };
             for (size_t k = 0; k < n; ++k)
                 if (alive[k] && (!used[k] || static_cast<int>(k) == head) && uses[k].start == uses[cur].end)
                     nearest = std::min(nearest, distance(k));

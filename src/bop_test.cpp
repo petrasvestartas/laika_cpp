@@ -1573,3 +1573,30 @@ MINI_TEST("BRep BOP", "Cut Across A Loose Edge Is No Silent Solid") {
     MINI_CHECK(failure(0.01, 4.9, bop::Operation::Intersection, &cut).empty());
     MINI_CHECK(std::abs(brep_check::solid_volume(cut) - 1.203812) < 1e-2);
 }
+
+MINI_TEST("BRep BOP", "Projected Pcurve Beside A Pole") {
+    // A circle 1e-5 beside the pole of a sphere runs half a turn about it within 1e-5 of its range: the steps are halved there, not everywhere.
+    const Surface ball = Surface::sphere(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 12.5);
+    const double half = 0.5 * Tolerance::PI;
+    const Curve circle = Curve::circle(Point(1e-5, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1), std::sqrt(12.5 * 12.5 - 1e-10), 0.0, 2 * half);
+    const Curve pcurve = bop::project(circle, 0.0, 2 * half, ball);
+    double worst = 0.0;
+    for (double reach = half; reach > 1e-9; reach *= 0.7)
+        for (double t : {half - reach, half + reach}) {
+            const Point uv = pcurve.point_at(t);
+            worst = std::max(worst, ball.point_at(uv[0], uv[1]).distance(circle.point_at(t)));
+        }
+    MINI_CHECK(worst < 1e-6);
+}
+
+MINI_TEST("BRep BOP", "Sections Meeting Beside A Pole") {
+    // WireSplitter's aVertMap: two sections end at one vertex beside a pole half a turn apart in u. Only a vertex of a seam, a closed or a degenerated edge has places to tell apart.
+    const auto line = [](double u0, double v0, double u1, double v1) { return bop::owned(NurbsCurve::create(false, 1, {Point(u0, v0, 0), Point(u1, v1, 0)})); };
+    bop::Region region;
+    region.add_loop({Point(0, 0, 0), Point(4, 0, 0), Point(4, 1, 0), Point(0, 1, 0)});
+    std::vector<bop::EdgeUse> uses{{0, 0, 1, line(0, 0, 4, 0), false, false}, {1, 1, 2, line(4, 0, 4, 1), false, false}, {2, 2, 3, line(4, 1, 0, 1), false, false}, {3, 3, 0, line(0, 1, 0, 0), false, false},
+        {4, 0, 4, line(0, 0, 1, 0.9), false, true}, {4, 4, 0, line(1, 0.9, 0, 0), true, true}, {5, 4, 1, line(3, 0.9, 4, 0), false, true}, {5, 1, 4, line(4, 0, 3, 0.9), true, true}};
+    std::vector<std::string> log;
+    const auto faces = bop::build_faces(uses, region, log);
+    MINI_CHECK(log.empty() && faces.size() == 2 && faces[0][0].size() + faces[1][0].size() == 8);
+}
