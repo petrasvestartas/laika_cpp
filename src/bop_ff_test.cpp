@@ -722,6 +722,16 @@ MINI_TEST("Bop FF", "Parabolas And Hyperbolas Leave And Enter A Box Along Any Ax
     MINI_CHECK(parabolas > 0 && hyperbolas > 0);
 }
 
+MINI_TEST("Bop FF", "Short Pieces At Both Ends Of A Hyperbola") {
+    // What cuts a cone a hair beside its axis runs far along either side of it within a small step of the hyperbola: both pieces on a narrow band lie whole within the first and the last of the steps it is sampled in.
+    const double pi = Tolerance::PI;
+    const Surface band = Surface::cone(Point(0, 0, 0), Vector(0, 0, 1), Vector(0, 1, 0), 43, 0.66, {0, 2 * pi, 0, 2.46});
+    for (const Surface& other : {Surface::plane(Point(1e-3, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), {-60, 60, -60, 60}), band.transformed(Xform::translation(2e-3, 0, 0) * Xform::rotation_z(1))}) {
+        const bop_ff::Result r = bop_ff::intersect(face(band), 0, face(other), 0, 0.0);
+        MINI_CHECK(!r.same_domain && r.curves.size() == 2 && std::abs(length(r) - 2 * 2.46) < 1e-3 && worst_fit(face(band), 0, face(other), 0, r) <= 1.0);
+    }
+}
+
 MINI_TEST("Bop FF", "Patches Clear Of Each Other And Patches That Cross") {
     std::mt19937 random(5);
     const auto number = [&](double lo, double hi) { return lo + (hi - lo) * random() / 4294967295.0; };

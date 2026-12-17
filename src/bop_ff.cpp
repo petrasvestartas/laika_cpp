@@ -2366,15 +2366,16 @@ bool closed_form(const Context& c, Result& result) {
         const auto within = [&](int k) { return sign[k] ? sign[k] > 0 : least(sample(k)) >= 0; };
         for (int k = 0; k <= n; ++k)
             has_inside[i] = has_inside[i] || within(k);
-        for (int k = 0; k < n; ++k) {
-            if (within(k) != within(k + 1))
+        for (int k = 0; k <= n; ++k) {
+            if (k < n && within(k) != within(k + 1))
                 leave(within(k) ? at(k) : at(k + 1), within(k) ? at(k + 1) : at(k));
-            // A piece shorter than the sampling: the margin peaks between two samples outside.
-            if (k == 0 || sign[k] || within(k))
+            // A piece shorter than the sampling: the margin peaks between two samples outside, or between an end and the one next to it.
+            if (sign[k] || within(k))
                 continue;
-            const double here = least(sample(k)), before = least(sample(k - 1)), after = least(sample(k + 1));
+            const double here = least(sample(k)), before = k ? least(sample(k - 1)) : -1e300, after = k < n ? least(sample(k + 1)) : -1e300;
             if (here >= before && here >= after && (here > before || here > after)) {
-                double lo = at(k - 1), hi = at(k + 1);
+                const double first = at(std::max(k - 1, 0)), last = at(std::min(k + 1, n));
+                double lo = first, hi = last;
                 const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
                 bool out = false;
                 for (int it = 0; it < 60 && !out; ++it) {
@@ -2386,7 +2387,7 @@ bool closed_form(const Context& c, Result& result) {
                 }
                 if (!out && both(s, 0.5 * (lo + hi)) >= 0) {
                     has_inside[i] = true;
-                    leave(0.5 * (lo + hi), at(k - 1)), leave(0.5 * (lo + hi), at(k + 1));
+                    leave(0.5 * (lo + hi), first), leave(0.5 * (lo + hi), last);
                 }
             }
         }
