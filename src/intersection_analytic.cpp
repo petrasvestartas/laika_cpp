@@ -455,11 +455,16 @@ struct Node {
 
 // Keys respaced until every piece between them measures within the target: each piece asks for as many pieces as its error
 // calls for at the order of the fit, aiming at half the target, and the new keys go where those run evenly. The lightest
-// spacing that passed is returned; without one, pieces over the target are halved.
+// spacing that passed is returned; without one, pieces over the target are halved. The keys returned are the last measured.
 std::vector<double> refine(std::vector<double> keys, const std::function<std::vector<double>(const std::vector<double>&)>& errors, double target, int order) {
-    std::vector<double> best;
+    std::vector<double> best, measured;
+    const auto settled = [&](const std::vector<double>& chosen) {
+        if (chosen != measured)
+            errors(chosen);
+        return chosen;
+    };
     for (int round = 0; round < 10; ++round) {
-        const std::vector<double> e = errors(keys);
+        const std::vector<double> e = errors(measured = keys);
         std::vector<double> want = {0.0};
         for (double v : e) {
             const double pieces = std::pow(v / (0.5 * target), 1.0 / order);
@@ -481,9 +486,9 @@ std::vector<double> refine(std::vector<double> keys, const std::function<std::ve
         keys = std::move(next);
     }
     if (!best.empty())
-        return best;
+        return settled(best);
     for (int round = 0; round < 30 && keys.size() < 8000; ++round) {
-        const std::vector<double> e = errors(keys);
+        const std::vector<double> e = errors(measured = keys);
         std::vector<double> next = {keys.front()};
         for (size_t i = 0; i + 1 < keys.size(); ++i) {
             if (e[i] > target && keys[i + 1] - keys[i] > 1e-9 * (keys.back() - keys.front()))
@@ -494,7 +499,7 @@ std::vector<double> refine(std::vector<double> keys, const std::function<std::ve
             break;
         keys = std::move(next);
     }
-    return keys;
+    return settled(keys);
 }
 
 // The pcurve piece between two nodes as Bezier control points over the first node's span.
@@ -618,7 +623,7 @@ Fit lightened(const std::vector<double>& breaks, const std::array<bool, 3>& made
                 e[i] = std::max(e[i], error(fit, keys[i] + (keys[i + 1] - keys[i]) * j / 8));
         return e;
     };
-    errors(refine(breaks, errors, target, degree + 1));
+    refine(breaks, errors, target, degree + 1);
     return fit;
 }
 
@@ -693,7 +698,6 @@ Curve2d pcurve(const Curve& curve, const Conic* conic, const Surface& surface, d
         return e;
     };
     t = refine(t, pieces, target, 2 * contact);
-    pieces(t);
     const NurbsCurve guide = laid(nodes, t, surface, s, tol);
     return Curve2d(lightened(t, {false, true, false}, [&](double v) {
         const xyz uv = beside(surface, s, curve.point(v), guide.point(v), tol);
@@ -1114,7 +1118,7 @@ struct Builder {
         std::vector<double> keys;
         for (int i = 0; i <= 8; ++i)
             keys.push_back(length * i / 8);
-        pieces(refine(keys, pieces, 0.07 * tol, 2 * contact));
+        refine(keys, pieces, 0.07 * tol, 2 * contact);
         std::vector<double> t = {0.0};
         std::vector<Jet> jets;
         for (size_t i = 0; i < nodes.size(); ++i) {
