@@ -1995,4 +1995,34 @@ MINI_TEST("FileStep", "PoleLune HoleOrientation And BSplineGapClosure") {
     std::filesystem::remove(gap_path);
     MINI_CHECK(gap.size() == 1 && gap[0].is_valid());
 }
+MINI_TEST("FileStep", "Curve Cut Beside A Knot Round Trips") {
+    // the knot 1 twice, the cut 1e-13 past it: merged with the four of the end they would be six of a cubic
+    NurbsCurve curve(3, false, 4, 6);
+    curve.m_nurbsknot = {0, 0, 0, 1, 1, 2, 2, 2};
+    const Point poles[] = {Point(0, 0, 0), Point(1, 2, 0), Point(2, 2, 1), Point(4, 1, 0), Point(5, 0, 2), Point(6, 3, 0)};
+    for (int i = 0; i < 6; ++i)
+        curve.set_cv(i, poles[i]);
+    for (const auto& [t0, t1] : {std::pair{0.0, 1.0 + 1e-13}, std::pair{1.0 - 1e-13, 2.0}}) {
+        NurbsCurve cut = curve;
+        MINI_CHECK(cut.trim(t0, t1));
+        const std::string path = serialization_path("cut_beside_knot.step");
+        MINI_CHECK(file_step::write_file_step_nurbscurves({cut}, path));
+        const std::vector<NurbsCurve> read = file_step::read_file_step_nurbscurves(path);
+        std::filesystem::remove(path);
+        MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].cv_count() == cut.cv_count());
+        MINI_CHECK(read[0].point_at_start().distance(curve.point_at(t0)) < 1e-12 && read[0].point_at_end().distance(curve.point_at(t1)) < 1e-12);
+    }
+}
+MINI_TEST("FileStep", "Curve With An End Knot Above Its Order Loses The Surplus Poles") {
+    const std::string path = serialization_path("surplus_end_knots.step");
+    std::ofstream(path) << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+                        << "#1=CARTESIAN_POINT('',(9.,9.,9.));#2=CARTESIAN_POINT('',(1.,2.,0.));#3=CARTESIAN_POINT('',(2.,2.,0.));#4=CARTESIAN_POINT('',(3.,0.,1.));\n"
+                        << "#5=(BOUNDED_CURVE()B_SPLINE_CURVE(2,(#1,#2,#3,#4,#1,#1),.UNSPECIFIED.,.F.,.U.)B_SPLINE_CURVE_WITH_KNOTS((4,5),(0.,1.),.UNSPECIFIED.)\n"
+                        << "CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE((5.,1.,2.,1.,5.,5.))REPRESENTATION_ITEM(''));\nENDSEC;\nEND-ISO-10303-21;\n";
+    const std::vector<NurbsCurve> read = file_step::read_file_step_nurbscurves(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].cv_count() == 3);
+    MINI_CHECK(read[0].point_at_start().distance(Point(1, 2, 0)) < 1e-15 && read[0].point_at_end().distance(Point(3, 0, 1)) < 1e-15);
+    MINI_CHECK(read[0].point_at_middle().distance(Point(2, 5.0 / 3.0, 1.0 / 6.0)) < 1e-15);
+}
 }

@@ -740,14 +740,14 @@ static std::vector<double> expand_knots(const std::vector<double>& vals, const s
     return flat;
 }
 
-/// Collapse a flat knot vector into values and multiplicities.
+/// Collapse a flat knot vector into values and multiplicities, only knots next to each other being one, as StepToGeom takes them: the short span beside a cut keeps its two ends.
 static std::pair<std::vector<double>, std::vector<int>> compress_knots(const std::vector<double>& flat) {
 
     std::vector<double> vals;
     std::vector<int> mults;
 
     for (double v : flat) {
-        if (vals.empty() || std::abs(v - vals.back()) > 1e-12) {
+        if (vals.empty() || v > std::nextafter(vals.back(), INFINITY)) {
             vals.push_back(v);
             mults.push_back(1);
         } else {
@@ -1524,11 +1524,20 @@ public:
             return NurbsCurve();
 
         const int order = cp->degree + 1;
-        const int cv_count = (int)cp->pt_refs.size();
-        const std::vector<double> full = expand_knots(cp->knots, cp->mults);
+        std::vector<double> full = expand_knots(cp->knots, cp->mults);
 
-        if ((int)full.size() != cv_count + order)
+        if (full.size() != cp->pt_refs.size() + order)
             return NurbsCurve();
+
+        // StepToGeom::MakeBSplineCurve: an end knot's multiplicity above the order is dropped with the poles it holds.
+        const int head = std::max(0, (int)std::count(full.begin(), full.end(), full.front()) - order);
+        const int tail = std::max(0, (int)std::count(full.begin(), full.end(), full.back()) - order);
+        const int cv_count = (int)cp->pt_refs.size() - head - tail;
+
+        if (cv_count < order)
+            return NurbsCurve();
+
+        full = std::vector<double>(full.begin() + head, full.end() - tail);
 
         const std::vector<double> internal = internal_from_full(full);
         const StepSubEntity* rat = e->find("RATIONAL_B_SPLINE_CURVE");
@@ -1544,8 +1553,8 @@ public:
         nc.m_nurbsknot = internal;
 
         for (int i = 0; i < cv_count; i++) {
-            const Point pt = get_point(cp->pt_refs[i]);
-            const double w = is_rat && i < (int)weights.size() ? weights[i] : 1.0;
+            const Point pt = get_point(cp->pt_refs[head + i]);
+            const double w = is_rat && head + i < (int)weights.size() ? weights[head + i] : 1.0;
 
             if (!nc.set_cv_4d(i, w * pt[0], w * pt[1], w * pt[2], w))
                 return NurbsCurve();
