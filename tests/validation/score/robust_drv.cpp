@@ -1,12 +1,15 @@
 #include "brep.h"
+#include "brep_area.h"
 #include "brep_measure.h"
 #include "file_step.h"
 #include "xform.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -242,6 +245,14 @@ static void run_query(const std::string& line) {
         // slab lost, that integral over the facets that stand less than twice their face's tolerance and the fuzzy value off their copy,
         // each at least 1e-7 as the boolean takes them, which it may take for one face. Then the mesh's area and the largest tolerance of
         // the faces, edges and vertices.
+        //
+        // |n.s| over a facet is the mean of it at the facet's corners, from the normals of the surface the mesh holds there, where each
+        // of them stands within 30 degrees of the facet's own normal, either way; else it is the facet's own. A facet of a coarse mesh leans off its
+        // surface: over a face that runs along s its own normal gives a slab the face does not leave (NC_TURN, a cylinder 635 long:
+        // 0.0499 where the face leaves 6e-6). A corner where the surface has no normal holds any (dcae13ba, the apex of a cone fanned
+        // from it: 0.0265 where the face leaves 0.0153). Where the mesh of a face covers more than the face's own area, the face's slab
+        // is taken down in proportion (00228305_chamfer_10: a torus face of 95.2 meshed over 6607). Against OCCT's fine mesh this reads
+        // 0.988 to 0.9994 of the first order on the parts above and fillet_8, c1ec52b0, 1de4b2a4 and screw.
         std::string path;
         int index = -1;
         double s[3] = {0.0, 0.0, 0.0}, fuzzy = 0.0;
@@ -252,9 +263,24 @@ static void run_query(const std::string& line) {
             if (!(d > 0.0) || !(fuzzy >= 0.0)) throw std::runtime_error("SHADOW needs a shift and a fuzzy value");
             const std::vector<Mesh> meshes = b.face_meshes();
             if (meshes.size() != b.m_faces.size()) throw std::runtime_error("SHADOW needs a mesh of each face");
+            // The area of each face, integrated on its surface, once a part (-1 where it cannot be).
+            static std::string exact_of;
+            static std::vector<double> exact;
+            if (exact_of != path + "#" + std::to_string(index) || exact.size() != b.m_faces.size()) {
+                exact.assign(b.m_faces.size(), -1.0);
+                for (size_t fi = 0; fi < b.m_faces.size(); ++fi) {
+                    try {
+                        exact[fi] = brep_area::face(b, static_cast<int>(fi), 1e-6);
+                    } catch (const std::exception&) {
+                    }
+                }
+                exact_of = path + "#" + std::to_string(index);
+            }
+            const double agree = std::cos(30.0 * 3.14159265358979323846 / 180.0);
             double J = 0.0, slab = 0.0, lost = 0.0, area = 0.0;
             for (size_t fi = 0; fi < meshes.size(); ++fi) {
                 const double band = 2.0 * std::max(b.m_faces[fi].tolerance, 1e-7) + std::max(fuzzy, 1e-7);
+                double face_slab = 0.0, face_lost = 0.0, face_area = 0.0;
                 for (const size_t f : meshes[fi].faces()) {
                     const std::optional<std::vector<size_t>> v = meshes[fi].face_vertices(f);
                     if (!v || v->size() < 3) continue;
@@ -269,12 +295,27 @@ static void run_query(const std::string& line) {
                     }
                     const double n = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
                     if (!(n > 0.0)) continue;
-                    const double ws = std::abs(w[0] * s[0] + w[1] * s[1] + w[2] * s[2]);
-                    J += 0.5 * ws / d;
-                    slab += 0.5 * ws;
-                    if (ws / n <= band) lost += 0.5 * ws;
-                    area += 0.5 * n;
+                    double ns = 0.0;
+                    bool corners = true;
+                    for (const size_t key : *v) {
+                        const std::optional<std::array<double, 3>> nv = meshes[fi].vertex.at(key).normal();
+                        const double l = nv ? std::sqrt((*nv)[0] * (*nv)[0] + (*nv)[1] * (*nv)[1] + (*nv)[2] * (*nv)[2]) : 0.0;
+                        if (!(l > 0.0) || std::abs((*nv)[0] * w[0] + (*nv)[1] * w[1] + (*nv)[2] * w[2]) < agree * l * n) {
+                            corners = false;
+                            break;
+                        }
+                        ns += std::abs((*nv)[0] * s[0] + (*nv)[1] * s[1] + (*nv)[2] * s[2]) / l;
+                    }
+                    ns = corners ? ns / static_cast<double>(v->size()) : std::abs(w[0] * s[0] + w[1] * s[1] + w[2] * s[2]) / n;
+                    face_slab += 0.5 * ns * n;
+                    if (ns <= band) face_lost += 0.5 * ns * n;
+                    face_area += 0.5 * n;
                 }
+                const double down = exact[fi] > 0.0 && face_area > exact[fi] ? exact[fi] / face_area : 1.0;
+                J += down * face_slab / d;
+                slab += down * face_slab;
+                lost += down * face_lost;
+                area += face_area;
             }
             double tol[3] = {0.0, 0.0, 0.0};
             for (const auto& f : b.m_faces) tol[0] = std::max(tol[0], f.tolerance);
