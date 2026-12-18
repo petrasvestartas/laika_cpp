@@ -220,6 +220,7 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED TreeNode final : public ::google::p
     kNameFieldNumber = 2,
     kParentGuidFieldNumber = 3,
     kColorFieldNumber = 5,
+    kParentIndexFieldNumber = 6,
   };
   // repeated .laika_proto.TreeNode children = 4;
   [[nodiscard]] int children_size() const;
@@ -301,11 +302,21 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED TreeNode final : public ::google::p
   ::laika_proto::Color* PROTOBUF_NONNULL _internal_mutable_color();
 
   public:
+  // uint32 parent_index = 6;
+  void clear_parent_index() ;
+  [[nodiscard]] ::uint32_t parent_index() const;
+  void set_parent_index(::uint32_t value);
+
+  private:
+  ::uint32_t _internal_parent_index() const;
+  void _internal_set_parent_index(::uint32_t value);
+
+  public:
   // @@protoc_insertion_point(class_scope:laika_proto.TreeNode)
  private:
   class _Internal;
   using ParseTableT_ =
-      ::google::protobuf::internal::TcParseTable<3, 5,
+      ::google::protobuf::internal::TcParseTable<3, 6,
                           2, 48,
                           2>;
   static constexpr ParseTableT_ InternalGenerateParseTable_(
@@ -339,6 +350,7 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED TreeNode final : public ::google::p
     ::google::protobuf::internal::ArenaStringPtr name_;
     ::google::protobuf::internal::ArenaStringPtr parent_guid_;
     ::laika_proto::Color* PROTOBUF_NULLABLE color_;
+    ::uint32_t parent_index_;
     PROTOBUF_TSAN_DECLARE_MEMBER
   };
   union { Impl_ _impl_; };
@@ -699,6 +711,30 @@ inline void TreeNode::set_allocated_color(::laika_proto::Color* PROTOBUF_NULLABL
 
   _impl_.color_ = reinterpret_cast<::laika_proto::Color*>(value);
   // @@protoc_insertion_point(field_set_allocated:laika_proto.TreeNode.color)
+}
+
+// uint32 parent_index = 6;
+inline void TreeNode::clear_parent_index() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.parent_index_ = 0u;
+  ClearHasBit(_impl_._has_bits_[0], 0x00000020U);
+}
+inline ::uint32_t TreeNode::parent_index() const {
+  // @@protoc_insertion_point(field_get:laika_proto.TreeNode.parent_index)
+  return _internal_parent_index();
+}
+inline void TreeNode::set_parent_index(::uint32_t value) {
+  _internal_set_parent_index(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000020U);
+  // @@protoc_insertion_point(field_set:laika_proto.TreeNode.parent_index)
+}
+inline ::uint32_t TreeNode::_internal_parent_index() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.parent_index_;
+}
+inline void TreeNode::_internal_set_parent_index(::uint32_t value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.parent_index_ = value;
 }
 
 #ifdef __GNUC__

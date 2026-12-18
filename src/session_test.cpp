@@ -6,6 +6,7 @@
 #include <google/protobuf/util/message_differencer.h>
 #include "tolerance.h"
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <tuple>
@@ -2945,10 +2946,8 @@ MINI_TEST("Session", "Checkpoint Tags") {
     graph.mutable_graph();
     laika_proto::Session definitions;
     definitions.mutable_definitions();
-    laika_proto::Tree root;
-    root.mutable_root();
-    laika_proto::TreeNode children;
-    children.add_children();
+    laika_proto::Tree nodes;
+    nodes.add_nodes();
     std::array<laika_proto::Objects, 13> lists;
     lists[0].add_points();
     lists[1].add_lines();
@@ -2968,8 +2967,7 @@ MINI_TEST("Session", "Checkpoint Tags") {
         tree.SerializeAsString(),
         graph.SerializeAsString(),
         definitions.SerializeAsString(),
-        root.SerializeAsString(),
-        children.SerializeAsString(),
+        nodes.SerializeAsString(),
     };
 
     for (const laika_proto::Objects& list : lists)
@@ -2986,11 +2984,10 @@ MINI_TEST("Session", "Checkpoint Tags") {
     std::array<int, 13> tags = {};
 
     for (size_t i = 0; i < tags.size(); ++i)
-        tags[i] = fields[6 + i];
+        tags[i] = fields[5 + i];
 
     MINI_CHECK(TAGS.sections == sections);
-    MINI_CHECK(TAGS.root == fields[4]);
-    MINI_CHECK(TAGS.children == fields[5]);
+    MINI_CHECK(TAGS.nodes == fields[4]);
     MINI_CHECK(TAGS.lists == tags);
 }
 
@@ -3596,6 +3593,229 @@ MINI_TEST("Session", "Set Node Color Descendants") {
     MINI_CHECK(floor->color == Color::blue());
     MINI_CHECK(quarter->color == Color::red());
     MINI_CHECK(point->color == Color::red());
+}
+
+MINI_TEST("Session", "Instances Of Index") {
+    // using laika_cpp::InstanceRef;
+    // using laika_cpp::Point;
+    // using laika_cpp::Session;
+    // using laika_cpp::Xform;
+
+    Session session;
+    const std::string definition = session.add_definition(std::make_shared<Point>(0.0, 0.0, 0.0));
+    const std::shared_ptr<InstanceRef> first = std::make_shared<InstanceRef>(definition, Xform::identity());
+    const std::shared_ptr<InstanceRef> second = std::make_shared<InstanceRef>(definition, Xform::identity());
+    const std::shared_ptr<Point> point = std::make_shared<Point>(1.0, 0.0, 0.0);
+    session.add_instance(first);
+    session.add_instance(second);
+    session.add_point(point);
+    session.begin("convert");
+    session.to_instance(point->guid(), definition, Xform::identity());
+    session.commit();
+    const std::vector<std::string> converted = session.instances_of(definition);
+    session.undo();
+    const std::vector<std::string> undone = session.instances_of(definition);
+    session.redo();
+    const bool refused = !session.remove_definition(definition);
+    session.remove_object(first->guid());
+    session.remove_object(second->guid());
+    session.remove_object(point->guid());
+    const bool removed = session.remove_definition(definition);
+
+    MINI_CHECK((converted == std::vector<std::string>{first->guid(), second->guid(), point->guid()}));
+    MINI_CHECK((undone == std::vector<std::string>{first->guid(), second->guid()}));
+    MINI_CHECK(refused);
+    MINI_CHECK(removed);
+    MINI_CHECK(session.instances_of(definition).empty());
+}
+
+MINI_TEST("Session", "Instances Of Scales") {
+    // using laika_cpp::InstanceRef;
+    // using laika_cpp::Point;
+    // using laika_cpp::Session;
+    // using laika_cpp::Xform;
+
+    std::vector<double> seconds;
+
+    for (int count : {10, 20000}) {
+        Session session;
+        const std::string definition = session.add_definition(std::make_shared<Point>(0.0, 0.0, 0.0));
+        const std::string other = session.add_definition(std::make_shared<Point>(1.0, 0.0, 0.0));
+
+        for (int i = 0; i < count; ++i)
+            session.add_instance(std::make_shared<InstanceRef>(other, Xform::identity()));
+
+        session.add_instance(std::make_shared<InstanceRef>(definition, Xform::identity()));
+        size_t found = 0;
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+
+        for (int i = 0; i < 200; ++i)
+            found += session.instances_of(definition).size() + (session.remove_definition(definition) ? 1 : 0);
+
+        seconds.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        MINI_CHECK(found == 200);
+    }
+
+    MINI_CHECK(seconds[1] < 20.0 * seconds[0] + 0.005);
+}
+
+MINI_TEST("Session", "Get Children Scales") {
+    // using laika_cpp::Session;
+    // using laika_cpp::TreeNode;
+
+    std::vector<double> seconds;
+
+    for (int count : {10, 20000}) {
+        Session session;
+
+        for (int i = 0; i < count; ++i)
+            session.add_group("filler");
+
+        const std::shared_ptr<TreeNode> first = session.add_group("first");
+        const std::shared_ptr<TreeNode> second = session.add_group("second");
+        const std::shared_ptr<TreeNode> child = session.add_group("child", first);
+        const std::string moved = child->guid();
+        size_t found = session.get_children(first->guid()).size();
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+
+        for (int i = 0; i < 200; ++i) {
+            const std::string target = (i % 2 == 0 ? second : first)->guid();
+            session.add_hierarchy(target, moved);
+            found += session.get_children(target).size();
+        }
+
+        seconds.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        MINI_CHECK(found == 201);
+        MINI_CHECK(child->parent() == first);
+    }
+
+    MINI_CHECK(seconds[1] < 20.0 * seconds[0] + 0.005);
+}
+
+MINI_TEST("Session", "Protobuf Deep Tree") {
+    // using laika_cpp::Point;
+    // using laika_cpp::Session;
+    // using laika_cpp::TreeNode;
+
+    Session session;
+    std::shared_ptr<TreeNode> parent = session.tree.root();
+
+    for (int i = 0; i < 500; ++i)
+        parent = session.add_group("level_" + std::to_string(i), parent);
+
+    const std::shared_ptr<Point> point = std::make_shared<Point>(1.0, 2.0, 3.0);
+    session.add_point(point, parent);
+    const std::string bytes = session.pb_dumps();
+    std::optional<std::string> written = session.checkpoint(PURGE_WORK);
+
+    while (!written)
+        written = session.checkpoint(PURGE_WORK);
+
+    const Session loaded = Session::pb_loads(bytes);
+    std::shared_ptr<TreeNode> at = loaded.get_node(point->guid());
+    size_t depth = 0;
+
+    for (; at->parent(); at = at->parent())
+        ++depth;
+
+    MINI_CHECK(*written == bytes);
+    MINI_CHECK(depth == 501);
+    MINI_CHECK(loaded.get_node(point->guid())->parent()->name == "level_499");
+    MINI_CHECK(loaded.tree.nodes().size() == 502);
+}
+
+MINI_TEST("Session", "Protobuf Version") {
+    // using laika_cpp::Session;
+
+    Session session;
+    laika_proto::Session proto = session.to_proto();
+    const uint32_t written = proto.version();
+    proto.set_version(Session::VERSION + 1);
+    bool refused = false;
+
+    try {
+        Session::from_proto(proto);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+
+    MINI_CHECK(written == Session::VERSION);
+    MINI_CHECK(Session::VERSION == 1);
+    MINI_CHECK(refused);
+}
+
+MINI_TEST("Session", "Foreign Node Refused") {
+    // using laika_cpp::Color;
+    // using laika_cpp::Point;
+    // using laika_cpp::Session;
+    // using laika_cpp::TreeNode;
+
+    Session session;
+    Session other;
+    const std::shared_ptr<TreeNode> group = other.add_group("group");
+    const std::shared_ptr<TreeNode> loose = std::make_shared<TreeNode>("loose");
+    const std::shared_ptr<Point> point = std::make_shared<Point>(1.0, 2.0, 3.0);
+    session.add_point(point, group);
+    session.add(loose, group);
+    session.add(group);
+
+    MINI_CHECK(session.get_object<Point>(point->guid()) == nullptr);
+    MINI_CHECK(group->children().empty());
+    MINI_CHECK(group->parent() == other.tree.root());
+    MINI_CHECK(!session.rename_node(group, "renamed"));
+    MINI_CHECK(!session.set_node_color(group, Color::red()));
+    MINI_CHECK(!session.remove_group(group));
+    MINI_CHECK(!session.remove_group(nullptr));
+    MINI_CHECK(group->name == "group" && !group->color && !group->is_dead());
+}
+
+MINI_TEST("Session", "Xform Returns Copy") {
+    // using laika_cpp::Point;
+    // using laika_cpp::Session;
+    // using laika_cpp::Xform;
+
+    Session session;
+    const std::shared_ptr<Point> point = std::make_shared<Point>(0.0, 0.0, 0.0);
+    session.add_point(point);
+    Xform placed = Xform::translation(1.0, 0.0, 0.0);
+    session.set_xform(point->guid(), placed);
+    session.set_xform("loose", Xform::translation(2.0, 0.0, 0.0));
+    Xform local = session.xform(point->guid());
+    Xform world = session.world_xform(point->guid());
+    std::unordered_map<std::string, Xform> worlds = session.world_xforms();
+    placed.m[12] = 9.0;
+    local.m[12] = 9.0;
+    world.m[12] = 9.0;
+    worlds.at(point->guid()).m[12] = 9.0;
+    worlds.at("loose").m[12] = 9.0;
+
+    MINI_CHECK(session.xform(point->guid()).m[12] == 1.0);
+    MINI_CHECK(session.world_xform(point->guid()).m[12] == 1.0);
+    MINI_CHECK(session.xform("loose").m[12] == 2.0);
+}
+
+MINI_TEST("Session", "World Xform Chain") {
+    // using laika_cpp::Point;
+    // using laika_cpp::Session;
+    // using laika_cpp::TreeNode;
+    // using laika_cpp::Xform;
+
+    Session session;
+    std::shared_ptr<TreeNode> parent = session.tree.root();
+
+    for (int i = 0; i < 300; ++i)
+        parent = session.add_group("level", parent);
+
+    const std::shared_ptr<Point> point = std::make_shared<Point>(0.0, 0.0, 0.0);
+    session.add_point(point, parent);
+    session.set_xform("level", Xform::translation(1.0, 0.0, 0.0));
+    session.set_xform(point->guid(), Xform::translation(0.0, 1.0, 0.0));
+    const Xform world = session.world_xform(point->guid());
+
+    MINI_CHECK(world.m[12] == 300.0);
+    MINI_CHECK(world.m[13] == 1.0);
+    MINI_CHECK(session.world_xforms().at(point->guid()).m == world.m);
+    MINI_CHECK(session.world_xforms().at("level").m[12] == 300.0);
 }
 
 } // namespace laika_cpp

@@ -696,6 +696,7 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Session final : public ::google::pr
     kTreeFieldNumber = 4,
     kGraphFieldNumber = 5,
     kDefinitionsFieldNumber = 8,
+    kVersionFieldNumber = 10,
   };
   // repeated .laika_proto.BoundingBox bvh_boxes = 6;
   [[nodiscard]] int bvh_boxes_size() const;
@@ -847,11 +848,21 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Session final : public ::google::pr
   ::laika_proto::Objects* PROTOBUF_NONNULL _internal_mutable_definitions();
 
   public:
+  // uint32 version = 10;
+  void clear_version() ;
+  [[nodiscard]] ::uint32_t version() const;
+  void set_version(::uint32_t value);
+
+  private:
+  ::uint32_t _internal_version() const;
+  void _internal_set_version(::uint32_t value);
+
+  public:
   // @@protoc_insertion_point(class_scope:laika_proto.Session)
  private:
   class _Internal;
   using ParseTableT_ =
-      ::google::protobuf::internal::TcParseTable<4, 9,
+      ::google::protobuf::internal::TcParseTable<4, 10,
                           7, 44,
                           2>;
   static constexpr ParseTableT_ InternalGenerateParseTable_(
@@ -889,6 +900,7 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Session final : public ::google::pr
     ::laika_proto::Tree* PROTOBUF_NULLABLE tree_;
     ::laika_proto::Graph* PROTOBUF_NULLABLE graph_;
     ::laika_proto::Objects* PROTOBUF_NULLABLE definitions_;
+    ::uint32_t version_;
     PROTOBUF_TSAN_DECLARE_MEMBER
   };
   union { Impl_ _impl_; };
@@ -1848,6 +1860,30 @@ inline ::google::protobuf::RepeatedPtrField<::laika_proto::InteractionEntry>* PR
 Session::_internal_mutable_interactions() {
   ::google::protobuf::internal::TSanRead(&_impl_);
   return &_impl_.interactions_;
+}
+
+// uint32 version = 10;
+inline void Session::clear_version() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.version_ = 0u;
+  ClearHasBit(_impl_._has_bits_[0], 0x00000200U);
+}
+inline ::uint32_t Session::version() const {
+  // @@protoc_insertion_point(field_get:laika_proto.Session.version)
+  return _internal_version();
+}
+inline void Session::set_version(::uint32_t value) {
+  _internal_set_version(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000200U);
+  // @@protoc_insertion_point(field_set:laika_proto.Session.version)
+}
+inline ::uint32_t Session::_internal_version() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.version_;
+}
+inline void Session::_internal_set_version(::uint32_t value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.version_ = value;
 }
 
 #ifdef __GNUC__

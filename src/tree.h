@@ -8,6 +8,11 @@
 #include <utility>
 #include <vector>
 
+namespace laika_proto {
+class Tree;
+class TreeNode;
+}
+
 namespace laika_cpp {
 
 class Tomb;
@@ -170,11 +175,8 @@ private:
     /// Return the raw index of a child, O(1) through its _at, or nullopt when not a child.
     std::optional<size_t> _position(const std::shared_ptr<TreeNode>& child) const;
 
-    /// Return the protobuf bytes of this node before its children: guid and name.
-    std::string _node_head() const;
-
-    /// Return the protobuf bytes of this node after its children: its colour.
-    std::string _node_tail() const;
+    /// Fill the entry of this node in Tree.nodes: guid, name, colour and the index of its parent there.
+    void _to_proto(size_t parent, laika_proto::TreeNode& proto) const;
 };
 
 /// Write the node string to a stream.
@@ -299,6 +301,12 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Protobuf
     // ═══════════════════════════════════════════════════════════════════════════
+    /// Convert to the protobuf message: the live nodes in preorder in nodes, each naming its parent by index, so depth costs no nesting.
+    laika_proto::Tree to_proto() const;
+
+    /// Construct from the protobuf message, flat nodes or the nested root older files carry; throws std::runtime_error for a parent index not before its node.
+    static Tree from_proto(const laika_proto::Tree& proto);
+
     /// Serialize to protobuf bytes.
     std::string pb_dumps() const;
 

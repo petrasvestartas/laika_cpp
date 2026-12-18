@@ -65,8 +65,7 @@ inline constexpr size_t PURGE_WORK = 16384; // Work units of one idle purge or c
 /// Field numbers the checkpoint writer frames by hand, from the generated messages.
 struct Tags {
     std::array<int, 7> sections; // Session field per section, 0 for one written framed: head, objects, tree, graph, xforms, definitions, interactions.
-    int root;                    // Tree.root
-    int children;                // TreeNode.children
+    int nodes;                   // Tree.nodes
     std::array<int, 13> lists;   // Objects field per COLLECTIONS entry.
 };
 
@@ -75,6 +74,7 @@ extern const Tags TAGS; // The checkpoint writer's field numbers; the tests chec
 /// A session containing geometry objects.
 class Session {
 public:
+    static constexpr uint32_t VERSION = 1;                       // Protobuf format written: 1 stores the tree flat in Tree.nodes.
     std::string name = "my_session";                             // The name of the session.
     Objects objects;                                             // Collection of geometry objects.
     std::unordered_map<std::string, Geometry> lookup;            // Fast lookup table for geometry by GUID.
@@ -201,13 +201,13 @@ public:
     /// The LOCAL transform stored centrally under tree-node name/object guid, relative to its parent; identity if absent.
     Xform xform(const std::string& guid) const;
 
-    /// The WORLD transform: the product of LOCAL transforms from the tree root through the object.
+    /// The WORLD transform: the product of LOCAL transforms from the tree root through the object, a walk up its parents that allocates nothing; O(depth).
     Xform world_xform(const std::string& guid) const;
 
-    /// Every object's WORLD transform, computed by multiplying LOCAL transforms down the tree.
+    /// Every object's WORLD transform, computed by multiplying LOCAL transforms down the tree; a new map per call, world_xform serves single objects.
     std::unordered_map<std::string, Xform> world_xforms() const;
 
-    /// Get the children of a parent GUID.
+    /// Guids of the live children of the tree node with that node guid, through the node guid index; empty when there is none.
     std::vector<std::string> get_children(const std::string& obj_guid) const;
 
     /// Get the neighbours of a GUID.
@@ -219,7 +219,7 @@ public:
     /// The definition an instance places; nullopt when guid is no instance or its definition is missing.
     std::optional<Geometry> definition_of(const std::string& instance_guid) const;
 
-    /// Guids of every instance of a definition, in objects.instances order.
+    /// Guids of every instance of a definition, in objects.instances order, from the per-definition index in O(k log k).
     std::vector<std::string> instances_of(const std::string& definition_guid) const;
 
     /// One object in world placement, as a copy: an instance becomes its definition moved by the world transform, carrying the instance's guid, name and features.
@@ -327,7 +327,7 @@ public:
         std::shared_ptr<TreeNode> parent = nullptr
     );
 
-    /// Put a TreeNode under a parent, the root when none is given: a placed node moves and leaves a ghost, one already there is left alone; null is ignored.
+    /// Put a TreeNode under a parent, the root when none is given: a placed node moves and leaves a ghost, one already there is left alone; null, a parent that is no live node of this session and a node placed in another tree are ignored.
     void add(std::shared_ptr<TreeNode> node, std::shared_ptr<TreeNode> parent = nullptr);
 
     /// Create a named group (TreeNode) under parent, the root when none is given.
@@ -336,13 +336,13 @@ public:
     /// Return the live child of parent (the root when none is given) named name, added as a group after its other children the first time.
     std::shared_ptr<TreeNode> group_named(const std::string& name, std::shared_ptr<TreeNode> parent = nullptr);
 
-    /// Rename a group node; false for an object node, a dead node or the same name.
+    /// Rename a group node; false for an object node, a node that is no live node of this session or the same name.
     bool rename_node(std::shared_ptr<TreeNode> node, const std::string& name);
 
-    /// Set or clear (nullopt) the display colour of a node and, with descendants, of every node nested under it; false for a dead node.
+    /// Set or clear (nullopt) the display colour of a node and, with descendants, of every node nested under it; false for a node that is no live node of this session.
     bool set_node_color(std::shared_ptr<TreeNode> node, std::optional<Color> color, bool descendants = false);
 
-    /// Kill a group node with everything below it, parking its transform; false for an object node, the root or a dead node.
+    /// Kill a group node with everything below it, parking its transform; false for null, an object node, the root or a node that is no live node of this session.
     bool remove_group(std::shared_ptr<TreeNode> node);
 
     /// Copy every live object of other with its tree, graph edges with their attributes and interactions, transforms, definitions and components into this session, other's top-level nodes beside this session's under the root with other's root transform folded into them; throws, changing nothing, when an object guid of other is live or a definition here, a definition guid of other is live here, or a group transform of other would land on a node name this session has.
@@ -360,7 +360,7 @@ public:
     /// Add an edge between two geometry objects in the graph.
     void add_edge(const std::string& guid1, const std::string& guid2, const std::string& attribute = "");
 
-    /// Add a parent-child relationship in the tree.
+    /// Move the tree node with node guid child_guid under the one with parent_guid, both found through the node guid index; false when either is missing, the child is the root or an ancestor of the parent.
     bool add_hierarchy(const std::string& parent_guid, const std::string& child_guid);
 
     /// Add a relationship edge in the graph.
@@ -379,7 +379,7 @@ public:
     /// Swap the geometry of a definition, which keeps its guid, so every instance of it changes at once; false when guid is no definition.
     bool replace_definition(const std::string& guid, const Geometry& definition);
 
-    /// Remove a definition; false when guid is no definition or an instance still names it.
+    /// Remove a definition; false when guid is no definition or an instance still names it, checked in O(1) through the per-definition index.
     bool remove_definition(const std::string& guid);
 
     /// Turn an object into an instance of a definition, keeping its guid, name, tree node and edges; frame maps the definition onto the object and is folded into its local transform.
@@ -394,7 +394,7 @@ public:
     /// Removes an object's local transform, returning whether one was present.
     bool remove_xform(const std::string& guid);
 
-    /// Rebuild every index from the tables in O(n + N): the maps win over the slots, map-only and slot-only entries are adopted, a non-identity instance xform folds into xforms, node_lookup is refilled from the live tree.
+    /// Rebuild every index from the tables in O(n + N): the maps win over the slots, map-only and slot-only entries are adopted, a non-identity instance xform folds into xforms, node_lookup is refilled from the live tree, the instances per definition from instance_lookup; call it after editing a stored instance's definition_guid.
     void reindex();
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -501,10 +501,10 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Protobuf
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Convert to the protobuf message.
+    /// Convert to the protobuf message, stamped VERSION, its tree flat.
     laika_proto::Session to_proto() const;
 
-    /// Construct from the protobuf message.
+    /// Construct from the protobuf message, a flat or an older nested tree; throws std::runtime_error for a version newer than VERSION.
     static Session from_proto(const laika_proto::Session& proto);
 
     /// Purge, then serialize to protobuf bytes, map entries sorted by key.
@@ -535,14 +535,14 @@ private:
     struct Frame {
         std::shared_ptr<TreeNode> node; // The node.
         size_t next = 0; // Its next raw child.
-        std::string bytes; // Its bytes so far.
+        size_t index = 0; // Its index in Tree.nodes.
     };
 
     /// A resumable protobuf writer over the session: live entries only, the layout to_proto encodes.
     struct Checkpoint {
         uint64_t revision = 0; // The revision it writes.
         size_t phase = 0; // The section being written.
-        size_t cursor = 0; // Slot or entry count in the phase.
+        size_t cursor = 0; // Slot or entry count in the phase, the tree nodes written in the tree phase.
         std::string key; // The last key or guid written.
         std::vector<Frame> stack; // Nodes being written, root first.
         std::vector<std::string> sections = std::vector<std::string>(7); // The seven Session fields.
@@ -557,6 +557,9 @@ private:
     std::vector<std::weak_ptr<TreeNode>> _pinned; // Parents the purge left while a record pinned a child.
     std::optional<size_t> _purging; // The purge phase: 0..=12 objects lists, 13..=25 definitions lists, 26 the tree; nullopt between cycles.
     std::optional<Checkpoint> _writer; // The checkpoint being written, stale once revision moves.
+    std::unordered_map<std::string, std::unordered_set<std::string>> _instances; // Live instance guids per definition guid.
+    mutable std::unordered_map<std::string, std::weak_ptr<TreeNode>> _guid_nodes; // Tree node per node guid, filled on a lookup miss and checked on every read.
+    mutable std::vector<std::weak_ptr<TreeNode>> _unindexed; // Nodes placed since _guid_nodes was filled, indexed by the next miss.
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Details
@@ -592,6 +595,18 @@ private:
 
     /// Put an object, component or instance in its map under guid.
     void _hold(const std::string& guid, const Item& item);
+
+    /// Add (live) or drop an instance's guid in the instance set of its definition.
+    void _link(const std::shared_ptr<InstanceRef>& instance, bool live);
+
+    /// Whether node is a live node of this session's tree: its parents lead to the root without a dead one; O(depth).
+    bool _in_tree(const std::shared_ptr<TreeNode>& node) const;
+
+    /// Queue a node just placed for the node guid index; a queue longer than the index drops both, for one rebuild on the next miss.
+    void _track(const std::shared_ptr<TreeNode>& node);
+
+    /// The live tree node with that node guid: the index, then the queued nodes, then one walk of the tree; nullptr when there is none.
+    std::shared_ptr<TreeNode> _node_by_guid(const std::string& guid) const;
 
     /// Adopt slot-only components into component_lookup and map-only ones into the slots, sorted by guid; the map wins a shared guid.
     void _reindex_components();

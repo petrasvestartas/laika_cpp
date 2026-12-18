@@ -3,6 +3,7 @@
 #include "color.h"
 #include "file_encoders.h"
 #include "history.h"
+#include "tree.pb.h"
 
 namespace laika_cpp {
 using namespace laika_cpp::mini_test;
@@ -556,6 +557,56 @@ MINI_TEST("Tree", "Dead Nodes") {
     MINI_CHECK(tree.str().find("beta") == std::string::npos && tree.str().find("gamma") == std::string::npos);
     MINI_CHECK(tree.repr() == "Tree(t, 4 nodes)" && g->str() == "TreeNode(group, 2 children)");
     MINI_CHECK(json.find("beta") == std::string::npos && json.find("gamma") == std::string::npos);
+}
+
+MINI_TEST("Tree", "To Proto") {
+    // using laika_cpp::Tree;
+    // using laika_cpp::TreeNode;
+
+    Tree tree("flat");
+    const std::shared_ptr<TreeNode> root = std::make_shared<TreeNode>("root");
+    const std::shared_ptr<TreeNode> a = std::make_shared<TreeNode>("a");
+    const std::shared_ptr<TreeNode> b = std::make_shared<TreeNode>("b");
+    tree.add(root);
+    tree.add(a, root);
+    tree.add(b, root);
+    tree.add(std::make_shared<TreeNode>("c"), a);
+    const laika_proto::Tree proto = tree.to_proto();
+
+    MINI_CHECK(proto.nodes_size() == 4);
+    MINI_CHECK(!proto.has_root());
+    MINI_CHECK(proto.nodes(2).name() == "c" && proto.nodes(2).parent_index() == 1);
+    MINI_CHECK(proto.nodes(3).name() == "b" && proto.nodes(3).parent_index() == 0);
+    MINI_CHECK(proto.nodes(0).guid() == root->guid());
+}
+
+MINI_TEST("Tree", "From Proto") {
+    // using laika_cpp::Tree;
+
+    laika_proto::Tree proto;
+    proto.set_name("nested");
+    laika_proto::TreeNode* root = proto.mutable_root();
+    root->set_name("root");
+    laika_proto::TreeNode* child = root->add_children();
+    child->set_name("child");
+    child->add_children()->set_name("leaf");
+    const Tree nested = Tree::from_proto(proto);
+    const Tree flat = Tree::from_proto(nested.to_proto());
+    laika_proto::Tree broken = nested.to_proto();
+    broken.mutable_nodes(1)->set_parent_index(1);
+    bool refused = false;
+
+    try {
+        Tree::from_proto(broken);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+
+    MINI_CHECK(nested.name == "nested" && nested.nodes().size() == 3);
+    MINI_CHECK(nested.root()->children()[0]->children()[0]->name == "leaf");
+    MINI_CHECK(flat.nodes().size() == 3);
+    MINI_CHECK(flat.root()->children()[0]->children()[0]->name == "leaf");
+    MINI_CHECK(refused);
 }
 
 } // namespace laika_cpp
