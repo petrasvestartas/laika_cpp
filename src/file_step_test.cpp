@@ -1517,6 +1517,15 @@ MINI_TEST("FileStep", "BRep Read Arcs At The Closing Point Of Their Circle") {
             MINI_CHECK(e.tolerance < 1e-8);
     }
 }
+MINI_TEST("FileStep", "BRep Read Face Whose Pcurves Run On Past Where Its Surface Closes") {
+    // half a cylinder whose wall is a rational B-spline closed, not periodic, over v in [0, 1]: the wall's pcurves run over [0.75, 1.25], across where it closes
+    const auto shapes = step_read_text(step_fixture("half_across_closure.step"), "half_across_closure.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].is_solid());
+    MINI_CHECK(shapes.size() == 1 && std::abs(shapes[0].volume_exact() - 0.5 * Tolerance::PI) < 1e-9);
+    for (const BRep& shape : shapes)
+        for (const BRepEdge& e : shape.m_edges)
+            MINI_CHECK(e.tolerance < 1e-8);
+}
 MINI_TEST("FileStep", "BRep Read Circles Whose Curves Run A Period From Their Pcurves") {
     // a fillet of revolution about a hole, its profile a B-spline over [4.958, 2 pi]: the original curves of two meridian circles run over [-1.325, 0], and the
     // refit of their pcurves took its guesses from the pcurves outside their span; one fell on another branch and the edge 1e16 off

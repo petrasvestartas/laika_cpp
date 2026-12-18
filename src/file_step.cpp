@@ -2906,6 +2906,48 @@ static void domain_loops(std::vector<Loop>& loops, const NurbsSurface& srf, doub
     }
 }
 
+/// A clamped surface closed in d over the period tau, split at m and joined the other way round: the same surface over [m, m + tau]; invalid where the rows that meet differ in weight.
+static NurbsSurface seam_moved(const NurbsSurface& srf, int d, double m, double tau) {
+
+    const auto [left, right] = srf.split(d, m);
+
+    if (!left.is_valid() || !right.is_valid())
+        return NurbsSurface();
+
+    const int nr = right.cv_count(d);
+    const int n = nr + left.cv_count(d) - 1;
+    const int across = srf.cv_count(1 - d);
+    NurbsSurface out(3, srf.is_rational(), srf.order(0), srf.order(1), d == 0 ? n : across, d == 0 ? across : n);
+    out.m_nurbsknot[1 - d] = srf.m_nurbsknot[1 - d];
+    out.m_nurbsknot[d] = right.m_nurbsknot[d];
+
+    for (size_t i = srf.order(d) - 1; i < left.m_nurbsknot[d].size(); i++)
+        out.m_nurbsknot[d].push_back(left.m_nurbsknot[d][i] + tau);
+
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < across; j++) {
+            const NurbsSurface& from = i < nr ? right : left;
+            const int k = i < nr ? i : i - nr + 1;
+            double c[4] = {0.0, 0.0, 0.0, 0.0};
+            double e[4] = {0.0, 0.0, 0.0, 0.0};
+            from.get_cv_4d(d == 0 ? k : j, d == 0 ? j : k, c[0], c[1], c[2], c[3]);
+
+            if (i == nr - 1) {
+                left.get_cv_4d(d == 0 ? 0 : j, d == 0 ? j : 0, e[0], e[1], e[2], e[3]);
+
+                if (std::abs(c[3] - e[3]) > 1e-9 * std::abs(c[3]))
+                    return NurbsSurface();
+
+                for (int q = 0; q < 3; q++)
+                    c[q] = 0.5 * (c[q] + e[q]);
+            }
+
+            out.set_cv_4d(d == 0 ? i : j, d == 0 ? j : i, c[0], c[1], c[2], c[3]);
+        }
+
+    return out.is_valid() ? out : NurbsSurface();
+}
+
 /// Shift each inner loop by whole u periods onto the outer loop's u window.
 static void center_inner_loops(std::vector<Loop>& loops, double tau_u) {
 
@@ -5557,6 +5599,48 @@ public:
         return pc;
     }
 
+    /// A clamped B-spline surface closed in a direction where a pcurve of the face runs on past where it closes: OCCT reads it periodic (StepToTopoDS_TranslateFace,
+    /// ShapeCustom_Surface::ConvertToPeriodic), so its seam moves to the middle of the widest strip the face's pcurves leave, where it crosses none.
+    NurbsSurface seam_off_pcurves(const std::vector<int>& bound_refs, int surface_ref, bool same_sense, const NurbsSurface& srf) {
+        NurbsSurface out = srf;
+        const auto [tau_u, tau_v] = surface_periods(srf);
+        for (int d = 0; d < 2; d++) {
+            const double tau = d == 0 ? tau_u : tau_v;
+            const double s0 = srf.domain(d).first;
+            if (!(tau > 0.0) || !srf.is_clamped(d, 2)) continue;
+            std::vector<std::pair<double, double>> spans;
+            bool past = false;
+            for (int bid : bound_refs)
+                if (const std::optional<Bound> b = bound_loop(r, bid))
+                    for (const std::pair<int, bool>& use : bound_uses(r, *b, same_sense))
+                        for (const NurbsCurve& pc : r.original_pcurves(edge_geom_id(r, use.first), surface_ref, brep.m_curves_3d[brep.m_edges[get_edge(use.first)].curve_3d_index].nurbs())) {
+                            double lo = 1e300;
+                            double hi = -1e300;
+                            for (const Point& p : sample_nurbs(pc, 48))
+                                lo = std::min(lo, p[d]), hi = std::max(hi, p[d]);
+                            const double shift = tau * std::floor((0.5 * (lo + hi) - s0) / tau);
+                            lo -= shift;
+                            hi -= shift;
+                            past = past || lo < s0 - 1e-9 * tau || hi > s0 + tau + 1e-9 * tau;
+                            for (const double k : {-tau, 0.0, tau})
+                                spans.push_back({lo + k, hi + k});
+                        }
+            if (!past) continue;
+            std::sort(spans.begin(), spans.end());
+            double reach = spans[0].second;
+            double widest = 0.0;
+            double mid = 0.0;
+            for (const auto& [lo, hi] : spans) {
+                if (lo - reach > widest) widest = lo - reach, mid = 0.5 * (lo + reach);
+                reach = std::max(reach, hi);
+            }
+            if (widest > 0.0)
+                if (const NurbsSurface moved = seam_moved(out, d, mid - tau * std::floor((mid - s0) / tau), tau); moved.is_valid())
+                    out = moved;
+        }
+        return out;
+    }
+
     /// Loops of a face on a plane or B-spline surface: uv seeds of each edge use in curve order, exact pcurves under an affine projector or certified from the file.
     void projected_loops(
         const std::vector<int>& bound_refs,
@@ -6264,7 +6348,7 @@ public:
         }
 
         const Proj proj = r.get_projector(surface_ref);
-        const NurbsSurface proj_srf = proj.kind == 0 ? r.fill_surface(surface_ref, 0, 1, 0, 1) : NurbsSurface();
+        const NurbsSurface proj_srf = proj.kind == 0 ? seam_off_pcurves(bound_refs, surface_ref, same_sense, r.fill_surface(surface_ref, 0, 1, 0, 1)) : NurbsSurface();
 
         if (proj.kind == 0 && !proj_srf.is_valid()) {
             const StepEntity* e = r.get(surface_ref);
