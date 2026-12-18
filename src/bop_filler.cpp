@@ -2400,6 +2400,8 @@ struct Filler {
                 }
                 if (r.alike)
                     ds.alike_faces.insert({ia, ib});
+                if (r.unwalked)
+                    ds.unwalked_faces.insert({ia, ib});
                 const std::vector<int> loop = loops(r.curves);
                 std::map<int, Point> origins;
                 // PutBoundPaveOnCurve: the start of a section walked over a freeform face is a vertex where it lies in both faces, whatever else meets the section.

@@ -3042,6 +3042,14 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
             }
             return false;
         };
+        // Whether a seed lies on none of the sections, as far as the surfaces' angle there blurs it: they touch there, or cross along a section the closed
+        // form or the walk did not draw, as surfaces cross that run along each other but for a turn too flat to walk
+        const auto unwalked = [&](const std::vector<std::pair<Node, double>>& found) {
+            return std::any_of(found.begin(), found.end(), [&](const std::pair<Node, double>& seed) {
+                const double reach = std::max({100 * c.tol, 1e-6 * c.size, 2.0 * c.tol / std::max(seed.second, c.flat)});
+                return std::none_of(result.curves.begin(), result.curves.end(), [&](const Curve& cv) { return curve_reaches(cv.curve, P3(seed.first.p), reach + cv.tolerance); });
+            });
+        };
         if (exact_algebraic(sa, sb, tol)) {
             try {
                 bool whole = closed_form(c, result);
@@ -3103,8 +3111,10 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
                         on = curve_reaches(result.curves[k].curve, P3(found[i].first.p), reach);
                     whole = on;
                 }
-                if (whole)
+                if (whole) {
+                    result.unwalked = unwalked(found);
                     return result;
+                }
             } catch (const std::exception&) {
             }
             result = {};
@@ -3118,6 +3128,7 @@ Result intersect(const BRep& a, int face_a, const BRep& b, int face_b, double fu
             // A plane's sections IntPatch has in closed form: they are not walked.
             if (!(c.a.analytic && c.a.form.kind() == Surface::Kind::Plane) && !(c.b.analytic && c.b.form.kind() == Surface::Kind::Plane))
                 cut_origins(c, result.curves);
+            result.unwalked = unwalked(found);
         }
     } catch (const std::exception&) {
     }

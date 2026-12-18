@@ -171,6 +171,7 @@ struct DS {
     std::array<int, 2> vertex_offset{}, edge_offset{}, face_offset{};
     std::vector<std::array<int, 2>> same_domain_faces; // DS faces of FF pairs on one surface
     std::set<std::array<int, 2>> alike_faces; // those of freeform pairs that run along each other, of which FF draws no section
+    std::set<std::array<int, 2>> unwalked_faces; // those of pairs where the surfaces meet at a point on none of the sections FF drew
     std::vector<std::array<int, 3>> ef_vertices; // DS edge, DS face and the vertex made where the edge crosses the face (BOPDS_InterfEF::IndexNew)
     std::map<std::pair<int, int>, Span> pcurves; // (block, DS face) -> pcurve of an In or Sc block, along the block
     std::vector<std::string> log; // interferences that were found but not used, and refused geometry

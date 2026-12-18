@@ -33,6 +33,7 @@ struct Point {
 struct Result {
     bool same_domain = false;
     bool alike = false; // freeform faces that run along each other and may cross in ripples: no section of them is drawn
+    bool unwalked = false; // a point where the surfaces meet lies on no section: they touch there, or cross along a section neither a closed form nor the walk drew
     bool certified = false;
     std::vector<Curve> curves;
     std::vector<Point> points;

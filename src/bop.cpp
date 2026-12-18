@@ -661,11 +661,14 @@ struct Builder {
                 pieces[k].state = in > 0 && out > 0 && votes[k][0] != votes[k][1] ? (votes[k][0] > votes[k][1] ? 1 : -1) : state == 1 ? 1 : -1;
         }
         // Where an edge crosses a face and no section passes, a section ends inside a piece, or faces part between their bounds, pieces may reach across the other operand uncut: each is asked again, at several places and on every edge the other operand does not touch.
-        // So may a piece of a face FF drew no section with, taking the two to lie on each other, that lies off the other face on both sides: that one is asked again.
+        // So may a piece of a face FF drew no section with, taking the two to lie on each other, or of one it found the other meeting at a point on none of
+        // its sections, that lies off the other face on both sides: that one is asked again.
         std::map<int, std::vector<int>> unsectioned;
         for (const auto& [x, y] : ds.same_domain_faces)
             unsectioned[x].push_back(y), unsectioned[y].push_back(x);
         for (const auto& [x, y] : ds.alike_faces)
+            unsectioned[x].push_back(y), unsectioned[y].push_back(x);
+        for (const auto& [x, y] : ds.unwalked_faces)
             unsectioned[x].push_back(y), unsectioned[y].push_back(x);
         const auto uncut_across = [&](const Piece& piece) {
             const auto paired = unsectioned.find(piece.face);

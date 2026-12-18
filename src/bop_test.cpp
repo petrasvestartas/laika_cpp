@@ -833,6 +833,38 @@ MINI_TEST("BRep BOP", "Tops Crossing Where They Run Along Each Other") {
     MINI_CHECK(honest(a, b, bop::Operation::ReverseDifference, 1.29601168, 1e-3));
 }
 
+/// A ring between radii 40 and 45 from 10 to 14 up, its outer corners rounded by 1.5, swept about z over an angle in degrees whose gap faces +x
+static BRep rounded_ring(double angle) {
+    const double h = 1.5 * std::sqrt(0.5);
+    const Point p0(40, 0, 10), p1(43.5, 0, 10), p2(45, 0, 11.5), p3(45, 0, 12.5), p4(43.5, 0, 14), p5(40, 0, 14);
+    const BRep ring = brep_sweep::revolve(brep_sweep::face({Curve::line(p0, p1), brep_sweep::arc(p1, Point(43.5 + h, 0, 11.5 - h), p2), Curve::line(p2, p3),
+        brep_sweep::arc(p3, Point(43.5 + h, 0, 12.5 + h), p4), Curve::line(p4, p5), Curve::line(p5, p0)}), Point(0, 0, 0), Vector(0, 0, 1), angle * Tolerance::PI / 180);
+    return ring.transformed(Xform::rotation_z(0.5 * (360 - angle), true));
+}
+
+/// What moving that ring by d along x sweeps, to first order: d times the area over which the lines along x pass in and out of it, twice where they cross
+/// the hole but not the gap, once elsewhere within its outline (twice 45 by 1 and twice 43.5 by 1.5 and a quarter of the circle of 1.5)
+static double rounded_ring_swept(double angle, double d) {
+    const double outline = 45 + 2 * (43.5 * 1.5 + Tolerance::PI * 1.5 * 1.5 / 4);
+    return d * (2 * 40 * 4 + 2 * outline - 2 * 40 * 4 * std::sin(0.5 * (360 - angle) * Tolerance::PI / 180));
+}
+
+MINI_TEST("BRep BOP", "Rounded Rings Whose Tori Cross Too Flat To Walk") {
+    // The ring over 340 degrees and itself moved 1e-5 along x and tilted by 1e-10 about y: their tori cross where they pass the plane half way between the
+    // axes, at the move over the radius (2.2e-7 radians), too flat to walk from the seeds there, and FF drew only the circle where the tubes touch. The
+    // tori reached across the moved ring uncut, and every result lost the crescent along the outer half at -x (1e-5 by twice the outline, 0.00358). The
+    // seeds lie on no section: FF says so, and the pieces of those faces that lie off the other face on both sides are asked again.
+    const BRep a = rounded_ring(340);
+    BRep b = moved(a, 1e-5, 0, 0);
+    b.transform(Xform::rotation_y(1e-10));
+    const double whole = a.volume_exact(1e-9), swept = rounded_ring_swept(340, 1e-5);
+    for (const auto& [operation, volume] : {std::pair{bop::Operation::Intersection, whole - swept}, std::pair{bop::Operation::Union, whole + swept}}) {
+        bop::Report report;
+        const BRep result = bop::apply(a, b, operation, 1e-7, &report);
+        MINI_CHECK(!report.failure.empty() || std::abs(result.volume_exact(1e-9) - volume) < 0.1 * swept);
+    }
+}
+
 MINI_TEST("BRep BOP", "Vertex Covering Where Its Pcurves Cross") {
     // CorrectWires: a pcurve that leaves its vertex across its neighbour's meets it again two ninths along, and the vertex grows to hold that crossing. One that leaves along an ellipse inside the circle its neighbour runs on crosses nothing, though their chords do.
     BRep b = BRep::from_polylines({Polyline(std::vector<Point>{Point(0, 0, 0), Point(4, 0, 0), Point(4, 4, 0), Point(0, 4, 0), Point(0, 0, 0)})});
