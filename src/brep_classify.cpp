@@ -238,6 +238,11 @@ State face_state(const brep_face_boundary::Result& boundary, const std::vector<s
     return State::Inside;
 }
 
+/// A surface whose domain runs more than a turn meets the ray a turn on at the same point, crossing the same way: there it is crossed once.
+bool crossed(const RayResult& result, int face, int crossing, const Point& point, double tolerance) {
+    return std::any_of(result.hits.begin(), result.hits.end(), [&](const RayHit& h) { return h.face == face && h.crossing == crossing && h.point.distance(point) <= tolerance; });
+}
+
 bool append_hit(RayResult& result, const Solid& solid, int face,
     const surface_ray::Root& root, const RayFrame& frame) {
     const BRep& brep = solid.brep;
@@ -262,7 +267,8 @@ bool append_hit(RayResult& result, const Solid& solid, int face,
     if (trim == State::Outside)
         return true;
     const int crossing = solid.faces[face].orientation == BRepOrientation::Reversed ? -root.crossing : root.crossing;
-    result.hits.push_back({root.point, root.distance, root.u, root.v, face, crossing, trim, root.distance_enclosure});
+    if (!crossed(result, face, crossing, root.point, frame.tolerance))
+        result.hits.push_back({root.point, root.distance, root.u, root.v, face, crossing, trim, root.distance_enclosure});
     return true;
 }
 
@@ -732,7 +738,8 @@ void intersect_face_native(RayResult& result, const Solid& solid, int face, cons
         if (trim == State::Outside)
             continue;
         const int crossing = solid.faces[face].orientation == BRepOrientation::Reversed ? -root.crossing : root.crossing;
-        result.hits.push_back({root.point, root.distance, uv[0], uv[1], face, crossing, trim, root.distance_enclosure});
+        if (!crossed(result, face, crossing, root.point, frame.tolerance))
+            result.hits.push_back({root.point, root.distance, uv[0], uv[1], face, crossing, trim, root.distance_enclosure});
     }
 }
 

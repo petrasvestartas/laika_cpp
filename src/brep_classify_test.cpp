@@ -528,6 +528,28 @@ MINI_TEST("BRep Native Classification", "A Turn Within Knot Spans Between Two Ev
         MINI_CHECK(brep_classify::face_uv(prepared, 0, uv, 1e-7) == brep_classify::face_uv(shape, 0, uv, 1e-7));
 }
 
+MINI_TEST("BRep Native Classification", "A Ray Meets A Surface Once Where Its Domain Runs More Than A Turn") {
+    // The cylinder's domain runs a turn and one more radian: the ray through the patch at u 0.5 meets it there and a turn on, at one point, which crosses once.
+    BRep shape;
+    const Surface cylinder = Surface::revolution(Point(0, 0, 0), Vector(0, 0, 1), Curve(NurbsCurve::create(false, 1, {Point(1, 0, 0), Point(1, 0, 1)})), 0.0, 2.0 * std::numbers::pi + 1.0);
+    const int support = shape.add_surface(cylinder);
+    const std::vector<Point> uv = {Point(0.2, 0.2, 0), Point(0.8, 0.2, 0), Point(0.8, 0.8, 0), Point(0.2, 0.8, 0)};
+    for (const Point& q : uv)
+        shape.add_vertex(cylinder.point_at(q[0], q[1]));
+    std::vector<BRepRef> edges;
+    for (int i = 0; i < 4; ++i) {
+        const Point& a = uv[i];
+        const Point& b = uv[(i + 1) % 4];
+        const int edge = shape.add_edge(shape.add_curve_3d(NurbsCurve::create(false, 1, {cylinder.point_at(a[0], a[1]), cylinder.point_at(b[0], b[1])})), i, (i + 1) % 4);
+        shape.add_pcurve(edge, support, shape.add_curve_2d(NurbsCurve::create(false, 1, {a, b})));
+        edges.push_back({edge, BRepOrientation::Forward});
+    }
+    shape.add_face(support, {{shape.add_wire(edges), BRepOrientation::Forward}});
+    const brep_classify::Solid prepared(shape, 1e-7, true);
+    const Point at = cylinder.point_at(0.5, 0.5);
+    const brep_classify::RayResult r = brep_classify::ray(prepared, Point(2.0 * at[0], 2.0 * at[1], 0.5), Vector(-at[0], -at[1], 0.0), 1e-7);
+    MINI_CHECK(r.complete && std::count_if(r.hits.begin(), r.hits.end(), [](const brep_classify::RayHit& h) { return h.face == 0; }) == 1);
+}
 MINI_TEST("BRep Native Classification", "Prepared Solid Answers As The Model") {
     const std::vector<BRep> shapes = {BRep::create_box(2, 2, 2), BRep::create_sphere(1.0), BRep::create_torus(1.0, 0.25),
         BRep::create_block_with_hole(2, 2, 1, 0.3).transformed(Xform::rotation(Vector(1, 2, 3), 0.7))};
