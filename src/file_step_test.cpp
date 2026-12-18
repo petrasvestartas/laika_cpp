@@ -2242,4 +2242,28 @@ MINI_TEST("FileStep", "BRep Read Line Beside Its Vertex Stays Where It Is") {
         MINI_CHECK(moved == corners - 1);
     }
 }
+
+MINI_TEST("FileStep", "BRep Read Two Half Cones Whose Apex Vertex Lies Beside The Apex") {
+    // The lines from the base to the apex are the file's: they end 1.85e-7 down their generators, short of a vertex 7.5e-7 beside the apex. Within the file's
+    // uncertainty that vertex is the apex all the same: the angle is free there (ShapeFix_Wire::FixShifted) and a degenerated edge closes each half (FixDegenerated).
+    const std::vector<BRep> read = step_read_text(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        "#1=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-06),$,'','');\n"
+        "#2=CARTESIAN_POINT('',(0.,0.,0.));#3=DIRECTION('',(0.,0.,1.));#4=DIRECTION('',(1.,0.,0.));#5=AXIS2_PLACEMENT_3D('',#2,#3,#4);\n"
+        "#6=CONICAL_SURFACE('',#5,6.,1.0471975511965976);#7=PLANE('',#5);#8=CIRCLE('',#5,6.);\n"
+        "#9=CARTESIAN_POINT('',(0.,-6.,0.));#10=CARTESIAN_POINT('',(0.,6.,0.));#11=CARTESIAN_POINT('',(6.5E-07,0.,-3.4641012451377545));\n"
+        "#12=DIRECTION('',(0.,0.8660254037844386,-0.5));#13=DIRECTION('',(0.,-0.8660254037844386,-0.5));#14=VECTOR('',#12,1.);#15=VECTOR('',#13,1.);\n"
+        "#16=LINE('',#9,#14);#17=LINE('',#10,#15);#18=VERTEX_POINT('',#9);#19=VERTEX_POINT('',#10);#20=VERTEX_POINT('',#11);\n"
+        "#21=EDGE_CURVE('',#18,#19,#8,.T.);#22=EDGE_CURVE('',#19,#18,#8,.T.);#23=EDGE_CURVE('',#18,#20,#16,.T.);#24=EDGE_CURVE('',#19,#20,#17,.T.);\n"
+        "#25=ORIENTED_EDGE('',*,*,#21,.T.);#26=ORIENTED_EDGE('',*,*,#22,.T.);#27=ORIENTED_EDGE('',*,*,#23,.T.);#28=ORIENTED_EDGE('',*,*,#24,.F.);\n"
+        "#29=ORIENTED_EDGE('',*,*,#21,.F.);#30=ORIENTED_EDGE('',*,*,#24,.T.);#31=ORIENTED_EDGE('',*,*,#23,.F.);#32=ORIENTED_EDGE('',*,*,#22,.F.);\n"
+        "#33=EDGE_LOOP('',(#25,#26));#34=EDGE_LOOP('',(#27,#28,#29));#35=EDGE_LOOP('',(#30,#31,#32));\n"
+        "#36=FACE_OUTER_BOUND('',#33,.T.);#37=FACE_OUTER_BOUND('',#34,.T.);#38=FACE_OUTER_BOUND('',#35,.T.);\n"
+        "#39=ADVANCED_FACE('',(#36),#7,.T.);#40=ADVANCED_FACE('',(#37),#6,.T.);#41=ADVANCED_FACE('',(#38),#6,.T.);\n"
+        "#42=CLOSED_SHELL('',(#39,#40,#41));#43=MANIFOLD_SOLID_BREP('',#42);\nENDSEC;\nEND-ISO-10303-21;\n",
+        "half_cones.step");
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid() && read[0].face_count() == 3);
+    MINI_CHECK(std::count_if(read[0].m_edges.begin(), read[0].m_edges.end(), [](const BRepEdge& e) { return e.degenerated; }) == 2);
+    MINI_CHECK(std::abs(read[0].volume_exact() - 12.0 * std::numbers::pi * 6.0 / std::tan(std::numbers::pi / 3.0)) < 1e-6);
+}
 }

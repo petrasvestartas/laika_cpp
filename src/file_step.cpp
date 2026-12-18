@@ -975,6 +975,21 @@ static Point an_eval(const AnFace& an, double s, double t) {
     return axis_point(an.a, r * cs, r * sn, an.r2 * st);
 }
 
+/// ShapeAnalysis_Surface::IsDegenerated(P3d, preci): the apex of a cone, a pole of a sphere or a point where a torus meets its axis lies within preci of p.
+static bool an_pole_near(const AnFace& an, const Point& p, double preci) {
+
+    std::vector<double> ts;
+
+    if (an.kind == 3 && std::sin(an.r2) != 0.0)
+        ts = {-an.radius / std::sin(an.r2)};
+    else if (an.kind == 4)
+        ts = {-PI_2, PI_2};
+    else if (an.kind == 5 && std::abs(an.radius) <= std::abs(an.r2))
+        ts = {-std::acos(-an.radius / an.r2), std::acos(-an.radius / an.r2)};
+
+    return std::any_of(ts.begin(), ts.end(), [&](double t) { return an_eval(an, 0.0, t).distance(p) <= preci; });
+}
+
 /// Kernel NURBS window of an analytic surface: nsu quarter arcs from quarter su0 in u; v is linear on [t0, t1] for cylinder and cone, nsv quarter arcs from sv0 for sphere and torus.
 static NurbsSurface build_analytic_nurbs(const AnFace& an, int su0, int nsu, double t0, double t1, int sv0, int nsv) {
 
@@ -3123,12 +3138,12 @@ static bool seamed(const Loop& lp) {
 }
 
 /// Edges of a loop shifted by whole turns so each meets the one before, from an edge leaving a pole or apex on: the angle is free there, so the loop closes through it.
-/// An outer loop runs counterclockwise.
-static void align_at_poles(Loop& lp, const AnFace& an, bool outer, bool fallback_lune = false) {
+/// An outer loop runs counterclockwise; a use leaves a pole where its vertex lies at one (ShapeFix_Wire::FixShifted) or its samples start there.
+static void align_at_poles(Loop& lp, const AnFace& an, bool outer, bool fallback_lune, const std::function<bool(const LoopEdge&)>& leaves_pole) {
 
     const size_t count = lp.edges.size();
     const auto start = [&](size_t k) { return lp.edges[k].reversed ? lp.edges[k].uv.back() : lp.edges[k].uv.front(); };
-    const auto at_pole = [&](size_t k) { return !std::get<2>(an_st_of(an, an_eval(an, start(k)[0], start(k)[1]))); };
+    const auto at_pole = [&](size_t k) { return leaves_pole(lp.edges[k]) || !std::get<2>(an_st_of(an, an_eval(an, start(k)[0], start(k)[1]))); };
     size_t first = 0;
 
     while (first < count && !at_pole(first))
@@ -3159,7 +3174,7 @@ static void align_at_poles(Loop& lp, const AnFace& an, bool outer, bool fallback
 }
 
 /// Chart polyline of every edge of a loop, shifted by whole periods so consecutive edges of a projected loop meet, except at a pole or apex where u is free.
-static std::vector<std::vector<Point>> analytic_chains(const Loop& lp, const AnFace& an, const Window& w) {
+static std::vector<std::vector<Point>> analytic_chains(const Loop& lp, const AnFace& an, const Window& w, const std::function<bool(const LoopEdge&)>& leaves_pole) {
 
     const double period = 4.0;
     std::vector<std::vector<Point>> chains;
@@ -3179,7 +3194,7 @@ static std::vector<std::vector<Point>> analytic_chains(const Loop& lp, const AnF
     for (size_t k = 1; lp.projected && k < chains.size(); k++) {
         const Point& st = lp.edges[k].reversed ? lp.edges[k].uv.back() : lp.edges[k].uv.front();
 
-        if (chains[k].empty() || chains[k - 1].empty() || !std::get<2>(an_st_of(an, an_eval(an, st[0], st[1]))))
+        if (chains[k].empty() || chains[k - 1].empty() || leaves_pole(lp.edges[k]) || !std::get<2>(an_st_of(an, an_eval(an, st[0], st[1]))))
             continue;
 
         const int n = (int)std::round((chains[k - 1].back()[0] - chains[k].front()[0]) / period);
@@ -5111,8 +5126,15 @@ public:
         loops.insert(loops.begin(), whole);
     }
 
-    /// Loops of an analytic face, each edge use with canonical (s, t) samples of its curve unwrapped along the traversal; inner loops shifted by whole turns onto the outer one.
-    std::vector<Loop> analytic_loops(const std::vector<int>& bound_refs, bool same_sense, const AnFace& an) {
+    /// ShapeFix_Wire::FixShifted: whether a use leaves a vertex that lies within the precision or its tolerance of a pole or apex (ShapeAnalysis_Surface::DegeneratedValues).
+    bool leaves_pole(const AnFace& an, const LoopEdge& le, double precision) const {
+        const BRepEdge& e = brep.m_edges[le.edge_idx];
+        const int vertex = le.reversed ? e.end_vertex : e.start_vertex;
+        return an_pole_near(an, brep.m_vertices[vertex].point, std::max(precision, vertex_tolerance(vertex)));
+    }
+
+    /// Loops of an analytic face, each edge use with canonical (s, t) samples of its curve unwrapped along the traversal; inner loops shifted by whole turns onto the outer one; precision is ShapeFix's on the face.
+    std::vector<Loop> analytic_loops(const std::vector<int>& bound_refs, bool same_sense, const AnFace& an, double& precision) {
 
         std::vector<Loop> loops;
 
@@ -5146,8 +5168,9 @@ public:
         }
 
         const bool none_outer = std::none_of(loops.begin(), loops.end(), [](const Loop& lp) { return lp.is_outer; });
+        precision = face_precision(loops);
         for (Loop& lp : loops)
-            align_at_poles(lp, an, lp.is_outer || bound_refs.size() == 1, none_outer);
+            align_at_poles(lp, an, lp.is_outer || bound_refs.size() == 1, none_outer, [&](const LoopEdge& le) { return leaves_pole(an, le, precision); });
 
         join_seamless(loops, an, bound_refs);
         add_natural_bound(loops, an, bound_refs);
@@ -5159,9 +5182,9 @@ public:
     }
 
     /// Fitted pcurves of one loop in the chart, plus a degenerated edge across each pole or apex gap between consecutive edges.
-    std::vector<PendingEdge> analytic_pending(const Loop& lp, const AnFace& an, const Window& w, const NurbsSurface& srf) {
+    std::vector<PendingEdge> analytic_pending(const Loop& lp, const AnFace& an, const Window& w, const NurbsSurface& srf, double precision) {
 
-        const std::vector<std::vector<Point>> chains = analytic_chains(lp, an, w);
+        const std::vector<std::vector<Point>> chains = analytic_chains(lp, an, w, [&](const LoopEdge& le) { return leaves_pole(an, le, precision); });
         const Preimage pre = [&](const Point& p, const Point& guess) { return analytic_uv(an, w, p, guess); };
         std::vector<PendingEdge> pl;
 
@@ -5187,16 +5210,21 @@ public:
 
             const Point pa = chart_eval(an, w, a2);
             const Point pb = chart_eval(an, w, b2);
+            const Point pm = chart_eval(an, w, Point(0.5 * (a2[0] + b2[0]), 0.5 * (a2[1] + b2[1]), 0.0));
+            const double held = vertex_tolerance(vertex), reach = precision < held ? 2.0 * held : precision;
 
+            // ShapeFix_Wire::FixDegenerated (ShapeAnalysis_Wire::CheckDegenerated): a degenerated edge only where the vertex lies within its reach of a pole or an apex
+            // and the gap's ends and middle within it of each other (ShapeAnalysis_Surface::IsDegenerated).
             if (std::abs(a2[0] - b2[0]) + std::abs(a2[1] - b2[1]) <= 1e-12 * (1.0 + std::abs(a2[0]) + std::abs(a2[1])) ||
-                pa.distance(pb) > (an.radius + std::abs(an.r2) + 1.0) * 1e-9)
+                std::max({pa.distance(pb), pm.distance(pa), pm.distance(pb)}) > reach || !an_pole_near(an, brep.m_vertices[vertex].point, reach))
                 continue;
 
-            // ShapeFix_Wire::FixLacking with ShapeAnalysis_Surface::IsDegenerated: a degenerated edge only where the surface is singular (a pole or an apex).
-            if (chart_eval(an, w, Point(a2[0] + 1e-6, a2[1], 0)).distance(pa) > 1e-12 * (an.radius + 1.0))
-                continue;
+            // With no curve of its own the edge is its vertex: where the pcurve strays beyond the vertex's tolerance, at the 23 points our check holds it at, its tolerance reaches it.
+            double off = 0.0;
+            for (int k = 0; k <= 22; ++k)
+                off = std::max(off, chart_eval(an, w, Point(a2[0] + (b2[0] - a2[0]) * k / 22, a2[1] + (b2[1] - a2[1]) * k / 22, 0.0)).distance(brep.m_vertices[vertex].point));
 
-            out.push_back({brep.add_edge(-1, vertex, vertex), false, polyline_nurbs({a2, b2}, 2)});
+            out.push_back({brep.add_edge(-1, vertex, vertex, off > held ? off : 0.0), false, polyline_nurbs({a2, b2}, 2)});
         }
 
         return out;
@@ -5205,7 +5233,8 @@ public:
     /// Face on a cylinder, cone, sphere or torus: the exact kernel window of its loops with pcurves fitted in it.
     void add_face_analytic(const std::vector<int>& bound_refs, bool same_sense, const AnFace& an) {
 
-        std::vector<Loop> loops = analytic_loops(bound_refs, same_sense, an);
+        double precision = 0.0;
+        std::vector<Loop> loops = analytic_loops(bound_refs, same_sense, an, precision);
         const std::optional<Window> w = analytic_window(loops, an);
 
         if (!w)
@@ -5223,7 +5252,7 @@ public:
         std::vector<std::vector<PendingEdge>> pending;
 
         for (const Loop& lp : loops) {
-            pending.push_back(analytic_pending(lp, an, *w, srf));
+            pending.push_back(analytic_pending(lp, an, *w, srf, precision));
             for (const PendingEdge& use : pending.back())
                 hold(use, srf);
         }
