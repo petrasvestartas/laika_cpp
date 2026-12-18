@@ -51,6 +51,7 @@ struct Piece {
     std::vector<int> images;
     int state = -1;
     int twin = -1;
+    int side = 0; // where it lies off a piece with the same bounds on one side only: inside (1) or outside (-1) the other operand
     Point uv, point;
     bool has_point = false;
     mutable std::optional<Region> region;
@@ -410,10 +411,57 @@ struct Builder {
                             continue;
                         }
                     }
+                    if (const int part = apart(a, b)) {
+                        parted = parted || part > 1;
+                        continue;
+                    }
                     a.twin = list[j];
                     b.twin = list[i];
                     a.state = b.state = 0;
                 }
+    }
+
+    /// Whether pieces with the same bounds lie apart as faces of one surface do not (what their edges grew to holds the edges together, not the faces): 1 where one lies off the other on one side only by more than their faces' own tolerances, the fuzzy value and 1e-6, and each takes the side of the other's face where it lies; 2 where they cross each other and lie apart by more than their bounds allow, unless they are faces of one shape whose ripple holds no more between them than that.
+    int apart(Piece& a, Piece& b) {
+        if (!sample(a))
+            return 0;
+        const Face &fa = ds.faces[a.face], &fb = ds.faces[b.face];
+        const Surface& sb = ds.surface_of(fb);
+        const double slack = std::max(ds.fuzzy, 1e-7) + 1e-6, tight = fa.tolerance + fb.tolerance + slack, own = loose(a) + loose(b) + slack;
+        bool over = false, under = false, above = false, below = false;
+        for (const Point& p : places(a)) {
+            const auto [u, v] = sb.closest_parameters(p);
+            const double off = (p - sb.point_at(u, v)).dot(sb.normal_at(u, v).normalized());
+            over = over || off > own;
+            under = under || off < -own;
+            above = above || off > tight;
+            below = below || off < -tight;
+        }
+        if ((!over && !under && above == below) || (over && under && ds.alike_faces.count({a.face, b.face}) && within(a, sb, own)))
+            return 0;
+        if (above && below)
+            return 2;
+        const auto outward = [&](const Face& f, const Surface& s, const Point& p) {
+            const auto [u, v] = s.closest_parameters(p);
+            const double off = (p - s.point_at(u, v)).dot(s.normal_at(u, v).normalized());
+            return ds.brep(f.operand).face_orientation(f.local) == BRepOrientation::Reversed ? -off : off;
+        };
+        a.side = (ds.brep(fb.operand).face_orientation(fb.local) == BRepOrientation::Reversed) == above ? 1 : -1;
+        if (sample(b))
+            if (const double off = outward(fa, ds.surface_of(fa), b.point); std::abs(off) > tight)
+                b.side = off > 0.0 ? -1 : 1;
+        return 1;
+    }
+
+    /// How far a piece may lie off its surface: its face's tolerance, or that of its tightest edge as the operand gave it where all of them are looser
+    double loose(const Piece& piece) const {
+        const Face& f = ds.faces[piece.face];
+        double tightest = 1e300;
+        for (int image : piece.images)
+            for (int k : ds.family(image))
+                if (const PaveBlock& block = ds.blocks[k]; block.edge >= 0 && ds.edges[block.edge].operand == f.operand)
+                    tightest = std::min(tightest, ds.edges[block.edge].tolerance);
+        return tightest < 1e300 ? std::max(f.tolerance, tightest) : f.tolerance;
     }
 
     std::vector<std::array<int, 2>> faint_votes;
@@ -556,6 +604,10 @@ struct Builder {
             // Shared edges that all say the same decide, as they would against the point classifier: it is asked only where they are silent or split.
             if ((in > 0) != (out > 0))
                 state = in > 0 ? 1 : -1;
+            // A piece off one with the same bounds on one side only is where it lies off that one's face.
+            for (int k : group)
+                if (state == 2 && pieces[k].side != 0)
+                    state = pieces[k].side;
             for (size_t i = 0; i < group.size() && i < 4 && state == 2; ++i) {
                 Piece& piece = pieces[group[i]];
                 if (!sample(piece))

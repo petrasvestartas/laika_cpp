@@ -54,6 +54,15 @@ bool honest(const BRep& a, double x, double y, double z, bop::Operation operatio
     return honest(a, moved(a, x, y, z), operation, volume, slack);
 }
 
+/// A body whose edges and vertices hold at least a tolerance
+BRep loosened(BRep body, double tolerance) {
+    for (BRepEdge& edge : body.m_edges)
+        edge.tolerance = std::max(edge.tolerance, tolerance);
+    for (BRepVertex& vertex : body.m_vertices)
+        vertex.tolerance = std::max(vertex.tolerance, tolerance);
+    return body;
+}
+
 /// A tube with a radial hole, and the same with the mouth of the hole in its bore fitted again and held no closer than stated
 std::array<BRep, 2> bored(double radius, double held, double seam) {
     const BRep tube = bop::apply(BRep::create_cylinder(3, 1), moved(BRep::create_cylinder(2, 2), 0, 0, -0.5), bop::Operation::Difference);
@@ -2001,6 +2010,35 @@ MINI_TEST("BRep BOP", "Turned Ball Moved By Seven Microns") {
     // Nothing left of the second says it lies in the first: a cap of it lies outside, past the tolerances, and says otherwise.
     const BRep ball = BRep::create_sphere(10).transformed(Xform::rotation(Vector(1, 2, 3), 30, true));
     MINI_CHECK(honest(ball, 6e-6, 3e-6, -1.5e-6, bop::Operation::ReverseDifference, Tolerance::PI * 100 * std::sqrt(36 + 9 + 2.25) * 1e-6, 1e-4));
+}
+
+MINI_TEST("BRep BOP", "Turned Cylinder Moved By Seven Microns") {
+    // Where the rims cross, their vertices grow over the move: the halves of the rims on one side of the crossings are one edge, those on the other side are not. The sides are no twins on the one side either, and the sliver there is kept as the other.
+    const BRep cylinder = BRep::create_cylinder(5, 10).transformed(Xform::rotation(Vector(1, 2, 3), 30, true));
+    MINI_CHECK(honest(cylinder, 6e-6, 3e-6, -1.5e-6, bop::Operation::Difference, 2 * 5 * 10 * std::sqrt(36 + 9 + 2.25) * 1e-6, 1e-5));
+}
+
+MINI_TEST("BRep BOP", "Turned Torus Moved By Seven Microns") {
+    // As the cylinder: the tubes are one along part of the ring only.
+    const BRep ring = BRep::create_torus(20, 6).transformed(Xform::rotation(Vector(1, 2, 3), 30, true));
+    MINI_CHECK(honest(ring, 6e-6, 3e-6, -1.5e-6, bop::Operation::Difference, 8 * 20 * 6 * std::sqrt(36 + 9 + 2.25) * 1e-6, 1e-4));
+}
+
+MINI_TEST("BRep BOP", "Loose Frustum Moved By Ten Microns") {
+    // Edges of 2e-6 moved by 1e-5: the slanted sides are one on one side of the crossings only.
+    MINI_CHECK(honest(loosened(BRep::create_frustum(4, 8, 10), 2e-6), 1e-5, 0, 0, bop::Operation::Difference, (8 + 16) / 2.0 * 10 * 1e-5, 1e-5));
+}
+
+MINI_TEST("BRep BOP", "Loose Ball Moved By Ten Microns") {
+    // As the frustum: the balls are one over part of them only.
+    MINI_CHECK(honest(loosened(BRep::create_sphere(10), 2e-6), 1e-5, 0, 0, bop::Operation::ReverseDifference, Tolerance::PI * 100 * 1e-5, 1e-5));
+}
+
+MINI_TEST("BRep BOP", "Loose Box Moved By Ten Microns") {
+    // Faces of 1e-7 between edges of 1e-4: the ends lie apart on one side by more than the faces allow, whatever the edges hold, and are no twins. Each end lies on the side of the other where it is; the slab between them stays.
+    const BRep box = loosened(BRep::create_box(2, 2, 2), 1e-4);
+    MINI_CHECK(honest(box, 1e-5, 0, 0, bop::Operation::Intersection, 8 - 4e-5, 4e-6));
+    MINI_CHECK(honest(box, 1e-5, 0, 0, bop::Operation::ReverseDifference, 4e-5, 4e-6));
 }
 
 MINI_TEST("BRep BOP", "Turned Torus Moved By A Hair") {
