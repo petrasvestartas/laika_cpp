@@ -519,6 +519,39 @@ namespace laika_cpp {
         MINI_CHECK(zero == 0);
     }
 
+    MINI_TEST("Line", "Split At Crossings Endpoint Order") {
+        // using laika_cpp::Line;
+        // using laika_cpp::Point;
+
+        const Point a(-0.4, -0.6, 0.0);
+        const Point b(0.4, 0.6, 0.0);
+        const Point c(-0.2, -0.3, 0.0);
+        const Point d(-0.3, -0.1, 0.0);
+        const std::vector<Line> ab = {
+            Line::from_points(a, b),
+            Line::from_points(b, a),
+        };
+        const std::vector<Line> cd = {
+            Line::from_points(c, d),
+            Line::from_points(d, c),
+        };
+        const std::vector<Line> da = {
+            Line::from_points(d, a),
+            Line::from_points(a, d),
+        };
+        int triangles = 0;
+
+        for (size_t flip = 0; flip < 8; flip++) {
+            const std::vector<Line> lines = {ab[flip % 2], cd[flip / 2 % 2], da[flip / 4]};
+            const std::pair<std::vector<Line>, std::vector<size_t>> split = Line::split_at_crossings(lines, {}, 0.0, 1e-9);
+
+            if (split.first.size() == 3)
+                triangles++;
+        }
+
+        MINI_CHECK(triangles == 8);
+    }
+
     MINI_TEST("Line", "Is Visible Round Trip") {
         // using laika_cpp::Line;
 

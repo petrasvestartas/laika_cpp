@@ -483,6 +483,109 @@ namespace laika_cpp {
         MINI_CHECK(!sq.point_in_polygon_2d(Point(2.0, 2.0, 0.0)));
     }
 
+    MINI_TEST("Polyline", "Classify Point") {
+        // using laika_cpp::Polyline;
+        // using laika_cpp::Point;
+
+        const Polyline sq({
+            Point(0.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0),
+            Point(1.0, 1.0, 0.0),
+            Point(0.0, 1.0, 0.0),
+            Point(0.0, 0.0, 0.0),
+        });
+        const Polyline notch({
+            Point(0.0, 0.0, 0.0),
+            Point(3.0, 0.0, 0.0),
+            Point(3.0, 3.0, 0.0),
+            Point(2.0, 3.0, 0.0),
+            Point(2.0, 1.0, 0.0),
+            Point(1.0, 1.0, 0.0),
+            Point(1.0, 3.0, 0.0),
+            Point(0.0, 3.0, 0.0),
+            Point(0.0, 0.0, 0.0),
+        });
+        const Polyline wall({
+            Point(0.0, 0.0, 0.0),
+            Point(3.0, 3.0, 0.0),
+            Point(3.0, 3.0, 3.0),
+            Point(2.0, 2.0, 3.0),
+            Point(2.0, 2.0, 1.0),
+            Point(1.0, 1.0, 1.0),
+            Point(1.0, 1.0, 3.0),
+            Point(0.0, 0.0, 3.0),
+        });
+        const std::vector<Point> probes = {
+            Point(0.5, 0.5, 0.0),
+            Point(2.0, 2.0, 0.0),
+            Point(0.5, 0.0, 0.0),
+            Point(1.0, 1.0, 0.0),
+            Point(0.0, 0.3, 0.0),
+        };
+        int agree = 0;
+
+        for (const Point& probe : probes)
+            if (sq.point_in_polygon_2d(probe) == (sq.classify_point(probe, 0.0) >= 0))
+                agree++;
+
+        MINI_CHECK(sq.classify_point(Point(0.5, 0.5, 0.0), 0.01) == 1);
+        MINI_CHECK(sq.classify_point(Point(2.0, 2.0, 0.0), 0.01) == -1);
+        MINI_CHECK(sq.classify_point(Point(0.5, 0.0, 0.0), 0.0) == 0);
+        MINI_CHECK(sq.classify_point(Point(1.0, 1.0, 0.0), 0.0) == 0);
+        MINI_CHECK(sq.classify_point(Point(0.5, 0.005, 0.0), 0.01) == 0);
+        MINI_CHECK(sq.classify_point(Point(0.5, 0.005, 0.0), 0.001) == 1);
+        MINI_CHECK(sq.classify_point(Point(0.5, -0.005, 0.0), 0.001) == -1);
+        MINI_CHECK(agree == 5);
+        MINI_CHECK(notch.classify_point(Point(0.5, 2.0, 0.0), 0.01) == 1);
+        MINI_CHECK(notch.classify_point(Point(1.5, 2.0, 0.0), 0.01) == -1);
+        MINI_CHECK(notch.classify_point(Point(1.5, 1.0, 0.0), 0.01) == 0);
+        MINI_CHECK(notch.classify_point(Point(2.0, 3.0, 0.0), 0.01) == 0);
+        MINI_CHECK(wall.classify_point(Point(0.5, 0.5, 2.0), 0.01) == 1);
+        MINI_CHECK(wall.classify_point(Point(0.8, 0.2, 2.0), 0.01) == 1);
+        MINI_CHECK(wall.classify_point(Point(1.5, 1.5, 2.0), 0.01) == -1);
+        MINI_CHECK(wall.classify_point(Point(0.0, 0.0, 1.5), 0.01) == 0);
+        MINI_CHECK(!wall.point_in_polygon_2d(Point(0.8, 0.2, 2.0)));
+    }
+
+    MINI_TEST("Polyline", "Is Planar") {
+        // using laika_cpp::Polyline;
+        // using laika_cpp::Point;
+
+        const Polyline skipped({
+            Point(0.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0),
+            Point(2.0, 0.0, 0.0),
+            Point(0.0, 0.0, 1.0),
+            Point(0.0, 1.0, 1.0),
+            Point(1.0, 0.0, 1.0),
+        });
+        const Polyline tilted({
+            Point(0.0, 0.0, 0.0),
+            Point(2.0, 0.0, 2.0),
+            Point(2.0, 2.0, 2.0),
+            Point(0.0, 2.0, 0.0),
+            Point(0.0, 0.0, 0.0),
+        });
+        const Polyline collinear({
+            Point(0.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0),
+            Point(3.0, 0.0, 0.0),
+        });
+        const Polyline warped({
+            Point(0.0, 0.0, 0.0),
+            Point(2.0, 0.0, 0.0),
+            Point(2.0, 2.0, 0.018),
+            Point(0.0, 2.0, 0.0),
+        });
+
+        MINI_CHECK(!skipped.is_planar(0.01));
+        MINI_CHECK(tilted.is_planar(1e-9));
+        MINI_CHECK(collinear.is_planar(0.0));
+        MINI_CHECK(warped.is_planar(0.01));
+        MINI_CHECK(warped.is_planar(0.005));
+        MINI_CHECK(!warped.is_planar(0.004));
+    }
+
     MINI_TEST("Polyline", "Trim Rectangles By Plane") {
         // using laika_cpp::Plane;
         // using laika_cpp::Point;

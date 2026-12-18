@@ -1,5 +1,6 @@
 #include "polyline.h"
 #include "boolean_polyline.h"
+#include "exact_orientation.h"
 #include "intersection.h"
 #include "polyline.pb.h"
 #include "tolerance.h"
@@ -586,28 +587,87 @@ bool Polyline::is_clockwise(const Plane& pln) const {
     return area > 0;
 }
 
-bool Polyline::point_in_polygon_2d(const Point& p) const {
+/// Exact side of (pu, pv) against the closed polygon in coordinates u and v: 1 inside, 0 on an edge, -1 outside.
+static int polygon_side_2d(
+    const std::vector<Point>& points,
+    int u,
+    int v,
+    double pu,
+    double pv
+) {
 
-    const double px = p[0];
-    const double py = p[1];
-    const size_t n = point_count();
     int winding = 0;
 
-    for (size_t i = 0; i < n; i++) {
-        const size_t j = (i + 1) % n;
-        const double x0 = _coords[i * 3];
-        const double y0 = _coords[i * 3 + 1];
-        const double x1 = _coords[j * 3];
-        const double y1 = _coords[j * 3 + 1];
-        const double side = (x1 - x0) * (py - y0) - (px - x0) * (y1 - y0);
+    for (size_t i = 0; i < points.size(); i++) {
+        const Point& a = points[i];
+        const Point& b = points[(i + 1) % points.size()];
+        const double side = exact_orientation::orient2d(a[u], a[v], b[u], b[v], pu, pv);
+        const bool within_u = std::min(a[u], b[u]) <= pu && pu <= std::max(a[u], b[u]);
+        const bool within_v = std::min(a[v], b[v]) <= pv && pv <= std::max(a[v], b[v]);
 
-        if (y0 <= py && y1 > py && side > 0.0)
+        if (side == 0.0 && within_u && within_v)
+            return 0;
+
+        if (a[v] <= pv && b[v] > pv && side > 0.0)
             winding++;
-        else if (y0 > py && y1 <= py && side < 0.0)
+        else if (a[v] > pv && b[v] <= pv && side < 0.0)
             winding--;
     }
 
-    return winding != 0;
+    if (winding != 0)
+        return 1;
+
+    return -1;
+}
+
+bool Polyline::point_in_polygon_2d(const Point& p) const {
+    return polygon_side_2d(get_points(), 0, 1, p[0], p[1]) >= 0;
+}
+
+int Polyline::classify_point(const Point& point, double tolerance) const {
+
+    const std::vector<Point> points = open_points();
+    Plane frame = Plane::invalid();
+    Plane::is_planar(points, tolerance, &frame);
+    Point projected = point;
+
+    if (frame.is_valid())
+        projected = frame.project(point);
+
+    for (size_t i = 0; i < points.size(); i++) {
+        const Point& a = points[i];
+        const Point& b = points[(i + 1) % points.size()];
+        double t = 0.0;
+        closest_point_to_line(projected, a, b, t);
+
+        if ((point_at(a, b, std::clamp(t, 0.0, 1.0)) - projected).magnitude() <= tolerance)
+            return 0;
+    }
+
+    if (!frame.is_valid())
+        return -1;
+
+    const Vector& normal = frame.z_axis();
+    int axis = 0;
+
+    for (int k = 1; k < 3; k++)
+        if (std::abs(normal[k]) > std::abs(normal[axis]))
+            axis = k;
+
+    const int u = (axis + 1) % 3;
+    const int v = (axis + 2) % 3;
+
+    return polygon_side_2d(
+        points,
+        u,
+        v,
+        projected[u],
+        projected[v]
+    );
+}
+
+bool Polyline::is_planar(double tolerance) const {
+    return Plane::is_planar(get_points(), tolerance);
 }
 
 double Polyline::closest_distance_and_point(const Point& point, size_t& edge_id, Point& closest_point) const {

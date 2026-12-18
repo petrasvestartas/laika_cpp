@@ -542,39 +542,13 @@ bool NurbsSurface::is_planar(Plane* plane, double tolerance) const {
     if (!is_valid())
         return false;
 
-    const Point p0 = get_cv(0, 0);
-    Vector va;
-    Vector normal;
+    std::vector<Point> points;
 
     for (int i = 0; i < m_cv_count[0]; i++)
-        for (int j = 0; j < m_cv_count[1]; j++) {
-            const Point p = get_cv(i, j);
-            const Vector v = p - p0;
+        for (int j = 0; j < m_cv_count[1]; j++)
+            points.push_back(get_cv(i, j));
 
-            if (va.magnitude() < 1e-14)
-                va = v;
-            else if (normal.magnitude() < 1e-14)
-                normal = va.cross(v);
-        }
-
-    if (normal.magnitude() < 1e-14)
-        return true;
-
-    normal = normal / normal.magnitude();
-
-    for (int i = 0; i < m_cv_count[0]; i++)
-        for (int j = 0; j < m_cv_count[1]; j++) {
-            const Point p = get_cv(i, j);
-            const Vector v = p - p0;
-
-            if (std::abs(v.dot(normal)) > tolerance)
-                return false;
-        }
-
-    if (plane)
-        *plane = Plane::from_point_normal(p0, normal);
-
-    return true;
+    return Plane::is_planar(points, tolerance, plane);
 }
 
 bool NurbsSurface::is_singular(int side) const {
