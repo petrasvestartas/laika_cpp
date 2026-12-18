@@ -4147,6 +4147,81 @@ public:
         return true;
     }
 
+    /// ShapeAnalysis_Wire::CheckIntersectingEdges and ShapeFix_Wire::FixIntersectingEdges out of TopoMode, for an edge and the next on a surface whose pcurves cross beside their vertex:
+    /// each edge takes half the gap of the crossing plus how far it runs off the chord from there to the vertex (ComputeLocalDeviation), and the vertex the crossing where that is no less.
+    void fix_intersecting_edges(int si, const BRepRef& er1, const BRepRef& er2, bool& current) {
+        const bool r1 = er1.orientation == BRepOrientation::Reversed, r2 = er2.orientation == BRepOrientation::Reversed;
+        BRepEdge& e1 = brep.m_edges[er1.index];
+        BRepEdge& e2 = brep.m_edges[er2.index];
+        const auto pcurve = [&](const BRepEdge& e, bool rev, std::pair<double, double>& range) -> std::optional<Curve2d> {
+            for (const BRepCurveOnSurface& use : e.pcurves)
+                if (const int index = rev && use.curve_2d_index_2 >= 0 ? use.curve_2d_index_2 : use.curve_2d_index; use.surface_index == si && index >= 0) {
+                    range = brep.pcurve_range(use, index == use.curve_2d_index_2);
+                    Curve2d c = brep.m_curves_2d[index];
+                    c.set_domain(range.first, range.second);
+                    return c;
+                }
+            return std::nullopt;
+        };
+        std::pair<double, double> d1, d2;
+        const std::optional<Curve2d> c1 = pcurve(e1, r1, d1), c2 = pcurve(e2, r2, d2);
+        const int v = r1 ? e1.start_vertex : e1.end_vertex;
+        if (!c1 || !c2 || v != (r2 ? e2.end_vertex : e2.start_vertex) || e1.curve_3d_index < 0 || e2.curve_3d_index < 0 || !(d1.second - d1.first > 1e-9) || !(d2.second - d2.first > 1e-9))
+            return;
+        const double end1 = r1 ? d1.first : d1.second, end2 = r2 ? d2.second : d2.first;
+        if (const Point a = c1->point_at(end1), b = c2->point_at(end2); a.distance(b) <= 1e-9 * (1.0 + std::abs(a[0]) + std::abs(a[1])))
+            return;
+        if (!current) {
+            brep.update_tolerances();
+            current = true;
+        }
+        const Curve w1 = brep.edge_curve(er1.index), w2 = brep.edge_curve(er2.index);
+        const auto on1 = [&, e = brep.edge_range(er1.index)](double t) { return e.first + (e.second - e.first) * (t - d1.first) / (d1.second - d1.first); };
+        const auto on2 = [&, e = brep.edge_range(er2.index)](double t) { return e.first + (e.second - e.first) * (t - d2.first) / (d2.second - d2.first); };
+        const Point pnt = brep.m_vertices[v].point, before = brep.m_vertices[r1 ? e1.end_vertex : e1.start_vertex].point;
+        const bool closed = (r1 ? e1.end_vertex : e1.start_vertex) == (r2 ? e2.start_vertex : e2.end_vertex);
+        const double max_tolerance = std::max(1.0, r.uncertainty());
+        // The vertex as ShapeAnalysis_Edge::CheckVertexTolerance leaves it: 1.0000001 times the gap that sets it.
+        const double held = 1.0000001 * brep.m_vertices[v].tolerance;
+        double tol = held, range1 = INFINITY, range2 = INFINITY;
+        const double tolt = std::min(tol, std::max({e1.tolerance, e2.tolerance, r.uncertainty()}));
+        const auto middle = [](const Curve2d& c, const std::pair<double, double>& d, const Point& p) { return std::min(c.point_at(d.first).distance(p), c.point_at(d.second).distance(p)) > 1e-10; };
+        const auto off = [&](const Curve& c, const Point& pint, double f, double l) {
+            const Vector chord = pnt - pint;
+            double dev = 0.0;
+            for (int i = 1; i < 10; ++i)
+                dev = std::max(dev, (c.point_at(f + i * (l - f) / 10) - pint).cross(chord).magnitude() / chord.magnitude());
+            return dev;
+        };
+        for (const curve_intersection::Hit& hit : curve_intersection::intersect(c1->nurbs(), c2->nurbs(), 1e-10).points) {
+            const double t1 = c1->kind() == Curve::Kind::Nurbs ? hit.a : c1->closest_parameter(hit.point), t2 = c2->kind() == Curve::Kind::Nurbs ? hit.b : c2->closest_parameter(hit.point);
+            if ((!middle(*c1, d1, hit.point) && !middle(*c2, d2, hit.point)) || t1 < d1.first - 1e-9 || t1 > d1.second + 1e-9 || t2 < d2.first - 1e-9 || t2 > d2.second + 1e-9)
+                continue;
+            const Point pi1 = w1.point_at(on1(t1)), pi2 = w2.point_at(on2(t2)), pint((pi1[0] + pi2[0]) / 2, (pi1[1] + pi2[1]) / 2, (pi1[2] + pi2[2]) / 2);
+            const double dist = std::max(pi1.distance(pnt), pi2.distance(pnt)), near1 = std::abs(end1 - t1), near2 = std::abs(end2 - t2);
+            if (dist <= tolt || (closed && dist >= pint.distance(before)) || (near1 > range1 && near2 > range2))
+                continue;
+            const double rad = 0.5 * pi1.distance(pi2);
+            double newtol = 1.0001 * (pnt.distance(pint) + rad);
+            if (const double te1 = rad + off(w1, pint, on1(t1), on1(end1)), te2 = rad + off(w2, pint, on2(end2), on2(t2)); newtol > tol && std::max(te1, te2) < std::min(max_tolerance, newtol)) {
+                if (e1.tolerance < te1 || e2.tolerance < te2)
+                    for (const auto& [e, te] : {std::pair{&e1, te1}, std::pair{&e2, te2}}) {
+                        e->tolerance = std::max(e->tolerance, 1.000001 * te);
+                        for (const int u : {e->start_vertex, e->end_vertex})
+                            brep.m_vertices[u].tolerance = std::max(brep.m_vertices[u].tolerance, 1.000001 * te);
+                    }
+                newtol = 1.000001 * std::max(te1, te2);
+            }
+            if (newtol <= max_tolerance) {
+                range1 = near1;
+                range2 = near2;
+                tol = std::max(tol, newtol);
+            }
+        }
+        if (tol > held)
+            brep.m_vertices[v].tolerance = std::max(brep.m_vertices[v].tolerance, tol);
+    }
+
     /// Close non-collapsed UV gaps in pending loops before face orientation and splitting.
     void close_uv_gaps(int si, std::vector<std::vector<PendingEdge>>& loops) {
 
@@ -6674,6 +6749,7 @@ public:
             return nullptr;
         };
 
+        std::vector<std::array<int, 3>> exact;
         for (const BRepFace& f : brep.m_faces) {
             if (!forms.count(f.surface_index))
                 continue;
@@ -6693,6 +6769,16 @@ public:
                     if (!idx1 || !idx2 || *idx1 < 0 || *idx2 < 0)
                         continue;
 
+                    // Exact pcurves keep their form and parameter (ShapeFix_Wire::FixIntersectingEdges, below) where neither is a fit, or where one is a conic,
+                    // whose NURBS form runs in another parameter than its own: bent, it would miss its edge by the parameter, not by the gap.
+                    const auto kind = [&](int c) { return brep.m_curves_2d[c].kind(); };
+                    const auto conic = [&](int c) { return kind(c) != Curve::Kind::Nurbs && kind(c) != Curve::Kind::Line; };
+                    if ((kind(*idx1) != Curve::Kind::Nurbs && kind(*idx2) != Curve::Kind::Nurbs) || conic(*idx1) || conic(*idx2)) {
+                        if (edges.size() > 1)
+                            exact.push_back({f.surface_index, wr.index, (int)i});
+                        continue;
+                    }
+
                     NurbsCurve c1 = brep.m_curves_2d[*idx1].nurbs();
                     NurbsCurve c2 = brep.m_curves_2d[*idx2].nurbs();
 
@@ -6708,6 +6794,12 @@ public:
         for (size_t i = 0; i < brep.m_edges.size(); ++i)
             if (BRepEdge& e = brep.m_edges[i]; !e.degenerated && e.tolerance > 1.001 * brep_check::deviation(brep, (int)i) + 1e-7)
                 e.tolerance = std::max(line_gaps[std::abs(ids.edges[i])], brep_check::deviation(brep, (int)i, 4096));
+
+        bool current = false;
+        for (const auto& [si, wire, i] : exact) {
+            const std::vector<BRepRef>& edges = brep.m_wires[wire].edges;
+            fix_intersecting_edges(si, edges[i], edges[(i + 1) % edges.size()], current);
+        }
     }
 
     /// A cone its face's boundary misses out of all proportion (a semi-angle in another unit): every edge on a circle about the axis, at two stations along it,

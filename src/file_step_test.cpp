@@ -2336,4 +2336,20 @@ MINI_TEST("FileStep", "BRep Read A Lune Whose Curves Cross Beside One Vertex Kee
     for (const BRepVertex& v : read[0].m_vertices)
         MINI_CHECK(v.point.distance(Point(1, 0, 0)) < 1e-9 ? v.tolerance >= 0.01 : v.tolerance < 0.003);
 }
+
+
+MINI_TEST("FileStep", "BRep Read A Line And A Circle Crossing Beside Their Vertex Keep Their Pcurves And Raise Their Edges As OCCT") {
+    // A half disc's corner at (1, 0) written 1e-5 beside it: the line runs past the circle and the circle starts below the line, so their pcurves cross there.
+    // OCCT 8.0.2 keeps both pcurves and gives the line 6.36397e-6 and the circle 6.36393e-6, 9e-6 / sqrt(2) off the chord from the crossing to the vertex.
+    const auto shapes = step_read_text(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=DIRECTION('',(0.,0.,1.));#3=DIRECTION('',(1.,0.,0.));#4=AXIS2_PLACEMENT_3D('',#1,#2,#3);#5=PLANE('',#4);#6=CIRCLE('',#4,1.);\n"
+        "#7=CARTESIAN_POINT('',(-1.,0.,0.));#8=CARTESIAN_POINT('',(1.00001,-0.00001,0.));#9=VERTEX_POINT('',#7);#10=VERTEX_POINT('',#8);#11=VECTOR('',#3,1.);#12=LINE('',#7,#11);\n"
+        "#13=EDGE_CURVE('',#9,#10,#12,.T.);#14=EDGE_CURVE('',#10,#9,#6,.T.);#15=ORIENTED_EDGE('',*,*,#13,.T.);#16=ORIENTED_EDGE('',*,*,#14,.T.);#17=EDGE_LOOP('',(#15,#16));\n"
+        "#18=FACE_OUTER_BOUND('',#17,.T.);#19=ADVANCED_FACE('',(#18),#5,.T.);#20=OPEN_SHELL('',(#19));#21=SHELL_BASED_SURFACE_MODEL('',(#20));\nENDSEC;\nEND-ISO-10303-21;\n",
+        "circle_crossed_beside_vertex.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].edge_count() == 2);
+    for (int i = 0; i < shapes[0].edge_count(); ++i)
+        MINI_CHECK(std::abs(shapes[0].m_edges[i].tolerance - 6.3639e-6) < 1e-9 && brep_check::deviation(shapes[0], i) < 1e-9);
+}
 }
