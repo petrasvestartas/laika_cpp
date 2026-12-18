@@ -914,46 +914,126 @@ Polyline Polyline::simplify(double tolerance) const {
     return Polyline(simplify_points(get_points(), tolerance));
 }
 
-Polyline Polyline::cut_by_plane(const Plane& plane, std::optional<bool> flip) const {
+std::vector<Polyline> Polyline::split_by_plane(const Plane& plane, double tolerance) const {
 
-    const size_t n = point_count();
+    const std::vector<Point> points = get_points();
+    const size_t n = points.size();
 
     if (n < 2)
-        return *this;
+        return {*this};
 
-    const Vector& normal = plane.z_axis();
-    const Point& origin = plane.origin();
-    double keep_sign = 1.0;
+    std::vector<double> distances;
+    std::vector<int> sides;
 
-    if (flip.has_value())
-        keep_sign = flip.value() ? 1.0 : -1.0;
-    else
-        keep_sign = normal.dot(point_at_length(length() * 0.5) - origin) >= 0.0 ? 1.0 : -1.0;
+    for (const Point& point : points) {
+        const double distance = plane.signed_distance(point);
+        distances.push_back(distance);
 
-    std::vector<Point> result;
-
-    for (size_t i = 0; i + 1 < n; i++) {
-        const Point a = get_point(i);
-        const Point b = get_point(i + 1);
-        const double da = normal.dot(a - origin);
-        const double db = normal.dot(b - origin);
-
-        if (da * keep_sign >= 0.0)
-            result.push_back(a);
-
-        if ((da > 0.0) != (db > 0.0))
-            result.push_back(a + (b - a) * (da / (da - db)));
+        if (distance > tolerance)
+            sides.push_back(1);
+        else if (distance < -tolerance)
+            sides.push_back(-1);
+        else
+            sides.push_back(0);
     }
 
-    const Point last = get_point(n - 1);
+    const bool closed = is_closed();
+    std::vector<size_t> order;
 
-    if (normal.dot(last - origin) * keep_sign >= 0.0)
-        result.push_back(last);
+    for (size_t i = 0; i < n; i++)
+        order.push_back(i);
 
-    Polyline cut(result);
-    cut.remove_consecutive_duplicates(1e-6);
+    if (closed) {
+        size_t first = 0;
 
-    return cut;
+        while (first < n && sides[first] == 0)
+            first++;
+
+        if (first == n)
+            return {*this};
+
+        order.clear();
+
+        for (size_t i = first; i + 1 < n; i++)
+            order.push_back(i);
+
+        for (size_t i = 0; i <= first; i++)
+            order.push_back(i);
+    }
+
+    std::vector<std::vector<Point>> pieces;
+    std::vector<Point> piece = {points[order[0]]};
+    int previous = sides[order[0]];
+
+    for (size_t k = 0; k + 1 < order.size(); k++) {
+        const size_t i = order[k];
+        const size_t j = order[k + 1];
+
+        if (sides[j] != 0 && previous != 0 && sides[j] != previous) {
+            Point cut = points[i];
+
+            if (sides[i] != 0) {
+                cut = points[i] + (points[j] - points[i]) * (distances[i] / (distances[i] - distances[j]));
+                piece.push_back(cut);
+            }
+
+            pieces.push_back(piece);
+            piece = {cut};
+        }
+
+        piece.push_back(points[j]);
+
+        if (sides[j] != 0)
+            previous = sides[j];
+    }
+
+    if (pieces.empty())
+        return {*this};
+
+    if (closed) {
+        piece.pop_back();
+        piece.insert(piece.end(), pieces[0].begin(), pieces[0].end());
+        pieces[0] = piece;
+    } else {
+        pieces.push_back(piece);
+    }
+
+    std::vector<Polyline> result;
+
+    for (const std::vector<Point>& part : pieces)
+        result.push_back(Polyline(part));
+
+    return result;
+}
+
+Polyline Polyline::cut_by_plane(const Plane& plane, std::optional<bool> flip, double tolerance) const {
+
+    if (point_count() < 2)
+        return *this;
+
+    double keep_sign = 1.0;
+
+    if (flip.has_value() && !flip.value())
+        keep_sign = -1.0;
+
+    if (!flip.has_value() && plane.signed_distance(point_at_length(length() * 0.5)) < -tolerance)
+        keep_sign = -1.0;
+
+    for (const Polyline& piece : split_by_plane(plane, tolerance)) {
+        double side = 0.0;
+
+        for (const Point& point : piece.get_points()) {
+            side = plane.signed_distance(point);
+
+            if (std::abs(side) > tolerance)
+                break;
+        }
+
+        if (std::abs(side) <= tolerance || side * keep_sign > 0.0)
+            return piece;
+    }
+
+    return Polyline();
 }
 
 Polyline Polyline::offset_sides(const std::vector<double>& distances) const {
@@ -1027,6 +1107,334 @@ Polyline Polyline::offset_toward(double distance, const Vector& up) const {
     }
 
     return Polyline(result);
+}
+
+namespace {
+
+/// Return points as a closed counter-clockwise ring in xy.
+Polyline offset_ring(std::vector<Point> points) {
+
+    double area = 0.0;
+
+    for (size_t i = 0; i < points.size(); i++) {
+        const Point& a = points[i];
+        const Point& b = points[(i + 1) % points.size()];
+        area += a[0] * b[1] - b[0] * a[1];
+    }
+
+    if (area < 0.0)
+        std::reverse(points.begin(), points.end());
+
+    points.push_back(points[0]);
+
+    return Polyline(points);
+}
+
+/// Return the arc points from center + first * radius turning by angle to center + last * radius, chords within tolerance of the arc.
+std::vector<Point> offset_arc(
+    const Point& center,
+    const Vector& first,
+    const Vector& last,
+    double angle,
+    double radius,
+    double tolerance
+) {
+
+    const double ratio = std::clamp(tolerance / radius, 0.0, 1.0);
+    const double step = std::max(2.0 * std::acos(1.0 - ratio), std::abs(angle) / 1024.0);
+    const int count = std::max(1, (int)std::ceil(std::abs(angle) / step));
+    std::vector<Point> points = {center + first * radius};
+
+    for (int k = 1; k < count; k++) {
+        const double c = std::cos(angle * k / count);
+        const double s = std::sin(angle * k / count);
+        points.push_back(center + Vector(first[0] * c - first[1] * s, first[0] * s + first[1] * c, 0.0) * radius);
+    }
+
+    points.push_back(center + last * radius);
+
+    return points;
+}
+
+/// Return the piece filling the gap between the right normals before and after a left turn at corner.
+std::vector<Point> offset_corner(
+    const Point& corner,
+    const Vector& before,
+    const Vector& after,
+    double radius,
+    OffsetJoin join,
+    double tolerance,
+    double miter_limit
+) {
+
+    const Point start = corner + before * radius;
+    const Point end = corner + after * radius;
+
+    if (join == OffsetJoin::Round) {
+        const double angle = std::atan2(before[0] * after[1] - before[1] * after[0], before.dot(after));
+        const std::vector<Point> arc = offset_arc(corner, before, after, angle, radius, tolerance);
+        std::vector<Point> fan = {corner};
+        fan.insert(fan.end(), arc.begin(), arc.end());
+
+        return fan;
+    }
+
+    const Vector bisector = (before + after).normalized();
+    const double cosine = before.dot(bisector);
+    const Point tip = corner + bisector * (radius / cosine);
+
+    if (join == OffsetJoin::Miter && cosine * miter_limit >= 1.0)
+        return {corner, start, tip, end};
+
+    const double fraction = (miter_limit - cosine) * cosine / (1.0 - cosine * cosine);
+
+    if (join == OffsetJoin::Bevel || fraction <= 0.0)
+        return {corner, start, end};
+
+    return {corner, start, start + (tip - start) * fraction, end + (tip - end) * fraction, end};
+}
+
+/// Return the half disk closing the band at end, away from its neighbour inner.
+Polyline offset_cap(const Point& end, const Point& inner, double radius, double tolerance) {
+
+    const Vector direction = (end - inner).normalized();
+    const Vector normal(direction[1], -direction[0], 0.0);
+    const std::vector<Point> arc = offset_arc(end, normal, -normal, Tolerance::PI, radius, tolerance);
+    std::vector<Point> fan = {end};
+    fan.insert(fan.end(), arc.begin(), arc.end());
+
+    return offset_ring(fan);
+}
+
+/// Append the strip right of each segment of points and the corner piece where that side opens at a left turn.
+void offset_pieces(
+    const std::vector<Point>& points,
+    bool closed,
+    double radius,
+    OffsetJoin join,
+    double tolerance,
+    double miter_limit,
+    std::vector<Polyline>& pieces
+) {
+
+    const size_t n = points.size();
+    size_t segments = n - 1;
+
+    if (closed)
+        segments = n;
+
+    std::vector<Vector> normals;
+
+    for (size_t i = 0; i < segments; i++) {
+        const Vector direction = (points[(i + 1) % n] - points[i]).normalized();
+        normals.push_back(Vector(direction[1], -direction[0], 0.0));
+    }
+
+    for (size_t i = 0; i < segments; i++) {
+        const Point& a = points[i];
+        const Point& b = points[(i + 1) % n];
+        pieces.push_back(offset_ring({a, a + normals[i] * radius, b + normals[i] * radius, b}));
+    }
+
+    for (size_t i = 1; i <= segments; i++) {
+        const Vector& before = normals[i - 1];
+        const Vector& after = normals[i % segments];
+        const bool inside = closed || i < segments;
+
+        if (inside && before[0] * after[1] - before[1] * after[0] > 0.0)
+            pieces.push_back(offset_ring(offset_corner(points[i % n], before, after, radius, join, tolerance, miter_limit)));
+    }
+}
+
+/// Return ring without the vertices nearer than 1e-8 of its largest coordinate to the line through their neighbours.
+Polyline offset_clean(const Polyline& ring) {
+
+    std::vector<Point> points = ring.open_points();
+    double extent = 1.0;
+
+    for (const Point& point : points)
+        extent = std::max({extent, std::abs(point[0]), std::abs(point[1])});
+
+    const double epsilon = 1e-8 * extent;
+    const size_t sweeps = points.size();
+    size_t sweep = 0;
+    bool changed = true;
+
+    while (sweep < sweeps && changed && points.size() > 3) {
+        changed = false;
+        std::vector<Point> kept;
+
+        for (size_t i = 0; i < points.size(); i++) {
+            Point previous = points.back();
+
+            if (!kept.empty())
+                previous = kept.back();
+
+            const Vector along = points[(i + 1) % points.size()] - previous;
+            const Vector away = points[i] - previous;
+            double distance = away.magnitude();
+
+            if (along.magnitude() > epsilon)
+                distance = std::abs(along[0] * away[1] - along[1] * away[0]) / along.magnitude();
+
+            if (distance < epsilon)
+                changed = true;
+            else
+                kept.push_back(points[i]);
+        }
+
+        if (kept.size() < 3)
+            break;
+
+        points = kept;
+        sweep++;
+    }
+
+    points.push_back(points[0]);
+
+    return Polyline(points);
+}
+
+/// Return the closed rings of regions shrunk by radius: the holes of their complement in a frame grown by radius, turned.
+std::vector<Polyline> offset_inset(
+    const std::vector<Polyline>& regions,
+    double radius,
+    OffsetJoin join,
+    double tolerance,
+    double miter_limit
+) {
+
+    double low_x = regions[0].get_point(0)[0];
+    double low_y = regions[0].get_point(0)[1];
+    double high_x = low_x;
+    double high_y = low_y;
+
+    for (const Polyline& ring : regions) {
+        for (const Point& point : ring.get_points()) {
+            low_x = std::min(low_x, point[0]);
+            low_y = std::min(low_y, point[1]);
+            high_x = std::max(high_x, point[0]);
+            high_y = std::max(high_y, point[1]);
+        }
+    }
+
+    const double margin = (2.0 + miter_limit) * radius;
+    const Point low(low_x - margin, low_y - margin, 0.0);
+    const Point high(high_x + margin, high_y + margin, 0.0);
+    std::vector<Polyline> pieces = {offset_ring({
+        low,
+        Point(high[0], low[1], 0.0),
+        high,
+        Point(low[0], high[1], 0.0)
+    })};
+
+    for (const Polyline& ring : regions) {
+        const Polyline turned = ring.reversed();
+        pieces.push_back(turned);
+        offset_pieces(turned.open_points(), true, radius, join, tolerance, miter_limit, pieces);
+    }
+
+    const std::vector<Polyline> complement = BooleanPolyline::compute_union(pieces);
+    size_t frame = 0;
+
+    for (size_t i = 1; i < complement.size(); i++) {
+        if (complement[i].area() > complement[frame].area())
+            frame = i;
+    }
+
+    std::vector<Polyline> result;
+
+    for (size_t i = 0; i < complement.size(); i++) {
+        if (i != frame)
+            result.push_back(complement[i].reversed());
+    }
+
+    return result;
+}
+
+} // namespace
+
+std::vector<Polyline> Polyline::offset(
+    double distance,
+    OffsetJoin join,
+    double tolerance,
+    double miter_limit
+) const {
+
+    if (is_closed())
+        return offset_regions({*this}, distance, join, tolerance, miter_limit);
+
+    std::vector<Point> flat;
+
+    for (const Point& point : get_points())
+        flat.push_back(Point(point[0], point[1], 0.0));
+
+    Polyline path(flat);
+    path.remove_consecutive_duplicates(Tolerance::ABSOLUTE);
+    const std::vector<Point> points = path.get_points();
+    const size_t n = points.size();
+
+    if (n < 2 || distance == 0.0)
+        return {};
+
+    const double radius = std::abs(distance);
+    std::vector<Point> backward = points;
+    std::reverse(backward.begin(), backward.end());
+    std::vector<Polyline> pieces;
+    offset_pieces(points, false, radius, join, tolerance, miter_limit, pieces);
+    offset_pieces(backward, false, radius, join, tolerance, miter_limit, pieces);
+
+    if (join == OffsetJoin::Round) {
+        pieces.push_back(offset_cap(points[0], points[1], radius, tolerance));
+        pieces.push_back(offset_cap(points[n - 1], points[n - 2], radius, tolerance));
+    }
+
+    std::vector<Polyline> result = BooleanPolyline::compute_union(pieces);
+
+    for (Polyline& ring : result)
+        ring = offset_clean(ring);
+
+    return result;
+}
+
+std::vector<Polyline> Polyline::offset_regions(
+    const std::vector<Polyline>& rings,
+    double distance,
+    OffsetJoin join,
+    double tolerance,
+    double miter_limit
+) {
+
+    std::vector<Polyline> closed;
+
+    for (const Polyline& ring : rings) {
+        if (ring.is_closed() && ring.point_count() > 3)
+            closed.push_back(ring);
+    }
+
+    const std::vector<Polyline> regions = BooleanPolyline::compute_regions(closed, {}, 1);
+
+    if (regions.empty() || distance == 0.0)
+        return regions;
+
+    const double radius = std::abs(distance);
+    std::vector<Polyline> result;
+
+    if (distance > 0.0) {
+        std::vector<Polyline> pieces = regions;
+
+        for (const Polyline& ring : regions)
+            offset_pieces(ring.open_points(), true, radius, join, tolerance, miter_limit, pieces);
+
+        result = BooleanPolyline::compute_union(pieces);
+    } else {
+        result = offset_inset(regions, radius, join, tolerance, miter_limit);
+    }
+
+    for (Polyline& ring : result)
+        ring = offset_clean(ring);
+
+    return result;
 }
 
 Polyline Polyline::extended(double start, double end) const {

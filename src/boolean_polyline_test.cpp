@@ -433,6 +433,30 @@ MINI_TEST("Boolean Polyline", "Regions Orientation") {
         MINI_CHECK(ring.is_clockwise(plane) == (ring.get_point(0)[0] > 1.0 && ring.get_point(0)[0] < 9.0));
 }
 
+MINI_TEST("Boolean Polyline", "Compute Union") {
+    // using laika_cpp::BooleanPolyline;
+    // using laika_cpp::Point;
+    // using laika_cpp::Polyline;
+    // using laika_cpp::Vector;
+
+    const Polyline a = Polyline::rectangle(Point(0.0, 0.0, 0.0), Vector(1.0, 0.0, 0.0), Vector(0.0, 1.0, 0.0), 2.0, 2.0);
+    const Polyline b = Polyline::rectangle(Point(1.0, 1.0, 0.0), Vector(1.0, 0.0, 0.0), Vector(0.0, 1.0, 0.0), 2.0, 2.0);
+    const Polyline outer = Polyline::rectangle(Point(0.0, 0.0, 0.0), Vector(1.0, 0.0, 0.0), Vector(0.0, 1.0, 0.0), 10.0, 10.0);
+    const Polyline inner = Polyline::rectangle(Point(3.0, 3.0, 0.0), Vector(1.0, 0.0, 0.0), Vector(0.0, 1.0, 0.0), 4.0, 4.0);
+    const std::vector<Polyline> merged = BooleanPolyline::compute_union({a, b, a});
+    const std::vector<Polyline> frame = BooleanPolyline::compute_union({outer, inner.reversed()});
+    const std::vector<Polyline> filled = BooleanPolyline::compute_union({outer, inner});
+    const std::vector<Polyline> turned = BooleanPolyline::compute_union({inner.reversed()});
+
+    MINI_CHECK(merged.size() == 1);
+    MINI_CHECK(merged[0].is_closed());
+    MINI_CHECK(std::abs(merged[0].area() - 7.0) < 1e-6);
+    MINI_CHECK(frame.size() == 2);
+    MINI_CHECK(filled.size() == 1);
+    MINI_CHECK(std::abs(filled[0].area() - 100.0) < 1e-6);
+    MINI_CHECK(turned.size() == 1);
+}
+
 MINI_TEST("Boolean Polyline", "Adjacent Rectangles") {
     // using laika_cpp::BooleanPolyline;
     // using laika_cpp::Point;
