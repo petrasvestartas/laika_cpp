@@ -4200,14 +4200,15 @@ public:
             reverse_loop(loops.front());
 
         // A loop that comes back to one of its vertices at the same point of the surface is two loops, split there
-        // (ShapeFix_Face::FixLoopWire); at a seam or across a pole the points differ.
+        // (ShapeFix_Face::FixLoopWire); at a seam or across a pole the points differ, and a degenerated edge makes no loop (ShapeAnalysis_Wire::CheckLoop).
         const auto start = [&](const PendingEdge& pe) { return pe.reversed ? brep.m_edges[pe.edge].end_vertex : brep.m_edges[pe.edge].start_vertex; };
         bool split = false;
         for (size_t k = 0; k < loops.size(); k++)
             for (size_t a = 0; a < loops[k].size(); a++)
                 for (size_t b = a + 2; b < loops[k].size() && b - a < loops[k].size() - 1; b++) {
                     const Point p = loops[k][a].c2d.point_at_start(), q = loops[k][b].c2d.point_at_start();
-                    if (start(loops[k][a]) != start(loops[k][b]) || p.distance(q) > 1e-9 * (1.0 + std::abs(p[0]) + std::abs(p[1])))
+                    if (start(loops[k][a]) != start(loops[k][b]) || brep.m_edges[loops[k][a].edge].degenerated || brep.m_edges[loops[k][b].edge].degenerated ||
+                        p.distance(q) > 1e-9 * (1.0 + std::abs(p[0]) + std::abs(p[1])))
                         continue;
                     std::vector<PendingEdge> piece(loops[k].begin() + a, loops[k].begin() + b);
                     loops[k].erase(loops[k].begin() + a, loops[k].begin() + b);
@@ -6313,6 +6314,8 @@ public:
         }
 
         const double precision = face_precision(loops);
+        const NurbsSurface ns = s.nurbs();
+        const std::array<double, 2> bound = partial_bounds(ns);
         std::vector<std::vector<PendingEdge>> pending;
 
         for (const Loop& lp : loops) {
@@ -6336,21 +6339,26 @@ public:
                 if (a2.distance(b2) <= 1e-9 * (1.0 + std::abs(a2[0]) + std::abs(a2[1])))
                     continue;
 
+                // ShapeFix_Wire::FixDegenerated with the tolerance the vertex takes to cover the gap (FixLacking): a degenerated edge where the gap lies at a pole
+                // and its image spans under a tenth of the length the surface's partial bounds give it (ShapeAnalysis_Surface::IsDegenerated).
                 const Point pa = s.point_at(a2[0], a2[1]), pb = s.point_at(b2[0], b2[1]), pm = s.point_at(0.5 * (a2[0] + b2[0]), 0.5 * (a2[1] + b2[1]));
-                const double held = vertex_tolerance(v1), lim = std::max(precision, 2.0 * held);
+                const double gap = std::max({pa.distance(pb), pm.distance(pa), pm.distance(pb)});
+                const double held = vertex_tolerance(v1), covered = gap > held && gap < std::max(1.0, r.uncertainty()) ? 1.001 * gap : held, lim = std::max(precision, 2.0 * covered);
                 const bool pole = turned && s.point_at(a2[0] + 1.0, a2[1]).distance(pa) <= lim;
 
-                const double gap = std::max({pa.distance(pb), pm.distance(pa), pm.distance(pb)});
-                if (pole && gap <= lim)
+                if (pole && gap <= lim && std::hypot((b2[0] - a2[0]) * bound[0], (b2[1] - a2[1]) * bound[1]) > 10.0 * gap) {
+                    double off = 0.0;
+                    for (int k = 0; k <= 22; ++k)
+                        off = std::max(off, s.point_at(a2[0] + (b2[0] - a2[0]) * k / 22, a2[1] + (b2[1] - a2[1]) * k / 22).distance(brep.m_vertices[v1].point));
+                    if (off > held)
+                        brep.m_vertices[v1].tolerance = std::max(brep.m_vertices[v1].tolerance, off);
                     out.push_back({brep.add_edge(-1, v1, v1), false, polyline_nurbs({a2, b2}, 2)});
-                else if (gap > held && gap < std::max(1.0, r.uncertainty()))
-                    held_tolerance[v1] = std::max(held, 1.001 * gap);
+                } else if (covered > held)
+                    held_tolerance[v1] = covered;
             }
 
             pending.push_back(std::move(out));
         }
-
-        const NurbsSurface ns = s.nurbs();
 
         if (!ns.is_valid())
             throw std::runtime_error("swept surface is invalid");

@@ -2283,4 +2283,36 @@ MINI_TEST("FileStep", "BRep Read Two Half Cones Whose Apex Vertex Lies Beside Th
     MINI_CHECK(std::count_if(read[0].m_edges.begin(), read[0].m_edges.end(), [](const BRepEdge& e) { return e.degenerated; }) == 2);
     MINI_CHECK(std::abs(read[0].volume_exact() - 12.0 * std::numbers::pi * 6.0 / std::tan(std::numbers::pi / 3.0)) < 1e-6);
 }
+MINI_TEST("FileStep", "BRep Read Degenerated Edges Across A Whole Turn Where A Revolved Face Ends At A Small Circle") {
+    // The sides of a wedge run up the profile at u 0 and u pi/2 to one vertex on the circle of radius 0.002 that ends the surface, whose pcurve takes a whole
+    // turn from u pi/4. Within the vertex's reach of that circle each side meets it across a gap in u that a degenerated edge spans (ShapeFix_Wire::FixDegenerated).
+    const std::vector<BRep> read = step_read_text(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        "#1=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-02),$,'','');\n"
+        "#2=CARTESIAN_POINT('',(0.,0.,0.));#3=CARTESIAN_POINT('',(0.,0.,1.));#4=DIRECTION('',(0.,0.,1.));#5=DIRECTION('',(1.,0.,0.));\n"
+        "#6=DIRECTION('',(0.70710678118654757,0.70710678118654746,0.));#7=AXIS1_PLACEMENT('',#2,#4);#8=AXIS2_PLACEMENT_3D('',#2,#4,#5);#9=AXIS2_PLACEMENT_3D('',#3,#4,#6);\n"
+        "#10=CARTESIAN_POINT('',(1.,0.,0.));#11=CARTESIAN_POINT('',(0.002,0.,1.));#12=CARTESIAN_POINT('',(0.,1.,0.));\n"
+        "#13=CARTESIAN_POINT('',(0.0014142135623730963,0.0014142135623730961,1.));\n"
+        "#14=B_SPLINE_CURVE_WITH_KNOTS('',1,(#10,#11),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);#15=SURFACE_OF_REVOLUTION('',#14,#7);\n"
+        "#16=VERTEX_POINT('',#10);#17=VERTEX_POINT('',#12);#18=VERTEX_POINT('',#13);#19=CIRCLE('',#8,1.);#20=CIRCLE('',#9,0.002);\n"
+        "#21=DIRECTION('',(-0.70639861268408788,0.,0.70781424116642078));#22=DIRECTION('',(0.,-0.70639861268408788,0.70781424116642078));\n"
+        "#23=VECTOR('',#21,1.4128000566251404);#24=VECTOR('',#22,1.4128000566251404);#25=LINE('',#10,#23);#26=LINE('',#12,#24);\n"
+        "#27=DIRECTION('',(1.,0.));#28=DIRECTION('',(0.,1.));#29=VECTOR('',#27,1.);#30=VECTOR('',#28,1.);\n"
+        "#31=CARTESIAN_POINT('',(0.,0.));#32=CARTESIAN_POINT('',(0.78539816339744828,1.));#33=CARTESIAN_POINT('',(1.5707963267948966,0.));\n"
+        "#34=LINE('',#31,#29);#35=LINE('',#32,#29);#36=LINE('',#31,#30);#37=LINE('',#33,#30);#38=GEOMETRIC_REPRESENTATION_CONTEXT(2);\n"
+        "#39=DEFINITIONAL_REPRESENTATION('',(#34),#38);#40=DEFINITIONAL_REPRESENTATION('',(#35),#38);#41=DEFINITIONAL_REPRESENTATION('',(#36),#38);\n"
+        "#42=DEFINITIONAL_REPRESENTATION('',(#37),#38);#43=PCURVE('',#15,#39);#44=PCURVE('',#15,#40);#45=PCURVE('',#15,#41);#46=PCURVE('',#15,#42);\n"
+        "#47=SURFACE_CURVE('',#19,(#43),.PCURVE_S1.);#48=SURFACE_CURVE('',#20,(#44),.PCURVE_S1.);#49=SURFACE_CURVE('',#25,(#45),.PCURVE_S1.);\n"
+        "#50=SURFACE_CURVE('',#26,(#46),.PCURVE_S1.);#51=EDGE_CURVE('',#16,#17,#47,.T.);#52=EDGE_CURVE('',#16,#18,#49,.T.);#53=EDGE_CURVE('',#17,#18,#50,.T.);\n"
+        "#54=EDGE_CURVE('',#18,#18,#48,.T.);#55=ORIENTED_EDGE('',*,*,#51,.T.);#56=ORIENTED_EDGE('',*,*,#53,.T.);#57=ORIENTED_EDGE('',*,*,#54,.F.);\n"
+        "#58=ORIENTED_EDGE('',*,*,#52,.F.);#59=EDGE_LOOP('',(#55,#56,#57,#58));#60=FACE_OUTER_BOUND('',#59,.T.);#61=ADVANCED_FACE('',(#60),#15,.T.);\n"
+        "#62=OPEN_SHELL('',(#61));#63=SHELL_BASED_SURFACE_MODEL('',(#62));\nENDSEC;\nEND-ISO-10303-21;\n",
+        "revolved_small_end.step");
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].face_count() == 1);
+    MINI_CHECK(std::count_if(read[0].m_edges.begin(), read[0].m_edges.end(), [](const BRepEdge& e) { return e.degenerated; }) == 2);
+    const brep_classify::Solid prepared(read[0], 1e-7, true);
+    for (const Point& uv : {Point(0.785, 0.5, 0), Point(0.1, 0.05, 0), Point(3.9, 0.5, 0)})
+        MINI_CHECK(brep_classify::face_uv(prepared, 0, uv, 1e-7) == brep_classify::face_uv(read[0], 0, uv, 1e-7));
+    MINI_CHECK(brep_classify::face_uv(read[0], 0, Point(0.785, 0.5, 0), 1e-7) == brep_classify::State::Inside);
+}
 }
