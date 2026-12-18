@@ -805,20 +805,13 @@ bool Intersection::ray_mesh(
 
     hits.clear();
 
-    const std::pair<std::vector<Point>, std::vector<std::vector<size_t>>> mesh_data = mesh.to_vertices_and_faces();
-    const std::vector<Point>& vertices = mesh_data.first;
-    const std::vector<std::vector<size_t>>& faces = mesh_data.second;
+    const std::vector<size_t> face_keys = mesh.faces();
 
-    for (size_t i = 0; i < faces.size(); ++i) {
-        const std::vector<size_t>& face = faces[i];
-
-        if (face.size() < 3)
-            continue;
-
-        for (size_t j = 1; j < face.size() - 1; ++j) {
-            const Point& v0 = vertices[face[0]];
-            const Point& v1 = vertices[face[j]];
-            const Point& v2 = vertices[face[j + 1]];
+    for (size_t i = 0; i < face_keys.size(); ++i)
+        for (const std::array<size_t, 3>& triangle : *mesh.face_triangles(face_keys[i])) {
+            const Point v0 = mesh.vertex.at(triangle[0]).position();
+            const Point v1 = mesh.vertex.at(triangle[1]).position();
+            const Point v2 = mesh.vertex.at(triangle[2]).position();
 
             double t;
             double u;
@@ -830,7 +823,6 @@ bool Intersection::ray_mesh(
 
             hits.emplace_back(t, origin + direction * t, u, v, static_cast<int>(i));
         }
-    }
 
     return sort_ray_hits(hits, find_all);
 }

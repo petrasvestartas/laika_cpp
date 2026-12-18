@@ -14,6 +14,7 @@
 #include <thread>
 #include <atomic>
 #include <stdexcept>
+#include <cassert>
 #include "mesh.pb.h"
 #include "color.pb.h"
 
@@ -4380,40 +4381,138 @@ struct TriangleTask {
     size_t sub_idx;  // Triangle index within the face.
 };
 
-/// Every triangle of the mesh: the stored triangulation of an n-gon, a fan from vertex 0 otherwise.
-static std::vector<TriangleTask> triangle_tasks(const Mesh& mesh, const std::vector<std::vector<size_t>>& faces) {
+/// Whether triangle abc is not degenerate and winds the way normal points.
+static bool triangle_keeps(const Point& a, const Point& b, const Point& c, const Vector& normal) {
+    return (b - a).cross(c - a).dot(normal) > 0.0;
+}
+
+/// Whether every triangle of the fan from corner 0 keeps the orientation.
+static bool fan_keeps(const std::vector<Point>& points, const Vector& normal) {
+
+    for (size_t i = 1; i + 1 < points.size(); ++i)
+        if (!triangle_keeps(points[0], points[i], points[i + 1], normal))
+            return false;
+
+    return true;
+}
+
+/// The two triangles of a quad: the chosen diagonal, or the shortest one whose triangles keep the orientation.
+static std::vector<std::array<size_t, 3>> quad_triangles(
+    const std::vector<size_t>& keys,
+    const std::vector<Point>& points,
+    const Vector& normal,
+    QuadDiagonal diagonal
+) {
+
+    const std::vector<std::array<size_t, 3>> split02 = {{keys[0], keys[1], keys[2]}, {keys[0], keys[2], keys[3]}};
+    const std::vector<std::array<size_t, 3>> split13 = {{keys[0], keys[1], keys[3]}, {keys[1], keys[2], keys[3]}};
+
+    if (diagonal == QuadDiagonal::Diagonal02)
+        return split02;
+
+    if (diagonal == QuadDiagonal::Diagonal13)
+        return split13;
+
+    const bool valid02 = triangle_keeps(points[0], points[1], points[2], normal) && triangle_keeps(points[0], points[2], points[3], normal);
+    const bool valid13 = triangle_keeps(points[0], points[1], points[3], normal) && triangle_keeps(points[1], points[2], points[3], normal);
+    const double length02 = (points[2] - points[0]).magnitude_squared();
+    const double length13 = (points[3] - points[1]).magnitude_squared();
+
+    if (valid13 && (!valid02 || length13 < length02))
+        return split13;
+
+    return split02;
+}
+
+/// The fan of a ring from corner 0.
+static std::vector<std::array<size_t, 3>> fan_triangles(const std::vector<size_t>& keys) {
+
+    std::vector<std::array<size_t, 3>> triangles;
+
+    for (size_t i = 1; i + 1 < keys.size(); ++i)
+        triangles.push_back({keys[0], keys[i], keys[i + 1]});
+
+    return triangles;
+}
+
+/// The triangles of an n-gon: the fan from corner 0 when it keeps the orientation, else a planar CDT turned to the normal.
+static std::vector<std::array<size_t, 3>> polygon_triangles(
+    const std::vector<size_t>& keys,
+    const std::vector<Point>& points,
+    const Vector& normal
+) {
+
+    if (fan_keeps(points, normal))
+        return fan_triangles(keys);
+
+    std::vector<std::array<size_t, 3>> triangles;
+
+    for (const std::array<int, 3>& t : planar_cdt(points)) {
+        if (triangle_keeps(points[t[0]], points[t[1]], points[t[2]], normal))
+            triangles.push_back({keys[t[0]], keys[t[1]], keys[t[2]]});
+        else
+            triangles.push_back({keys[t[0]], keys[t[2]], keys[t[1]]});
+    }
+
+    if (triangles.empty())
+        return fan_triangles(keys);
+
+    return triangles;
+}
+
+std::optional<std::vector<std::array<size_t, 3>>> Mesh::face_triangles(size_t face_key, QuadDiagonal diagonal) const {
+
+    const auto found = face.find(face_key);
+
+    if (found == face.end())
+        return std::nullopt;
+
+    const auto stored = triangulation.find(face_key);
+
+    if (stored != triangulation.end())
+        return stored->second;
+
+    const std::vector<size_t>& keys = found->second;
+
+    if (keys.size() < 4)
+        return fan_triangles(keys);
+
+    std::vector<Point> points;
+    points.reserve(keys.size());
+
+    for (size_t key : keys)
+        points.push_back(vertex.at(key).position());
+
+    const Vector normal = newell_normal(points);
+
+    if (keys.size() == 4)
+        return quad_triangles(
+            keys,
+            points,
+            normal,
+            diagonal
+        );
+
+    return polygon_triangles(keys, points, normal);
+}
+
+/// Every triangle of the mesh by face_triangles, faces in key order.
+static std::vector<TriangleTask> triangle_tasks(const Mesh& mesh) {
 
     const std::map<size_t, size_t> vkey_to_idx = mesh.vertex_index();
     const std::vector<size_t> face_keys = mesh.faces();
-    const std::map<size_t, std::vector<std::array<size_t, 3>>>& triangulation = mesh.get_triangulation();
     std::vector<TriangleTask> tasks;
 
-    for (size_t fi = 0; fi < faces.size(); ++fi) {
-        const std::vector<size_t>& fv = faces[fi];
+    for (size_t fi = 0; fi < face_keys.size(); ++fi) {
+        const std::vector<std::array<size_t, 3>> triangles = *mesh.face_triangles(face_keys[fi]);
 
-        if (fv.size() < 3)
-            continue;
-
-        const auto it = fv.size() >= 5 ? triangulation.find(face_keys[fi]) : triangulation.end();
-
-        if (it != triangulation.end()) {
-            for (size_t j = 0; j < it->second.size(); ++j) {
-                const std::array<size_t, 3>& t = it->second[j];
-                tasks.push_back(
-                    {static_cast<uint32_t>(vkey_to_idx.at(t[0])),
-                     static_cast<uint32_t>(vkey_to_idx.at(t[1])),
-                     static_cast<uint32_t>(vkey_to_idx.at(t[2])),
-                     fi,
-                     j}
-                );
-            }
-
-            continue;
-        }
-
-        for (size_t j = 1; j + 1 < fv.size(); ++j)
+        for (size_t j = 0; j < triangles.size(); ++j)
             tasks.push_back(
-                {static_cast<uint32_t>(fv[0]), static_cast<uint32_t>(fv[j]), static_cast<uint32_t>(fv[j + 1]), fi, j}
+                {static_cast<uint32_t>(vkey_to_idx.at(triangles[j][0])),
+                 static_cast<uint32_t>(vkey_to_idx.at(triangles[j][1])),
+                 static_cast<uint32_t>(vkey_to_idx.at(triangles[j][2])),
+                 fi,
+                 j}
             );
     }
 
@@ -4465,7 +4564,7 @@ void Mesh::build_triangle_bvh(bool force) const {
     clear_triangle_bvh();
     const std::pair<std::vector<Point>, std::vector<std::vector<size_t>>> indexed = to_vertices_and_faces();
     vertices_cache = indexed.first;
-    const std::vector<TriangleTask> tasks = triangle_tasks(*this, indexed.second);
+    const std::vector<TriangleTask> tasks = triangle_tasks(*this);
     triangle_aabbs_cache.resize(tasks.size());
     triangle_indices_cache.resize(tasks.size());
     triangle_face_subidx_cache.resize(tasks.size());
@@ -4543,6 +4642,343 @@ void Mesh::build_triangle_aabb_tree(bool force) const {
 
     triangle_aabb_tree = std::make_shared<SpatialAABBTree>();
     triangle_aabb_tree->build(triangle_aabbs_cache.data(), triangle_aabbs_cache.size());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Signed distance
+// ═══════════════════════════════════════════════════════════════════════════
+/// Points one signed_distance worker takes at a time.
+static constexpr size_t SIGNED_DISTANCE_BLOCK = 1024;
+
+/// Depth bound of the signed_distance traversal stack.
+static constexpr int SIGNED_DISTANCE_STACK = 64;
+
+/// Unit normal of each cached triangle and the angle-weighted pseudonormals of its edges and corners (Baerentzen and Aanaes).
+struct Pseudonormals {
+    std::vector<std::array<double, 3>> faces;    // Unit normal per triangle.
+    std::vector<std::array<double, 3>> edges;    // Normal sum of edge k (ab, bc, ca) of triangle t at 3 * t + k.
+    std::vector<std::array<double, 3>> vertices; // Angle-weighted normal sum per vertex.
+};
+
+/// Closest feature of one query: squared distance, triangle, closest point and feature code.
+struct ClosestFeature {
+    double squared = std::numeric_limits<double>::infinity(); // Squared distance.
+    int triangle = -1;                                        // Cached triangle id.
+    std::array<double, 3> point = {0.0, 0.0, 0.0};            // Closest point.
+    int feature = 0;                                          // 0 inside, 1..3 corners a b c, 4..6 edges ab bc ca.
+};
+
+/// Mesh data every signed_distance query reads.
+struct SignedDistanceInput {
+    const SpatialAABBTree* tree = nullptr;                                // Cached triangle AABB tree.
+    const std::vector<std::pair<size_t, size_t>>* face_subidx = nullptr;  // Face index and sub-triangle per triangle.
+    std::vector<size_t> face_keys;                                        // Face keys by face index.
+    std::vector<std::array<double, 3>> xyz;                               // Vertex coordinates by index.
+    std::vector<std::array<uint32_t, 3>> triangles;                       // Vertex indices per triangle.
+    Pseudonormals normals;                                                // Pseudonormals of the triangles.
+    bool closed = false;                                                  // Whether the sign applies.
+};
+
+/// Difference a - b.
+static std::array<double, 3> sd_sub(const std::array<double, 3>& a, const std::array<double, 3>& b) {
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+}
+
+/// Dot product.
+static double sd_dot(const std::array<double, 3>& a, const std::array<double, 3>& b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+/// Cross product.
+static std::array<double, 3> sd_cross(const std::array<double, 3>& a, const std::array<double, 3>& b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+
+/// Point a + d * t.
+static std::array<double, 3> sd_along(const std::array<double, 3>& a, const std::array<double, 3>& d, double t) {
+    return {a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t};
+}
+
+/// Coordinates of a point.
+static std::array<double, 3> sd_xyz(const Point& p) {
+    return {p[0], p[1], p[2]};
+}
+
+/// Closest point on triangle abc to p and its feature (Ericson, Real-Time Collision Detection 5.1.5).
+static std::array<double, 3> sd_triangle_closest(
+    const std::array<double, 3>& p,
+    const std::array<double, 3>& a,
+    const std::array<double, 3>& b,
+    const std::array<double, 3>& c,
+    int& feature
+) {
+
+    const std::array<double, 3> ab = sd_sub(b, a);
+    const std::array<double, 3> ac = sd_sub(c, a);
+    const std::array<double, 3> ap = sd_sub(p, a);
+    const double d1 = sd_dot(ab, ap);
+    const double d2 = sd_dot(ac, ap);
+    feature = 1;
+
+    if (d1 <= 0.0 && d2 <= 0.0)
+        return a;
+
+    const std::array<double, 3> bp = sd_sub(p, b);
+    const double d3 = sd_dot(ab, bp);
+    const double d4 = sd_dot(ac, bp);
+    feature = 2;
+
+    if (d3 >= 0.0 && d4 <= d3)
+        return b;
+
+    const double vc = d1 * d4 - d3 * d2;
+    feature = 4;
+
+    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0)
+        return sd_along(a, ab, d1 / (d1 - d3));
+
+    const std::array<double, 3> cp = sd_sub(p, c);
+    const double d5 = sd_dot(ab, cp);
+    const double d6 = sd_dot(ac, cp);
+    feature = 3;
+
+    if (d6 >= 0.0 && d5 <= d6)
+        return c;
+
+    const double vb = d5 * d2 - d1 * d6;
+    feature = 6;
+
+    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0)
+        return sd_along(a, ac, d2 / (d2 - d6));
+
+    const double va = d3 * d6 - d5 * d4;
+    feature = 5;
+
+    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0)
+        return sd_along(b, sd_sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6)));
+
+    const double denom = 1.0 / (va + vb + vc);
+    feature = 0;
+
+    return sd_along(sd_along(a, ab, vb * denom), ac, vc * denom);
+}
+
+/// Squared distance from p to the box, zero inside.
+static double sd_box_squared(const AABB& box, const std::array<double, 3>& p) {
+
+    const double dx = std::max(0.0, std::abs(p[0] - box.cx) - box.hx);
+    const double dy = std::max(0.0, std::abs(p[1] - box.cy) - box.hy);
+    const double dz = std::max(0.0, std::abs(p[2] - box.cz) - box.hz);
+
+    return dx * dx + dy * dy + dz * dz;
+}
+
+/// Unit vector of v, zero when v is zero.
+static std::array<double, 3> sd_unit(const std::array<double, 3>& v) {
+
+    const double length = std::sqrt(sd_dot(v, v));
+
+    if (length == 0.0)
+        return {0.0, 0.0, 0.0};
+
+    return {v[0] / length, v[1] / length, v[2] / length};
+}
+
+/// Pseudonormals of the cached triangles, summed corner by corner over the triangles in id order.
+static Pseudonormals sd_pseudonormals(const std::vector<std::array<double, 3>>& xyz, const std::vector<std::array<uint32_t, 3>>& triangles) {
+
+    Pseudonormals normals;
+    normals.faces.resize(triangles.size());
+    normals.edges.assign(3 * triangles.size(), {0.0, 0.0, 0.0});
+    normals.vertices.assign(xyz.size(), {0.0, 0.0, 0.0});
+    std::map<std::pair<uint32_t, uint32_t>, std::array<double, 3>> edge_sums;
+
+    for (size_t t = 0; t < triangles.size(); ++t) {
+        const std::array<double, 3> ab = sd_sub(xyz[triangles[t][1]], xyz[triangles[t][0]]);
+        const std::array<double, 3> ac = sd_sub(xyz[triangles[t][2]], xyz[triangles[t][0]]);
+        normals.faces[t] = sd_unit(sd_cross(ab, ac));
+    }
+
+    for (size_t k = 0; k < 3; ++k)
+        for (size_t t = 0; t < triangles.size(); ++t) {
+            const uint32_t i = triangles[t][k];
+            const uint32_t j = triangles[t][(k + 1) % 3];
+            const std::array<double, 3> e1 = sd_sub(xyz[j], xyz[i]);
+            const std::array<double, 3> e2 = sd_sub(xyz[triangles[t][(k + 2) % 3]], xyz[i]);
+            const std::array<double, 3> e1xe2 = sd_cross(e1, e2);
+            const double angle = std::atan2(std::sqrt(sd_dot(e1xe2, e1xe2)), sd_dot(e1, e2));
+            std::array<double, 3>& sum = edge_sums[std::minmax(i, j)];
+
+            for (size_t d = 0; d < 3; ++d) {
+                normals.vertices[i][d] += normals.faces[t][d] * angle;
+                sum[d] += normals.faces[t][d];
+            }
+        }
+
+    for (size_t k = 0; k < 3; ++k)
+        for (size_t t = 0; t < triangles.size(); ++t)
+            normals.edges[3 * t + k] = edge_sums.at(std::minmax(triangles[t][k], triangles[t][(k + 1) % 3]));
+
+    return normals;
+}
+
+/// Closest feature of p among the cached triangles, the lowest triangle id on a tie.
+static ClosestFeature sd_closest(
+    const std::array<double, 3>& p,
+    const SpatialAABBTree& tree,
+    const std::vector<std::array<double, 3>>& xyz,
+    const std::vector<std::array<uint32_t, 3>>& triangles
+) {
+
+    ClosestFeature best;
+    int stack[SIGNED_DISTANCE_STACK];
+    int top = 0;
+    stack[top++] = 0;
+
+    while (top > 0) {
+        const int ni = stack[--top];
+        const SpatialAABBTree::Node& node = tree.nodes[ni];
+
+        if (sd_box_squared(node.aabb, p) > best.squared)
+            continue;
+
+        if (node.object_id >= 0) {
+            const std::array<uint32_t, 3>& t = triangles[node.object_id];
+            int feature = 0;
+            const std::array<double, 3> point = sd_triangle_closest(
+                p,
+                xyz[t[0]],
+                xyz[t[1]],
+                xyz[t[2]],
+                feature
+            );
+            const std::array<double, 3> d = sd_sub(p, point);
+            const double squared = sd_dot(d, d);
+
+            if (squared < best.squared || (squared == best.squared && node.object_id < best.triangle))
+                best = {squared, node.object_id, point, feature};
+
+            continue;
+        }
+
+        const int left = ni + 1;
+        const int right = node.right;
+        const double ld = sd_box_squared(tree.nodes[left].aabb, p);
+        const double rd = sd_box_squared(tree.nodes[right].aabb, p);
+        assert(top + 2 <= SIGNED_DISTANCE_STACK);
+
+        if (ld <= rd) {
+            stack[top++] = right;
+            stack[top++] = left;
+        } else {
+            stack[top++] = left;
+            stack[top++] = right;
+        }
+    }
+
+    return best;
+}
+
+/// Pseudonormal of the feature a closest point lies on.
+static const std::array<double, 3>& sd_feature_normal(
+    const Pseudonormals& normals,
+    const std::vector<std::array<uint32_t, 3>>& triangles,
+    const ClosestFeature& closest
+) {
+
+    if (closest.feature == 0)
+        return normals.faces[closest.triangle];
+
+    if (closest.feature <= 3)
+        return normals.vertices[triangles[closest.triangle][closest.feature - 1]];
+
+    return normals.edges[3 * closest.triangle + closest.feature - 4];
+}
+
+/// Signed distance of points[i] into result for every i of block b, negative inside when closed.
+static void sd_block(
+    size_t b,
+    const std::vector<Point>& points,
+    const SignedDistanceInput& input,
+    Mesh::SignedDistance& result
+) {
+
+    const size_t end = std::min(points.size(), (b + 1) * SIGNED_DISTANCE_BLOCK);
+
+    for (size_t i = b * SIGNED_DISTANCE_BLOCK; i < end; ++i) {
+        const std::array<double, 3> p = sd_xyz(points[i]);
+        const ClosestFeature closest = sd_closest(
+            p,
+            *input.tree,
+            input.xyz,
+            input.triangles
+        );
+        const std::array<double, 3>& normal = sd_feature_normal(input.normals, input.triangles, closest);
+        const double side = sd_dot(sd_sub(p, closest.point), normal);
+        result.distances[i] = std::sqrt(closest.squared);
+
+        if (input.closed && side < 0.0)
+            result.distances[i] = -result.distances[i];
+
+        if (result.points.empty())
+            continue;
+
+        result.points[i] = Point(closest.point[0], closest.point[1], closest.point[2]);
+        result.faces[i] = input.face_keys[(*input.face_subidx)[closest.triangle].first];
+    }
+}
+
+Mesh::SignedDistance Mesh::signed_distance(const std::vector<Point>& points, bool with_closest, bool parallel) const {
+
+    SignedDistance result;
+    result.distances.assign(points.size(), std::numeric_limits<double>::infinity());
+
+    if (with_closest) {
+        result.points.assign(points.size(), Point(0.0, 0.0, 0.0));
+        result.faces.assign(points.size(), 0);
+    }
+
+    build_triangle_aabb_tree();
+
+    if (!triangle_aabb_tree || triangle_aabb_tree->empty())
+        return result;
+
+    SignedDistanceInput input;
+    input.tree = triangle_aabb_tree.get();
+    input.face_subidx = &triangle_face_subidx_cache;
+    input.face_keys = faces();
+    input.closed = is_closed();
+
+    for (const Point& p : vertices_cache)
+        input.xyz.push_back(sd_xyz(p));
+
+    for (const TriangleIndex& t : triangle_indices_cache)
+        input.triangles.push_back({t.i0, t.i1, t.i2});
+
+    input.normals = sd_pseudonormals(input.xyz, input.triangles);
+    const size_t blocks = (points.size() + SIGNED_DISTANCE_BLOCK - 1) / SIGNED_DISTANCE_BLOCK;
+
+    if (parallel) {
+        parallel_for(blocks, [&](size_t b) {
+            sd_block(
+                b,
+                points,
+                input,
+                result
+            );
+        });
+        return result;
+    }
+
+    for (size_t b = 0; b < blocks; ++b)
+        sd_block(
+            b,
+            points,
+            input,
+            result
+        );
+
+    return result;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -5275,10 +5711,35 @@ static void section_edges(const std::vector<std::vector<size_t>>& rings, const s
                 edges[std::minmax(ring[i], ring[(i + 1) % ring.size()])] |= sides;
 }
 
-/// The section graph: the events of every face crossing the plane linked in pairs, then every edge in the plane where faces from both sides meet; faces lying in the plane skipped.
-static std::map<std::pair<size_t, size_t>, std::vector<std::pair<size_t, size_t>>> section_links(
+/// One face of a section: its rings with the holes turned against the outer ring, and its Newell normal.
+struct SectionFace {
+    std::vector<std::vector<size_t>> rings; // Outer ring, then the holes.
+    Vector normal;                          // Newell normal of the outer ring.
+};
+
+/// The section faces of the given keys, in the order given.
+static std::vector<SectionFace> section_faces(
+    const std::vector<size_t>& keys,
     const std::map<size_t, std::vector<size_t>>& faces,
     const std::map<size_t, std::vector<std::vector<size_t>>>& holes,
+    const std::map<size_t, Point>& points
+) {
+
+    std::vector<SectionFace> result;
+    result.reserve(keys.size());
+
+    for (const size_t key : keys) {
+        const std::vector<size_t>& ring = faces.at(key);
+        const Vector normal = newell_normal(cut_points(ring, points));
+        result.push_back({cut_rings(key, ring, holes, normal, points), normal});
+    }
+
+    return result;
+}
+
+/// The section graph: the events of every face crossing the plane linked in pairs, then every edge in the plane where faces from both sides meet; faces lying in the plane skipped.
+static std::map<std::pair<size_t, size_t>, std::vector<std::pair<size_t, size_t>>> section_links(
+    const std::vector<const SectionFace*>& faces,
     const std::map<size_t, double>& distance,
     const std::map<size_t, Point>& points,
     const Vector& axis,
@@ -5288,25 +5749,23 @@ static std::map<std::pair<size_t, size_t>, std::vector<std::pair<size_t, size_t>
     std::map<std::pair<size_t, size_t>, std::vector<std::pair<size_t, size_t>>> links;
     std::map<std::pair<size_t, size_t>, int> edges;
 
-    for (const std::pair<const size_t, std::vector<size_t>>& entry : faces) {
-        const Vector normal = newell_normal(cut_points(entry.second, points));
-        const std::vector<std::vector<size_t>> rings = cut_rings(entry.first, entry.second, holes, normal, points);
+    for (const SectionFace* face : faces) {
         int low = 0;
         int high = 0;
 
-        for (const std::vector<size_t>& ring : rings)
+        for (const std::vector<size_t>& ring : face->rings)
             for (const size_t key : ring) {
                 low = std::min(low, section_sign(distance.at(key)));
                 high = std::max(high, section_sign(distance.at(key)));
             }
 
-        section_edges(rings, distance, (low < 0 ? 1 : 0) | (high > 0 ? 2 : 0), edges);
-        Vector direction = axis.cross(normal);
+        section_edges(face->rings, distance, (low < 0 ? 1 : 0) | (high > 0 ? 2 : 0), edges);
+        Vector direction = axis.cross(face->normal);
 
         if (low == 0 || high == 0 || !direction.normalize_self())
             continue;
 
-        const std::vector<std::pair<size_t, size_t>> events = section_events(rings, distance, points, direction, found);
+        const std::vector<std::pair<size_t, size_t>> events = section_events(face->rings, distance, points, direction, found);
 
         for (size_t i = 0; i + 1 < events.size(); i += 2)
             section_link(links, events[i], events[i + 1]);
@@ -5370,25 +5829,188 @@ static std::vector<Polyline> section_polylines(
     return section;
 }
 
-std::vector<Polyline> Mesh::section_by_plane(const Plane& plane) const {
+/// Vertex positions by key.
+static std::map<size_t, Point> section_points(const std::map<size_t, VertexData>& vertex) {
 
     std::map<size_t, Point> points;
 
     for (const std::pair<const size_t, VertexData>& entry : vertex)
         points[entry.first] = entry.second.position();
 
-    const double tolerance = cut_tolerance(points);
+    return points;
+}
+
+/// Section of the given faces by one plane, the plane distance of every ring vertex snapped to zero within tolerance.
+static std::vector<Polyline> section_level(
+    const std::vector<const SectionFace*>& faces,
+    const std::map<size_t, Point>& points,
+    double tolerance,
+    const Plane& plane
+) {
+
     std::map<size_t, double> distance;
 
-    for (const std::pair<const size_t, Point>& entry : points) {
-        const double offset = (entry.second - plane.origin()).dot(plane.z_axis());
-        distance[entry.first] = std::abs(offset) <= tolerance ? 0.0 : offset;
-    }
+    for (const SectionFace* face : faces)
+        for (const std::vector<size_t>& ring : face->rings)
+            for (const size_t key : ring) {
+                const double offset = (points.at(key) - plane.origin()).dot(plane.z_axis());
+                distance[key] = std::abs(offset) <= tolerance ? 0.0 : offset;
+            }
 
     std::map<std::pair<size_t, size_t>, Point> found;
-    const std::map<std::pair<size_t, size_t>, std::vector<std::pair<size_t, size_t>>> links = section_links(face, face_holes, distance, points, plane.z_axis(), found);
+    const std::map<std::pair<size_t, size_t>, std::vector<std::pair<size_t, size_t>>> links = section_links(
+        faces,
+        distance,
+        points,
+        plane.z_axis(),
+        found
+    );
 
     return section_polylines(section_chains(links), found, plane);
+}
+
+/// Pointers to every section face.
+static std::vector<const SectionFace*> section_all(const std::vector<SectionFace>& faces) {
+
+    std::vector<const SectionFace*> result;
+    result.reserve(faces.size());
+
+    for (const SectionFace& face : faces)
+        result.push_back(&face);
+
+    return result;
+}
+
+std::vector<Polyline> Mesh::section_by_plane(const Plane& plane) const {
+
+    const std::map<size_t, Point> points = section_points(vertex);
+    const std::vector<SectionFace> faces = section_faces(
+        this->faces(),
+        face,
+        face_holes,
+        points
+    );
+
+    return section_level(
+        section_all(faces),
+        points,
+        cut_tolerance(points),
+        plane
+    );
+}
+
+std::vector<std::vector<Polyline>> Mesh::sections_by_planes(const std::vector<Plane>& planes) const {
+
+    const std::map<size_t, Point> points = section_points(vertex);
+    const std::vector<SectionFace> faces = section_faces(
+        this->faces(),
+        face,
+        face_holes,
+        points
+    );
+    const std::vector<const SectionFace*> all = section_all(faces);
+    const double tolerance = cut_tolerance(points);
+    std::vector<std::vector<Polyline>> sections;
+    sections.reserve(planes.size());
+
+    for (const Plane& plane : planes)
+        sections.push_back(section_level(
+            all,
+            points,
+            tolerance,
+            plane
+        ));
+
+    return sections;
+}
+
+/// Lowest and highest plane height of the ring vertices of a face.
+static std::pair<double, double> section_span(const SectionFace& face, const std::map<size_t, double>& height) {
+
+    double low = std::numeric_limits<double>::infinity();
+    double high = -std::numeric_limits<double>::infinity();
+
+    for (const std::vector<size_t>& ring : face.rings)
+        for (const size_t key : ring) {
+            low = std::min(low, height.at(key));
+            high = std::max(high, height.at(key));
+        }
+
+    return {low, high};
+}
+
+std::vector<std::vector<Polyline>> Mesh::sections_by_parallel_planes(const Plane& plane, const std::vector<double>& offsets) const {
+
+    const std::map<size_t, Point> points = section_points(vertex);
+    const std::vector<SectionFace> faces = section_faces(
+        this->faces(),
+        face,
+        face_holes,
+        points
+    );
+    const double tolerance = cut_tolerance(points);
+    Vector axis = plane.z_axis();
+    std::map<size_t, double> height;
+    double reach = Vector(plane.origin()[0], plane.origin()[1], plane.origin()[2]).magnitude();
+
+    if (!axis.normalize_self())
+        return std::vector<std::vector<Polyline>>(offsets.size());
+
+    for (const std::pair<const size_t, Point>& entry : points) {
+        const Vector arm = entry.second - plane.origin();
+        height[entry.first] = arm.dot(axis);
+        reach = std::max(reach, arm.magnitude());
+    }
+
+    std::vector<std::pair<double, size_t>> starts;
+    std::vector<double> ends;
+
+    for (size_t f = 0; f < faces.size(); ++f) {
+        const std::pair<double, double> span = section_span(faces[f], height);
+        starts.push_back({span.first, f});
+        ends.push_back(span.second);
+    }
+
+    std::vector<std::pair<double, size_t>> levels;
+
+    for (size_t k = 0; k < offsets.size(); ++k) {
+        levels.push_back({offsets[k], k});
+        reach = std::max(reach, std::abs(offsets[k]));
+    }
+
+    std::sort(starts.begin(), starts.end());
+    std::sort(levels.begin(), levels.end());
+    const double margin = tolerance + 1e-12 * reach;
+    std::vector<std::vector<Polyline>> sections(offsets.size());
+    std::set<size_t> active;
+    size_t next = 0;
+
+    for (const std::pair<double, size_t>& level : levels) {
+        for (; next < starts.size() && starts[next].first <= level.first + margin; ++next)
+            active.insert(starts[next].second);
+
+        std::vector<const SectionFace*> crossing;
+
+        for (std::set<size_t>::iterator it = active.begin(); it != active.end();) {
+            if (ends[*it] < level.first - margin) {
+                it = active.erase(it);
+                continue;
+            }
+
+            crossing.push_back(&faces[*it]);
+            ++it;
+        }
+
+        const Plane level_plane = plane.translate_by_normal(level.first);
+        sections[level.second] = section_level(
+            crossing,
+            points,
+            tolerance,
+            level_plane
+        );
+    }
+
+    return sections;
 }
 
 static constexpr double ARRANGEMENT_PRECISION = 0.1; // Vertex weld of from_lines as a share of the tolerance.
@@ -6307,6 +6929,27 @@ static std::map<size_t, std::vector<std::array<size_t, 3>>> triangulation_from_p
     return triangulation;
 }
 
+/// Store face_triangles for every face whose fan from corner 0 flips or degenerates.
+static void triangulate_faces(Mesh& mesh) {
+
+    for (const size_t fk : mesh.faces()) {
+        const std::vector<size_t>& keys = mesh.face.at(fk);
+
+        if (keys.size() < 4 || mesh.get_triangulation().count(fk))
+            continue;
+
+        const std::vector<Point> points = *mesh.face_points(fk);
+
+        if (fan_keeps(points, newell_normal(points)))
+            continue;
+
+        const std::vector<std::array<size_t, 3>> triangles = *mesh.face_triangles(fk);
+
+        if (triangles != fan_triangles(keys))
+            mesh.set_face_triangulation(fk, triangles);
+    }
+}
+
 Mesh Mesh::from_proto(const laika_proto::Mesh& proto) {
 
     Mesh mesh;
@@ -6355,6 +6998,8 @@ Mesh Mesh::from_proto(const laika_proto::Mesh& proto) {
 
     if (!mesh.face.empty())
         mesh.max_face = mesh.face.rbegin()->first + 1;
+
+    triangulate_faces(mesh);
 
     return mesh;
 }

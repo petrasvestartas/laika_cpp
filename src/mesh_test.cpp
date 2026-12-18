@@ -9,6 +9,7 @@
 #include "plane.h"
 #include "xform.h"
 #include "tolerance.h"
+#include "intersection.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1803,6 +1804,102 @@ MINI_TEST("Mesh", "Section By Plane Diagonal") {
     MINI_CHECK(diagonal[0].point_count() == 5);
 }
 
+MINI_TEST("Mesh", "Sections By Planes") {
+    // using laika_cpp::Mesh;
+    // using laika_cpp::Plane;
+    // using laika_cpp::Point;
+    // using laika_cpp::Vector;
+    // using laika_cpp::Polyline;
+
+    const Mesh box = Mesh::create_box(2.0, 2.0, 2.0);
+    const std::vector<Plane> planes = {
+        Plane::from_point_normal(Point(0.0, 0.0, 0.0), Vector(0.0, 0.0, 1.0)),
+        Plane::from_point_normal(Point(0.0, 0.0, 0.0), Vector(1.0, -1.0, 0.0)),
+        Plane::from_point_normal(Point(0.0, 0.0, 5.0), Vector(0.0, 0.0, 1.0)),
+        Plane::from_point_normal(Point(0.0, 0.0, 1.0), Vector(0.0, 0.0, 1.0)),
+    };
+    const std::vector<std::vector<Polyline>> sections = box.sections_by_planes(planes);
+
+    MINI_CHECK(sections.size() == 4);
+    MINI_CHECK(sections[0].size() == 1);
+    MINI_CHECK(sections[2].empty());
+    MINI_CHECK(sections[3].empty());
+
+    for (size_t k = 0; k < planes.size(); ++k) {
+        const std::vector<Polyline> single = box.section_by_plane(planes[k]);
+        MINI_CHECK(sections[k].size() == single.size());
+
+        for (size_t i = 0; i < single.size(); ++i)
+            MINI_CHECK(sections[k][i] == single[i]);
+    }
+}
+
+MINI_TEST("Mesh", "Sections By Parallel Planes") {
+    // using laika_cpp::Mesh;
+    // using laika_cpp::Plane;
+    // using laika_cpp::Point;
+    // using laika_cpp::Vector;
+    // using laika_cpp::Polyline;
+
+    std::vector<Polyline> bottom = {
+        Polyline::rectangle(Point(0.0, 0.0, 0.0), Vector(1.0, 0.0, 0.0), Vector(0.0, 1.0, 0.0), 4.0, 4.0),
+        Polyline::rectangle(Point(1.0, 1.0, 0.0), Vector(1.0, 0.0, 0.0), Vector(0.0, 1.0, 0.0), 2.0, 2.0).reversed(),
+    };
+    std::vector<Polyline> top = {
+        Polyline::rectangle(Point(0.5, 0.0, 2.0), Vector(1.0, 0.0, 0.0), Vector(0.0, 1.0, 0.0), 4.0, 4.0),
+        Polyline::rectangle(Point(1.5, 1.0, 2.0), Vector(1.0, 0.0, 0.0), Vector(0.0, 1.0, 0.0), 2.0, 2.0).reversed(),
+    };
+    const Mesh tube = Mesh::loft(bottom, top);
+    const Plane plane = Plane::from_point_normal(Point(0.0, 0.0, 0.0), Vector(0.0, 0.0, 1.0));
+    const std::vector<double> offsets = {1.5, -1.0, 0.0, 0.5, 2.0, 1.0, 3.0, 0.5};
+    const std::vector<std::vector<Polyline>> sections = tube.sections_by_parallel_planes(plane, offsets);
+
+    MINI_CHECK(sections.size() == offsets.size());
+    MINI_CHECK(sections[1].empty());
+    MINI_CHECK(sections[2].empty());
+    MINI_CHECK(sections[3].size() == 2);
+    MINI_CHECK(sections[4].empty());
+    MINI_CHECK(sections[6].empty());
+
+    for (size_t k = 0; k < offsets.size(); ++k) {
+        const std::vector<Polyline> single = tube.section_by_plane(plane.translate_by_normal(offsets[k]));
+        MINI_CHECK(sections[k].size() == single.size());
+
+        for (size_t i = 0; i < single.size(); ++i)
+            MINI_CHECK(sections[k][i] == single[i]);
+    }
+
+    const std::vector<Point> vertices = {
+        Point(0.0, 0.0, 0.0),
+        Point(2.0, 0.0, 0.0),
+        Point(2.0, 2.0, 0.0),
+        Point(0.0, 2.0, 0.0),
+        Point(0.0, 0.0, 1.0),
+        Point(2.0, 0.0, 1.0),
+        Point(2.0, 2.0, 1.0),
+        Point(0.0, 2.0, 1.0),
+        Point(0.0, 0.0, 2.0),
+        Point(2.0, 0.0, 2.0),
+        Point(2.0, 2.0, 2.0),
+        Point(0.0, 2.0, 2.0),
+    };
+    std::vector<std::vector<size_t>> faces = {{0, 3, 2, 1}, {8, 9, 10, 11}};
+
+    for (size_t k = 0; k < 4; k++) {
+        faces.push_back({k, (k + 1) % 4, 4 + (k + 1) % 4, 4 + k});
+        faces.push_back({4 + k, 4 + (k + 1) % 4, 8 + (k + 1) % 4, 8 + k});
+    }
+
+    const Mesh prism = Mesh::from_vertices_and_faces(vertices, faces);
+    const std::vector<std::vector<Polyline>> rings = prism.sections_by_parallel_planes(plane, {1.0, 0.5});
+    const std::vector<Polyline> ring = prism.section_by_plane(plane.translate_by_normal(1.0));
+
+    MINI_CHECK(rings[0].size() == 1);
+    MINI_CHECK(rings[0][0].point_count() == 5);
+    MINI_CHECK(rings[0][0] == ring[0]);
+    MINI_CHECK(rings[1].size() == 1);
+}
+
 MINI_TEST("Mesh", "Volume Far From Origin") {
     // using laika_cpp::Mesh;
     // using laika_cpp::Xform;
@@ -1929,6 +2026,27 @@ MINI_TEST("Mesh", "Protobuf Roundtrip") {
 
     MINI_CHECK(!loaded_holes.get_face_holes().empty());
     MINI_CHECK(loaded_holes.get_face_holes().at(hfk) == hmesh.get_face_holes().at(hfk));
+}
+
+MINI_TEST("Mesh", "Protobuf Triangulate Faces") {
+    // using laika_cpp::Mesh;
+    // using laika_cpp::Point;
+
+    const std::vector<Point> dart = {Point(0.0, 0.0, 0.0), Point(4.0, 1.0, 0.0), Point(0.0, 2.0, 0.0), Point(0.5, 1.0, 0.0)};
+    const std::vector<Point> square = {Point(0.0, 0.0, 0.0), Point(3.0, 0.0, 0.0), Point(3.0, 1.0, 0.0), Point(0.0, 1.0, 0.0)};
+    const std::vector<Point> notch = {Point(0.0, 0.0, 0.0), Point(4.0, 0.0, 0.0), Point(4.0, 4.0, 0.0), Point(2.0, 1.0, 0.0), Point(0.0, 4.0, 0.0)};
+    const Mesh concave = Mesh::from_vertices_and_faces(dart, {{0, 1, 2, 3}});
+    const Mesh convex = Mesh::from_vertices_and_faces(square, {{0, 1, 2, 3}});
+    const Mesh pentagon = Mesh::from_vertices_and_faces(notch, {{0, 1, 2, 3, 4}});
+    const Mesh loaded_concave = Mesh::pb_loads(concave.pb_dumps());
+    const Mesh loaded_convex = Mesh::pb_loads(convex.pb_dumps());
+    const Mesh loaded_pentagon = Mesh::pb_loads(pentagon.pb_dumps());
+
+    MINI_CHECK(concave.get_triangulation().empty());
+    MINI_CHECK((loaded_concave.get_triangulation().at(0) == std::vector<std::array<size_t, 3>>{{0, 1, 3}, {1, 2, 3}}));
+    MINI_CHECK(loaded_convex.get_triangulation().empty());
+    MINI_CHECK(loaded_pentagon.get_triangulation().at(0) == *pentagon.face_triangles(0));
+    MINI_CHECK(*loaded_pentagon.face_triangles(0) == *pentagon.face_triangles(0));
 }
 
 MINI_TEST("Mesh", "Loft Plate Four Holes") {
@@ -2858,6 +2976,123 @@ MINI_TEST("Mesh", "Triangle Aabb Tree") {
 
     MINI_CHECK(mesh.get_cached_aabb_tree() != nullptr);
     MINI_CHECK(mesh.get_cached_bvh() != nullptr);
+}
+
+MINI_TEST("Mesh", "Face Triangles") {
+    // using laika_cpp::Mesh;
+    // using laika_cpp::Point;
+    // using laika_cpp::QuadDiagonal;
+
+    const std::vector<Point> dart = {Point(0.0, 0.0, 0.0), Point(4.0, 1.0, 0.0), Point(0.0, 2.0, 0.0), Point(0.5, 1.0, 0.0)};
+    Mesh mesh = Mesh::from_vertices_and_faces(dart, {{0, 1, 2, 3}});
+    const std::vector<std::array<size_t, 3>> shortest = *mesh.face_triangles(0);
+    const std::vector<std::array<size_t, 3>> split02 = *mesh.face_triangles(0, QuadDiagonal::Diagonal02);
+    const std::vector<std::array<size_t, 3>> split13 = *mesh.face_triangles(0, QuadDiagonal::Diagonal13);
+
+    MINI_CHECK((shortest == std::vector<std::array<size_t, 3>>{{0, 1, 3}, {1, 2, 3}}));
+    MINI_CHECK((split02 == std::vector<std::array<size_t, 3>>{{0, 1, 2}, {0, 2, 3}}));
+    MINI_CHECK(split13 == shortest);
+    MINI_CHECK(!mesh.face_triangles(7).has_value());
+
+    const std::vector<Point> square = {Point(0.0, 0.0, 0.0), Point(3.0, 0.0, 0.0), Point(3.0, 1.0, 0.0), Point(0.0, 1.0, 0.0)};
+    Mesh stored = Mesh::from_vertices_and_faces(square, {{0, 1, 2, 3}});
+    const std::vector<std::array<size_t, 3>> tie = *stored.face_triangles(0);
+    stored.set_face_triangulation(0, {{0, 1, 3}, {1, 2, 3}});
+
+    MINI_CHECK((tie == std::vector<std::array<size_t, 3>>{{0, 1, 2}, {0, 2, 3}}));
+    MINI_CHECK((*stored.face_triangles(0) == std::vector<std::array<size_t, 3>>{{0, 1, 3}, {1, 2, 3}}));
+
+    const std::vector<Point> notch = {Point(0.0, 0.0, 0.0), Point(4.0, 0.0, 0.0), Point(4.0, 4.0, 0.0), Point(2.0, 1.0, 0.0), Point(0.0, 4.0, 0.0)};
+    const Mesh pentagon = Mesh::from_vertices_and_faces(notch, {{0, 1, 2, 3, 4}});
+    const std::vector<std::array<size_t, 3>> triangles = *pentagon.face_triangles(0);
+
+    MINI_CHECK(triangles.size() == 3);
+
+    for (const std::array<size_t, 3>& t : triangles) {
+        const Vector normal = (notch[t[1]] - notch[t[0]]).cross(notch[t[2]] - notch[t[0]]);
+        MINI_CHECK(normal[2] > 0.0);
+    }
+}
+
+MINI_TEST("Mesh", "Ray Concave Quad") {
+    // using laika_cpp::Mesh;
+    // using laika_cpp::Point;
+    // using laika_cpp::Line;
+    // using laika_cpp::Intersection;
+
+    const std::vector<Point> dart = {Point(0.0, 0.0, 0.0), Point(4.0, 1.0, 0.0), Point(0.0, 2.0, 0.0), Point(0.5, 1.0, 0.0)};
+    const Mesh mesh = Mesh::from_vertices_and_faces(dart, {{0, 1, 2, 3}});
+    const Line notch(0.1, 1.0, 1.0, 0.1, 1.0, -1.0);
+    const Line inside(2.0, 1.0, 1.0, 2.0, 1.0, -1.0);
+    const std::vector<Point> bvh_notch = Intersection::ray_mesh_bvh(notch, mesh, TOLERANCE.ZERO_TOLERANCE);
+    const std::vector<Point> bvh_inside = Intersection::ray_mesh_bvh(inside, mesh, TOLERANCE.ZERO_TOLERANCE);
+    const std::vector<Point> brute_notch = Intersection::ray_mesh(notch, mesh, TOLERANCE.ZERO_TOLERANCE);
+    const std::vector<Point> brute_inside = Intersection::ray_mesh(inside, mesh, TOLERANCE.ZERO_TOLERANCE);
+
+    MINI_CHECK(bvh_notch.empty());
+    MINI_CHECK(brute_notch.empty());
+    MINI_CHECK(bvh_inside.size() == 1);
+    MINI_CHECK(brute_inside.size() == 1);
+    MINI_CHECK(TOLERANCE.is_close(bvh_inside[0][2], 0.0));
+}
+
+MINI_TEST("Mesh", "Signed Distance") {
+    // using laika_cpp::Mesh;
+    // using laika_cpp::Point;
+
+    const Mesh cube = Mesh::create_box(1.0, 1.0, 1.0);
+    const std::vector<Point> points = {
+        Point(0.0, 0.0, 0.0),
+        Point(2.0, 0.0, 0.0),
+        Point(0.5, 0.1, 0.2),
+        Point(0.6, 0.6, 0.0),
+        Point(0.45, 0.4, 0.0),
+        Point(0.6, 0.6, 0.6),
+        Point(0.45, 0.45, 0.4),
+        Point(0.5, 0.5, 0.5),
+    };
+    const Mesh::SignedDistance result = cube.signed_distance(points, true);
+    const Mesh::SignedDistance plain = cube.signed_distance(points);
+
+    MINI_CHECK(TOLERANCE.is_close(result.distances[0], -0.5));
+    MINI_CHECK(TOLERANCE.is_close(result.distances[1], 1.5));
+    MINI_CHECK(std::abs(result.distances[2]) < TOLERANCE.ZERO_TOLERANCE);
+    MINI_CHECK(TOLERANCE.is_close(result.distances[3], std::sqrt(0.02)));
+    MINI_CHECK(TOLERANCE.is_close(result.distances[4], -0.05));
+    MINI_CHECK(TOLERANCE.is_close(result.distances[5], std::sqrt(0.03)));
+    MINI_CHECK(TOLERANCE.is_close(result.distances[6], -0.05));
+    MINI_CHECK(std::abs(result.distances[7]) < TOLERANCE.ZERO_TOLERANCE);
+    MINI_CHECK(TOLERANCE.is_close(result.points[1][0], 0.5));
+    MINI_CHECK(TOLERANCE.is_close(result.points[3][1], 0.5));
+    MINI_CHECK(result.faces.size() == points.size());
+    MINI_CHECK(plain.distances == result.distances);
+    MINI_CHECK(plain.points.empty());
+
+    std::vector<Point> grid;
+
+    for (int i = 0; i < 3000; ++i)
+        grid.push_back(Point(-1.0 + 0.001 * i, 0.3 - 0.0002 * i, 0.0005 * i - 0.7));
+
+    const Mesh::SignedDistance serial = cube.signed_distance(grid, true);
+    const Mesh::SignedDistance threaded = cube.signed_distance(grid, true, true);
+
+    MINI_CHECK(serial.distances == threaded.distances);
+    MINI_CHECK(serial.faces == threaded.faces);
+}
+
+MINI_TEST("Mesh", "Signed Distance Open") {
+    // using laika_cpp::Mesh;
+    // using laika_cpp::Point;
+
+    Mesh box = Mesh::create_box(1.0, 1.0, 1.0);
+    box.remove_face(box.faces()[0]);
+    const Mesh::SignedDistance result = box.signed_distance({Point(0.0, 0.0, 0.0), Point(0.0, 0.0, 2.0)});
+    const Mesh empty;
+
+    MINI_CHECK(!box.is_closed());
+    MINI_CHECK(TOLERANCE.is_close(result.distances[0], 0.5));
+    MINI_CHECK(TOLERANCE.is_close(result.distances[1], 1.5));
+    MINI_CHECK(std::isinf(empty.signed_distance({Point(0.0, 0.0, 0.0)}).distances[0]));
 }
 
 MINI_TEST("Mesh", "Offset") {
