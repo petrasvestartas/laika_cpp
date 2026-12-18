@@ -6698,10 +6698,12 @@ public:
     /// A cone its face's boundary misses out of all proportion (a semi-angle in another unit): every edge on a circle about the axis, at two stations along it,
     /// one of them farther off the cone than half the way between the circles, as brep_check holds a tolerance against half the size of what carries it.
     /// The face is read on the cone through the circles, which its neighbours share; on a cylinder where they are equal.
+    /// A circle may stand off the axis by a file's scatter, a hundredth of what the circles miss the cone by or of their span where less; one farther off is not about this axis.
     void cone_through_bounds(const std::vector<int>& bound_refs, AnFace& an) {
 
         std::vector<std::array<double, 2>> rings;
         const double limit = std::max(tolerance, r.uncertainty());
+        double side = 0.0;
 
         for (int bid : bound_refs) {
             if (vertex_loop_ref(r, bid) >= 0)
@@ -6722,8 +6724,10 @@ public:
                 const Vector d = c->origin() - an.a.origin;
                 const double z = d.dot(an.a.az);
 
-                if ((d - an.a.az * z).magnitude() > limit || c->z().cross(an.a.az).magnitude() > 1e-9)
+                if (c->z().cross(an.a.az).magnitude() > 1e-9)
                     return;
+
+                side = std::max(side, (d - an.a.az * z).magnitude());
 
                 if (std::none_of(rings.begin(), rings.end(), [&](const std::array<double, 2>& ring) { return std::abs(ring[0] - z) <= limit && std::abs(ring[1] - c->radius()) <= limit; }))
                     rings.push_back({z, c->radius()});
@@ -6743,7 +6747,9 @@ public:
                 off = std::max(off, std::abs(ring[1] - an.radius - ring[0] * std::tan(an.r2)) * std::cos(an.r2));
         }
 
-        if (std::abs(along) <= limit || off <= 0.5 * std::hypot(along, out))
+        const double span = std::hypot(along, out);
+
+        if (std::abs(along) <= limit || off <= 0.5 * span || side > std::max(limit, 1e-2 * std::min(off, span)))
             return;
 
         an.a.origin = an.a.origin + an.a.az * rings[0][0];

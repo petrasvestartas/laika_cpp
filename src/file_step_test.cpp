@@ -1152,6 +1152,23 @@ MINI_TEST("FileStep", "BRep Read Cone Through Its Circles Where They Miss It Out
     const auto [volume, leak] = brep_measure::volume_closure(shapes[0]);
     MINI_CHECK(leak < 1e-8 && std::abs(volume - Tolerance::PI * 1.3125 / 3.0) < 1e-12 + leak);
 }
+MINI_TEST("FileStep", "BRep Read Cone Through Its Circles A File's Scatter Off Its Axis") {
+    // as above, with the top circle 1e-5 off the cone's axis as a file's points scatter (nist main_blocka_new): read through the circles all the same,
+    // the circle carrying its distance from that cone, 1e-5 cos(atan(0.75)) along the normal
+    std::string text = step_fixture("loose_cone.step");
+    for (const auto& [from, to] : {std::pair<std::string, std::string>{"0.5001", "0.25"}, {"-0.4636476090008061", "-0.011231213"}, {"#9=CARTESIAN_POINT('',(0.25,", "#9=CARTESIAN_POINT('',(0.25001,"},
+             {"#11=CARTESIAN_POINT('',(0.0,", "#11=CARTESIAN_POINT('',(0.00001,"}})
+        for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size()))
+            text.replace(at, from.size(), to);
+    const auto shapes = step_read_text(text, "scattered_cone.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].is_solid());
+    double edge = 0.0;
+    for (const auto& e : shapes[0].m_edges)
+        edge = std::max(edge, e.tolerance);
+    MINI_CHECK(std::abs(edge - 1.00001 * 1e-5 * std::cos(std::atan(0.75))) < 1e-12);
+    const auto [volume, leak] = brep_measure::volume_closure(shapes[0]);
+    MINI_CHECK(leak < 1e-5 && std::abs(volume - Tolerance::PI * 1.3125 / 3.0) < 1e-9);
+}
 MINI_TEST("FileStep", "BRep Read Entity Ids And Counts") {
     const std::string path = serialization_path("ids_cube.step");
     std::ofstream(path) << step_fixture("senses_cube.step");
