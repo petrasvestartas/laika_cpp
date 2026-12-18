@@ -319,11 +319,13 @@ def check_results(info, regime, ref_vols, results, delta=0.0, shadow=None):
         # at least), from our own mesh of A. Where a face of A and its copy stand less than twice the face's tolerance and the fuzzy value
         # apart (each at least 1e-7), a boolean may take them for one and lose the slab between them: the driver sums that as lost. A shift that leaves more than
         # that must give a-b and b-a of at least half of what is left, each measured within its closure error, and a-b = b-a, as |A| = |B|,
-        # within the slab lost.
+        # within the slab lost. Where the shift is at most 1e-6 of A's diagonal, what the first order leaves out is far below a tenth of it
+        # (821 results of the 147 parts at trial 14: 542 within 3 % of it), so there they must give nine tenths of what is left.
         if shadow is not None and shadow['slab'] > 0.0:
             first = 0.5 * shadow['slab']
             lost = shadow['lost']
-            need = 0.5 * (first - lost)
+            share = 0.9 if delta <= 1e-6 * info['diag'] else 0.5
+            need = share * (first - lost)
             closure = {op: r['closure'] if math.isfinite(r.get('closure', float('nan'))) else 0.0 for op, r in results.items() if r['status'] == 'ok'}
             if need > 0.0:
                 # What each result leaves or adds, and how far its measure may be off. I and U are weighed against A: where one of them
@@ -343,7 +345,7 @@ def check_results(info, regime, ref_vols, results, delta=0.0, shadow=None):
                     said.append(('xor / 2', 0.5 * X, 0.5 * closure['xor']))
                 for name, got, err in said:
                     if got + err < need:
-                        issues.append('WRONG_VOL: %s %.10g below %.10g, half of what a shift by %.3g leaves (%.10g to first order, %.3g of it in slabs its tolerances may lose; closure %.3g)' % (name, got, need, delta, first, lost, err))
+                        issues.append('WRONG_VOL: %s %.10g below %.10g, %s of what a shift by %.3g leaves (%.10g to first order, %.3g of it in slabs its tolerances may lose; closure %.3g)' % (name, got, need, 'nine tenths' if share == 0.9 else 'half', delta, first, lost, err))
             if AB is not None and BA is not None and abs(AB - BA) > lost + closure['a-b'] + closure['b-a']:
                 issues.append('WRONG_VOL: a-b %.10g and b-a %.10g differ by more than the slab %.3g their tolerances may lose and their closure errors (|A| = |B|)' % (AB, BA, lost))
         id_tol = max(abs(vol_a) * 1e-4, lip_bound)
