@@ -1826,7 +1826,7 @@ struct Filler {
                     // What the closed form leaves alone, a touch or a near miss, is the tolerant intersection's whatever the numeric one made of it.
                     if (!searched || cut || ef_need_tolerant || tolerance > 1e-6 || (on < 5 && !exact && form(e).kind() != Curve::Kind::Nurbs && form(f, fid).kind() != Surface::Kind::Nurbs))
                         tolerant_ef(e, fid, tolerance, r, on_edge);
-                    // Between two parts on the face the edge rises off it or dips under it. What lies between is lost unless the edge has a vertex at both ends of the gap and leaves the face elsewhere too, or the gap is long and so deep that the faces of the edge leave the face there as well: where it lies on the face at every place looked at, its faces and the face are one on both sides, whatever vertices it has where it crosses the face within the tolerance.
+                    // Between two parts on the face the edge rises off it or dips under it. What lies between is lost unless the edge has a vertex at both ends of the gap and leaves the face elsewhere too, or the gap is long and so deep that the faces of the edge leave the face there as well: where it lies on the face at every place looked at, its faces and the face are one on both sides, whatever vertices it has where it crosses the face within the tolerance. A gap whose top stands over a loop of the face, not inside it, loses nothing of the face: so an edge runs on past the end of a surface that ends where the face does, its distance to the surface the distance to that end.
                     for (size_t k = 1; k < parts.size(); ++k) {
                         const double from = parts[k - 1][1], to = parts[k][0], middle = 0.5 * (from + to), range = edge.t1 - edge.t0;
                         const bool narrow = 16.0 * (to - from) < range;
@@ -1836,7 +1836,7 @@ struct Filler {
                             continue;
                         const auto [u, v] = s.closest_parameters(top);
                         const auto ends = [&](double lo, double hi) { return std::any_of(edge.paves.begin(), edge.paves.end(), [&](const Pave& p) { return p.t >= lo && p.t <= hi; }); };
-                        if (f.region.state(Point(u, v, 0)) >= 0 && (whole || !(ends(from - reach, std::min(middle, from + reach)) && ends(std::max(middle, to - reach), to + reach))))
+                        if (f.region.state(Point(u, v, 0)) > 0 && (whole || !(ends(from - reach, std::min(middle, from + reach)) && ends(std::max(middle, to - reach), to + reach))))
                             ds.log.push_back("EF incomplete: an edge rises off a face it lies on");
                     }
                 }
