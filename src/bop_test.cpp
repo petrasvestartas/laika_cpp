@@ -2701,3 +2701,14 @@ MINI_TEST("BRep BOP", "A Face That Runs Through Its Own Vertex Twice") {
         MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == faces[static_cast<int>(operation)]);
     }
 }
+
+MINI_TEST("BRep BOP", "A Cap Bounded By A Circle Within Its Vertex's Tolerance") {
+    // The circles of the rod lie within the tolerance of their vertices. OCCT drops a pave block that its merged vertices made a micro edge (RemovePaveBlocks), never one of an edge that closed on its vertex from the start: the bottom cap keeps its circle.
+    BRep rod = BRep::create_cylinder(0.02, 10);
+    for (BRepVertex& v : rod.m_vertices)
+        v.tolerance = 0.05;
+    bop::Report report;
+    const BRep result = bop::apply(rod, moved(BRep::create_box(6, 6, 7), 0, 0, 8.5), bop::Operation::Difference, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == 3);
+    MINI_CHECK(report.solid && std::abs(brep_measure::volume(result) - 5.0 * Tolerance::PI * 0.02 * 0.02) < 1e-12);
+}

@@ -122,12 +122,8 @@ struct Builder {
                     if (use.orientation == BRepOrientation::Internal) {
                         if (!pcurve_span(brep, use.index, f.local, BRepOrientation::Forward).curve)
                             continue;
-                        for (int b : e.blocks) {
-                            const PaveBlock& block = ds.blocks[b];
-                            if (!e.degenerated && ds.micro(block))
-                                continue;
-                            prior_internals.push_back({b, ds.edge_pcurve(e, f.local, BRepOrientation::Forward, block.first.t, block.last.t)});
-                        }
+                        for (int b : e.blocks)
+                            prior_internals.push_back({b, ds.edge_pcurve(e, f.local, BRepOrientation::Forward, ds.blocks[b].first.t, ds.blocks[b].last.t)});
                         continue;
                     }
                     if (!pcurve_span(brep, use.index, f.local, use.orientation).curve) {
@@ -140,8 +136,6 @@ struct Builder {
                         std::reverse(blocks.begin(), blocks.end());
                     for (int b : blocks) {
                         const PaveBlock& block = ds.blocks[b];
-                        if (!e.degenerated && ds.micro(block))
-                            continue;
                         loop.push_back(static_cast<int>(list.size()));
                         list.push_back(use_of(b, back, ds.edge_pcurve(e, f.local, use.orientation, back ? block.last.t : block.first.t, back ? block.first.t : block.last.t), false, f));
                         source.push_back(b);
