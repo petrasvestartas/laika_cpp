@@ -2315,4 +2315,25 @@ MINI_TEST("FileStep", "BRep Read Degenerated Edges Across A Whole Turn Where A R
         MINI_CHECK(brep_classify::face_uv(prepared, 0, uv, 1e-7) == brep_classify::face_uv(read[0], 0, uv, 1e-7));
     MINI_CHECK(brep_classify::face_uv(read[0], 0, Point(0.785, 0.5, 0), 1e-7) == brep_classify::State::Inside);
 }
+MINI_TEST("FileStep", "BRep Read A Lune Whose Curves Cross Beside One Vertex Keeps The Gap At The Other") {
+    // The two curves of a lune cross 0.007 from one of their vertices and end 0.01 and 0.008 beside the other. The crossing is the first vertex's
+    // (ShapeAnalysis_Wire::CheckIntersectingEdges): the gap at the second stays open, its vertex covers it, and the curves keep the tolerance they run at.
+    const std::vector<BRep> read = step_read_text(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=DIRECTION('',(0.,0.,1.));#3=DIRECTION('',(1.,0.,0.));#4=AXIS2_PLACEMENT_3D('',#1,#2,#3);#5=PLANE('',#4);\n"
+        "#6=CARTESIAN_POINT('',(1.,0.,0.));#7=VERTEX_POINT('',#1);#8=VERTEX_POINT('',#6);\n"
+        "#9=CARTESIAN_POINT('',(0.,-0.001,0.));#10=CARTESIAN_POINT('',(0.5,0.1,0.));#11=CARTESIAN_POINT('',(1.,0.01,0.));\n"
+        "#12=CARTESIAN_POINT('',(0.,0.002,0.));#13=CARTESIAN_POINT('',(0.5,-0.1,0.));#14=CARTESIAN_POINT('',(1.,-0.008,0.));\n"
+        "#15=B_SPLINE_CURVE_WITH_KNOTS('',1,(#9,#10,#11),.UNSPECIFIED.,.F.,.F.,(2,1,2),(0.,0.5,1.),.UNSPECIFIED.);\n"
+        "#16=B_SPLINE_CURVE_WITH_KNOTS('',1,(#12,#13,#14),.UNSPECIFIED.,.F.,.F.,(2,1,2),(0.,0.5,1.),.UNSPECIFIED.);\n"
+        "#17=EDGE_CURVE('',#7,#8,#15,.T.);#18=EDGE_CURVE('',#7,#8,#16,.T.);#19=ORIENTED_EDGE('',*,*,#18,.T.);#20=ORIENTED_EDGE('',*,*,#17,.F.);\n"
+        "#21=EDGE_LOOP('',(#19,#20));#22=FACE_OUTER_BOUND('',#21,.T.);#23=ADVANCED_FACE('',(#22),#5,.T.);\n"
+        "#24=OPEN_SHELL('',(#23));#25=SHELL_BASED_SURFACE_MODEL('',(#24));\nENDSEC;\nEND-ISO-10303-21;\n",
+        "lune_crossing_at_one_vertex.step");
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].face_count() == 1 && read[0].edge_count() == 2);
+    for (const BRepEdge& e : read[0].m_edges)
+        MINI_CHECK(e.tolerance < 0.003);
+    for (const BRepVertex& v : read[0].m_vertices)
+        MINI_CHECK(v.point.distance(Point(1, 0, 0)) < 1e-9 ? v.tolerance >= 0.01 : v.tolerance < 0.003);
+}
 }

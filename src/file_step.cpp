@@ -4045,6 +4045,7 @@ public:
     }
 
     /// ShapeFix_Wire::FixGaps2d: close a tiny non-collapsed UV gap where adjacent curves cross. One they do not cross at stays open, as OCCT's reader leaves it: the vertex covers it.
+    /// Of two edges that share both their vertices, a crossing nearer the other vertex is not at this one (ShapeAnalysis_Wire::CheckIntersectingEdges).
     bool close_uv_gap_pair(const Surface& srf, int e1_idx, bool r1, NurbsCurve& c1, bool c1_at_start, int e2_idx, bool r2, NurbsCurve& c2, bool c2_at_start) {
 
         if (e1_idx == e2_idx || !c1.is_valid() || !c2.is_valid())
@@ -4068,7 +4069,12 @@ public:
         if (a.distance(b) <= 1e-9 * (1.0 + std::abs(a[0]) + std::abs(a[1])))
             return false;
 
-        const auto crosses_uv = [](const NurbsCurve& p, const NurbsCurve& q) {
+        const int far1 = r1 ? e1.end_vertex : e1.start_vertex, far2 = r2 ? e2.start_vertex : e2.end_vertex;
+        const auto here = [&](double u, double v) {
+            const Point p = srf.point_at(u, v);
+            return far1 != far2 || p.distance(brep.m_vertices[v1].point) < p.distance(brep.m_vertices[far1].point);
+        };
+        const auto crosses_uv = [&](const NurbsCurve& p, const NurbsCurve& q) {
             constexpr int N = 32;
             const auto sample = [](const NurbsCurve& c) {
                 std::vector<Point> pts(N + 1);
@@ -4085,7 +4091,8 @@ public:
                 for (int j = 0; j < N; ++j) {
                     const double d1 = orient(sp[i], sp[i + 1], sq[j]), d2 = orient(sp[i], sp[i + 1], sq[j + 1]);
                     const double d3 = orient(sq[j], sq[j + 1], sp[i]), d4 = orient(sq[j], sq[j + 1], sp[i + 1]);
-                    if (((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0)))
+                    if (((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+                        && here(sq[j][0] + d1 / (d1 - d2) * (sq[j + 1][0] - sq[j][0]), sq[j][1] + d1 / (d1 - d2) * (sq[j + 1][1] - sq[j][1])))
                         return true;
                 }
             return false;
