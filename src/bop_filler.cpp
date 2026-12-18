@@ -3156,16 +3156,19 @@ struct Filler {
         }
         const size_t made = ds.vertices.size();
         // PutBoundPaveOnCurve: PerformPlanes clips the line at the faces' own uv boxes, so its end is a vertex wherever it is valid for both.
-        // A curve of the closed form is cut where it crosses the bound of a face (IntPatch_RstInt): an end on the bound of one face only is a vertex too, where the piece runs inside both; on the bounds of both it is where their edges meet, and theirs is the vertex, and a piece along the bound of one is where the faces only graze.
+        // A curve of the closed form is cut where it crosses the bound of a face (IntPatch_RstInt): an end on the bound of one face only is a vertex too, where the piece runs inside both and the faces cross; on the bounds of both it is where their edges meet, and theirs is the vertex, a piece along the bound of one is where the faces only graze, and where they touch at its end and its middle (a crease) the section wanders as far as they are one.
         const bool planes = form(ds.faces[ia], ia).kind() == Surface::Kind::Plane && form(ds.faces[ib], ib).kind() == Surface::Kind::Plane;
-        const auto deep = [&](double t) {
+        const auto deep = [&](double t, bool cross) {
             double next = t0 + t1 - t;
             for (const Pave& p : c.paves)
                 next = (p.t - t) * (next - t) > 0.0 && std::abs(p.t - t) < std::abs(next - t) ? p.t : next;
             const double mid = 0.5 * (t + next);
-            return ds.faces[ia].region.state(c.pcurve_a->point_at(mid)) > 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(mid)) > 0;
+            return ds.faces[ia].region.state(c.pcurve_a->point_at(mid)) > 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(mid)) > 0 && !(cross && crease(t) && crease(mid));
         };
-        const auto ends = [&](double t) { return !near(t) && runs(t) && valid(t) && (planes || (w.kind() == Curve::Kind::Nurbs ? !left(t, 0) && !left(t, 1) : (!left(t, 0) || !left(t, 1)) && deep(t))); };
+        const auto ends = [&](double t) {
+            const bool off = !left(t, 0) && !left(t, 1);
+            return !near(t) && runs(t) && valid(t) && (planes || (w.kind() == Curve::Kind::Nurbs ? off : (!left(t, 0) || !left(t, 1)) && deep(t, !off)));
+        };
         if (ends(t0)) {
             const int v = ds.add_vertex(w.point_at(t0), c.tolerance);
             ds.vertices[v].joint = !ps.bound[0];

@@ -930,6 +930,25 @@ MINI_TEST("BRep BOP", "Ellipse Ending On The Bound Of One Face") {
     }
 }
 
+MINI_TEST("BRep BOP", "Top Of A Turned Slab Touching The Rounded Side Of The Other") {
+    // PutBoundPaveOnCurve: the flat top of a slab runs into its rounded side at the rim, leaning off their tangent plane by 1.76e-8 (bmw Part51). Turned 5 degrees about an upright line, each top cuts the side of the other by less than 5e-8 in a band 2e-3 wide along the rim: an ellipse whose end on the bound of the top, where the faces touch, is no vertex. The results have the faces of slabs whose tops do not lean.
+    const auto slabs = [](double lean) {
+        const double r = 51.5, span = 1.4274;
+        const Point rim(0, 0, r), far(0, 40, r - 40 * lean), down(0, -r * std::sin(span), r * std::cos(span));
+        const BRep a = brep_sweep::extrude(brep_sweep::face({Curve::line(far, rim), Curve::circle(Point(0, 0, 0), Vector(0, 0, 1), Vector(0, -1, 0), r, 0.0, span), Curve::line(down, Point(0, down[1], 0)), Curve::line(Point(0, down[1], 0), Point(0, 40, 0)), Curve::line(Point(0, 40, 0), far)}), Vector(60, 0, 0));
+        return std::pair{a, a.transformed(Xform::translation(30, 37, 0) * Xform::rotation_z(5, true) * Xform::translation(-30, -37, 0))};
+    };
+    const auto [a, b] = slabs(1.76e-8);
+    const auto [plain, turned] = slabs(0.0);
+    for (int k = 0; k < 5; ++k) {
+        const bop::Operation operation = k == 0 ? bop::Operation::Intersection : k == 1 ? bop::Operation::Union : k == 4 ? bop::Operation::Xor : bop::Operation::Difference;
+        bop::Report report;
+        const BRep result = k == 3 ? bop::apply(b, a, operation, 1e-7, &report) : bop::apply(a, b, operation, 1e-7, &report);
+        const BRep expected = k == 3 ? bop::apply(turned, plain, operation, 1e-7) : bop::apply(plain, turned, operation, 1e-7);
+        MINI_CHECK(report.failure.empty() && result.face_count() == expected.face_count() && std::abs(brep_measure::volume(result, 1e-7) - brep_measure::volume(expected, 1e-7)) < 1e-2);
+    }
+}
+
 MINI_TEST("BRep BOP", "Edge Lying On A Face Over A Part") {
     // IntTools_EdgeFace: a freeform cylinder and itself lifted half its height and turned 30 degrees. The seam of each lies on the side of the other over half its length and leaves it at a rim: a vertex is made at the rims alone.
     const BRep a = BRep::create_cylinder(1, 2).as_nurbs(false), b = a.transformed(Xform::translation(0, 0, 1) * Xform::rotation_z(30, true));
