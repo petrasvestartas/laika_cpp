@@ -2697,6 +2697,9 @@ bool exact_algebraic(const Side& sa, const Side& sb, double tol) {
         const Vector z = t.z().normalized(), d = o.origin() - t.origin();
         if (o.kind() == Surface::Kind::Plane)
             return z.cross(o.z().normalized()).magnitude() <= 1e-12;
+        // Equal tori that part across their parallel axes cross where the plane half way between takes the one to the other.
+        if (intersection_analytic::mirrored_tori(t, o, tol))
+            return true;
         return (o.kind() == Surface::Kind::Sphere || z.cross(o.z().normalized()).magnitude() <= 1e-12) && (d - z * d.dot(z)).magnitude() <= 0.5 * tol;
     }
     if (ka == Surface::Kind::Plane || kb == Surface::Kind::Plane)

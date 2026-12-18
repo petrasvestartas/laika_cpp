@@ -222,6 +222,25 @@ MINI_TEST("Intersection Analytic", "Grazing Coaxial Meridians") {
     MINI_CHECK(kinds(kiss, {Shape::Circle}) && kiss.curves[0].tangent);
 }
 
+MINI_TEST("Intersection Analytic", "Equal Tori Moved Across Their Axes") {
+    // Tori that part by d across their parallel axes cross about their tubes where the plane half way between takes the one to the other, at an
+    // angle of about d / R, which no walk follows, and near the tops and bottoms of their tubes, which part there by d^2 / (2 r) at most. While
+    // that is within the tolerance, the sections are the two circles that plane cuts about the tubes and the two of the radius at the heights of
+    // the tops and bottoms about the point half way between the centres, whichever way the second axis points.
+    const Surface torus = surface(Kind::Torus, Point(0, 0, 0), Z, 43.5, 1.5);
+    for (const Point& axis : {Point(0, 0, 1), Point(0, 0, -1)}) {
+        const Surface moved = surface(Kind::Torus, Point(1e-5, 0, 0), axis, 43.5, 1.5);
+        const Result near = surface_surface(torus, moved, 1e-7);
+        MINI_CHECK(kinds(near, {Shape::Circle, Shape::Circle, Shape::Circle, Shape::Circle}) && within(near, 1e-8) && worst(torus, moved, near) < 1e-8);
+        for (size_t i = 0; i < near.curves.size(); ++i) {
+            const Curve& s = near.curves[i].curve;
+            const Point p = s.point_at(0.3);
+            MINI_CHECK(i < 2 ? std::abs(p[0] - 5e-6) < 1e-12 && std::abs(s.radius() - 1.5) < 1e-12 : std::abs(std::abs(p[2]) - 1.5) < 1e-12 && std::abs(s.radius() - 43.5) < 1e-12);
+        }
+    }
+    MINI_CHECK(!surface_surface(torus, surface(Kind::Torus, Point(1e-3, 0, 0), Z, 43.5, 1.5), 1e-7).done);
+}
+
 MINI_TEST("Intersection Analytic", "Quadric Pairs") {
     const Surface sphere = surface(Kind::Sphere, Point(0, 0, 0), Z, 2), cylinder = surface(Kind::Cylinder, Point(1.2, 0, 0), Z, 0.5);
     const Result loops = surface_surface(sphere, cylinder, 1e-7);

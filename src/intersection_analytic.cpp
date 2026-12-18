@@ -1690,6 +1690,29 @@ Result sections(const Surface& first, const Surface& second, double tolerance, d
             return r;
         if (coaxial(a.frame.o, sphere_a ? (sphere_b ? unit(d) : b.frame.z) : a.frame.z, tolerance, slack, out))
             return r;
+        if (mirrored_tori(first, second, tolerance)) {
+            // Where both tubes pass at one height, the distances rho_a and rho_b to the two axes are equal or sum to twice the radius. The first is the
+            // plane half way between the centres, which takes the one torus to the other: it cuts each tube where rho cos u = c, c half the move across
+            // the axes, at sqrt(rho^2 - c^2) from the line half way between them, within c^2 r / (2 R (R - r)) of the circle of the tube's radius about
+            // the point sqrt(R^2 - c^2) out. The second keeps within c of the tops and bottoms of the tubes, which cross there at an angle of up to
+            // 2 c / r: within c^2 / (2 r) of the circles of the radius at the heights of the tops and bottoms about the point half way between the
+            // centres. The four meet where the tori touch, on that plane at the tops and bottoms of the tubes.
+            const xyz across = d - a.frame.z * d.dot(a.frame.z), n = unit(across), along = a.frame.z.cross(n), mid = a.frame.o + d * 0.5;
+            const double c = 0.5 * across.length(), major = 0.5 * (a.radius + b.radius), minor = 0.5 * (a.minor + b.minor);
+            const double out_to = std::sqrt(std::max(major * major - c * c, 0.0));
+            for (double side : {-1.0, 1.0})
+                out.curve(make(ConicKind::Circle, mid + along * (side * out_to), along, n, minor));
+            for (double side : {-1.0, 1.0})
+                out.curve(make(ConicKind::Circle, mid + a.frame.z * (side * minor), n, a.frame.z, major));
+            for (Section& s : r.curves) {
+                const auto [t0, t1] = s.curve.domain();
+                for (int i = 0; i <= 64; ++i) {
+                    const xyz p = s.curve.point(t0 + (t1 - t0) * i / 64);
+                    s.fit = std::max({s.fit, std::abs(a.distance(p)), std::abs(b.distance(p))});
+                }
+            }
+            return r;
+        }
         const bool ruled_a = a.kind == FormKind::Cylinder || a.kind == FormKind::Cone;
         r.done = a.kind != FormKind::Torus && b.kind != FormKind::Torus;
         if (!r.done)
@@ -1746,6 +1769,14 @@ Result sections(const Surface& first, const Surface& second, double tolerance, d
     return r;
 }
 
+}
+
+bool mirrored_tori(const Surface& a, const Surface& b, double tolerance) {
+    if (a.kind() != Surface::Kind::Torus || b.kind() != Surface::Kind::Torus)
+        return false;
+    const Vector z = a.z().normalized(), d = b.origin() - a.origin(), across = d - z * d.dot(z);
+    return z.cross(b.z().normalized()).magnitude() <= angular && std::abs(a.radius() - b.radius()) <= tolerance && std::abs(a.minor() - b.minor()) <= tolerance
+        && std::abs(d.dot(z)) <= tolerance && across.magnitude() > 0.5 * tolerance && across.dot(across) <= 2 * a.minor() * tolerance;
 }
 
 Result surface_surface(const Surface& a, const Surface& b, double tolerance, double slack, const std::function<bool(const Curve&)>& wanted) {

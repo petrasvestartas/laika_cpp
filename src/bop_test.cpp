@@ -865,6 +865,19 @@ MINI_TEST("BRep BOP", "Rounded Rings Whose Tori Cross Too Flat To Walk") {
     }
 }
 
+MINI_TEST("BRep BOP", "Rounded Rings Moved Ten Microns Across Their Axis") {
+    // The ring above moved 1e-5 along x, untilted: the tori of its rounds part across their parallel axes and cross about their tubes in the plane
+    // half way between, at 2.2e-7, where no walk goes; FF took only where their tops touch, and the pieces asked again lay on both sides. The closed
+    // form draws those circles.
+    const BRep a = rounded_ring(340), b = moved(a, 1e-5, 0, 0);
+    const double whole = a.volume_exact(1e-9), swept = rounded_ring_swept(340, 1e-5);
+    for (const auto& [operation, volume] : {std::pair{bop::Operation::Intersection, whole - swept}, std::pair{bop::Operation::Union, whole + swept}}) {
+        bop::Report report;
+        const BRep result = bop::apply(a, b, operation, 1e-7, &report);
+        MINI_CHECK(report.failure.empty() && std::abs(result.volume_exact(1e-9) - volume) < 0.01 * swept);
+    }
+}
+
 MINI_TEST("BRep BOP", "Vertex Covering Where Its Pcurves Cross") {
     // CorrectWires: a pcurve that leaves its vertex across its neighbour's meets it again two ninths along, and the vertex grows to hold that crossing. One that leaves along an ellipse inside the circle its neighbour runs on crosses nothing, though their chords do.
     BRep b = BRep::from_polylines({Polyline(std::vector<Point>{Point(0, 0, 0), Point(4, 0, 0), Point(4, 4, 0), Point(0, 4, 0), Point(0, 0, 0)})});
