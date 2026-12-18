@@ -2079,6 +2079,33 @@ MINI_TEST("BRep BOP", "Loose Box Moved By Ten Microns") {
     MINI_CHECK(honest(box, 1e-5, 0, 0, bop::Operation::ReverseDifference, 4e-5, 4e-6));
 }
 
+MINI_TEST("BRep BOP", "Corner Poking Through A Face Past Its Tolerance") {
+    // PerformEF, IsInternalFace: a cube's corner pokes 8.8e-4 through the top of a box. Its steep edge, held at 5e-4, crosses the top 9e-4 below the corner, which grows onto the top; its two shallow edges then lie on the top within what they grew to, and the triangle of the top they bound with the section has the bounds of the corner's face over it, 12.5 degrees off. Each lies on one side of the other: that side tells it, not how the two leave edges they hold only within the edges' tolerances.
+    const double high = 8.8e-4, turn = 25 * Tolerance::PI / 180;
+    const BRep box = BRep::create_box(2, 2, 2);
+    BRep cube = BRep::create_box(1, 1, 1).transformed(Xform::rotation(Vector(std::sin(turn), -std::cos(turn), 0), 12.5, true));
+    int top = 0, steep = -1;
+    for (int i = 0; i < cube.vertex_count(); ++i)
+        if (cube.m_vertices[i].point[2] > cube.m_vertices[top].point[2])
+            top = i;
+    double wedge = high * high * high / 6, lowest = 1e300;
+    for (int i = 0; i < cube.edge_count(); ++i)
+        if (const BRepEdge& e = cube.m_edges[i]; e.start_vertex == top || e.end_vertex == top) {
+            const double z = cube.m_vertices[e.start_vertex == top ? e.end_vertex : e.start_vertex].point[2];
+            wedge /= cube.m_vertices[top].point[2] - z;
+            if (z < lowest)
+                lowest = z, steep = i;
+        }
+    cube.m_vertices[top].tolerance = cube.m_edges[steep].tolerance = 5e-4;
+    const BRep corner = cube.transformed(Xform::translation(0, 0, 1 + high - cube.m_vertices[top].point[2]));
+    for (const auto& [operation, volume] : {std::pair{bop::Operation::Intersection, 1 - wedge}, std::pair{bop::Operation::Union, 8 + wedge}, std::pair{bop::Operation::Difference, 7 + wedge}}) {
+        bop::Report report;
+        const BRep result = bop::apply(box, corner, operation, 1e-7, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && std::abs(result.volume_exact() - volume) < 1e-9);
+    }
+    MINI_CHECK(honest(box, corner, bop::Operation::ReverseDifference, wedge, 1e-9));
+}
+
 MINI_TEST("BRep BOP", "Turned Torus Moved By A Hair") {
     // Where the analytic faces give no solid their NURBS are tried: those of the two tori may show no section at all, and each face then lies on both sides of the other.
     const BRep ring = BRep::create_torus(30, 8).transformed(Xform::rotation_z(37, true));

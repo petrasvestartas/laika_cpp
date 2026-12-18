@@ -489,6 +489,9 @@ struct Builder {
                 for (const Side& q : sides)
                     if (ds.faces[pieces[q.piece].face].operand != ds.faces[pieces[p.piece].face].operand && (!nearest || p.inward.dot(q.inward) > p.inward.dot(nearest->inward)))
                         nearest = &q;
+                // A piece off one with the same bounds on one side only is told by that side, not by how the two leave edges they hold only within the edges' tolerances.
+                if (nearest && pieces[p.piece].side != 0 && pieces[nearest->piece].images == pieces[p.piece].images)
+                    continue;
                 // A wall without thickness, or a cusp, leaves the edge as two faces that say the opposite: it tells nothing.
                 const bool doubled = nearest && std::any_of(sides.begin(), sides.end(), [&](const Side& q) {
                     return ds.faces[pieces[q.piece].face].operand != ds.faces[pieces[p.piece].face].operand && q.inward.dot(nearest->inward) > 1.0 - 1e-9 && q.outward.dot(nearest->outward) < 0.0;
