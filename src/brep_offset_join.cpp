@@ -527,7 +527,7 @@ void corners(Parts& parts, const BRep& source, const std::vector<End>& ends, dou
         for (const End& end : ends)
             if (end.vertex == vertex) {
                 borders.push_back(&end);
-                for (const Point point : {end.arc.point_at_start(), end.arc.point_at_end()})
+                for (const Point& point : {end.arc.point_at_start(), end.arc.point_at_end()})
                     if (std::none_of(points.begin(), points.end(), [&](const Point& p) { return p.distance(point) <= tolerance; }))
                         points.push_back(point);
             }

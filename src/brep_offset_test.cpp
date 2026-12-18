@@ -152,11 +152,19 @@ BRep offset_saddle_solid() {
     const auto warp = [](const Point& p) { return Point(p[0], p[1], p[2] + 0.16 * p[0] * p[1]); };
     for (BRepVertex& vertex : result.m_vertices)
         vertex.point = warp(vertex.point);
-    for (Curve& curve_ : result.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
-            curve.set_cv(i, warp(curve.get_cv(i))); curve_ = curve; }
-    for (Surface& surface_ : result.m_surfaces) { NurbsSurface surface = surface_.nurbs(); for (int i = 0; i < surface.cv_count(0); ++i)
+    for (Curve& curve_ : result.m_curves_3d) {
+        NurbsCurve curve = curve_.nurbs();
+        for (int i = 0; i < curve.cv_count(); ++i)
+            curve.set_cv(i, warp(curve.get_cv(i)));
+        curve_ = curve;
+    }
+    for (Surface& surface_ : result.m_surfaces) {
+        NurbsSurface surface = surface_.nurbs();
+        for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j)
-                surface.set_cv(i, j, warp(surface.get_cv(i, j))); surface_ = surface; }
+                surface.set_cv(i, j, warp(surface.get_cv(i, j)));
+        surface_ = surface;
+    }
     return result;
 }
 
@@ -167,8 +175,12 @@ BRep inward_freeform_fixture(bool nonzero_domains) {
     };
     for (BRepVertex& vertex : result.m_vertices)
         vertex.point = warp(vertex.point);
-    for (Curve& curve_ : result.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
-            MINI_CHECK(curve.set_cv(i, warp(curve.get_cv(i)))); curve_ = curve; }
+    for (Curve& curve_ : result.m_curves_3d) {
+        NurbsCurve curve = curve_.nurbs();
+        for (int i = 0; i < curve.cv_count(); ++i)
+            MINI_CHECK(curve.set_cv(i, warp(curve.get_cv(i))));
+        curve_ = curve;
+    }
     for (size_t index = 0; index < result.m_surfaces.size(); ++index) {
         auto surface_ = edit(result.m_surfaces[index]); NurbsSurface& surface = *surface_;
         for (int i = 0; i < surface.cv_count(0); ++i)
@@ -521,7 +533,7 @@ MINI_TEST("BRepOffset", "C0 Creases And Smooth Rational Seams") {
     check_offset_surface(flat, shifted, 0.1, 1e-10);
     check_offset_boundaries(shifted, 1e-9);
     save_offset("native_offset_c0_parameter_speed_plane", shifted);
-    for (const BRep source : {BRep::create_sphere(1), BRep::create_cylinder(1, 2)}) {
+    for (const BRep& source : {BRep::create_sphere(1), BRep::create_cylinder(1, 2)}) {
         stage(source.face_count() == 1 ? "sphere_offset" : "cylinder_offset");
         const BRep result = brep_offset::shape(source, 0.1, 2e-5);
         MINI_CHECK(result.is_solid());

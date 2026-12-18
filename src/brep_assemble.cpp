@@ -66,9 +66,9 @@ struct Source {
     int original = -1;
     int section = -1;
     bool exact = false; // No other source lies along it or crosses it, but one cut from the same section curve.
-    std::vector<double> cuts;
-    std::vector<Piece> pieces;
-    std::vector<ParameterRelation> parameters;
+    std::vector<double> cuts{};
+    std::vector<Piece> pieces{};
+    std::vector<ParameterRelation> parameters{};
 };
 
 struct Surface {

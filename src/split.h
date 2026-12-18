@@ -125,7 +125,7 @@ struct FaceSplit {
     BRep brep;
     std::vector<int> faces;
     std::vector<EdgePiece> edges;
-    std::vector<EdgeEvent> edge_events; // ORIGINAL edge/raw parameter -> resolved owner-local vertex receipt.
+    std::vector<EdgeEvent> edge_events{}; // ORIGINAL edge/raw parameter -> resolved owner-local vertex receipt.
     bool placed = false; // The arrangement was read off the ends of placed cuts; false when the curves were intersected.
 };
 

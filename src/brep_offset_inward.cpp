@@ -61,15 +61,15 @@ struct Context {
     int edge = -1;
     int vertex = -1;
     int active_face = -1;
-    std::vector<std::vector<Use>> uses;
-    std::vector<std::vector<int>> vertices;
-    std::vector<std::vector<int>> face_edges;
-    std::vector<Section> sections;
-    std::vector<Point> points;
-    std::vector<std::array<int, 2>> ends;
-    std::vector<std::pair<int, int>> tangent_pairs;
-    std::vector<std::map<int, int>> boundary_sections;
-    std::map<std::pair<int, int>, std::array<double, 2>> context_boundary_parameters;
+    std::vector<std::vector<Use>> uses{};
+    std::vector<std::vector<int>> vertices{};
+    std::vector<std::vector<int>> face_edges{};
+    std::vector<Section> sections{};
+    std::vector<Point> points{};
+    std::vector<std::array<int, 2>> ends{};
+    std::vector<std::pair<int, int>> tangent_pairs{};
+    std::vector<std::map<int, int>> boundary_sections{};
+    std::map<std::pair<int, int>, std::array<double, 2>> context_boundary_parameters{};
 
     const NurbsSurface& surface(int face) const {
         const BRep& brep = faces[face].brep;

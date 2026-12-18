@@ -128,7 +128,7 @@ struct PairCoverage {
     surface_section::Coverage support = surface_section::Coverage::Unverified;
     bool trim_ownership_complete = false;
     std::array<double, 8> unresolved_domains{};
-    std::string failure;
+    std::string failure{};
     bool qualified() const {
         return surface_section::qualified(support) && trim_ownership_complete;
     }
