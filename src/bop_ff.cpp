@@ -813,13 +813,19 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
                 clamp(c, y);
                 if (correct(c, y, {k, value}, gap)) {
                     // Next to a second bound the one the section crosses more squarely places the end: a bound it only touches leaves the end loose along it.
+                    // IntWalk_PWalking::TestArret ends the line on a bound its step reaches: a point of the second bound off the way the section runs at the end is where another branch crosses it, as beside the corner of two seams where two branches cross.
                     const auto pace = [&](int i) { return travel(c, y, i, predict(c, y, t)[i] - y[i]); };
+                    const auto along = [&](const X& x) {
+                        double sine = 0.0;
+                        const xyz to = tangent(c, y, sine), d = point(c, x) - point(c, y);
+                        return d.length() <= c.tol || std::abs(unit(d).dot(sine < c.flat ? t : to)) >= 0.98;
+                    };
                     for (int i = 0; i < 4; ++i)
                         for (int end = 0; end < 2; ++end) {
                             X z = y;
                             z[i] = bound(c, i, end);
                             double left = 0.0;
-                            if (i != k && travel(c, y, i, z[i] - y[i]) <= std::sqrt(c.tol * c.size) && pace(i) > pace(k) && correct(c, z, {i, z[i]}, left) && left <= std::max(2.0 * gap, 100.0 * c.eps))
+                            if (i != k && travel(c, y, i, z[i] - y[i]) <= std::sqrt(c.tol * c.size) && pace(i) > pace(k) && correct(c, z, {i, z[i]}, left) && left <= std::max(2.0 * gap, 100.0 * c.eps) && along(z))
                                 y = z, k = i, gap = left;
                         }
                     snap_corner(c, k, y, gap, &cur.p, &t);

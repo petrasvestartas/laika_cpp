@@ -838,3 +838,22 @@ MINI_TEST("Bop FF", "A Point Held At A Bound Beside The End Of The Section") {
             MINI_CHECK(c.tolerance < 1e-7);
     }
 }
+
+MINI_TEST("Bop FF", "Needles Turned About A Line Through Their Seams") {
+    // 64fb7aac against its copy turned 30 degrees: a needle of revolution and its copy turned about a line through the point where their seams cross meet in a plane curve through that point and in a loop round the needle that crosses the plane curve where the two touch, 2e-4 beside the seams. IntWalk_PWalking::TestArret ends each arc of the loop where it crosses a seam, not 8e-4 away at the corner of the two seams.
+    const double h = 6.0355339;
+    const Curve arc = Curve::circle(Point(7, 0, 5), Vector(-7, 0, 1).normalized(), Vector(1, 0, 7).normalized(), std::sqrt(50.0), 0.0, std::atan2(0.8, -0.6));
+    const BRep a = patch(Surface::revolution(Point(0, 0, 0), Vector(0, 0, 1), arc));
+    const BRep b = a.transformed(Xform::translation(0, 0, h) * Xform::rotation_x(30, true) * Xform::translation(0, 0, -h));
+    const Point corner(7 - std::sqrt(50 - (h - 5) * (h - 5)), 0, h);
+    for (const bop_ff::Result& r : {bop_ff::intersect(a, 0, b, 0, 0.0), bop_ff::intersect(b, 0, a, 0, 0.0)}) {
+        int ends = 0;
+        double worst = 0.0;
+        for (const bop_ff::Curve& c : r.curves) {
+            worst = std::max(worst, c.tolerance);
+            for (double t : {c.curve.domain().first, c.curve.domain().second})
+                ends += c.curve.point_at(t).distance(corner) < 1e-4;
+        }
+        MINI_CHECK(r.curves.size() == 7 && ends == 2 && worst < 1e-7);
+    }
+}
