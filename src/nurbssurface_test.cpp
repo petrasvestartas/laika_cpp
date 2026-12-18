@@ -1,6 +1,5 @@
 #include "mini_test.h"
 #include "nurbssurface.h"
-#include "exact_orientation.h"
 #include "nurbssurface.pb.h"
 #include "nurbssurface_trimmed.h"
 #include "nurbscurve.h"
@@ -329,6 +328,30 @@ MINI_TEST("NurbsSurface", "Attributes") {
     MINI_CHECK(k_count_1);
     MINI_CHECK(s_count_0);
     MINI_CHECK(s_count_1);
+}
+
+MINI_TEST("NurbsSurface", "Is Planar") {
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::Plane;
+    // using laika_cpp::Point;
+
+    const std::vector<Point> points = {
+        Point(0.0, 0.0, 0.0),
+        Point(1.0, 0.0, 0.0),
+        Point(2.0, 1e-6, 1e-7),
+        Point(0.0, 10.0, 0.0),
+        Point(1.0, 10.0, 0.0),
+        Point(2.0, 10.0, 0.0),
+    };
+    const NurbsSurface flat = NurbsSurface::create(false, false, 1, 2, 2, 3, points);
+    std::vector<Point> lifted = points;
+    lifted[4] = Point(1.0, 10.0, 0.5);
+    const NurbsSurface bent = NurbsSurface::create(false, false, 1, 2, 2, 3, lifted);
+    Plane plane = Plane::xy_plane();
+
+    MINI_CHECK(flat.is_planar(&plane, 1e-6));
+    MINI_CHECK(TOLERANCE.is_close(std::abs(plane.z_axis()[2]), 1.0));
+    MINI_CHECK(!bent.is_planar(nullptr, 1e-6));
 }
 
 MINI_TEST("NurbsSurface", "Control Vertices Access") {
@@ -1503,33 +1526,6 @@ MINI_TEST("NurbsSurface", "Preserved Split Surface Crease Incidence") {
 } // namespace laika_cpp
 
 namespace laika_cpp {
-MINI_TEST("NurbsSurface", "Exact Crease Orientation Across Coordinate Ranges") {
-    const double below = 2.999999999999995;
-    const std::array<std::array<double, 2>, 3> points = {{{82, -79.25}, {below, .5}, {3, .5}}};
-    const double expected = (below - 3) * 79.75;
-    MINI_CHECK(expected < 0);
-    for (size_t first = 0; first < points.size(); ++first) {
-        const std::array<double, 2>& a = points[first];
-        const std::array<double, 2>& b = points[(first + 1) % points.size()];
-        const std::array<double, 2>& c = points[(first + 2) % points.size()];
-        MINI_CHECK(exact_orientation::orient2d(a[0], a[1], b[0], b[1], c[0], c[1]) == expected);
-        MINI_CHECK(exact_orientation::orient2d(b[0], b[1], a[0], a[1], c[0], c[1]) == -expected);
-        for (int exponent : {-1000, -450, 0, 450}) {
-            const std::array<double, 2> x = {std::ldexp(a[0] + 1, exponent), std::ldexp(a[1] + 2, exponent)};
-            const std::array<double, 2> y = {std::ldexp(b[0] + 1, exponent), std::ldexp(b[1] + 2, exponent)};
-            const std::array<double, 2> z = {std::ldexp(c[0] + 1, exponent), std::ldexp(c[1] + 2, exponent)};
-            MINI_CHECK(exact_orientation::orient2d(x[0], x[1], y[0], y[1], z[0], z[1]) < 0);
-        }
-    }
-    const double largest = std::numeric_limits<double>::max();
-    const double smallest = std::numeric_limits<double>::denorm_min();
-    MINI_CHECK(exact_orientation::orient2d(-largest, -largest, 0, 0, largest, largest) == 0);
-    MINI_CHECK(exact_orientation::orient2d(-largest, 0, largest, 0, 0, largest) > 0);
-    MINI_CHECK(std::isinf(exact_orientation::orient2d(-largest, 0, largest, 0, 0, largest)));
-    MINI_CHECK(exact_orientation::orient2d(0, 0, smallest, 0, 0, smallest) == smallest);
-    MINI_CHECK(exact_orientation::orient2d(0, 0, 2, 0, 0, 3) == 6);
-}
-
 MINI_TEST("NurbsSurface", "Validation At Entry") {
     std::vector<Point> points;
     for (int i = 0; i < 4; ++i)

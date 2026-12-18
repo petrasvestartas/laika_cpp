@@ -157,6 +157,12 @@ public:
     /// Return the winding-number test on x and y.
     bool point_in_polygon_2d(const Point& p) const;
 
+    /// Return 1 inside, 0 within tolerance of the boundary, -1 outside, with the point projected into the polyline's plane.
+    int classify_point(const Point& point, double tolerance) const;
+
+    /// Return whether every point lies within tolerance of one plane.
+    bool is_planar(double tolerance) const;
+
     /// Return the distance to the nearest segment, with its index and the closest point.
     double closest_distance_and_point(const Point& point, size_t& edge_id, Point& closest_point) const;
 

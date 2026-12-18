@@ -171,6 +171,59 @@ namespace laika_cpp {
         MINI_CHECK(!Plane::is_coplanar(p1, p3, true));
     }
 
+    MINI_TEST("Plane", "Is Planar") {
+        // using laika_cpp::Plane;
+        // using laika_cpp::Point;
+
+        const std::vector<Point> skipped = {
+            Point(0.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0),
+            Point(2.0, 0.0, 0.0),
+            Point(0.0, 0.0, 1.0),
+            Point(0.0, 1.0, 1.0),
+            Point(1.0, 0.0, 1.0),
+        };
+        const std::vector<Point> collinear = {
+            Point(0.0, 0.0, 0.0),
+            Point(1.0, 1.0, 1.0),
+            Point(3.0, 3.0, 3.0),
+            Point(2.0, 2.0, 2.0),
+        };
+        const std::vector<Point> noisy = {
+            Point(0.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0),
+            Point(0.0, 1.0, 0.0),
+            Point(10.0, 10.0, 0.006),
+            Point(10.0, -10.0, -0.006),
+            Point(-10.0, 10.0, -0.006),
+            Point(-10.0, -10.0, 0.006),
+        };
+        std::vector<Point> inside;
+        std::vector<Point> outside;
+
+        for (int k = 0; k < 2; k++) {
+            inside.push_back(Point(0.0, 0.0, 0.018 * k));
+            inside.push_back(Point(2.0, 0.0, 0.018 * k));
+            inside.push_back(Point(2.0, 2.0, 0.018 * k));
+            inside.push_back(Point(0.0, 2.0, 0.018 * k));
+            outside.push_back(Point(0.0, 0.0, 0.022 * k));
+            outside.push_back(Point(2.0, 0.0, 0.022 * k));
+            outside.push_back(Point(2.0, 2.0, 0.022 * k));
+            outside.push_back(Point(0.0, 2.0, 0.022 * k));
+        }
+
+        Plane fitted = Plane::xy_plane();
+        Plane centred = Plane::xy_plane();
+
+        MINI_CHECK(!Plane::is_planar(skipped, 0.01));
+        MINI_CHECK(Plane::is_planar(collinear, 0.01));
+        MINI_CHECK(Plane::is_planar(noisy, 0.01, &fitted));
+        MINI_CHECK(TOLERANCE.is_close(std::abs(fitted.z_axis()[2]), 1.0));
+        MINI_CHECK(Plane::is_planar(inside, 0.01, &centred));
+        MINI_CHECK(TOLERANCE.is_close(centred.origin()[2], 0.009));
+        MINI_CHECK(!Plane::is_planar(outside, 0.01));
+    }
+
     MINI_TEST("Plane", "Translate By Normal") {
         // using laika_cpp::Plane;
 

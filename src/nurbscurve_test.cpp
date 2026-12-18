@@ -604,6 +604,39 @@ namespace laika_cpp {
         MINI_CHECK(discontinuity.first && TOLERANCE.is_close(discontinuity.second, 0.5));
     }
 
+    MINI_TEST("NurbsCurve", "Is Planar") {
+        // using laika_cpp::NurbsCurve;
+        // using laika_cpp::Plane;
+        // using laika_cpp::Point;
+
+        const NurbsCurve twisted = NurbsCurve::create(false, 3, {
+            Point(0.0, 0.0, 0.0),
+            Point(1.0, 1.0, 0.0),
+            Point(2.0, 0.0, 0.0),
+            Point(3.0, 0.0, 1.0),
+            Point(4.0, 0.0, 0.0),
+        });
+        const NurbsCurve flat = NurbsCurve::create(false, 3, {
+            Point(0.0, 0.0, 1.0),
+            Point(1.0, 1.0, 2.0),
+            Point(2.0, 0.0, 1.0),
+            Point(3.0, -1.0, 0.0),
+            Point(4.0, 0.0, 1.0),
+        });
+        const NurbsCurve straight = NurbsCurve::create(false, 2, {
+            Point(0.0, 0.0, 0.0),
+            Point(1.0, 2.0, 3.0),
+            Point(2.0, 4.0, 6.0),
+        });
+        Plane plane = Plane::xy_plane();
+
+        MINI_CHECK(!twisted.is_planar(nullptr, 0.01));
+        MINI_CHECK(flat.is_planar(&plane, 1e-9));
+        MINI_CHECK(TOLERANCE.is_close(std::abs(plane.z_axis()[1]), std::abs(plane.z_axis()[2])));
+        MINI_CHECK(TOLERANCE.is_close(plane.z_axis()[0], 0.0));
+        MINI_CHECK(straight.is_planar(nullptr, 1e-9));
+    }
+
     MINI_TEST("NurbsCurve", "Conversions") {
         // using laika_cpp::NurbsCurve;
         // using laika_cpp::Point;

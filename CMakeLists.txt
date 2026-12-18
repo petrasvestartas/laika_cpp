@@ -432,6 +432,7 @@ set(MINITEST_SOURCES
     src/brep_test.cpp
     src/brep_classify_test.cpp
     src/element_test.cpp
+    src/exact_orientation_test.cpp
     src/matrix_test.cpp
     src/convex_hull_test.cpp
     src/spatial_kdtree_test.cpp

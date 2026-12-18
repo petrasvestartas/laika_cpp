@@ -50,7 +50,7 @@ bool point_in_polygon_2d(double u, double v, const std::vector<Point>& poly) {
         const double y0 = poly[i][1];
         const double x1 = poly[j][0];
         const double y1 = poly[j][1];
-        const double cross = (x1 - x0) * (v - y0) - (y1 - y0) * (u - x0);
+        const double cross = exact_orientation::orient2d(x0, y0, x1, y1, u, v);
 
         if (y0 <= v && y1 > v && cross > 0.0)
             ++winding;
@@ -1640,7 +1640,7 @@ public:
         double dy
     );
 
-    /// Twice the signed area of a, b, c.
+    /// Twice the signed area of a, b, c with an exact sign.
     static double orient2d(double ax, double ay, double bx, double by, double cx, double cy);
 
     /// Triangle containing (x, y) by walking from start_tri, -1 when none.

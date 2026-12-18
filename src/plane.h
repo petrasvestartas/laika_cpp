@@ -222,6 +222,9 @@ public:
     /// Return is_coplanar from origin and normal pairs without building planes; tolerance < 0 uses APPROXIMATION.
     static bool is_coplanar_from_normals(const Point& origin0, const Vector& normal0, const Point& origin1, const Vector& normal1, bool can_be_flipped = true, double tolerance = -1.0);
 
+    /// Return whether every point lies within tolerance of one plane, writing the centred or best-fit plane when the points span one.
+    static bool is_planar(const std::vector<Point>& points, double tolerance, Plane* plane = nullptr);
+
     /// Return a copy moved along z by distance.
     Plane translate_by_normal(double distance) const;
 

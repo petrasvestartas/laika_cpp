@@ -3,7 +3,9 @@
 #include "tolerance.h"
 #include "plane.pb.h"
 #include "color.pb.h"
+#include <algorithm>
 #include <iterator>
+#include <utility>
 
 namespace laika_cpp {
 
@@ -450,6 +452,134 @@ bool Plane::is_coplanar_from_normals(const Point& origin0, const Vector& normal0
     const double tol = tolerance < 0.0 ? static_cast<double>(Tolerance::APPROXIMATION) : tolerance;
 
     return dist0 < tol && dist1 < tol;
+}
+
+/// Frame of the points: x toward the point farthest from the first, z normal to the point farthest from that line; false when they lie within tolerance of a line.
+static bool planar_frame(const std::vector<Point>& points, double tolerance, Vector& x_axis, Vector& y_axis, Vector& z_axis) {
+
+    size_t far = 0;
+
+    for (size_t i = 1; i < points.size(); i++)
+        if ((points[i] - points[0]).magnitude() > (points[far] - points[0]).magnitude())
+            far = i;
+
+    const Vector baseline = points[far] - points[0];
+    const double length = baseline.magnitude();
+
+    if (length <= tolerance)
+        return false;
+
+    size_t apex = 0;
+    double height = 0.0;
+
+    for (size_t i = 1; i < points.size(); i++) {
+        const double distance = baseline.cross(points[i] - points[0]).magnitude() / length;
+
+        if (distance > height) {
+            apex = i;
+            height = distance;
+        }
+    }
+
+    if (height <= tolerance)
+        return false;
+
+    x_axis = baseline / length;
+    z_axis = baseline.cross(points[apex] - points[0]);
+    z_axis.normalize_self();
+    y_axis = z_axis.cross(x_axis);
+    y_axis.normalize_self();
+
+    return true;
+}
+
+/// Half the spread of the point distances along normal from origin, and their middle.
+static std::pair<double, double> planar_spread(const std::vector<Point>& points, const Point& origin, const Vector& normal) {
+
+    double low = 0.0;
+    double high = 0.0;
+
+    for (const Point& point : points) {
+        const double distance = (point - origin).dot(normal);
+        low = std::min(low, distance);
+        high = std::max(high, distance);
+    }
+
+    return {(high - low) * 0.5, (high + low) * 0.5};
+}
+
+/// Normal of the least-squares plane z = a x + b y + c through the points in the frame.
+static Vector planar_fit(
+    const std::vector<Point>& points,
+    const Point& origin,
+    const Vector& x_axis,
+    const Vector& y_axis,
+    const Vector& z_axis
+) {
+
+    const double n = static_cast<double>(points.size());
+    double mx = 0.0;
+    double my = 0.0;
+    double mz = 0.0;
+
+    for (const Point& point : points) {
+        mx += (point - origin).dot(x_axis) / n;
+        my += (point - origin).dot(y_axis) / n;
+        mz += (point - origin).dot(z_axis) / n;
+    }
+
+    double sxx = 0.0;
+    double sxy = 0.0;
+    double syy = 0.0;
+    double sxz = 0.0;
+    double syz = 0.0;
+
+    for (const Point& point : points) {
+        const double x = (point - origin).dot(x_axis) - mx;
+        const double y = (point - origin).dot(y_axis) - my;
+        const double z = (point - origin).dot(z_axis) - mz;
+        sxx += x * x;
+        sxy += x * y;
+        syy += y * y;
+        sxz += x * z;
+        syz += y * z;
+    }
+
+    const double determinant = sxx * syy - sxy * sxy;
+    const double a = (sxz * syy - syz * sxy) / determinant;
+    const double b = (syz * sxx - sxz * sxy) / determinant;
+    Vector normal = z_axis - x_axis * a - y_axis * b;
+    normal.normalize_self();
+
+    return normal;
+}
+
+bool Plane::is_planar(const std::vector<Point>& points, double tolerance, Plane* plane) {
+
+    Vector x_axis;
+    Vector y_axis;
+    Vector z_axis;
+
+    if (points.size() < 3 || !planar_frame(points, tolerance, x_axis, y_axis, z_axis))
+        return true;
+
+    std::pair<double, double> spread = planar_spread(points, points[0], z_axis);
+
+    if (spread.first > tolerance) {
+        for (int round = 0; round < 3; round++) {
+            z_axis = planar_fit(points, points[0], x_axis, y_axis, z_axis);
+            y_axis = z_axis.cross(x_axis);
+            y_axis.normalize_self();
+            x_axis = y_axis.cross(z_axis);
+        }
+
+        spread = planar_spread(points, points[0], z_axis);
+    }
+
+    if (plane)
+        *plane = from_frame(points[0] + z_axis * spread.second, x_axis, y_axis, z_axis);
+
+    return spread.first <= tolerance;
 }
 
 Plane Plane::translate_by_normal(double distance) const {

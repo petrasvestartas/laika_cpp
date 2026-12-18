@@ -458,33 +458,12 @@ bool NurbsCurve::is_planar(Plane* plane, double tolerance) const {
     if (!is_valid() || m_cv_count < 3)
         return true;
 
-    const Point p0 = get_cv(0);
-    const Point p1 = get_cv(m_cv_count / 2);
-    const Point p2 = get_cv(m_cv_count - 1);
-    const Vector v1 = p1 - p0;
-    const Vector v2 = p2 - p0;
-    Vector normal = v1.cross(v2);
+    std::vector<Point> points;
 
-    if (normal.magnitude() < tolerance)
-        return true;
+    for (int i = 0; i < m_cv_count; i++)
+        points.push_back(get_cv(i));
 
-    for (int i = 0; i < m_cv_count; i++) {
-        const Point p = get_cv(i);
-        const Vector v = p - p0;
-
-        if (std::abs(v.dot(normal)) / normal.magnitude() > tolerance)
-            return false;
-    }
-
-    if (plane) {
-        normal.normalize_self();
-
-        Vector x_axis = v1;
-        x_axis.normalize_self();
-        *plane = Plane(p0, x_axis, normal.cross(x_axis));
-    }
-
-    return true;
+    return Plane::is_planar(points, tolerance, plane);
 }
 
 bool NurbsCurve::is_arc(Plane* plane, double tolerance) const {
