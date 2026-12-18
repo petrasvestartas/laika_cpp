@@ -164,11 +164,8 @@ PointCloud PointCloud::operator-(const Vector& other) const {
 // ═══════════════════════════════════════════════════════════════════════════
 void PointCloud::transform(const Xform& xform) {
 
-    for (size_t i = 0; i < point_count(); i++)
-        set_point(i, get_point(i).transformed(xform));
-
-    for (size_t i = 0; i < normal_count(); i++)
-        set_normal(i, get_normal(i).transformed(xform));
+    xform.transform_points(_coords);
+    xform.transform_normals(_normals);
 }
 
 PointCloud PointCloud::transformed(const Xform& xform) const {

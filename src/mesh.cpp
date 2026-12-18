@@ -4550,10 +4550,29 @@ void Mesh::build_triangle_aabb_tree(bool force) const {
 // ═══════════════════════════════════════════════════════════════════════════
 bool Mesh::transform(const Xform& xf) {
 
-    for (std::pair<const size_t, VertexData>& entry : vertex) {
-        Point point = entry.second.position();
-        point.transform(xf);
-        entry.second.set_position(point);
+    // Chunks keep the map nodes cache-hot between the gather and the scatter.
+    std::vector<double> coords;
+    std::vector<VertexData*> chunk;
+    coords.reserve(3 * 1024);
+    chunk.reserve(1024);
+    auto it = vertex.begin();
+
+    while (it != vertex.end()) {
+        coords.clear();
+        chunk.clear();
+
+        for (; it != vertex.end() && chunk.size() < 1024; ++it) {
+            chunk.push_back(&it->second);
+            coords.insert(coords.end(), {it->second.x, it->second.y, it->second.z});
+        }
+
+        xf.transform_points(coords);
+
+        for (size_t i = 0; i < chunk.size(); i++) {
+            chunk[i]->x = coords[3 * i];
+            chunk[i]->y = coords[3 * i + 1];
+            chunk[i]->z = coords[3 * i + 2];
+        }
     }
 
     clear_triangle_bvh();

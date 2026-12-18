@@ -91,8 +91,13 @@ namespace laika_cpp {
         const Xform xform = Xform::translation(10.0, 20.0, 30.0);
         pc.transform(xform);
 
+        PointCloud scaled({Point(1.0, 1.0, 0.0)}, {Vector(1.0, 1.0, 0.0)}, {});
+        scaled.transform(Xform::scale_xyz(2.0, 1.0, 1.0));
+
         MINI_CHECK(pc.get_point(0) == Point(11.0, 22.0, 33.0));
         MINI_CHECK(pc.get_normal(0) == Vector(1.0, 0.0, 0.0));
+        MINI_CHECK(scaled.get_point(0) == Point(2.0, 1.0, 0.0));
+        MINI_CHECK(scaled.get_normal(0) == Vector(1.0, 2.0, 0.0).normalized());
     }
 
     MINI_TEST("PointCloud", "Transformed") {
