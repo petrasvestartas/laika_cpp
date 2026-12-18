@@ -1016,6 +1016,14 @@ MINI_TEST("BRep BOP", "Section Of A Swept Face Held To 5e-6") {
     }
 }
 
+MINI_TEST("BRep BOP", "A Ball That Touches An Edge Of A Box From Outside") {
+    // The ball touches the box's top back edge and is tangent to its back face there: the faces only touch, and the edge meets the ball at that point without crossing it, so no section is missing and the common part is empty.
+    const BRep box = BRep::create_box(4, 4, 4), ball = moved(BRep::create_sphere(1), 0, 3, 2);
+    bop::Report report;
+    const BRep common = bop::apply(box, ball, bop::Operation::Intersection, 0.0, &report);
+    MINI_CHECK(report.failure.empty() && common.face_count() == 0);
+}
+
 MINI_TEST("BRep BOP", "Grazing Section Subpiece Absorbed By Shared Edge") {
     const BRep a = moved(BRep::create_box(6, 6, 2), 0, 0, -1);
     const BRep cyl = BRep::create_cylinder(1, 3).transformed(Xform::translation(0, -1.5, 0.5) * Xform::rotation_x(80, true));

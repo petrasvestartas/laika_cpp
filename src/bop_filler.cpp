@@ -2460,8 +2460,6 @@ struct Filler {
                         make_sections(ia, ib, pass_curves, std::vector<const Point*>(pass_curves.size(), nullptr), &ef, false);
                     missed = missed_sections(ia, ib, first);
                 }
-                if (!missed.empty())
-                    ds.log.push_back("FF incomplete: " + std::to_string(missed.size()) + " edge crossings on no section");
                 for (const bop_ff::Point& pt : r.points) {
                     if (!r.certified)
                         break;
@@ -2511,7 +2509,11 @@ struct Filler {
                         if (std::find(fv.begin(), fv.end(), v) == fv.end())
                             ds.faces[f].in_vertices.push_back(v);
                     }
+                    // Where the faces only touch, an edge of one that meets the other there crosses it nowhere: no section is missing.
+                    missed.erase(std::remove(missed.begin(), missed.end(), ds.real(v)), missed.end());
                 }
+                if (!missed.empty())
+                    ds.log.push_back("FF incomplete: " + std::to_string(missed.size()) + " edge crossings on no section");
                 join_pieces(ia, ib, first);
                 // Another closed curve starts at a vertex it already has (a seam crossing); one without any keeps its start.
                 for (size_t i = 0; i < loop.size(); ++i) {
