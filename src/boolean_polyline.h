@@ -16,6 +16,9 @@ public:
     /// Compute the nonzero Vatti boolean of two sets of closed rings in xy with clip_type 0 intersection, 1 union, 2 a minus b, each set first turned outer counter-clockwise and holes clockwise by nesting depth; returns closed rings, outer counter-clockwise and holes clockwise, where compute returns open ones.
     static std::vector<Polyline> compute_regions(const std::vector<Polyline>& a, const std::vector<Polyline>& b, int clip_type);
 
+    /// Compute the nonzero union of closed rings in xy taken with their own orientation, a point inside when their winding numbers do not sum to zero; returns closed rings, outer counter-clockwise and holes clockwise.
+    static std::vector<Polyline> compute_union(const std::vector<Polyline>& rings);
+
     /// Return the number of output points of compute without building polylines.
     static int compute_count(const Polyline& a, const Polyline& b, int clip_type);
 
