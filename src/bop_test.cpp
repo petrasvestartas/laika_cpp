@@ -997,6 +997,25 @@ MINI_TEST("BRep BOP", "Loose Seam Pave Put On Analytic Section") {
     MINI_CHECK(report.solid && report.failure.empty());
 }
 
+MINI_TEST("BRep BOP", "Section Of A Swept Face Held To 5e-6") {
+    // ToleranceFF: a section is held to at least 5e-6 where a face is no plane, cylinder, cone, sphere or torus, here a parabola swept along a line and about one
+    const BRep profile = brep_sweep::face({Curve(NurbsCurve::create(false, 2, {Point(-1, 0, 0), Point(0, 2, 0), Point(1, 0, 0)})), Curve::line(Point(1, 0, 0), Point(-1, 0, 0))});
+    for (const BRep& swept : {brep_sweep::extrude(profile, Vector(0, 0, 2)), brep_sweep::revolve(profile, Point(0, -1, 0), Vector(1, 0, 0), 0.5 * Tolerance::PI)}) {
+        const BRep box = moved(BRep::create_box(4, 4, 1), 0, 0.5, 1);
+        const bop::DS ds = bop::fill(swept, box, 0.0);
+        int sections = 0;
+        for (const bop::Section& c : ds.curves)
+            if (const Surface::Kind k = ds.surface_of(ds.faces[c.face_a]).kind(); k == Surface::Kind::Extrusion || k == Surface::Kind::Revolution) {
+                ++sections;
+                MINI_CHECK(c.tolerance >= 5e-6);
+            }
+        MINI_CHECK(sections >= 2);
+        bop::Report report;
+        const BRep common = bop::apply(swept, box, bop::Operation::Intersection, 0.0, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && common.is_valid());
+    }
+}
+
 MINI_TEST("BRep BOP", "Grazing Section Subpiece Absorbed By Shared Edge") {
     const BRep a = moved(BRep::create_box(6, 6, 2), 0, 0, -1);
     const BRep cyl = BRep::create_cylinder(1, 3).transformed(Xform::translation(0, -1.5, 0.5) * Xform::rotation_x(80, true));

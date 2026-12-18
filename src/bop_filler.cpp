@@ -2924,8 +2924,8 @@ struct Filler {
 
     PendingSection prepare_section(int ia, int ib, const bop_ff::Curve& section, const Point* origin, const std::vector<int>& candidates,
                                    const std::array<std::vector<int>, 2>& both, const std::vector<int>* ef, std::map<int, double>& before) {
-        const bool freeform = form(ds.faces[ia], ia).kind() == Surface::Kind::Nurbs || form(ds.faces[ib], ib).kind() == Surface::Kind::Nurbs;
-        const double tol_ff = std::max({ds.faces[ia].tolerance, ds.faces[ib].tolerance, freeform ? 5e-6 : 0.0});
+        const auto freeform = [&](int f) { const Surface::Kind k = form(ds.faces[f], f).kind(); return k == Surface::Kind::Nurbs || k == Surface::Kind::Revolution || k == Surface::Kind::Extrusion; };
+        const double tol_ff = std::max({ds.faces[ia].tolerance, ds.faces[ib].tolerance, freeform(ia) || freeform(ib) ? 5e-6 : 0.0});
         Section c{ia, ib, std::make_shared<const Curve>(section.curve), std::make_shared<const Curve>(section.pcurve_a), std::make_shared<const Curve>(section.pcurve_b),
             std::max({section.tolerance, section.tangential, tol_ff, confusion}), {}, std::max({section.tolerance, tol_ff, confusion})};
         const size_t idx = ds.curves.size();
