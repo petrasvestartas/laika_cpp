@@ -1951,6 +1951,12 @@ MINI_TEST("BRep BOP", "Arch Raised By A Hair") {
     MINI_CHECK(honest(brep_sweep::extrude(arch(), Vector(0, 0, 3)), 0, 1e-5, 0, bop::Operation::Difference, 10 * 3 * 1e-5, 1e-5));
 }
 
+MINI_TEST("BRep BOP", "Turned Ball Moved By Seven Microns") {
+    // Nothing left of the second says it lies in the first: a cap of it lies outside, past the tolerances, and says otherwise.
+    const BRep ball = BRep::create_sphere(10).transformed(Xform::rotation(Vector(1, 2, 3), 30, true));
+    MINI_CHECK(honest(ball, 6e-6, 3e-6, -1.5e-6, bop::Operation::ReverseDifference, Tolerance::PI * 100 * std::sqrt(36 + 9 + 2.25) * 1e-6, 1e-4));
+}
+
 MINI_TEST("BRep BOP", "Turned Torus Moved By A Hair") {
     // Where the analytic faces give no solid their NURBS are tried: those of the two tori may show no section at all, and each face then lies on both sides of the other.
     const BRep ring = BRep::create_torus(30, 8).transformed(Xform::rotation_z(37, true));

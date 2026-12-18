@@ -1402,6 +1402,33 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
         if (crossed)
             out.failure = "result is not a closed solid";
     }
+    // An empty result says where each piece the builder did not pair with one of the other operand lies: a point of it inside the other or outside, past the tolerances of both, the fuzzy value and a fifth more, on a side the operation keeps, says otherwise. Only a point the classifier finds on its own operand counts.
+    if (out.failure.empty() && result.face_count() == 0 && !a.m_solids.empty() && !b.m_solids.empty()) {
+        const double tolerance = 1.2 * (2.0 * operand_tolerance(ds) + ds.fuzzy);
+        const std::array<brep_classify::Solid, 2> solids{brep_classify::Solid(a, tolerance, true), brep_classify::Solid(b, tolerance, true)};
+        const auto state = [&](int o, const Point& p) {
+            try {
+                return solids[o].valid ? brep_classify::point(solids[o], p, tolerance) : brep_classify::State::Unknown;
+            } catch (const std::exception&) {
+                return brep_classify::State::Unknown;
+            }
+        };
+        for (const Piece& piece : builder.pieces) {
+            const Face& f = ds.faces[piece.face];
+            const Region& region = builder.region_of(piece);
+            for (double s : {1.0 / 6.0, 0.5, 5.0 / 6.0})
+                for (double t : {1.0 / 6.0, 0.5, 5.0 / 6.0}) {
+                    const Point uv(region.lo[0] + s * (region.hi[0] - region.lo[0]), region.lo[1] + t * (region.hi[1] - region.lo[1]), 0);
+                    if (!out.failure.empty() || piece.twin >= 0 || !builder.inside_piece(piece, uv))
+                        continue;
+                    const Point p = ds.surface_of(f).point_at(uv[0], uv[1]);
+                    const brep_classify::State other = state(1 - f.operand, p);
+                    const bool in = other == brep_classify::State::Inside;
+                    if ((in || other == brep_classify::State::Outside) && (f.operand == 0 ? occupied(true, in, operation) || occupied(false, in, operation) : occupied(in, true, operation) || occupied(in, false, operation)) && state(f.operand, p) == brep_classify::State::Boundary)
+                        out.failure = "result is empty, but part of an operand is kept";
+                }
+        }
+    }
     if (out.failure.empty())
         out.failure = check().valid() ? "" : "result fails the check: " + check().summary();
     if (out.failure.empty() && !result.m_solids.empty()) {
