@@ -807,8 +807,11 @@ bool Intersection::ray_mesh(
 
     const std::vector<size_t> face_keys = mesh.faces();
 
-    for (size_t i = 0; i < face_keys.size(); ++i)
-        for (const std::array<size_t, 3>& triangle : *mesh.face_triangles(face_keys[i])) {
+    for (size_t i = 0; i < face_keys.size(); ++i) {
+        const std::optional<std::vector<std::array<size_t, 3>>> triangles = mesh.face_triangles(face_keys[i]);
+        if (!triangles)
+            continue;
+        for (const std::array<size_t, 3>& triangle : *triangles) {
             const Point v0 = mesh.vertex.at(triangle[0]).position();
             const Point v1 = mesh.vertex.at(triangle[1]).position();
             const Point v2 = mesh.vertex.at(triangle[2]).position();
@@ -823,6 +826,7 @@ bool Intersection::ray_mesh(
 
             hits.emplace_back(t, origin + direction * t, u, v, static_cast<int>(i));
         }
+    }
 
     return sort_ray_hits(hits, find_all);
 }
