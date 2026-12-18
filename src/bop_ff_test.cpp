@@ -819,3 +819,22 @@ MINI_TEST("Bop FF", "Spheres Cut Beside Their Poles") {
         MINI_CHECK(std::abs(length(r) - 25 * Tolerance::PI) < 1e-4 && worst < 1e-7);
     }
 }
+
+MINI_TEST("Bop FF", "A Point Held At A Bound Beside The End Of The Section") {
+    // A ball whose equator lies 6e-8 below the rim of a turned quarter circle: a seed held at the rim lies off the section a hair from where the section crosses it, and kept it turns the line there, so that the curve fitted through it leaves both surfaces.
+    const std::vector<Point> cvs = {Point(-2.5, -7.599342076785, 9.4), Point(-2.5, -7.599342076785, 8.824041346842), Point(-2.471727806625, -7.5134020493, 8.248083655693), Point(-2.415182683336, -7.34151975544, 7.689884270794),
+                                    Point(-2.331820320233, -7.088120110021, 7.167230692092), Point(-2.224541908298, -6.762021970119, 6.69599443211), Point(-1.970001739966, -5.988286845544, 5.881465893448), Point(-1.822740408721, -5.540651153221, 5.538174975253),
+                                    Point(-1.659411165377, -5.044173236694, 5.271415413324), Point(-1.484973857596, -4.513929727582, 5.090471018798), Point(-1.304987079112, -3.966817287983, 5), Point(-1.125, -3.419703934553, 5)};
+    NurbsCurve arc(3, false, 7, 12);
+    for (int i = 0; i < 12; ++i)
+        arc.set_cv(i, cvs[i]);
+    for (int k = 0; k < 17; ++k)
+        arc.set_nurbsknot(k, k < 6 ? 0.0 : k < 11 ? 0.785398163397 : 1.570796326795);
+    const BRep ball = patch(Surface::sphere(Point(-4.8, -4.8, 4.99999994), Vector(0, 0, 1), Vector(1, 0, 0), 4.8));
+    const BRep turned = patch(Surface::revolution(Point(0, 0, 9.4), Vector(0, 0, -1), Curve(arc), -7.3686565325154794, -5.8333614896995245));
+    for (const bop_ff::Result& r : {bop_ff::intersect(ball, 0, turned, 0, 0.0), bop_ff::intersect(turned, 0, ball, 0, 0.0)}) {
+        MINI_CHECK(r.curves.size() == 2);
+        for (const bop_ff::Curve& c : r.curves)
+            MINI_CHECK(c.tolerance < 1e-7);
+    }
+}
