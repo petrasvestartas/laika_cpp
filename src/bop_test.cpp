@@ -800,6 +800,39 @@ MINI_TEST("BRep BOP", "Coincident Balls With Different Poles") {
     MINI_CHECK(std::abs(common.volume_exact() - 500.0 * Tolerance::PI / 3.0) < 1e-6 && rest.face_count() == 0);
 }
 
+MINI_TEST("BRep BOP", "Tops Crossing Where They Run Along Each Other") {
+    // A box of 100 by 100 by 10 and the same box whose top is a bicubic patch with its four inner control points a thousandth up, up,
+    // up and down: the tops share their rim and cross about one corner, their normals within 4.5e-5 of each other, so FF takes them
+    // as running along each other and draws no section. B's top stands 1.29601168 over A's and A's 0.046003863 over B's; uncut, each
+    // top lies on both sides of the other operand, and an operation gives no solid or the right one.
+    BRep a = BRep::create_box(100, 100, 10).as_nurbs(false);
+    int top = 0;
+    const auto height = [&](int f) {
+        const NurbsSurface& s = a.m_surfaces[a.m_faces[f].surface_index].nurbs();
+        return s.point(0.5 * (s.domain(0).first + s.domain(0).second), 0.5 * (s.domain(1).first + s.domain(1).second))[2];
+    };
+    for (int f = 1; f < a.face_count(); ++f)
+        if (height(f) > height(top))
+            top = f;
+    NurbsSurface flat = a.m_surfaces[a.m_faces[top].surface_index].nurbs();
+    flat.increase_degree(0, 3);
+    flat.increase_degree(1, 3);
+    NurbsSurface bent = flat;
+    const std::array<double, 4> lift = {1e-3, 1e-3, 1e-3, -1e-3};
+    for (int k = 0; k < 4; ++k) {
+        Point p = bent.get_cv(1 + k / 2, 1 + k % 2);
+        p[2] += lift[k];
+        bent.set_cv(1 + k / 2, 1 + k % 2, p);
+    }
+    BRep b = a;
+    a.m_surfaces[a.m_faces[top].surface_index] = Surface(flat);
+    b.m_surfaces[b.m_faces[top].surface_index] = Surface(bent);
+    MINI_CHECK(honest(a, b, bop::Operation::Intersection, 1e5 - 0.046003863, 1e-3));
+    MINI_CHECK(honest(a, b, bop::Operation::Union, 1e5 + 1.29601168, 1e-3));
+    MINI_CHECK(honest(a, b, bop::Operation::Difference, 0.046003863, 1e-3));
+    MINI_CHECK(honest(a, b, bop::Operation::ReverseDifference, 1.29601168, 1e-3));
+}
+
 MINI_TEST("BRep BOP", "Vertex Covering Where Its Pcurves Cross") {
     // CorrectWires: a pcurve that leaves its vertex across its neighbour's meets it again two ninths along, and the vertex grows to hold that crossing. One that leaves along an ellipse inside the circle its neighbour runs on crosses nothing, though their chords do.
     BRep b = BRep::from_polylines({Polyline(std::vector<Point>{Point(0, 0, 0), Point(4, 0, 0), Point(4, 4, 0), Point(0, 4, 0), Point(0, 0, 0)})});
