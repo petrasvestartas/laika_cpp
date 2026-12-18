@@ -16,6 +16,7 @@
 #include <functional>
 #include <ranges>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace laika_proto {
@@ -83,6 +84,8 @@ struct BRepRef {
 struct BRepVertex {
     Point point; // Position.
     double tolerance = 0.0; // Vertex tolerance.
+    std::string guid; // Identity of its own, empty when none.
+    std::string attributes_json; // User attributes as a JSON object, empty when none.
 };
 
 /// BRep_CurveOnSurface: curve_2d_index_2 is the pcurve of the REVERSED use on a closed surface (seam), -1 otherwise; pcurves run in the edge's own direction
@@ -103,6 +106,8 @@ struct BRepEdge {
     bool degenerated = false; // True for a pole or apex edge.
     std::vector<BRepCurveOnSurface> pcurves; // One per surface.
     std::array<double, 2> range = {0.0, 0.0}; // Part of the 3D curve the edge runs over, the whole curve when empty: split edges share a curve and differ in range.
+    std::string guid; // Identity of its own, empty when none.
+    std::string attributes_json; // User attributes as a JSON object, empty when none.
 };
 
 /// TopoDS_TWire
@@ -116,6 +121,8 @@ struct BRepFace {
     std::vector<BRepRef> wires; // Outer wire first, then holes.
     double tolerance = 0.0; // Face tolerance.
     Color facecolor = Color(0, 0, 0, 0); // Display color, alpha 0 when unset.
+    std::string guid; // Identity of its own, empty when none.
+    std::string attributes_json; // User attributes as a JSON object, empty when none.
 };
 
 /// TopoDS_TShell
@@ -141,6 +148,7 @@ public:
     bool is_locked = false; // Whether a viewer keeps it from moving.
     double width = 1.0; // Display width.
     Color surfacecolor = Color::lightgrey(); // Display color of the faces.
+    std::string units; // Length unit of the coordinates, such as "mm", empty when unknown.
     std::vector<Surface> m_surfaces; // Surface pool.
     std::vector<Curve> m_curves_3d; // 3D edge curve pool.
     std::vector<Curve2d> m_curves_2d; // Pcurve pool.
@@ -208,10 +216,10 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Operators
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Compare name, width, color and table sizes; guid ignored.
+    /// Compare name, width, color, units and table sizes; guid ignored.
     bool operator==(const BRep& other) const;
 
-    /// Compare name, width, color and table sizes; guid ignored.
+    /// Compare name, width, color, units and table sizes; guid ignored.
     bool operator!=(const BRep& other) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -336,6 +344,9 @@ public:
 
     /// Integrate the trimmed NURBS solid volume natively without tessellation.
     double volume_exact(double tolerance = 1e-7) const;
+
+    /// Minimum distance to another BRep and the closest point on each: 0 where they touch, cross or one solid holds the other.
+    std::tuple<double, Point, Point> distance_to_brep(const BRep& other, double tolerance = 1e-7) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Building

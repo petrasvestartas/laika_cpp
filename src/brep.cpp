@@ -3002,9 +3002,17 @@ std::vector<BRepRef> refs_from_json(const nlohmann::json& arr) {
 nlohmann::ordered_json edge_to_json(const BRepEdge& e) {
 
     nlohmann::ordered_json ej;
+
+    if (!e.attributes_json.empty())
+        ej["attributes_json"] = e.attributes_json;
+
     ej["curve_3d_index"] = e.curve_3d_index;
     ej["degenerated"] = e.degenerated;
     ej["end_vertex"] = e.end_vertex;
+
+    if (!e.guid.empty())
+        ej["guid"] = e.guid;
+
     ej["pcurves"] = nlohmann::ordered_json::array();
 
     for (const BRepCurveOnSurface& pc : e.pcurves) {
@@ -3035,9 +3043,11 @@ nlohmann::ordered_json edge_to_json(const BRepEdge& e) {
 BRepEdge edge_from_json(const nlohmann::json& e) {
 
     BRepEdge be;
+    be.attributes_json = e.value("attributes_json", "");
     be.curve_3d_index = e.at("curve_3d_index");
     be.degenerated = e.at("degenerated");
     be.end_vertex = e.at("end_vertex");
+    be.guid = e.value("guid", "");
 
     for (const nlohmann::json& pc : e.at("pcurves"))
         be.pcurves.push_back({pc.at("surface_index"), pc.at("curve_2d_index"), pc.at("curve_2d_index_2"),
@@ -3055,8 +3065,14 @@ nlohmann::ordered_json face_to_json(const BRepFace& f) {
 
     nlohmann::ordered_json fj;
 
+    if (!f.attributes_json.empty())
+        fj["attributes_json"] = f.attributes_json;
+
     if (f.facecolor.a > 0)
         fj["facecolor"] = f.facecolor.jsondump();
+
+    if (!f.guid.empty())
+        fj["guid"] = f.guid;
 
     fj["surface_index"] = f.surface_index;
     fj["tolerance"] = f.tolerance;
@@ -3069,15 +3085,46 @@ nlohmann::ordered_json face_to_json(const BRepFace& f) {
 BRepFace face_from_json(const nlohmann::json& f) {
 
     BRepFace bf;
+    bf.attributes_json = f.value("attributes_json", "");
 
     if (f.contains("facecolor"))
         bf.facecolor = Color::jsonload(f["facecolor"]);
 
+    bf.guid = f.value("guid", "");
     bf.surface_index = f.at("surface_index");
     bf.tolerance = f.at("tolerance");
     bf.wires = refs_from_json(f.at("wires"));
 
     return bf;
+}
+
+/// JSON object of a vertex, identity only when set
+nlohmann::ordered_json vertex_to_json(const BRepVertex& v) {
+
+    nlohmann::ordered_json vj;
+
+    if (!v.attributes_json.empty())
+        vj["attributes_json"] = v.attributes_json;
+
+    if (!v.guid.empty())
+        vj["guid"] = v.guid;
+
+    vj["point"] = nlohmann::ordered_json::array({v.point[0], v.point[1], v.point[2]});
+    vj["tolerance"] = v.tolerance;
+
+    return vj;
+}
+
+/// Vertex of a JSON object
+BRepVertex vertex_from_json(const nlohmann::json& v) {
+
+    BRepVertex bv;
+    bv.attributes_json = v.value("attributes_json", "");
+    bv.guid = v.value("guid", "");
+    bv.point = Point(v.at("point").at(0), v.at("point").at(1), v.at("point").at(2));
+    bv.tolerance = v.at("tolerance");
+
+    return bv;
 }
 
 /// Append oriented references to a repeated proto field
@@ -3101,8 +3148,26 @@ std::vector<BRepRef> refs_from_proto(const google::protobuf::RepeatedPtrField<la
     return refs;
 }
 
-/// Fill a proto edge
-void edge_to_proto(const BRepEdge& e, laika_proto::BRepEdge* p) {
+/// Append a range to a repeated proto field when it is set
+void range_to_proto(const std::array<double, 2>& range, google::protobuf::RepeatedField<double>* out) {
+
+    if (range[0] < range[1]) {
+        out->Add(range[0]);
+        out->Add(range[1]);
+    }
+}
+
+/// Range of a repeated proto field, unset unless it holds two values
+std::array<double, 2> range_from_proto(const google::protobuf::RepeatedField<double>& in) {
+
+    if (in.size() != 2)
+        return {0.0, 0.0};
+
+    return {in[0], in[1]};
+}
+
+/// Fill a proto edge, its guid and attributes with identity
+void edge_to_proto(const BRepEdge& e, laika_proto::BRepEdge* p, bool identity) {
 
     p->set_curve_3d_index(e.curve_3d_index);
     p->set_start_vertex(e.start_vertex);
@@ -3115,11 +3180,20 @@ void edge_to_proto(const BRepEdge& e, laika_proto::BRepEdge* p) {
         q->set_surface_index(pc.surface_index);
         q->set_curve_2d_index(pc.curve_2d_index);
         q->set_curve_2d_index_2(pc.curve_2d_index_2);
+        range_to_proto(pc.range, q->mutable_range());
+        range_to_proto(pc.range_2, q->mutable_range_2());
+    }
+
+    range_to_proto(e.range, p->mutable_range());
+
+    if (identity) {
+        p->set_guid(e.guid);
+        p->set_attributes_json(e.attributes_json);
     }
 }
 
-/// Edge of a proto edge
-BRepEdge edge_from_proto(const laika_proto::BRepEdge& e) {
+/// Edge of a proto edge, its guid and attributes from `identity`
+BRepEdge edge_from_proto(const laika_proto::BRepEdge& e, const laika_proto::BRepEdge& identity) {
 
     BRepEdge be;
     be.curve_3d_index = e.curve_3d_index();
@@ -3129,7 +3203,11 @@ BRepEdge edge_from_proto(const laika_proto::BRepEdge& e) {
     be.degenerated = e.degenerated();
 
     for (const laika_proto::BRepCurveOnSurface& pc : e.pcurves())
-        be.pcurves.push_back({pc.surface_index(), pc.curve_2d_index(), pc.curve_2d_index_2()});
+        be.pcurves.push_back({pc.surface_index(), pc.curve_2d_index(), pc.curve_2d_index_2(), range_from_proto(pc.range()), range_from_proto(pc.range_2())});
+
+    be.range = range_from_proto(e.range());
+    be.guid = identity.guid();
+    be.attributes_json = identity.attributes_json();
 
     return be;
 }
@@ -3143,6 +3221,9 @@ void face_to_proto(const BRepFace& f, laika_proto::BRepFace* p) {
 
     if (f.facecolor.a > 0)
         *p->mutable_facecolor() = f.facecolor.to_proto();
+
+    p->set_guid(f.guid);
+    p->set_attributes_json(f.attributes_json);
 }
 
 /// Face of a proto face
@@ -3155,6 +3236,9 @@ BRepFace face_from_proto(const laika_proto::BRepFace& f) {
 
     if (f.has_facecolor())
         bf.facecolor = Color::from_proto(f.facecolor());
+
+    bf.guid = f.guid();
+    bf.attributes_json = f.attributes_json();
 
     return bf;
 }
@@ -3182,6 +3266,7 @@ BRep& BRep::operator=(const BRep& other) {
     is_locked = other.is_locked;
     width = other.width;
     surfacecolor = other.surfacecolor;
+    units = other.units;
     m_surfaces = other.m_surfaces;
     m_curves_3d = other.m_curves_3d;
     m_curves_2d = other.m_curves_2d;
@@ -3527,6 +3612,7 @@ BRep BRep::from_nurbscurves(const std::vector<NurbsCurve>& curves, const std::ve
 bool BRep::operator==(const BRep& other) const {
 
     return name == other.name && is_visible == other.is_visible && is_locked == other.is_locked && width == other.width && surfacecolor == other.surfacecolor
+        && units == other.units
         && m_surfaces.size() == other.m_surfaces.size()
         && m_vertices.size() == other.m_vertices.size()
         && m_edges.size() == other.m_edges.size()
@@ -3810,7 +3896,10 @@ int BRep::add_curve_2d(const Curve2d& crv) {
 
 int BRep::add_vertex(const Point& pt, double tolerance) {
 
-    m_vertices.push_back({pt, tolerance});
+    BRepVertex vertex;
+    vertex.point = pt;
+    vertex.tolerance = tolerance;
+    m_vertices.push_back(vertex);
 
     return (int)m_vertices.size() - 1;
 }
@@ -4669,14 +4758,14 @@ nlohmann::ordered_json BRep::jsondump() const {
         j["surfaces"].push_back(s.kind() == Surface::Kind::Nurbs ? s.nurbs().jsondump() : s.jsondump());
 
     j["type"] = "BRep";
+
+    if (!units.empty())
+        j["units"] = units;
+
     j["vertices"] = nlohmann::ordered_json::array();
 
-    for (const BRepVertex& v : m_vertices) {
-        nlohmann::ordered_json vj;
-        vj["point"] = nlohmann::ordered_json::array({v.point[0], v.point[1], v.point[2]});
-        vj["tolerance"] = v.tolerance;
-        j["vertices"].push_back(vj);
-    }
+    for (const BRepVertex& v : m_vertices)
+        j["vertices"].push_back(vertex_to_json(v));
 
     j["width"] = width;
     j["wires"] = nlohmann::ordered_json::array();
@@ -4705,6 +4794,8 @@ BRep BRep::jsonload(const nlohmann::json& data) {
     if (data.contains("surfacecolor"))
         b.surfacecolor = Color::jsonload(data["surfacecolor"]);
 
+    b.units = data.value("units", "");
+
     if (data.contains("curves_2d"))
         for (const nlohmann::json& c : data["curves_2d"])
             b.m_curves_2d.push_back(c.value("type", "") == "Curve" ? Curve2d(Curve::jsonload(c)) : Curve2d(NurbsCurve::jsonload(c)));
@@ -4719,7 +4810,7 @@ BRep BRep::jsonload(const nlohmann::json& data) {
 
     if (data.contains("vertices"))
         for (const nlohmann::json& v : data["vertices"])
-            b.m_vertices.push_back({Point(v.at("point").at(0), v.at("point").at(1), v.at("point").at(2)), v.at("tolerance")});
+            b.m_vertices.push_back(vertex_from_json(v));
 
     if (data.contains("edges"))
         for (const nlohmann::json& e : data["edges"])
@@ -4774,9 +4865,7 @@ BRep BRep::file_json_load(const std::string& filename) {
 // ═══════════════════════════════════════════════════════════════════════════
 laika_proto::BRep BRep::to_proto() const {
 
-    if (!is_nurbs())
-        return as_nurbs().to_proto();
-
+    const BRep plain = as_nurbs();
     laika_proto::BRep proto;
 
     if (has_guid())
@@ -4791,14 +4880,15 @@ laika_proto::BRep BRep::to_proto() const {
         proto.set_is_locked(true);
 
     proto.set_width(width);
+    proto.set_units(units);
 
-    for (const NurbsCurve& c : nurbs(m_curves_2d))
+    for (const NurbsCurve& c : nurbs(plain.m_curves_2d))
         *proto.add_curves_2d() = c.to_proto();
 
-    for (const NurbsCurve& c : nurbs(m_curves_3d))
+    for (const NurbsCurve& c : nurbs(plain.m_curves_3d))
         *proto.add_curves_3d() = c.to_proto();
 
-    for (const NurbsSurface& s : nurbs(m_surfaces))
+    for (const NurbsSurface& s : nurbs(plain.m_surfaces))
         *proto.add_surfaces() = s.to_proto();
 
     for (const BRepVertex& v : m_vertices) {
@@ -4807,10 +4897,12 @@ laika_proto::BRep BRep::to_proto() const {
         p->mutable_point()->set_y(v.point[1]);
         p->mutable_point()->set_z(v.point[2]);
         p->set_tolerance(v.tolerance);
+        p->set_guid(v.guid);
+        p->set_attributes_json(v.attributes_json);
     }
 
-    for (const BRepEdge& e : m_edges)
-        edge_to_proto(e, proto.add_edges());
+    for (const BRepEdge& e : plain.m_edges)
+        edge_to_proto(e, proto.add_edges(), true);
 
     for (const BRepWire& w : m_wires)
         refs_to_proto(w.edges, proto.add_wires()->mutable_edges());
@@ -4826,6 +4918,23 @@ laika_proto::BRep BRep::to_proto() const {
 
     *proto.mutable_surfacecolor() = surfacecolor.to_proto();
 
+    if (is_nurbs())
+        return proto;
+
+    laika_proto::BRepExact* exact = proto.mutable_exact();
+
+    for (const Curve2d& c : m_curves_2d)
+        *exact->add_curves_2d() = c.to_proto();
+
+    for (const Curve& c : m_curves_3d)
+        *exact->add_curves_3d() = c.to_proto();
+
+    for (const Surface& s : m_surfaces)
+        *exact->add_surfaces() = s.to_proto();
+
+    for (const BRepEdge& e : m_edges)
+        edge_to_proto(e, exact->add_edges(), false);
+
     return proto;
 }
 
@@ -4840,21 +4949,35 @@ BRep BRep::from_proto(const laika_proto::BRep& proto) {
     b.is_visible = !proto.has_is_visible() || proto.is_visible();
     b.is_locked = proto.is_locked();
     b.width = proto.width();
+    b.units = proto.units();
 
-    for (const laika_proto::NurbsCurve& c : proto.curves_2d())
-        b.m_curves_2d.push_back(NurbsCurve::from_proto(c));
+    const bool exact = proto.has_exact() && proto.exact().edges_size() == proto.edges_size();
 
-    for (const laika_proto::NurbsCurve& c : proto.curves_3d())
-        b.m_curves_3d.push_back(NurbsCurve::from_proto(c));
+    if (exact) {
+        for (const laika_proto::BRepCurve& c : proto.exact().curves_2d())
+            b.m_curves_2d.push_back(Curve2d(Curve::from_proto(c)));
 
-    for (const laika_proto::NurbsSurface& s : proto.surfaces())
-        b.m_surfaces.push_back(NurbsSurface::from_proto(s));
+        for (const laika_proto::BRepCurve& c : proto.exact().curves_3d())
+            b.m_curves_3d.push_back(Curve::from_proto(c));
+
+        for (const laika_proto::BRepSurface& s : proto.exact().surfaces())
+            b.m_surfaces.push_back(Surface::from_proto(s));
+    } else {
+        for (const laika_proto::NurbsCurve& c : proto.curves_2d())
+            b.m_curves_2d.push_back(NurbsCurve::from_proto(c));
+
+        for (const laika_proto::NurbsCurve& c : proto.curves_3d())
+            b.m_curves_3d.push_back(NurbsCurve::from_proto(c));
+
+        for (const laika_proto::NurbsSurface& s : proto.surfaces())
+            b.m_surfaces.push_back(NurbsSurface::from_proto(s));
+    }
 
     for (const laika_proto::BRepVertex& v : proto.vertices())
-        b.m_vertices.push_back({Point(v.point().x(), v.point().y(), v.point().z()), v.tolerance()});
+        b.m_vertices.push_back({Point(v.point().x(), v.point().y(), v.point().z()), v.tolerance(), v.guid(), v.attributes_json()});
 
-    for (const laika_proto::BRepEdge& e : proto.edges())
-        b.m_edges.push_back(edge_from_proto(e));
+    for (int i = 0; i < proto.edges_size(); ++i)
+        b.m_edges.push_back(edge_from_proto(exact ? proto.exact().edges(i) : proto.edges(i), proto.edges(i)));
 
     for (const laika_proto::BRepWire& w : proto.wires())
         b.m_wires.push_back({refs_from_proto(w.edges())});

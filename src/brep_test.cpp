@@ -1935,6 +1935,146 @@ namespace laika_cpp {
         MINI_CHECK(loaded.m_wires[0].edges[2].orientation == BRepOrientation::Reversed);
     }
 
+    MINI_TEST("BRep", "Protobuf Exact Geometry") {
+        const double pi = Tolerance::PI;
+        BRep revolved = BRep::create_cylinder(1.5, 4);
+        BRep extruded = BRep::create_cylinder(1.5, 4);
+
+        for (int i = 0; i < (int)revolved.m_surfaces.size(); ++i)
+            if (revolved.m_surfaces[i].kind() == Surface::Kind::Cylinder) {
+                revolved.m_surfaces[i] = Surface::revolution({0, 0, 0}, {0, 0, 1}, Curve::line(Point(1.5, 0, 0), Point(1.5, 0, 4)));
+                extruded.m_surfaces[i] = Surface::extrusion(Curve::circle({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, 1.5), {0, 0, 1}, 0.0, 4.0);
+            }
+
+        const std::vector<std::pair<BRep, double>> solids = {
+            {BRep::create_box(2, 3, 4), 24.0},
+            {BRep::create_cylinder(1.5, 4), pi * 9.0},
+            {BRep::create_sphere(1.5), pi * 4.5},
+            {BRep::create_cone(1.5, 4), pi * 3.0},
+            {BRep::create_torus(3, 1), 6.0 * pi * pi},
+            {revolved, pi * 9.0},
+            {extruded, pi * 9.0}
+        };
+
+        for (const auto& [solid, volume] : solids) {
+            const nlohmann::ordered_json json = solid.jsondump();
+            const BRep from_json = BRep::jsonload(nlohmann::json::parse(json.dump()));
+            const BRep from_proto = BRep::pb_loads(solid.pb_dumps());
+
+            MINI_CHECK(!solid.is_nurbs());
+            MINI_CHECK(from_json.jsondump() == json);
+            MINI_CHECK(from_proto.jsondump() == json);
+            MINI_CHECK(from_proto == solid);
+
+            for (int i = 0; i < (int)solid.m_surfaces.size(); ++i)
+                MINI_CHECK(from_proto.m_surfaces[i].kind() == solid.m_surfaces[i].kind());
+
+            for (int i = 0; i < (int)solid.m_curves_3d.size(); ++i)
+                MINI_CHECK(from_proto.m_curves_3d[i].kind() == solid.m_curves_3d[i].kind());
+
+            for (int i = 0; i < (int)solid.m_curves_2d.size(); ++i)
+                MINI_CHECK(from_proto.m_curves_2d[i].kind() == solid.m_curves_2d[i].kind());
+
+            MINI_CHECK(from_proto.is_solid());
+            MINI_CHECK(std::abs(from_proto.volume_exact() - volume) < 1e-8);
+        }
+
+        MINI_CHECK(revolved.m_surfaces[1].kind() == Surface::Kind::Revolution || revolved.m_surfaces[0].kind() == Surface::Kind::Revolution);
+        MINI_CHECK(extruded.m_surfaces[1].kind() == Surface::Kind::Extrusion || extruded.m_surfaces[0].kind() == Surface::Kind::Extrusion);
+
+        laika_proto::BRep proto = solids[1].first.to_proto();
+        proto.clear_exact();
+        const BRep plain = BRep::from_proto(proto);
+
+        MINI_CHECK(plain.is_nurbs());
+        MINI_CHECK(plain.is_solid());
+        MINI_CHECK(std::abs(plain.volume_exact() - pi * 9.0) < 1e-8);
+    }
+
+    MINI_TEST("BRep", "Element Identity") {
+        BRep box = BRep::create_box(2, 2, 2);
+        box.units = "mm";
+        box.m_vertices[0].guid = "9ce80834-27a0-4105-9330-4329fced650e";
+        box.m_edges[1].guid = "1f0b7a52-3c1d-4e8a-9b6f-2d4c5e6f7a8b";
+        box.m_edges[1].attributes_json = "{\"weld\":true}";
+        box.m_faces[2].guid = "6a5b4c3d-2e1f-4a0b-8c9d-0e1f2a3b4c5d";
+        box.m_faces[2].attributes_json = "{\"material\":\"steel\",\"zones\":[1,3]}";
+
+        const BRep from_json = BRep::file_json_loads(box.file_json_dumps());
+        const BRep from_proto = BRep::pb_loads(box.pb_dumps());
+
+        MINI_CHECK(from_json == box);
+        MINI_CHECK(from_json.units == "mm");
+        MINI_CHECK(from_json.m_vertices[0].guid == box.m_vertices[0].guid);
+        MINI_CHECK(from_json.m_edges[1].guid == box.m_edges[1].guid);
+        MINI_CHECK(from_json.m_edges[1].attributes_json == box.m_edges[1].attributes_json);
+        MINI_CHECK(from_json.m_faces[2].attributes_json == box.m_faces[2].attributes_json);
+        MINI_CHECK(from_json.m_faces[3].guid.empty());
+        MINI_CHECK(from_proto == box);
+        MINI_CHECK(from_proto.units == "mm");
+        MINI_CHECK(from_proto.m_vertices[0].guid == box.m_vertices[0].guid);
+        MINI_CHECK(from_proto.m_edges[1].guid == box.m_edges[1].guid);
+        MINI_CHECK(from_proto.m_edges[1].attributes_json == box.m_edges[1].attributes_json);
+        MINI_CHECK(from_proto.m_faces[2].attributes_json == box.m_faces[2].attributes_json);
+        MINI_CHECK(from_proto.m_faces[3].guid.empty());
+        MINI_CHECK(BRep::create_box(2, 2, 2) != box);
+    }
+
+    MINI_TEST("BRep", "Protobuf Legacy File") {
+        const std::string path = (std::filesystem::path(__FILE__).parent_path().parent_path() / "tests" / "fixtures" / "brep_legacy.pb").string();
+        const BRep loaded = BRep::pb_load(path);
+
+        MINI_CHECK(loaded.name == "legacy_cylinder");
+        MINI_CHECK(loaded.units.empty());
+        MINI_CHECK(loaded.face_count() == 3);
+        MINI_CHECK(loaded.edge_count() == 3);
+        MINI_CHECK(loaded.vertex_count() == 2);
+        MINI_CHECK(loaded.m_faces[0].guid.empty());
+        MINI_CHECK(loaded.is_solid());
+        MINI_CHECK(std::abs(loaded.volume() - Tolerance::PI * 9.0) < 0.5);
+        MINI_CHECK(BRep::pb_loads(loaded.pb_dumps()) == loaded);
+    }
+
+    MINI_TEST("BRep", "Distance To Brep") {
+        const BRep box = BRep::create_box(2, 2, 2);
+        const BRep far_box = box.transformed(Xform::translation(5, 0, 0));
+        const BRep sphere = BRep::create_sphere(1.0).transformed(Xform::translation(0, 0, 5));
+        const BRep big_sphere = BRep::create_sphere(2.0).transformed(Xform::translation(3, 4, 12));
+        const BRep cylinder = BRep::create_cylinder(1.0, 4.0);
+        const BRep crossing = BRep::create_cylinder(0.5, 4.0).transformed(Xform::translation(-2, 3, 2) * Xform::rotation_y(0.5 * Tolerance::PI));
+        const BRep torus = BRep::create_torus(3.0, 1.0);
+        const BRep touching = box.transformed(Xform::translation(2, 0, 0));
+        const BRep inner = BRep::create_sphere(0.5).transformed(Xform::translation(0.2, 0.1, 0));
+        const BRep legacy = BRep::pb_load((std::filesystem::path(__FILE__).parent_path().parent_path() / "tests" / "fixtures" / "brep_legacy.pb").string());
+        const BRep above = BRep::create_sphere(1.0).transformed(Xform::translation(3, 4, 6));
+
+        const auto [d0, a0, b0] = box.distance_to_brep(far_box);
+        const auto [d1, a1, b1] = box.distance_to_brep(sphere);
+        const auto [d2, a2, b2] = BRep::create_sphere(1.0).distance_to_brep(big_sphere);
+        const auto [d3, a3, b3] = cylinder.distance_to_brep(crossing);
+        const auto [d4, _a4, _b4] = BRep::create_sphere(1.0).distance_to_brep(torus);
+        const auto [d5, _a5, _b5] = box.distance_to_brep(touching);
+        const auto [d6, _a6, _b6] = inner.distance_to_brep(box);
+        const auto [d7, _a7, _b7] = box.distance_to_brep(inner);
+        const auto [d8, a8, _b8] = legacy.distance_to_brep(above);
+
+        MINI_CHECK(std::abs(d0 - 3.0) < 1e-6);
+        MINI_CHECK(std::abs(a0[0] - 1.0) < 1e-6 && std::abs(b0[0] - 4.0) < 1e-6);
+        MINI_CHECK(std::abs(d1 - 3.0) < 1e-6);
+        MINI_CHECK(a1.distance(Point(0, 0, 1)) < 1e-6 && b1.distance(Point(0, 0, 4)) < 1e-6);
+        MINI_CHECK(std::abs(d2 - 10.0) < 1e-6);
+        MINI_CHECK(a2.distance(Point(3.0 / 13.0, 4.0 / 13.0, 12.0 / 13.0)) < 1e-5);
+        MINI_CHECK(std::abs(a2.distance(b2) - d2) < 1e-9);
+        MINI_CHECK(std::abs(d3 - 1.5) < 1e-6);
+        MINI_CHECK(a3.distance(Point(0, 1, 2)) < 1e-4 && b3.distance(Point(0, 2.5, 2)) < 1e-4);
+        MINI_CHECK(std::abs(d4 - 1.0) < 1e-6);
+        MINI_CHECK(d5 == 0.0);
+        MINI_CHECK(d6 == 0.0);
+        MINI_CHECK(d7 == 0.0);
+        MINI_CHECK(std::abs(d8 - (std::sqrt(16.25) - 1.0)) < 1e-6);
+        MINI_CHECK(a8.distance(Point(0.9, 1.2, 4)) < 1e-6);
+    }
+
     MINI_TEST("BRep", "Volume") {
         // using laika_cpp::BRep;
         // using laika_cpp::Tolerance::PI;
@@ -2350,7 +2490,8 @@ namespace laika_cpp {
         MINI_CHECK(loaded.m_edges[3].pcurves[1].range == shared.m_edges[3].pcurves[1].range && std::abs(loaded.volume_exact() - 8.0) < 1e-9);
         MINI_CHECK(!BRep::jsonload(nlohmann::json::parse(box.jsondump().dump())).has_ranges() && !box.jsondump().dump().contains("range"));
         const BRep restored = BRep::pb_loads(shared.pb_dumps());
-        MINI_CHECK(!restored.has_ranges() && std::abs(restored.volume_exact() - 8.0) < 1e-9);
+        MINI_CHECK(restored.has_ranges() && restored.m_edges[3].pcurves[1].range == shared.m_edges[3].pcurves[1].range);
+        MINI_CHECK(std::abs(restored.volume_exact() - 8.0) < 1e-9);
     }
 
     MINI_TEST("BRep", "Analytic Primitives") {

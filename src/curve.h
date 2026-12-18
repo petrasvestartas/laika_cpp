@@ -11,6 +11,10 @@
 #include <utility>
 #include <vector>
 
+namespace laika_proto {
+class BRepCurve;
+}
+
 namespace laika_cpp {
 
 /// Geom_Curve: a line, circle, ellipse, parabola or hyperbola kept as such, in its true parameter (length along a line, angle from x toward y on a circle or ellipse, periodic; ElCLib's parameter on a parabola and hyperbola), or a NURBS curve for freeform. One interface for all; the NURBS of an analytic curve over its domain is made on demand
@@ -149,6 +153,15 @@ public:
 
     /// Deserialize from a JSON object.
     static Curve jsonload(const nlohmann::json& data);
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Protobuf
+    // ═══════════════════════════════════════════════════════════════════════════
+    /// Convert to the protobuf message, kept as its kind.
+    laika_proto::BRepCurve to_proto() const;
+
+    /// Construct from the protobuf message; invalid for an unknown kind.
+    static Curve from_proto(const laika_proto::BRepCurve& proto);
 };
 
 /// Geom2d_Curve, a pcurve: a Curve in the plane (u, v, 0) of a surface's true parameters. On a periodic surface it may lie anywhere modulo the period and run across the seam

@@ -12,6 +12,10 @@
 #include <utility>
 #include <vector>
 
+namespace laika_proto {
+class BRepSurface;
+}
+
 namespace laika_cpp {
 
 /// Geom_Surface: a plane, cylinder, cone, sphere or torus kept as such, in its true parameters (length, and angle about the axis z from x toward y, periodic), or a NURBS surface for freeform. With e(u) = cos u x + sin u y:
@@ -167,6 +171,15 @@ public:
 
     /// Deserialize from a JSON object.
     static Surface jsonload(const nlohmann::json& data);
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Protobuf
+    // ═══════════════════════════════════════════════════════════════════════════
+    /// Convert to the protobuf message, kept as its kind.
+    laika_proto::BRepSurface to_proto() const;
+
+    /// Construct from the protobuf message; invalid for an unknown kind.
+    static Surface from_proto(const laika_proto::BRepSurface& proto);
 };
 
 } // namespace laika_cpp

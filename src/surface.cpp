@@ -1,4 +1,5 @@
 #include "surface.h"
+#include "brep.pb.h"
 #include "nurbs_implicit.h"
 #include <algorithm>
 #include <cmath>
@@ -17,6 +18,16 @@ Vector unit(const Vector& v) {
 
 Vector as_vector(const Point& p) {
     return Vector(p[0], p[1], p[2]);
+}
+
+void vector_to_proto(const Vector& v, laika_proto::Vector* out) {
+    out->set_x(v[0]);
+    out->set_y(v[1]);
+    out->set_z(v[2]);
+}
+
+Vector vector_from_proto(const laika_proto::Vector& v) {
+    return Vector(v.x(), v.y(), v.z());
 }
 
 }
@@ -443,6 +454,50 @@ Surface Surface::jsonload(const nlohmann::json& data) {
     if (data.contains("profile"))
         s.m_profile = std::make_shared<const Curve>(Curve::jsonload(data["profile"]));
     return s.m_kind > Kind::Extrusion || (s.m_kind > Kind::Torus) != static_cast<bool>(s.m_profile) ? Surface() : s;
+}
+
+laika_proto::BRepSurface Surface::to_proto() const {
+    laika_proto::BRepSurface proto;
+    proto.set_kind(static_cast<laika_proto::BRepSurfaceKind>(m_kind));
+    if (m_kind == Kind::Nurbs) {
+        if (m_nurbs)
+            *proto.mutable_nurbs() = m_nurbs->to_proto();
+        return proto;
+    }
+    proto.mutable_origin()->set_x(m_origin[0]);
+    proto.mutable_origin()->set_y(m_origin[1]);
+    proto.mutable_origin()->set_z(m_origin[2]);
+    vector_to_proto(m_x, proto.mutable_x());
+    vector_to_proto(m_y, proto.mutable_y());
+    vector_to_proto(m_z, proto.mutable_z());
+    proto.set_radius(m_radius);
+    proto.set_minor(m_minor);
+    proto.set_u0(m_domain[0]);
+    proto.set_u1(m_domain[1]);
+    proto.set_v0(m_domain[2]);
+    proto.set_v1(m_domain[3]);
+    if (m_profile)
+        *proto.mutable_profile() = m_profile->to_proto();
+    return proto;
+}
+
+Surface Surface::from_proto(const laika_proto::BRepSurface& proto) {
+    if (proto.kind() == laika_proto::SURFACE_NURBS)
+        return proto.has_nurbs() ? Surface(NurbsSurface::from_proto(proto.nurbs())) : Surface();
+    if (proto.kind() > laika_proto::SURFACE_EXTRUSION || (proto.kind() > laika_proto::SURFACE_TORUS) != proto.has_profile())
+        return Surface();
+    Surface s;
+    s.m_kind = static_cast<Kind>(proto.kind());
+    s.m_origin = Point(proto.origin().x(), proto.origin().y(), proto.origin().z());
+    s.m_x = vector_from_proto(proto.x());
+    s.m_y = vector_from_proto(proto.y());
+    s.m_z = vector_from_proto(proto.z());
+    s.m_radius = proto.radius();
+    s.m_minor = proto.minor();
+    s.m_domain = {proto.u0(), proto.u1(), proto.v0(), proto.v1()};
+    if (proto.has_profile())
+        s.m_profile = std::make_shared<const Curve>(Curve::from_proto(proto.profile()));
+    return s;
 }
 
 } // namespace laika_cpp

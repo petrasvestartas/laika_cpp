@@ -31,6 +31,10 @@ PROTOBUF_CONSTINIT ::google::protobuf::internal::ReflectionData
     file_reflection_data[] = {
         // ::laika_proto::BRepRef
         {&::_pbi::kDescriptorMethods, &::descriptor_table_brep_2eproto, /* tracker*/ nullptr,},
+        // ::laika_proto::BRepCurve
+        {&::_pbi::kDescriptorMethods, &::descriptor_table_brep_2eproto, /* tracker*/ nullptr,},
+        // ::laika_proto::BRepSurface
+        {&::_pbi::kDescriptorMethods, &::descriptor_table_brep_2eproto, /* tracker*/ nullptr,},
         // ::laika_proto::BRepVertex
         {&::_pbi::kDescriptorMethods, &::descriptor_table_brep_2eproto, /* tracker*/ nullptr,},
         // ::laika_proto::BRepCurveOnSurface
@@ -44,6 +48,8 @@ PROTOBUF_CONSTINIT ::google::protobuf::internal::ReflectionData
         // ::laika_proto::BRepShell
         {&::_pbi::kDescriptorMethods, &::descriptor_table_brep_2eproto, /* tracker*/ nullptr,},
         // ::laika_proto::BRepSolid
+        {&::_pbi::kDescriptorMethods, &::descriptor_table_brep_2eproto, /* tracker*/ nullptr,},
+        // ::laika_proto::BRepExact
         {&::_pbi::kDescriptorMethods, &::descriptor_table_brep_2eproto, /* tracker*/ nullptr,},
         // ::laika_proto::BRep
         {&::_pbi::kDescriptorMethods, &::descriptor_table_brep_2eproto, /* tracker*/ nullptr,},
@@ -210,11 +216,11 @@ constexpr BRepCurveOnSurface::ParseTableT_ BRepCurveOnSurface::InternalGenerateP
     {
       PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_._has_bits_),
       0, // no _extensions_
-      3, 24,  // max_field_number, fast_idx_mask
+      5, 56,  // max_field_number, fast_idx_mask
       offsetof(ParseTableT_, field_lookup_table),
-      4294967288,  // skipmap
+      4294967264,  // skipmap
       offsetof(ParseTableT_, field_entries),
-      3,  // num_field_entries
+      5,  // num_field_entries
       0,  // num_aux_entries
       offsetof(ParseTableT_, field_names),  // no aux_entries
       class_data,
@@ -226,26 +232,40 @@ constexpr BRepCurveOnSurface::ParseTableT_ BRepCurveOnSurface::InternalGenerateP
     }, {{
       {::_pbi::TcParser::MiniParse, {}},
       // int32 surface_index = 1;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepCurveOnSurface, _impl_.surface_index_), 0>(),
-       {8, 0, 0,
+      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepCurveOnSurface, _impl_.surface_index_), 2>(),
+       {8, 2, 0,
         PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.surface_index_)}},
       // int32 curve_2d_index = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepCurveOnSurface, _impl_.curve_2d_index_), 1>(),
-       {16, 1, 0,
+      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepCurveOnSurface, _impl_.curve_2d_index_), 3>(),
+       {16, 3, 0,
         PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.curve_2d_index_)}},
       // int32 curve_2d_index_2 = 3;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepCurveOnSurface, _impl_.curve_2d_index_2_), 2>(),
-       {24, 2, 0,
+      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepCurveOnSurface, _impl_.curve_2d_index_2_), 4>(),
+       {24, 4, 0,
         PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.curve_2d_index_2_)}},
+      // repeated double range = 4;
+      {::_pbi::TcParser::FastF64P1,
+       {34, 0, 0,
+        PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.range_)}},
+      // repeated double range_2 = 5;
+      {::_pbi::TcParser::FastF64P1,
+       {42, 1, 0,
+        PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.range_2_)}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
     }}, {{
       65535, 65535
     }}, {{
       // int32 surface_index = 1;
-      {PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.surface_index_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
+      {PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.surface_index_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
       // int32 curve_2d_index = 2;
-      {PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.curve_2d_index_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
+      {PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.curve_2d_index_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
       // int32 curve_2d_index_2 = 3;
-      {PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.curve_2d_index_2_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
+      {PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.curve_2d_index_2_), _Internal::kHasBitsOffset + 4, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
+      // repeated double range = 4;
+      {PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.range_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcRepeated | ::_fl::kPackedDouble)},
+      // repeated double range_2 = 5;
+      {PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.range_2_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcRepeated | ::_fl::kPackedDouble)},
     }},
     // no aux_entries
     {{
@@ -257,7 +277,17 @@ constexpr BRepCurveOnSurface::ParseTableT_ BRepCurveOnSurface::InternalGenerateP
 inline constexpr BRepCurveOnSurface::Impl_::Impl_(
     [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
     ::_pbi::ConstantInitialized) noexcept
-      : surface_index_{0},
+      : range_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepCurveOnSurface,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurveOnSurface, _impl_.range_)>()
+         }
+        ,
+        range_2_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepCurveOnSurface,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurveOnSurface, _impl_.range_2_)>()
+         }
+        ,
+        surface_index_{0},
         curve_2d_index_{0},
         curve_2d_index_2_{0} {}
 
@@ -277,7 +307,7 @@ inline void* PROTOBUF_NONNULL BRepCurveOnSurface::PlacementNew_(
   return ::new (mem) BRepCurveOnSurface(arena);
 }
 constexpr auto BRepCurveOnSurface::InternalNewImpl_() {
-  return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(BRepCurveOnSurface), alignof(BRepCurveOnSurface));
+  return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(BRepCurveOnSurface), alignof(BRepCurveOnSurface));
 }
 constexpr auto BRepCurveOnSurface::InternalGenerateClassData_(
     const MessageLite& prototype,
@@ -302,7 +332,7 @@ constexpr auto BRepCurveOnSurface::InternalGenerateClassData_(
           false,
       },
 #ifdef PROTOBUF_MESSAGE_GLOBALS
-      &file_reflection_data[2],
+      &file_reflection_data[4],
 #else   // !PROTOBUF_MESSAGE_GLOBALS
       &::_pbi::kDescriptorMethods,
       &descriptor_table_brep_2eproto,
@@ -452,7 +482,7 @@ constexpr auto BRepWire::InternalGenerateClassData_(
           false,
       },
 #ifdef PROTOBUF_MESSAGE_GLOBALS
-      &file_reflection_data[4],
+      &file_reflection_data[6],
 #else   // !PROTOBUF_MESSAGE_GLOBALS
       &::_pbi::kDescriptorMethods,
       &descriptor_table_brep_2eproto,
@@ -602,7 +632,7 @@ constexpr auto BRepSolid::InternalGenerateClassData_(
           false,
       },
 #ifdef PROTOBUF_MESSAGE_GLOBALS
-      &file_reflection_data[7],
+      &file_reflection_data[9],
 #else   // !PROTOBUF_MESSAGE_GLOBALS
       &::_pbi::kDescriptorMethods,
       &descriptor_table_brep_2eproto,
@@ -752,7 +782,7 @@ constexpr auto BRepShell::InternalGenerateClassData_(
           false,
       },
 #ifdef PROTOBUF_MESSAGE_GLOBALS
-      &file_reflection_data[6],
+      &file_reflection_data[8],
 #else   // !PROTOBUF_MESSAGE_GLOBALS
       &::_pbi::kDescriptorMethods,
       &descriptor_table_brep_2eproto,
@@ -815,11 +845,11 @@ constexpr BRepFace::ParseTableT_ BRepFace::InternalGenerateParseTable_(const ::_
     {
       PROTOBUF_FIELD_OFFSET(BRepFace, _impl_._has_bits_),
       0, // no _extensions_
-      4, 24,  // max_field_number, fast_idx_mask
+      6, 56,  // max_field_number, fast_idx_mask
       offsetof(ParseTableT_, field_lookup_table),
-      4294967280,  // skipmap
+      4294967232,  // skipmap
       offsetof(ParseTableT_, field_entries),
-      4,  // num_field_entries
+      6,  // num_field_entries
       2,  // num_aux_entries
       offsetof(ParseTableT_, aux_entries),
       class_data,
@@ -829,13 +859,10 @@ constexpr BRepFace::ParseTableT_ BRepFace::InternalGenerateParseTable_(const ::_
       ::_pbi::TcParser::GetTable<::laika_proto::BRepFace>(),  // to_prefetch
       #endif  // PROTOBUF_PREFETCH_PARSE_TABLE
     }, {{
-      // .laika_proto.Color facecolor = 4;
-      {::_pbi::TcParser::FastMtS1,
-       {34, 1, 1,
-        PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.facecolor_)}},
+      {::_pbi::TcParser::MiniParse, {}},
       // int32 surface_index = 1;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepFace, _impl_.surface_index_), 3>(),
-       {8, 3, 0,
+      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepFace, _impl_.surface_index_), 5>(),
+       {8, 5, 0,
         PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.surface_index_)}},
       // repeated .laika_proto.BRepRef wires = 2;
       {::_pbi::TcParser::FastMtR1,
@@ -843,19 +870,36 @@ constexpr BRepFace::ParseTableT_ BRepFace::InternalGenerateParseTable_(const ::_
         PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.wires_)}},
       // double tolerance = 3;
       {::_pbi::TcParser::FastF64S1,
-       {25, 2, 0,
+       {25, 4, 0,
         PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.tolerance_)}},
+      // .laika_proto.Color facecolor = 4;
+      {::_pbi::TcParser::FastMtS1,
+       {34, 3, 1,
+        PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.facecolor_)}},
+      // string guid = 5;
+      {::_pbi::TcParser::FastUS1,
+       {42, 1, 0,
+        PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.guid_)}},
+      // string attributes_json = 6;
+      {::_pbi::TcParser::FastUS1,
+       {50, 2, 0,
+        PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.attributes_json_)}},
+      {::_pbi::TcParser::MiniParse, {}},
     }}, {{
       65535, 65535
     }}, {{
       // int32 surface_index = 1;
-      {PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.surface_index_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
+      {PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.surface_index_), _Internal::kHasBitsOffset + 5, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
       // repeated .laika_proto.BRepRef wires = 2;
       {PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.wires_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvTable)},
       // double tolerance = 3;
-      {PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.tolerance_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      {PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.tolerance_), _Internal::kHasBitsOffset + 4, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
       // .laika_proto.Color facecolor = 4;
-      {PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.facecolor_), _Internal::kHasBitsOffset + 1, 1, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      {PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.facecolor_), _Internal::kHasBitsOffset + 3, 1, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      // string guid = 5;
+      {PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.guid_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+      // string attributes_json = 6;
+      {PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.attributes_json_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
     }},
     {{
         #ifndef PROTOBUF_MESSAGE_GLOBALS
@@ -870,6 +914,10 @@ constexpr BRepFace::ParseTableT_ BRepFace::InternalGenerateParseTable_(const ::_
         #endif
     }},
     {{
+      "\24\0\0\0\0\4\17\0"
+      "laika_proto.BRepFace"
+      "guid"
+      "attributes_json"
     }},
   };
 }
@@ -883,6 +931,12 @@ inline constexpr BRepFace::Impl_::Impl_(
             PROTOBUF_FIELD_OFFSET(::laika_proto::BRepFace, _impl_.wires_)>()
          }
         ,
+        guid_(
+            &::google::protobuf::internal::fixed_address_empty_string,
+            ::_pbi::ConstantInitialized()),
+        attributes_json_(
+            &::google::protobuf::internal::fixed_address_empty_string,
+            ::_pbi::ConstantInitialized()),
         facecolor_{nullptr},
         tolerance_{0},
         surface_index_{0} {}
@@ -928,7 +982,7 @@ constexpr auto BRepFace::InternalGenerateClassData_(
           false,
       },
 #ifdef PROTOBUF_MESSAGE_GLOBALS
-      &file_reflection_data[5],
+      &file_reflection_data[7],
 #else   // !PROTOBUF_MESSAGE_GLOBALS
       &::_pbi::kDescriptorMethods,
       &descriptor_table_brep_2eproto,
@@ -991,11 +1045,11 @@ constexpr BRepEdge::ParseTableT_ BRepEdge::InternalGenerateParseTable_(const ::_
     {
       PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_._has_bits_),
       0, // no _extensions_
-      6, 56,  // max_field_number, fast_idx_mask
+      9, 120,  // max_field_number, fast_idx_mask
       offsetof(ParseTableT_, field_lookup_table),
-      4294967232,  // skipmap
+      4294966784,  // skipmap
       offsetof(ParseTableT_, field_entries),
-      6,  // num_field_entries
+      9,  // num_field_entries
       1,  // num_aux_entries
       offsetof(ParseTableT_, aux_entries),
       class_data,
@@ -1007,45 +1061,68 @@ constexpr BRepEdge::ParseTableT_ BRepEdge::InternalGenerateParseTable_(const ::_
     }, {{
       {::_pbi::TcParser::MiniParse, {}},
       // int32 curve_3d_index = 1;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepEdge, _impl_.curve_3d_index_), 1>(),
-       {8, 1, 0,
+      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepEdge, _impl_.curve_3d_index_), 4>(),
+       {8, 4, 0,
         PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.curve_3d_index_)}},
       // int32 start_vertex = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepEdge, _impl_.start_vertex_), 2>(),
-       {16, 2, 0,
+      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepEdge, _impl_.start_vertex_), 5>(),
+       {16, 5, 0,
         PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.start_vertex_)}},
       // int32 end_vertex = 3;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepEdge, _impl_.end_vertex_), 4>(),
-       {24, 4, 0,
+      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepEdge, _impl_.end_vertex_), 7>(),
+       {24, 7, 0,
         PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.end_vertex_)}},
       // double tolerance = 4;
       {::_pbi::TcParser::FastF64S1,
-       {33, 3, 0,
+       {33, 6, 0,
         PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.tolerance_)}},
       // bool degenerated = 5;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(BRepEdge, _impl_.degenerated_), 5>(),
-       {40, 5, 0,
+      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(BRepEdge, _impl_.degenerated_), 8>(),
+       {40, 8, 0,
         PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.degenerated_)}},
       // repeated .laika_proto.BRepCurveOnSurface pcurves = 6;
       {::_pbi::TcParser::FastMtR1,
        {50, 0, 0,
         PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.pcurves_)}},
+      // repeated double range = 7;
+      {::_pbi::TcParser::FastF64P1,
+       {58, 1, 0,
+        PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.range_)}},
+      // string guid = 8;
+      {::_pbi::TcParser::FastUS1,
+       {66, 2, 0,
+        PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.guid_)}},
+      // string attributes_json = 9;
+      {::_pbi::TcParser::FastUS1,
+       {74, 3, 0,
+        PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.attributes_json_)}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
       {::_pbi::TcParser::MiniParse, {}},
     }}, {{
       65535, 65535
     }}, {{
       // int32 curve_3d_index = 1;
-      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.curve_3d_index_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
+      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.curve_3d_index_), _Internal::kHasBitsOffset + 4, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
       // int32 start_vertex = 2;
-      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.start_vertex_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
+      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.start_vertex_), _Internal::kHasBitsOffset + 5, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
       // int32 end_vertex = 3;
-      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.end_vertex_), _Internal::kHasBitsOffset + 4, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
+      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.end_vertex_), _Internal::kHasBitsOffset + 7, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
       // double tolerance = 4;
-      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.tolerance_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.tolerance_), _Internal::kHasBitsOffset + 6, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
       // bool degenerated = 5;
-      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.degenerated_), _Internal::kHasBitsOffset + 5, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
+      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.degenerated_), _Internal::kHasBitsOffset + 8, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
       // repeated .laika_proto.BRepCurveOnSurface pcurves = 6;
       {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.pcurves_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvTable)},
+      // repeated double range = 7;
+      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.range_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcRepeated | ::_fl::kPackedDouble)},
+      // string guid = 8;
+      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.guid_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+      // string attributes_json = 9;
+      {PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.attributes_json_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
     }},
     {{
         #ifndef PROTOBUF_MESSAGE_GLOBALS
@@ -1055,6 +1132,10 @@ constexpr BRepEdge::ParseTableT_ BRepEdge::InternalGenerateParseTable_(const ::_
         #endif
     }},
     {{
+      "\24\0\0\0\0\0\0\0\4\17\0\0\0\0\0\0"
+      "laika_proto.BRepEdge"
+      "guid"
+      "attributes_json"
     }},
   };
 }
@@ -1068,6 +1149,17 @@ inline constexpr BRepEdge::Impl_::Impl_(
             PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.pcurves_)>()
          }
         ,
+        range_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepEdge,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.range_)>()
+         }
+        ,
+        guid_(
+            &::google::protobuf::internal::fixed_address_empty_string,
+            ::_pbi::ConstantInitialized()),
+        attributes_json_(
+            &::google::protobuf::internal::fixed_address_empty_string,
+            ::_pbi::ConstantInitialized()),
         curve_3d_index_{0},
         start_vertex_{0},
         tolerance_{0},
@@ -1115,7 +1207,7 @@ constexpr auto BRepEdge::InternalGenerateClassData_(
           false,
       },
 #ifdef PROTOBUF_MESSAGE_GLOBALS
-      &file_reflection_data[3],
+      &file_reflection_data[5],
 #else   // !PROTOBUF_MESSAGE_GLOBALS
       &::_pbi::kDescriptorMethods,
       &descriptor_table_brep_2eproto,
@@ -1178,11 +1270,11 @@ constexpr BRepVertex::ParseTableT_ BRepVertex::InternalGenerateParseTable_(const
     {
       PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_._has_bits_),
       0, // no _extensions_
-      2, 8,  // max_field_number, fast_idx_mask
+      4, 24,  // max_field_number, fast_idx_mask
       offsetof(ParseTableT_, field_lookup_table),
-      4294967292,  // skipmap
+      4294967280,  // skipmap
       offsetof(ParseTableT_, field_entries),
-      2,  // num_field_entries
+      4,  // num_field_entries
       1,  // num_aux_entries
       offsetof(ParseTableT_, aux_entries),
       class_data,
@@ -1192,21 +1284,33 @@ constexpr BRepVertex::ParseTableT_ BRepVertex::InternalGenerateParseTable_(const
       ::_pbi::TcParser::GetTable<::laika_proto::BRepVertex>(),  // to_prefetch
       #endif  // PROTOBUF_PREFETCH_PARSE_TABLE
     }, {{
-      // double tolerance = 2;
-      {::_pbi::TcParser::FastF64S1,
-       {17, 1, 0,
-        PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_.tolerance_)}},
+      // string attributes_json = 4;
+      {::_pbi::TcParser::FastUS1,
+       {34, 1, 0,
+        PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_.attributes_json_)}},
       // .laika_proto.Point point = 1;
       {::_pbi::TcParser::FastMtS1,
-       {10, 0, 0,
+       {10, 2, 0,
         PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_.point_)}},
+      // double tolerance = 2;
+      {::_pbi::TcParser::FastF64S1,
+       {17, 3, 0,
+        PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_.tolerance_)}},
+      // string guid = 3;
+      {::_pbi::TcParser::FastUS1,
+       {26, 0, 0,
+        PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_.guid_)}},
     }}, {{
       65535, 65535
     }}, {{
       // .laika_proto.Point point = 1;
-      {PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_.point_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      {PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_.point_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
       // double tolerance = 2;
-      {PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_.tolerance_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      {PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_.tolerance_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      // string guid = 3;
+      {PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_.guid_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+      // string attributes_json = 4;
+      {PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_.attributes_json_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
     }},
     {{
         #ifndef PROTOBUF_MESSAGE_GLOBALS
@@ -1216,6 +1320,10 @@ constexpr BRepVertex::ParseTableT_ BRepVertex::InternalGenerateParseTable_(const
         #endif
     }},
     {{
+      "\26\0\0\4\17\0\0\0"
+      "laika_proto.BRepVertex"
+      "guid"
+      "attributes_json"
     }},
   };
 }
@@ -1224,7 +1332,13 @@ constexpr BRepVertex::ParseTableT_ BRepVertex::InternalGenerateParseTable_(const
 inline constexpr BRepVertex::Impl_::Impl_(
     [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
     ::_pbi::ConstantInitialized) noexcept
-      : point_{nullptr},
+      : guid_(
+            &::google::protobuf::internal::fixed_address_empty_string,
+            ::_pbi::ConstantInitialized()),
+        attributes_json_(
+            &::google::protobuf::internal::fixed_address_empty_string,
+            ::_pbi::ConstantInitialized()),
+        point_{nullptr},
         tolerance_{0} {}
 
 template <typename>
@@ -1243,7 +1357,7 @@ inline void* PROTOBUF_NONNULL BRepVertex::PlacementNew_(
   return ::new (mem) BRepVertex(arena);
 }
 constexpr auto BRepVertex::InternalNewImpl_() {
-  return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(BRepVertex), alignof(BRepVertex));
+  return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(BRepVertex), alignof(BRepVertex));
 }
 constexpr auto BRepVertex::InternalGenerateClassData_(
     const MessageLite& prototype,
@@ -1268,7 +1382,7 @@ constexpr auto BRepVertex::InternalGenerateClassData_(
           false,
       },
 #ifdef PROTOBUF_MESSAGE_GLOBALS
-      &file_reflection_data[1],
+      &file_reflection_data[3],
 #else   // !PROTOBUF_MESSAGE_GLOBALS
       &::_pbi::kDescriptorMethods,
       &descriptor_table_brep_2eproto,
@@ -1319,6 +1433,686 @@ const ::_pbi::ClassData* BRepVertex_get_class_data() {
 }
 }  // namespace
 #endif  // PROTOBUF_CUSTOM_VTABLE
+class BRepCurve::_Internal {
+ public:
+  using HasBits = decltype(::std::declval<BRepCurve>()._impl_._has_bits_);
+  static constexpr ::int32_t kHasBitsOffset =
+      8 * PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_._has_bits_);
+};
+
+constexpr BRepCurve::ParseTableT_ BRepCurve::InternalGenerateParseTable_(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {
+      PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_._has_bits_),
+      0, // no _extensions_
+      9, 120,  // max_field_number, fast_idx_mask
+      offsetof(ParseTableT_, field_lookup_table),
+      4294966784,  // skipmap
+      offsetof(ParseTableT_, field_entries),
+      9,  // num_field_entries
+      4,  // num_aux_entries
+      offsetof(ParseTableT_, aux_entries),
+      class_data,
+      nullptr,  // post_loop_handler
+      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      #ifdef PROTOBUF_PREFETCH_PARSE_TABLE
+      ::_pbi::TcParser::GetTable<::laika_proto::BRepCurve>(),  // to_prefetch
+      #endif  // PROTOBUF_PREFETCH_PARSE_TABLE
+    }, {{
+      {::_pbi::TcParser::MiniParse, {}},
+      // .laika_proto.BRepCurveKind kind = 1;
+      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepCurve, _impl_.kind_), 8>(),
+       {8, 8, 0,
+        PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.kind_)}},
+      // .laika_proto.NurbsCurve nurbs = 2;
+      {::_pbi::TcParser::FastMtS1,
+       {18, 0, 0,
+        PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.nurbs_)}},
+      // .laika_proto.Point origin = 3;
+      {::_pbi::TcParser::FastMtS1,
+       {26, 1, 1,
+        PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.origin_)}},
+      // .laika_proto.Vector x = 4;
+      {::_pbi::TcParser::FastMtS1,
+       {34, 2, 2,
+        PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.x_)}},
+      // .laika_proto.Vector y = 5;
+      {::_pbi::TcParser::FastMtS1,
+       {42, 3, 3,
+        PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.y_)}},
+      // double radius = 6;
+      {::_pbi::TcParser::FastF64S1,
+       {49, 4, 0,
+        PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.radius_)}},
+      // double minor = 7;
+      {::_pbi::TcParser::FastF64S1,
+       {57, 5, 0,
+        PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.minor_)}},
+      // double t0 = 8;
+      {::_pbi::TcParser::FastF64S1,
+       {65, 6, 0,
+        PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.t0_)}},
+      // double t1 = 9;
+      {::_pbi::TcParser::FastF64S1,
+       {73, 7, 0,
+        PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.t1_)}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+    }}, {{
+      65535, 65535
+    }}, {{
+      // .laika_proto.BRepCurveKind kind = 1;
+      {PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.kind_), _Internal::kHasBitsOffset + 8, 0, (0 | ::_fl::kFcOptional | ::_fl::kOpenEnum)},
+      // .laika_proto.NurbsCurve nurbs = 2;
+      {PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.nurbs_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      // .laika_proto.Point origin = 3;
+      {PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.origin_), _Internal::kHasBitsOffset + 1, 1, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      // .laika_proto.Vector x = 4;
+      {PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.x_), _Internal::kHasBitsOffset + 2, 2, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      // .laika_proto.Vector y = 5;
+      {PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.y_), _Internal::kHasBitsOffset + 3, 3, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      // double radius = 6;
+      {PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.radius_), _Internal::kHasBitsOffset + 4, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      // double minor = 7;
+      {PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.minor_), _Internal::kHasBitsOffset + 5, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      // double t0 = 8;
+      {PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.t0_), _Internal::kHasBitsOffset + 6, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      // double t1 = 9;
+      {PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.t1_), _Internal::kHasBitsOffset + 7, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+    }},
+    {{
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::NurbsCurve>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::NurbsCurve_globals_},
+        #endif
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::Point>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::Point_globals_},
+        #endif
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::Vector>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::Vector_globals_},
+        #endif
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::Vector>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::Vector_globals_},
+        #endif
+    }},
+    {{
+    }},
+  };
+}
+
+
+inline constexpr BRepCurve::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    ::_pbi::ConstantInitialized) noexcept
+      : nurbs_{nullptr},
+        origin_{nullptr},
+        x_{nullptr},
+        y_{nullptr},
+        radius_{0},
+        minor_{0},
+        t0_{0},
+        t1_{0},
+        kind_{static_cast< ::laika_proto::BRepCurveKind >(0)} {}
+
+template <typename>
+constexpr BRepCurve::BRepCurve(::_pbi::ConstantInitialized,
+                       const ::_pbi::ClassData* PROTOBUF_NONNULL class_data)
+    : Super_(
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+          class_data
+#endif  // PROTOBUF_CUSTOM_VTABLE
+          ),
+      _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {
+}
+inline void* PROTOBUF_NONNULL BRepCurve::PlacementNew_(
+    const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
+  return ::new (mem) BRepCurve(arena);
+}
+constexpr auto BRepCurve::InternalNewImpl_() {
+  return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(BRepCurve), alignof(BRepCurve));
+}
+constexpr auto BRepCurve::InternalGenerateClassData_(
+    const MessageLite& prototype,
+    const ::google::protobuf::internal::TcParseTableBase* tc_table) {
+  return ::google::protobuf::internal::ClassDataFull{
+      ::google::protobuf::internal::ClassData{
+          &prototype,
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+          &_table_.header,
+#else
+          tc_table,
+#endif
+          nullptr,  // IsInitialized
+          &BRepCurve::MergeImpl,
+          Super_::GetNewImpl<BRepCurve>(),
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+          &BRepCurve::SharedDtor,
+          Super_::GetClearImpl<BRepCurve>(), &BRepCurve::ByteSizeLong,
+              &BRepCurve::_InternalSerialize,
+#endif  // PROTOBUF_CUSTOM_VTABLE
+          PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_._cached_size_),
+          false,
+      },
+#ifdef PROTOBUF_MESSAGE_GLOBALS
+      &file_reflection_data[1],
+#else   // !PROTOBUF_MESSAGE_GLOBALS
+      &::_pbi::kDescriptorMethods,
+      &descriptor_table_brep_2eproto,
+      nullptr,  // tracker
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+  };
+}
+struct BRepCurveGlobalsTypeInternal : ::_pbi::MessageGlobalsBase {
+  constexpr BRepCurveGlobalsTypeInternal()
+      :
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+        _default(::_pbi::ConstantInitialized{},
+                 BRepCurve_class_data_.base())
+#else   // !PROTOBUF_MESSAGE_GLOBALS
+        MessageGlobalsBase(BRepCurve::InternalGenerateClassData_(
+            _default, &BRepCurve_globals_._table.header)),
+        _default(::_pbi::ConstantInitialized{}, GetClassData()),
+        _table(::_pbi::PrivateAccess::GenerateParseTable<BRepCurve>(
+            GetClassData()))
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+  {
+  }
+  ~BRepCurveGlobalsTypeInternal() {}
+  union {
+    alignas(::_pbi::kMaxMessageAlignment) BRepCurve _default;
+  };
+#ifdef PROTOBUF_MESSAGE_GLOBALS
+  decltype(::_pbi::PrivateAccess::GenerateParseTable<BRepCurve>(
+      ::std::declval<const ::_pbi::ClassData*>())) _table;
+#endif
+};
+#ifdef PROTOBUF_MESSAGE_GLOBALS
+static_assert(PROTOBUF_FIELD_OFFSET(BRepCurveGlobalsTypeInternal, _default) ==
+              ::_pbi::MessageGlobalsBase::OffsetToDefault());
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT
+    PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PROTOBUF_MESSAGE_GLOBALS_CONST BRepCurveGlobalsTypeInternal BRepCurve_globals_
+        PROTOBUF_MESSAGE_GLOBALS_SECTION(.data.rel.ro);
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+namespace {
+const ::_pbi::ClassData* BRepCurve_get_class_data() {
+#ifdef PROTOBUF_MESSAGE_GLOBALS
+  return BRepCurve_globals_.GetClassData();
+#else
+  return BRepCurve_class_data_.base();
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+}
+}  // namespace
+#endif  // PROTOBUF_CUSTOM_VTABLE
+class BRepSurface::_Internal {
+ public:
+  using HasBits = decltype(::std::declval<BRepSurface>()._impl_._has_bits_);
+  static constexpr ::int32_t kHasBitsOffset =
+      8 * PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_._has_bits_);
+};
+
+constexpr BRepSurface::ParseTableT_ BRepSurface::InternalGenerateParseTable_(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {
+      PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_._has_bits_),
+      0, // no _extensions_
+      13, 120,  // max_field_number, fast_idx_mask
+      offsetof(ParseTableT_, field_lookup_table),
+      4294959104,  // skipmap
+      offsetof(ParseTableT_, field_entries),
+      13,  // num_field_entries
+      6,  // num_aux_entries
+      offsetof(ParseTableT_, aux_entries),
+      class_data,
+      nullptr,  // post_loop_handler
+      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      #ifdef PROTOBUF_PREFETCH_PARSE_TABLE
+      ::_pbi::TcParser::GetTable<::laika_proto::BRepSurface>(),  // to_prefetch
+      #endif  // PROTOBUF_PREFETCH_PARSE_TABLE
+    }, {{
+      {::_pbi::TcParser::MiniParse, {}},
+      // .laika_proto.BRepSurfaceKind kind = 1;
+      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(BRepSurface, _impl_.kind_), 12>(),
+       {8, 12, 0,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.kind_)}},
+      // .laika_proto.NurbsSurface nurbs = 2;
+      {::_pbi::TcParser::FastMtS1,
+       {18, 0, 0,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.nurbs_)}},
+      // .laika_proto.Point origin = 3;
+      {::_pbi::TcParser::FastMtS1,
+       {26, 1, 1,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.origin_)}},
+      // .laika_proto.Vector x = 4;
+      {::_pbi::TcParser::FastMtS1,
+       {34, 2, 2,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.x_)}},
+      // .laika_proto.Vector y = 5;
+      {::_pbi::TcParser::FastMtS1,
+       {42, 3, 3,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.y_)}},
+      // .laika_proto.Vector z = 6;
+      {::_pbi::TcParser::FastMtS1,
+       {50, 4, 4,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.z_)}},
+      // double radius = 7;
+      {::_pbi::TcParser::FastF64S1,
+       {57, 6, 0,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.radius_)}},
+      // double minor = 8;
+      {::_pbi::TcParser::FastF64S1,
+       {65, 7, 0,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.minor_)}},
+      // double u0 = 9;
+      {::_pbi::TcParser::FastF64S1,
+       {73, 8, 0,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.u0_)}},
+      // double u1 = 10;
+      {::_pbi::TcParser::FastF64S1,
+       {81, 9, 0,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.u1_)}},
+      // double v0 = 11;
+      {::_pbi::TcParser::FastF64S1,
+       {89, 10, 0,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.v0_)}},
+      // double v1 = 12;
+      {::_pbi::TcParser::FastF64S1,
+       {97, 11, 0,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.v1_)}},
+      // .laika_proto.BRepCurve profile = 13;
+      {::_pbi::TcParser::FastMtS1,
+       {106, 5, 5,
+        PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.profile_)}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+    }}, {{
+      65535, 65535
+    }}, {{
+      // .laika_proto.BRepSurfaceKind kind = 1;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.kind_), _Internal::kHasBitsOffset + 12, 0, (0 | ::_fl::kFcOptional | ::_fl::kOpenEnum)},
+      // .laika_proto.NurbsSurface nurbs = 2;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.nurbs_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      // .laika_proto.Point origin = 3;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.origin_), _Internal::kHasBitsOffset + 1, 1, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      // .laika_proto.Vector x = 4;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.x_), _Internal::kHasBitsOffset + 2, 2, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      // .laika_proto.Vector y = 5;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.y_), _Internal::kHasBitsOffset + 3, 3, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      // .laika_proto.Vector z = 6;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.z_), _Internal::kHasBitsOffset + 4, 4, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      // double radius = 7;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.radius_), _Internal::kHasBitsOffset + 6, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      // double minor = 8;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.minor_), _Internal::kHasBitsOffset + 7, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      // double u0 = 9;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.u0_), _Internal::kHasBitsOffset + 8, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      // double u1 = 10;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.u1_), _Internal::kHasBitsOffset + 9, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      // double v0 = 11;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.v0_), _Internal::kHasBitsOffset + 10, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      // double v1 = 12;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.v1_), _Internal::kHasBitsOffset + 11, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      // .laika_proto.BRepCurve profile = 13;
+      {PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.profile_), _Internal::kHasBitsOffset + 5, 5, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+    }},
+    {{
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::NurbsSurface>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::NurbsSurface_globals_},
+        #endif
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::Point>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::Point_globals_},
+        #endif
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::Vector>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::Vector_globals_},
+        #endif
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::Vector>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::Vector_globals_},
+        #endif
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::Vector>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::Vector_globals_},
+        #endif
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::BRepCurve>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::BRepCurve_globals_},
+        #endif
+    }},
+    {{
+    }},
+  };
+}
+
+
+inline constexpr BRepSurface::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    ::_pbi::ConstantInitialized) noexcept
+      : nurbs_{nullptr},
+        origin_{nullptr},
+        x_{nullptr},
+        y_{nullptr},
+        z_{nullptr},
+        profile_{nullptr},
+        radius_{0},
+        minor_{0},
+        u0_{0},
+        u1_{0},
+        v0_{0},
+        v1_{0},
+        kind_{static_cast< ::laika_proto::BRepSurfaceKind >(0)} {}
+
+template <typename>
+constexpr BRepSurface::BRepSurface(::_pbi::ConstantInitialized,
+                       const ::_pbi::ClassData* PROTOBUF_NONNULL class_data)
+    : Super_(
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+          class_data
+#endif  // PROTOBUF_CUSTOM_VTABLE
+          ),
+      _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {
+}
+inline void* PROTOBUF_NONNULL BRepSurface::PlacementNew_(
+    const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
+  return ::new (mem) BRepSurface(arena);
+}
+constexpr auto BRepSurface::InternalNewImpl_() {
+  return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(BRepSurface), alignof(BRepSurface));
+}
+constexpr auto BRepSurface::InternalGenerateClassData_(
+    const MessageLite& prototype,
+    const ::google::protobuf::internal::TcParseTableBase* tc_table) {
+  return ::google::protobuf::internal::ClassDataFull{
+      ::google::protobuf::internal::ClassData{
+          &prototype,
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+          &_table_.header,
+#else
+          tc_table,
+#endif
+          nullptr,  // IsInitialized
+          &BRepSurface::MergeImpl,
+          Super_::GetNewImpl<BRepSurface>(),
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+          &BRepSurface::SharedDtor,
+          Super_::GetClearImpl<BRepSurface>(), &BRepSurface::ByteSizeLong,
+              &BRepSurface::_InternalSerialize,
+#endif  // PROTOBUF_CUSTOM_VTABLE
+          PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_._cached_size_),
+          false,
+      },
+#ifdef PROTOBUF_MESSAGE_GLOBALS
+      &file_reflection_data[2],
+#else   // !PROTOBUF_MESSAGE_GLOBALS
+      &::_pbi::kDescriptorMethods,
+      &descriptor_table_brep_2eproto,
+      nullptr,  // tracker
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+  };
+}
+struct BRepSurfaceGlobalsTypeInternal : ::_pbi::MessageGlobalsBase {
+  constexpr BRepSurfaceGlobalsTypeInternal()
+      :
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+        _default(::_pbi::ConstantInitialized{},
+                 BRepSurface_class_data_.base())
+#else   // !PROTOBUF_MESSAGE_GLOBALS
+        MessageGlobalsBase(BRepSurface::InternalGenerateClassData_(
+            _default, &BRepSurface_globals_._table.header)),
+        _default(::_pbi::ConstantInitialized{}, GetClassData()),
+        _table(::_pbi::PrivateAccess::GenerateParseTable<BRepSurface>(
+            GetClassData()))
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+  {
+  }
+  ~BRepSurfaceGlobalsTypeInternal() {}
+  union {
+    alignas(::_pbi::kMaxMessageAlignment) BRepSurface _default;
+  };
+#ifdef PROTOBUF_MESSAGE_GLOBALS
+  decltype(::_pbi::PrivateAccess::GenerateParseTable<BRepSurface>(
+      ::std::declval<const ::_pbi::ClassData*>())) _table;
+#endif
+};
+#ifdef PROTOBUF_MESSAGE_GLOBALS
+static_assert(PROTOBUF_FIELD_OFFSET(BRepSurfaceGlobalsTypeInternal, _default) ==
+              ::_pbi::MessageGlobalsBase::OffsetToDefault());
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT
+    PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PROTOBUF_MESSAGE_GLOBALS_CONST BRepSurfaceGlobalsTypeInternal BRepSurface_globals_
+        PROTOBUF_MESSAGE_GLOBALS_SECTION(.data.rel.ro);
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+namespace {
+const ::_pbi::ClassData* BRepSurface_get_class_data() {
+#ifdef PROTOBUF_MESSAGE_GLOBALS
+  return BRepSurface_globals_.GetClassData();
+#else
+  return BRepSurface_class_data_.base();
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+}
+}  // namespace
+#endif  // PROTOBUF_CUSTOM_VTABLE
+class BRepExact::_Internal {
+ public:
+  using HasBits = decltype(::std::declval<BRepExact>()._impl_._has_bits_);
+  static constexpr ::int32_t kHasBitsOffset =
+      8 * PROTOBUF_FIELD_OFFSET(BRepExact, _impl_._has_bits_);
+};
+
+constexpr BRepExact::ParseTableT_ BRepExact::InternalGenerateParseTable_(const ::_pbi::ClassData* class_data) {
+  return ParseTableT_{
+    {
+      PROTOBUF_FIELD_OFFSET(BRepExact, _impl_._has_bits_),
+      0, // no _extensions_
+      4, 24,  // max_field_number, fast_idx_mask
+      offsetof(ParseTableT_, field_lookup_table),
+      4294967280,  // skipmap
+      offsetof(ParseTableT_, field_entries),
+      4,  // num_field_entries
+      4,  // num_aux_entries
+      offsetof(ParseTableT_, aux_entries),
+      class_data,
+      nullptr,  // post_loop_handler
+      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      #ifdef PROTOBUF_PREFETCH_PARSE_TABLE
+      ::_pbi::TcParser::GetTable<::laika_proto::BRepExact>(),  // to_prefetch
+      #endif  // PROTOBUF_PREFETCH_PARSE_TABLE
+    }, {{
+      // repeated .laika_proto.BRepEdge edges = 4;
+      {::_pbi::TcParser::FastMtR1,
+       {34, 3, 3,
+        PROTOBUF_FIELD_OFFSET(BRepExact, _impl_.edges_)}},
+      // repeated .laika_proto.BRepCurve curves_2d = 1;
+      {::_pbi::TcParser::FastMtR1,
+       {10, 0, 0,
+        PROTOBUF_FIELD_OFFSET(BRepExact, _impl_.curves_2d_)}},
+      // repeated .laika_proto.BRepCurve curves_3d = 2;
+      {::_pbi::TcParser::FastMtR1,
+       {18, 1, 1,
+        PROTOBUF_FIELD_OFFSET(BRepExact, _impl_.curves_3d_)}},
+      // repeated .laika_proto.BRepSurface surfaces = 3;
+      {::_pbi::TcParser::FastMtR1,
+       {26, 2, 2,
+        PROTOBUF_FIELD_OFFSET(BRepExact, _impl_.surfaces_)}},
+    }}, {{
+      65535, 65535
+    }}, {{
+      // repeated .laika_proto.BRepCurve curves_2d = 1;
+      {PROTOBUF_FIELD_OFFSET(BRepExact, _impl_.curves_2d_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvTable)},
+      // repeated .laika_proto.BRepCurve curves_3d = 2;
+      {PROTOBUF_FIELD_OFFSET(BRepExact, _impl_.curves_3d_), _Internal::kHasBitsOffset + 1, 1, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvTable)},
+      // repeated .laika_proto.BRepSurface surfaces = 3;
+      {PROTOBUF_FIELD_OFFSET(BRepExact, _impl_.surfaces_), _Internal::kHasBitsOffset + 2, 2, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvTable)},
+      // repeated .laika_proto.BRepEdge edges = 4;
+      {PROTOBUF_FIELD_OFFSET(BRepExact, _impl_.edges_), _Internal::kHasBitsOffset + 3, 3, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvTable)},
+    }},
+    {{
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::BRepCurve>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::BRepCurve_globals_},
+        #endif
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::BRepCurve>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::BRepCurve_globals_},
+        #endif
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::BRepSurface>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::BRepSurface_globals_},
+        #endif
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::BRepEdge>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::BRepEdge_globals_},
+        #endif
+    }},
+    {{
+    }},
+  };
+}
+
+
+inline constexpr BRepExact::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    ::_pbi::ConstantInitialized) noexcept
+      : curves_2d_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepExact,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.curves_2d_)>()
+         }
+        ,
+        curves_3d_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepExact,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.curves_3d_)>()
+         }
+        ,
+        surfaces_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepExact,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.surfaces_)>()
+         }
+        ,
+        edges_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepExact,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.edges_)>()
+         }
+     {}
+
+template <typename>
+constexpr BRepExact::BRepExact(::_pbi::ConstantInitialized,
+                       const ::_pbi::ClassData* PROTOBUF_NONNULL class_data)
+    : Super_(
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+          class_data
+#endif  // PROTOBUF_CUSTOM_VTABLE
+          ),
+      _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {
+}
+inline void* PROTOBUF_NONNULL BRepExact::PlacementNew_(
+    const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
+  return ::new (mem) BRepExact(arena);
+}
+constexpr auto BRepExact::InternalNewImpl_() {
+  return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(BRepExact), alignof(BRepExact));
+}
+constexpr auto BRepExact::InternalGenerateClassData_(
+    const MessageLite& prototype,
+    const ::google::protobuf::internal::TcParseTableBase* tc_table) {
+  return ::google::protobuf::internal::ClassDataFull{
+      ::google::protobuf::internal::ClassData{
+          &prototype,
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+          &_table_.header,
+#else
+          tc_table,
+#endif
+          nullptr,  // IsInitialized
+          &BRepExact::MergeImpl,
+          Super_::GetNewImpl<BRepExact>(),
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+          &BRepExact::SharedDtor,
+          Super_::GetClearImpl<BRepExact>(), &BRepExact::ByteSizeLong,
+              &BRepExact::_InternalSerialize,
+#endif  // PROTOBUF_CUSTOM_VTABLE
+          PROTOBUF_FIELD_OFFSET(BRepExact, _impl_._cached_size_),
+          false,
+      },
+#ifdef PROTOBUF_MESSAGE_GLOBALS
+      &file_reflection_data[10],
+#else   // !PROTOBUF_MESSAGE_GLOBALS
+      &::_pbi::kDescriptorMethods,
+      &descriptor_table_brep_2eproto,
+      nullptr,  // tracker
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+  };
+}
+struct BRepExactGlobalsTypeInternal : ::_pbi::MessageGlobalsBase {
+  constexpr BRepExactGlobalsTypeInternal()
+      :
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+        _default(::_pbi::ConstantInitialized{},
+                 BRepExact_class_data_.base())
+#else   // !PROTOBUF_MESSAGE_GLOBALS
+        MessageGlobalsBase(BRepExact::InternalGenerateClassData_(
+            _default, &BRepExact_globals_._table.header)),
+        _default(::_pbi::ConstantInitialized{}, GetClassData()),
+        _table(::_pbi::PrivateAccess::GenerateParseTable<BRepExact>(
+            GetClassData()))
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+  {
+  }
+  ~BRepExactGlobalsTypeInternal() {}
+  union {
+    alignas(::_pbi::kMaxMessageAlignment) BRepExact _default;
+  };
+#ifdef PROTOBUF_MESSAGE_GLOBALS
+  decltype(::_pbi::PrivateAccess::GenerateParseTable<BRepExact>(
+      ::std::declval<const ::_pbi::ClassData*>())) _table;
+#endif
+};
+#ifdef PROTOBUF_MESSAGE_GLOBALS
+static_assert(PROTOBUF_FIELD_OFFSET(BRepExactGlobalsTypeInternal, _default) ==
+              ::_pbi::MessageGlobalsBase::OffsetToDefault());
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT
+    PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PROTOBUF_MESSAGE_GLOBALS_CONST BRepExactGlobalsTypeInternal BRepExact_globals_
+        PROTOBUF_MESSAGE_GLOBALS_SECTION(.data.rel.ro);
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+namespace {
+const ::_pbi::ClassData* BRepExact_get_class_data() {
+#ifdef PROTOBUF_MESSAGE_GLOBALS
+  return BRepExact_globals_.GetClassData();
+#else
+  return BRepExact_class_data_.base();
+#endif  // PROTOBUF_MESSAGE_GLOBALS
+}
+}  // namespace
+#endif  // PROTOBUF_CUSTOM_VTABLE
 class BRep::_Internal {
  public:
   using HasBits = decltype(::std::declval<BRep>()._impl_._has_bits_);
@@ -1331,12 +2125,12 @@ constexpr BRep::ParseTableT_ BRep::InternalGenerateParseTable_(const ::_pbi::Cla
     {
       PROTOBUF_FIELD_OFFSET(BRep, _impl_._has_bits_),
       0, // no _extensions_
-      16, 120,  // max_field_number, fast_idx_mask
+      18, 248,  // max_field_number, fast_idx_mask
       offsetof(ParseTableT_, field_lookup_table),
-      4294909952,  // skipmap
+      4294713344,  // skipmap
       offsetof(ParseTableT_, field_entries),
-      15,  // num_field_entries
-      10,  // num_aux_entries
+      17,  // num_field_entries
+      11,  // num_aux_entries
       offsetof(ParseTableT_, aux_entries),
       class_data,
       nullptr,  // post_loop_handler
@@ -1345,10 +2139,7 @@ constexpr BRep::ParseTableT_ BRep::InternalGenerateParseTable_(const ::_pbi::Cla
       ::_pbi::TcParser::GetTable<::laika_proto::BRep>(),  // to_prefetch
       #endif  // PROTOBUF_PREFETCH_PARSE_TABLE
     }, {{
-      // optional bool is_locked = 16;
-      {::_pbi::TcParser::FastV8S2,
-       {384, 14, 0,
-        PROTOBUF_FIELD_OFFSET(BRep, _impl_.is_locked_)}},
+      {::_pbi::TcParser::MiniParse, {}},
       // string guid = 1;
       {::_pbi::TcParser::FastUS1,
        {10, 9, 0,
@@ -1395,17 +2186,42 @@ constexpr BRep::ParseTableT_ BRep::InternalGenerateParseTable_(const ::_pbi::Cla
         PROTOBUF_FIELD_OFFSET(BRep, _impl_.solids_)}},
       // double width = 12;
       {::_pbi::TcParser::FastF64S1,
-       {97, 12, 0,
+       {97, 14, 0,
         PROTOBUF_FIELD_OFFSET(BRep, _impl_.width_)}},
       // .laika_proto.Color surfacecolor = 13;
       {::_pbi::TcParser::FastMtS1,
-       {106, 11, 9,
+       {106, 12, 9,
         PROTOBUF_FIELD_OFFSET(BRep, _impl_.surfacecolor_)}},
       {::_pbi::TcParser::MiniParse, {}},
       // optional bool is_visible = 15;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(BRep, _impl_.is_visible_), 13>(),
-       {120, 13, 0,
+      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(BRep, _impl_.is_visible_), 15>(),
+       {120, 15, 0,
         PROTOBUF_FIELD_OFFSET(BRep, _impl_.is_visible_)}},
+      // optional bool is_locked = 16;
+      {::_pbi::TcParser::FastV8S2,
+       {384, 16, 0,
+        PROTOBUF_FIELD_OFFSET(BRep, _impl_.is_locked_)}},
+      // string units = 17;
+      {::_pbi::TcParser::FastUS2,
+       {394, 11, 0,
+        PROTOBUF_FIELD_OFFSET(BRep, _impl_.units_)}},
+      // .laika_proto.BRepExact exact = 18;
+      {::_pbi::TcParser::FastMtS2,
+       {402, 13, 10,
+        PROTOBUF_FIELD_OFFSET(BRep, _impl_.exact_)}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParser::MiniParse, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -1432,13 +2248,17 @@ constexpr BRep::ParseTableT_ BRep::InternalGenerateParseTable_(const ::_pbi::Cla
       // repeated .laika_proto.BRepSolid solids = 11;
       {PROTOBUF_FIELD_OFFSET(BRep, _impl_.solids_), _Internal::kHasBitsOffset + 8, 8, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvTable)},
       // double width = 12;
-      {PROTOBUF_FIELD_OFFSET(BRep, _impl_.width_), _Internal::kHasBitsOffset + 12, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      {PROTOBUF_FIELD_OFFSET(BRep, _impl_.width_), _Internal::kHasBitsOffset + 14, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
       // .laika_proto.Color surfacecolor = 13;
-      {PROTOBUF_FIELD_OFFSET(BRep, _impl_.surfacecolor_), _Internal::kHasBitsOffset + 11, 9, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      {PROTOBUF_FIELD_OFFSET(BRep, _impl_.surfacecolor_), _Internal::kHasBitsOffset + 12, 9, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
       // optional bool is_visible = 15;
-      {PROTOBUF_FIELD_OFFSET(BRep, _impl_.is_visible_), _Internal::kHasBitsOffset + 13, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
+      {PROTOBUF_FIELD_OFFSET(BRep, _impl_.is_visible_), _Internal::kHasBitsOffset + 15, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
       // optional bool is_locked = 16;
-      {PROTOBUF_FIELD_OFFSET(BRep, _impl_.is_locked_), _Internal::kHasBitsOffset + 14, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
+      {PROTOBUF_FIELD_OFFSET(BRep, _impl_.is_locked_), _Internal::kHasBitsOffset + 16, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
+      // string units = 17;
+      {PROTOBUF_FIELD_OFFSET(BRep, _impl_.units_), _Internal::kHasBitsOffset + 11, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+      // .laika_proto.BRepExact exact = 18;
+      {PROTOBUF_FIELD_OFFSET(BRep, _impl_.exact_), _Internal::kHasBitsOffset + 13, 10, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
     }},
     {{
         #ifndef PROTOBUF_MESSAGE_GLOBALS
@@ -1491,12 +2311,18 @@ constexpr BRep::ParseTableT_ BRep::InternalGenerateParseTable_(const ::_pbi::Cla
         #else
         {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::Color_globals_},
         #endif
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::BRepExact>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::BRepExact_globals_},
+        #endif
     }},
     {{
-      "\20\4\4\0\0\0\0\0\0\0\0\0\0\0\0\0"
+      "\20\4\4\0\0\0\0\0\0\0\0\0\0\0\0\0\5\0\0\0\0\0\0\0"
       "laika_proto.BRep"
       "guid"
       "name"
+      "units"
     }},
   };
 }
@@ -1556,7 +2382,11 @@ inline constexpr BRep::Impl_::Impl_(
         name_(
             &::google::protobuf::internal::fixed_address_empty_string,
             ::_pbi::ConstantInitialized()),
+        units_(
+            &::google::protobuf::internal::fixed_address_empty_string,
+            ::_pbi::ConstantInitialized()),
         surfacecolor_{nullptr},
+        exact_{nullptr},
         width_{0},
         is_visible_{false},
         is_locked_{false} {}
@@ -1602,7 +2432,7 @@ constexpr auto BRep::InternalGenerateClassData_(
           false,
       },
 #ifdef PROTOBUF_MESSAGE_GLOBALS
-      &file_reflection_data[8],
+      &file_reflection_data[11],
 #else   // !PROTOBUF_MESSAGE_GLOBALS
       &::_pbi::kDescriptorMethods,
       &descriptor_table_brep_2eproto,
@@ -1655,7 +2485,7 @@ const ::_pbi::ClassData* BRep_get_class_data() {
 #endif  // PROTOBUF_CUSTOM_VTABLE
 }  // namespace laika_proto
 static const ::_pb::EnumDescriptor* PROTOBUF_NONNULL
-    file_level_enum_descriptors_brep_2eproto[1];
+    file_level_enum_descriptors_brep_2eproto[3];
 static constexpr const ::_pb::ServiceDescriptor* PROTOBUF_NONNULL* PROTOBUF_NULLABLE
     file_level_service_descriptors_brep_2eproto = nullptr;
 const ::uint32_t
@@ -1669,36 +2499,100 @@ const ::uint32_t
         0,
         1,
         0x081, // bitmap
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurve, _impl_._has_bits_),
+        12, // hasbit index offset
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurve, _impl_.kind_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurve, _impl_.nurbs_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurve, _impl_.origin_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurve, _impl_.x_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurve, _impl_.y_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurve, _impl_.radius_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurve, _impl_.minor_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurve, _impl_.t0_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurve, _impl_.t1_),
+        8,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        0x081, // bitmap
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_._has_bits_),
+        16, // hasbit index offset
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.kind_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.nurbs_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.origin_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.x_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.y_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.z_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.radius_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.minor_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.u0_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.u1_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.v0_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.v1_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSurface, _impl_.profile_),
+        12,
+        0,
+        1,
+        2,
+        3,
+        4,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        5,
+        0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepVertex, _impl_._has_bits_),
-        5, // hasbit index offset
+        7, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepVertex, _impl_.point_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepVertex, _impl_.tolerance_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepVertex, _impl_.guid_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepVertex, _impl_.attributes_json_),
+        2,
+        3,
         0,
         1,
         0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurveOnSurface, _impl_._has_bits_),
-        6, // hasbit index offset
+        8, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurveOnSurface, _impl_.surface_index_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurveOnSurface, _impl_.curve_2d_index_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurveOnSurface, _impl_.curve_2d_index_2_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurveOnSurface, _impl_.range_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurveOnSurface, _impl_.range_2_),
+        2,
+        3,
+        4,
         0,
         1,
-        2,
         0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_._has_bits_),
-        9, // hasbit index offset
+        12, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.curve_3d_index_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.start_vertex_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.end_vertex_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.tolerance_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.degenerated_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.pcurves_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.range_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.guid_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.attributes_json_),
+        4,
+        5,
+        7,
+        6,
+        8,
+        0,
         1,
         2,
-        4,
         3,
-        5,
-        0,
         0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepWire, _impl_._has_bits_),
         4, // hasbit index offset
@@ -1706,15 +2600,19 @@ const ::uint32_t
         0,
         0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepFace, _impl_._has_bits_),
-        7, // hasbit index offset
+        9, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepFace, _impl_.surface_index_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepFace, _impl_.wires_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepFace, _impl_.tolerance_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepFace, _impl_.facecolor_),
-        3,
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepFace, _impl_.guid_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepFace, _impl_.attributes_json_),
+        5,
         0,
-        2,
+        4,
+        3,
         1,
+        2,
         0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepShell, _impl_._has_bits_),
         4, // hasbit index offset
@@ -1726,8 +2624,19 @@ const ::uint32_t
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRepSolid, _impl_.shells_),
         0,
         0x081, // bitmap
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_._has_bits_),
+        7, // hasbit index offset
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.curves_2d_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.curves_3d_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.surfaces_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.edges_),
+        0,
+        1,
+        2,
+        3,
+        0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRep, _impl_._has_bits_),
-        18, // hasbit index offset
+        20, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRep, _impl_.guid_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRep, _impl_.name_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRep, _impl_.curves_2d_),
@@ -1743,6 +2652,8 @@ const ::uint32_t
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRep, _impl_.surfacecolor_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRep, _impl_.is_visible_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::BRep, _impl_.is_locked_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRep, _impl_.units_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::BRep, _impl_.exact_),
         9,
         10,
         0,
@@ -1754,27 +2665,34 @@ const ::uint32_t
         6,
         7,
         8,
+        14,
         12,
+        15,
+        16,
         11,
         13,
-        14,
 };
 
 static const ::_pbi::MigrationSchema
     schemas[] ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold) = {
         {0, sizeof(::laika_proto::BRepRef)},
-        {7, sizeof(::laika_proto::BRepVertex)},
-        {14, sizeof(::laika_proto::BRepCurveOnSurface)},
-        {23, sizeof(::laika_proto::BRepEdge)},
-        {38, sizeof(::laika_proto::BRepWire)},
-        {43, sizeof(::laika_proto::BRepFace)},
-        {54, sizeof(::laika_proto::BRepShell)},
-        {59, sizeof(::laika_proto::BRepSolid)},
-        {64, sizeof(::laika_proto::BRep)},
+        {7, sizeof(::laika_proto::BRepCurve)},
+        {28, sizeof(::laika_proto::BRepSurface)},
+        {57, sizeof(::laika_proto::BRepVertex)},
+        {68, sizeof(::laika_proto::BRepCurveOnSurface)},
+        {81, sizeof(::laika_proto::BRepEdge)},
+        {102, sizeof(::laika_proto::BRepWire)},
+        {107, sizeof(::laika_proto::BRepFace)},
+        {122, sizeof(::laika_proto::BRepShell)},
+        {127, sizeof(::laika_proto::BRepSolid)},
+        {132, sizeof(::laika_proto::BRepExact)},
+        {143, sizeof(::laika_proto::BRep)},
 };
 static const ::_pbi::MessageGlobalsBase* PROTOBUF_NONNULL const
     file_message_globals[] = {
         &::laika_proto::BRepRef_globals_,
+        &::laika_proto::BRepCurve_globals_,
+        &::laika_proto::BRepSurface_globals_,
         &::laika_proto::BRepVertex_globals_,
         &::laika_proto::BRepCurveOnSurface_globals_,
         &::laika_proto::BRepEdge_globals_,
@@ -1782,66 +2700,101 @@ static const ::_pbi::MessageGlobalsBase* PROTOBUF_NONNULL const
         &::laika_proto::BRepFace_globals_,
         &::laika_proto::BRepShell_globals_,
         &::laika_proto::BRepSolid_globals_,
+        &::laika_proto::BRepExact_globals_,
         &::laika_proto::BRep_globals_,
 };
 const char descriptor_table_protodef_brep_2eproto[] ABSL_ATTRIBUTE_SECTION_VARIABLE(
     protodesc_cold) = {
     "\n\nbrep.proto\022\013laika_proto\032\013color.proto\032\022"
     "nurbssurface.proto\032\020nurbscurve.proto\032\013po"
-    "int.proto\"K\n\007BRepRef\022\r\n\005index\030\001 \001(\005\0221\n\013o"
-    "rientation\030\002 \001(\0162\034.laika_proto.BRepOrien"
-    "tation\"B\n\nBRepVertex\022!\n\005point\030\001 \001(\0132\022.la"
-    "ika_proto.Point\022\021\n\ttolerance\030\002 \001(\001\"]\n\022BR"
-    "epCurveOnSurface\022\025\n\rsurface_index\030\001 \001(\005\022"
-    "\026\n\016curve_2d_index\030\002 \001(\005\022\030\n\020curve_2d_inde"
-    "x_2\030\003 \001(\005\"\246\001\n\010BRepEdge\022\026\n\016curve_3d_index"
-    "\030\001 \001(\005\022\024\n\014start_vertex\030\002 \001(\005\022\022\n\nend_vert"
-    "ex\030\003 \001(\005\022\021\n\ttolerance\030\004 \001(\001\022\023\n\013degenerat"
-    "ed\030\005 \001(\010\0220\n\007pcurves\030\006 \003(\0132\037.laika_proto."
-    "BRepCurveOnSurface\"/\n\010BRepWire\022#\n\005edges\030"
-    "\001 \003(\0132\024.laika_proto.BRepRef\"\200\001\n\010BRepFace"
-    "\022\025\n\rsurface_index\030\001 \001(\005\022#\n\005wires\030\002 \003(\0132\024"
-    ".laika_proto.BRepRef\022\021\n\ttolerance\030\003 \001(\001\022"
-    "%\n\tfacecolor\030\004 \001(\0132\022.laika_proto.Color\"0"
-    "\n\tBRepShell\022#\n\005faces\030\001 \003(\0132\024.laika_proto"
-    ".BRepRef\"1\n\tBRepSolid\022$\n\006shells\030\001 \003(\0132\024."
-    "laika_proto.BRepRef\"\241\004\n\004BRep\022\014\n\004guid\030\001 \001"
-    "(\t\022\014\n\004name\030\002 \001(\t\022*\n\tcurves_2d\030\003 \003(\0132\027.la"
-    "ika_proto.NurbsCurve\022*\n\tcurves_3d\030\004 \003(\0132"
-    "\027.laika_proto.NurbsCurve\022+\n\010surfaces\030\005 \003"
-    "(\0132\031.laika_proto.NurbsSurface\022)\n\010vertice"
-    "s\030\006 \003(\0132\027.laika_proto.BRepVertex\022$\n\005edge"
-    "s\030\007 \003(\0132\025.laika_proto.BRepEdge\022$\n\005wires\030"
-    "\010 \003(\0132\025.laika_proto.BRepWire\022$\n\005faces\030\t "
-    "\003(\0132\025.laika_proto.BRepFace\022&\n\006shells\030\n \003"
-    "(\0132\026.laika_proto.BRepShell\022&\n\006solids\030\013 \003"
-    "(\0132\026.laika_proto.BRepSolid\022\r\n\005width\030\014 \001("
-    "\001\022(\n\014surfacecolor\030\r \001(\0132\022.laika_proto.Co"
-    "lor\022\027\n\nis_visible\030\017 \001(\010H\000\210\001\001\022\026\n\tis_locke"
-    "d\030\020 \001(\010H\001\210\001\001B\r\n\013_is_visibleB\014\n\n_is_locke"
-    "dJ\004\010\016\020\017*x\n\017BRepOrientation\022\027\n\023ORIENTATIO"
-    "N_FORWARD\020\000\022\030\n\024ORIENTATION_REVERSED\020\001\022\030\n"
-    "\024ORIENTATION_INTERNAL\020\002\022\030\n\024ORIENTATION_E"
-    "XTERNAL\020\003b\006proto3"
+    "int.proto\032\014vector.proto\"K\n\007BRepRef\022\r\n\005in"
+    "dex\030\001 \001(\005\0221\n\013orientation\030\002 \001(\0162\034.laika_p"
+    "roto.BRepOrientation\"\370\001\n\tBRepCurve\022(\n\004ki"
+    "nd\030\001 \001(\0162\032.laika_proto.BRepCurveKind\022&\n\005"
+    "nurbs\030\002 \001(\0132\027.laika_proto.NurbsCurve\022\"\n\006"
+    "origin\030\003 \001(\0132\022.laika_proto.Point\022\036\n\001x\030\004 "
+    "\001(\0132\023.laika_proto.Vector\022\036\n\001y\030\005 \001(\0132\023.la"
+    "ika_proto.Vector\022\016\n\006radius\030\006 \001(\001\022\r\n\005mino"
+    "r\030\007 \001(\001\022\n\n\002t0\030\010 \001(\001\022\n\n\002t1\030\t \001(\001\"\337\002\n\013BRep"
+    "Surface\022*\n\004kind\030\001 \001(\0162\034.laika_proto.BRep"
+    "SurfaceKind\022(\n\005nurbs\030\002 \001(\0132\031.laika_proto"
+    ".NurbsSurface\022\"\n\006origin\030\003 \001(\0132\022.laika_pr"
+    "oto.Point\022\036\n\001x\030\004 \001(\0132\023.laika_proto.Vecto"
+    "r\022\036\n\001y\030\005 \001(\0132\023.laika_proto.Vector\022\036\n\001z\030\006"
+    " \001(\0132\023.laika_proto.Vector\022\016\n\006radius\030\007 \001("
+    "\001\022\r\n\005minor\030\010 \001(\001\022\n\n\002u0\030\t \001(\001\022\n\n\002u1\030\n \001(\001"
+    "\022\n\n\002v0\030\013 \001(\001\022\n\n\002v1\030\014 \001(\001\022\'\n\007profile\030\r \001("
+    "\0132\026.laika_proto.BRepCurve\"i\n\nBRepVertex\022"
+    "!\n\005point\030\001 \001(\0132\022.laika_proto.Point\022\021\n\tto"
+    "lerance\030\002 \001(\001\022\014\n\004guid\030\003 \001(\t\022\027\n\017attribute"
+    "s_json\030\004 \001(\t\"}\n\022BRepCurveOnSurface\022\025\n\rsu"
+    "rface_index\030\001 \001(\005\022\026\n\016curve_2d_index\030\002 \001("
+    "\005\022\030\n\020curve_2d_index_2\030\003 \001(\005\022\r\n\005range\030\004 \003"
+    "(\001\022\017\n\007range_2\030\005 \003(\001\"\334\001\n\010BRepEdge\022\026\n\016curv"
+    "e_3d_index\030\001 \001(\005\022\024\n\014start_vertex\030\002 \001(\005\022\022"
+    "\n\nend_vertex\030\003 \001(\005\022\021\n\ttolerance\030\004 \001(\001\022\023\n"
+    "\013degenerated\030\005 \001(\010\0220\n\007pcurves\030\006 \003(\0132\037.la"
+    "ika_proto.BRepCurveOnSurface\022\r\n\005range\030\007 "
+    "\003(\001\022\014\n\004guid\030\010 \001(\t\022\027\n\017attributes_json\030\t \001"
+    "(\t\"/\n\010BRepWire\022#\n\005edges\030\001 \003(\0132\024.laika_pr"
+    "oto.BRepRef\"\247\001\n\010BRepFace\022\025\n\rsurface_inde"
+    "x\030\001 \001(\005\022#\n\005wires\030\002 \003(\0132\024.laika_proto.BRe"
+    "pRef\022\021\n\ttolerance\030\003 \001(\001\022%\n\tfacecolor\030\004 \001"
+    "(\0132\022.laika_proto.Color\022\014\n\004guid\030\005 \001(\t\022\027\n\017"
+    "attributes_json\030\006 \001(\t\"0\n\tBRepShell\022#\n\005fa"
+    "ces\030\001 \003(\0132\024.laika_proto.BRepRef\"1\n\tBRepS"
+    "olid\022$\n\006shells\030\001 \003(\0132\024.laika_proto.BRepR"
+    "ef\"\263\001\n\tBRepExact\022)\n\tcurves_2d\030\001 \003(\0132\026.la"
+    "ika_proto.BRepCurve\022)\n\tcurves_3d\030\002 \003(\0132\026"
+    ".laika_proto.BRepCurve\022*\n\010surfaces\030\003 \003(\013"
+    "2\030.laika_proto.BRepSurface\022$\n\005edges\030\004 \003("
+    "\0132\025.laika_proto.BRepEdge\"\327\004\n\004BRep\022\014\n\004gui"
+    "d\030\001 \001(\t\022\014\n\004name\030\002 \001(\t\022*\n\tcurves_2d\030\003 \003(\013"
+    "2\027.laika_proto.NurbsCurve\022*\n\tcurves_3d\030\004"
+    " \003(\0132\027.laika_proto.NurbsCurve\022+\n\010surface"
+    "s\030\005 \003(\0132\031.laika_proto.NurbsSurface\022)\n\010ve"
+    "rtices\030\006 \003(\0132\027.laika_proto.BRepVertex\022$\n"
+    "\005edges\030\007 \003(\0132\025.laika_proto.BRepEdge\022$\n\005w"
+    "ires\030\010 \003(\0132\025.laika_proto.BRepWire\022$\n\005fac"
+    "es\030\t \003(\0132\025.laika_proto.BRepFace\022&\n\006shell"
+    "s\030\n \003(\0132\026.laika_proto.BRepShell\022&\n\006solid"
+    "s\030\013 \003(\0132\026.laika_proto.BRepSolid\022\r\n\005width"
+    "\030\014 \001(\001\022(\n\014surfacecolor\030\r \001(\0132\022.laika_pro"
+    "to.Color\022\027\n\nis_visible\030\017 \001(\010H\000\210\001\001\022\026\n\tis_"
+    "locked\030\020 \001(\010H\001\210\001\001\022\r\n\005units\030\021 \001(\t\022%\n\005exac"
+    "t\030\022 \001(\0132\026.laika_proto.BRepExactB\r\n\013_is_v"
+    "isibleB\014\n\n_is_lockedJ\004\010\016\020\017*x\n\017BRepOrient"
+    "ation\022\027\n\023ORIENTATION_FORWARD\020\000\022\030\n\024ORIENT"
+    "ATION_REVERSED\020\001\022\030\n\024ORIENTATION_INTERNAL"
+    "\020\002\022\030\n\024ORIENTATION_EXTERNAL\020\003*~\n\rBRepCurv"
+    "eKind\022\017\n\013CURVE_NURBS\020\000\022\016\n\nCURVE_LINE\020\001\022\020"
+    "\n\014CURVE_CIRCLE\020\002\022\021\n\rCURVE_ELLIPSE\020\003\022\022\n\016C"
+    "URVE_PARABOLA\020\004\022\023\n\017CURVE_HYPERBOLA\020\005*\265\001\n"
+    "\017BRepSurfaceKind\022\021\n\rSURFACE_NURBS\020\000\022\021\n\rS"
+    "URFACE_PLANE\020\001\022\024\n\020SURFACE_CYLINDER\020\002\022\020\n\014"
+    "SURFACE_CONE\020\003\022\022\n\016SURFACE_SPHERE\020\004\022\021\n\rSU"
+    "RFACE_TORUS\020\005\022\026\n\022SURFACE_REVOLUTION\020\006\022\025\n"
+    "\021SURFACE_EXTRUSION\020\007b\006proto3"
 };
 static const ::_pbi::DescriptorTable* PROTOBUF_NONNULL const
-    descriptor_table_brep_2eproto_deps[4] = {
+    descriptor_table_brep_2eproto_deps[5] = {
         &::descriptor_table_color_2eproto,
         &::descriptor_table_nurbscurve_2eproto,
         &::descriptor_table_nurbssurface_2eproto,
         &::descriptor_table_point_2eproto,
+        &::descriptor_table_vector_2eproto,
 };
 static ::absl::once_flag descriptor_table_brep_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_brep_2eproto = {
     false,
     false,
-    1457,
+    2788,
     descriptor_table_protodef_brep_2eproto,
     "brep.proto",
     &descriptor_table_brep_2eproto_once,
     descriptor_table_brep_2eproto_deps,
-    4,
-    9,
+    5,
+    12,
     schemas,
     file_message_globals,
     TableStruct_brep_2eproto::offsets,
@@ -1856,6 +2809,20 @@ BRepOrientation_descriptor() {
 }
 PROTOBUF_CONSTINIT const uint32_t BRepOrientation_internal_data_[] = {
     262144u, 0u, };
+[[nodiscard]] const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL
+BRepCurveKind_descriptor() {
+  ::google::protobuf::internal::AssignDescriptors(&descriptor_table_brep_2eproto);
+  return file_level_enum_descriptors_brep_2eproto[1];
+}
+PROTOBUF_CONSTINIT const uint32_t BRepCurveKind_internal_data_[] = {
+    393216u, 0u, };
+[[nodiscard]] const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL
+BRepSurfaceKind_descriptor() {
+  ::google::protobuf::internal::AssignDescriptors(&descriptor_table_brep_2eproto);
+  return file_level_enum_descriptors_brep_2eproto[2];
+}
+PROTOBUF_CONSTINIT const uint32_t BRepSurfaceKind_internal_data_[] = {
+    524288u, 0u, };
 // ===================================================================
 
 BRepRef::BRepRef(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
@@ -2085,10 +3052,1007 @@ void BRepRef::InternalSwap(BRepRef* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
 }
 // ===================================================================
 
+void BRepCurve::clear_nurbs() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (_impl_.nurbs_ != nullptr) _impl_.nurbs_->Clear();
+  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+}
+void BRepCurve::clear_origin() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (_impl_.origin_ != nullptr) _impl_.origin_->Clear();
+  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+}
+void BRepCurve::clear_x() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (_impl_.x_ != nullptr) _impl_.x_->Clear();
+  ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
+}
+void BRepCurve::clear_y() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (_impl_.y_ != nullptr) _impl_.y_->Clear();
+  ClearHasBit(_impl_._has_bits_[0], 0x00000008U);
+}
+BRepCurve::BRepCurve(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : Super_(arena, BRepCurve_get_class_data()) {
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : Super_(arena) {
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  SharedCtor(arena);
+  // @@protoc_insertion_point(arena_constructor:laika_proto.BRepCurve)
+}
+PROTOBUF_NDEBUG_INLINE BRepCurve::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
+    [[maybe_unused]] const ::laika_proto::BRepCurve& from_msg)
+      : _has_bits_{from._has_bits_} {}
+
+BRepCurve::BRepCurve(
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    const BRepCurve& from)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : Super_(arena, BRepCurve_get_class_data()) {
+
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : Super_(arena) {
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  BRepCurve* const _this = this;
+  (void)_this;
+  _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
+      from._internal_metadata_);
+  new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
+  ::uint32_t cached_has_bits = _impl_._has_bits_[0];
+  _impl_.nurbs_ = (CheckHasBit(cached_has_bits, 0x00000001U))
+                 ? Super_::CopyConstruct(arena, *from._impl_.nurbs_)
+                 : nullptr;
+  _impl_.origin_ = (CheckHasBit(cached_has_bits, 0x00000002U))
+                 ? Super_::CopyConstruct(arena, *from._impl_.origin_)
+                 : nullptr;
+  _impl_.x_ = (CheckHasBit(cached_has_bits, 0x00000004U))
+                 ? Super_::CopyConstruct(arena, *from._impl_.x_)
+                 : nullptr;
+  _impl_.y_ = (CheckHasBit(cached_has_bits, 0x00000008U))
+                 ? Super_::CopyConstruct(arena, *from._impl_.y_)
+                 : nullptr;
+  ::memcpy(reinterpret_cast<char*>(&_impl_) +
+               offsetof(Impl_, radius_),
+           reinterpret_cast<const char*>(&from._impl_) +
+               offsetof(Impl_, radius_),
+           offsetof(Impl_, kind_) -
+               offsetof(Impl_, radius_) +
+               sizeof(Impl_::kind_));
+
+  // @@protoc_insertion_point(copy_constructor:laika_proto.BRepCurve)
+}
+PROTOBUF_NDEBUG_INLINE BRepCurve::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+     {}
+
+inline void BRepCurve::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
+  new (&_impl_) Impl_(internal_visibility(), arena);
+  ::memset(reinterpret_cast<char*>(&_impl_) +
+               offsetof(Impl_, nurbs_),
+           0,
+           offsetof(Impl_, kind_) -
+               offsetof(Impl_, nurbs_) +
+               sizeof(Impl_::kind_));
+}
+BRepCurve::~BRepCurve() {
+  // @@protoc_insertion_point(destructor:laika_proto.BRepCurve)
+  SharedDtor(*this);
+}
+inline void BRepCurve::SharedDtor(MessageLite& self) {
+  BRepCurve& this_ = static_cast<BRepCurve&>(self);
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    this_.CheckHasBitConsistency();
+  }
+  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
+  ABSL_DCHECK(this_.GetArena() == nullptr);
+  delete this_._impl_.nurbs_;
+  delete this_._impl_.origin_;
+  delete this_._impl_.x_;
+  delete this_._impl_.y_;
+  this_._impl_.~Impl_();
+}
+
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const
+    ::google::protobuf::internal::ClassDataFull BRepCurve_class_data_ =
+        BRepCurve::InternalGenerateClassData_(BRepCurve_globals_._default);
+
+PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
+BRepCurve::GetClassData() const {
+  ::google::protobuf::internal::PrefetchToLocalCache(&BRepCurve_class_data_);
+  ::google::protobuf::internal::PrefetchToLocalCache(BRepCurve_class_data_.tc_table);
+  return BRepCurve_class_data_.base();
+}
+#else
+PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
+BRepCurve::GetClassData() const {
+  ::google::protobuf::internal::PrefetchToLocalCache(&BRepCurve_globals_);
+  ::google::protobuf::internal::PrefetchToLocalCache(
+      ::google::protobuf::internal::MessageGlobalsBase::ToParseTableBase(&BRepCurve_globals_));
+  return BRepCurve_globals_.GetClassData();
+}
+#endif  // !PROTOBUF_MESSAGE_GLOBALS
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+PROTOBUF_CONSTINIT
+PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const BRepCurve::ParseTableT_
+    BRepCurve::_table_ =
+        BRepCurve::InternalGenerateParseTable_(BRepCurve_class_data_.base());
+#endif  // !PROTOBUF_MESSAGE_GLOBALS
+PROTOBUF_NOINLINE void BRepCurve::Clear() {
+  auto& this_ [[maybe_unused]] = *this;
+  // @@protoc_insertion_point(message_clear_start:laika_proto.BRepCurve)
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  ::uint32_t cached_has_bits [[maybe_unused]] = 0;
+
+  cached_has_bits = this_._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      ABSL_DCHECK(this_._impl_.nurbs_ != nullptr);
+      this_._impl_.nurbs_->Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      ABSL_DCHECK(this_._impl_.origin_ != nullptr);
+      this_._impl_.origin_->Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      ABSL_DCHECK(this_._impl_.x_ != nullptr);
+      this_._impl_.x_->Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      ABSL_DCHECK(this_._impl_.y_ != nullptr);
+      this_._impl_.y_->Clear();
+    }
+  }
+  if (BatchCheckHasBit(cached_has_bits, 0x000000f0U)) {
+    ::memset(&this_._impl_.radius_, 0,
+             static_cast<::size_t>(
+                 reinterpret_cast<char*>(&this_._impl_.t1_) -
+                 reinterpret_cast<char*>(&this_._impl_.radius_)) +
+                 sizeof(_impl_.t1_));
+  }
+  this_._impl_.kind_ = 0;
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<::google::protobuf::UnknownFieldSet>();
+}
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+::uint8_t* PROTOBUF_NONNULL BRepCurve::_InternalSerialize(
+    const ::google::protobuf::MessageLite& base, ::uint8_t* PROTOBUF_NONNULL target,
+    ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) {
+  const BRepCurve& this_ = static_cast<const BRepCurve&>(base);
+#else   // PROTOBUF_CUSTOM_VTABLE
+::uint8_t* PROTOBUF_NONNULL BRepCurve::_InternalSerialize(
+    ::uint8_t* PROTOBUF_NONNULL target,
+    ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const {
+  const BRepCurve& this_ = *this;
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    this_.CheckHasBitConsistency();
+  }
+  // @@protoc_insertion_point(serialize_to_array_start:laika_proto.BRepCurve)
+  ::uint32_t cached_has_bits = 0;
+  (void)cached_has_bits;
+
+  cached_has_bits = this_._impl_._has_bits_[0];
+  // .laika_proto.BRepCurveKind kind = 1;
+  if (CheckHasBit(cached_has_bits, 0x00000100U)) {
+    if (this_._internal_kind() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteEnumToArray(
+          1, this_._internal_kind(), target);
+    }
+  }
+
+  // .laika_proto.NurbsCurve nurbs = 2;
+  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+    target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+        2, *this_._impl_.nurbs_, this_._impl_.nurbs_->GetCachedSize(), target,
+        stream);
+  }
+
+  // .laika_proto.Point origin = 3;
+  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+        3, *this_._impl_.origin_, this_._impl_.origin_->GetCachedSize(), target,
+        stream);
+  }
+
+  // .laika_proto.Vector x = 4;
+  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+        4, *this_._impl_.x_, this_._impl_.x_->GetCachedSize(), target,
+        stream);
+  }
+
+  // .laika_proto.Vector y = 5;
+  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+        5, *this_._impl_.y_, this_._impl_.y_->GetCachedSize(), target,
+        stream);
+  }
+
+  // double radius = 6;
+  if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+    if (::absl::bit_cast<::uint64_t>(this_._internal_radius()) != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteDoubleToArray(
+          6, this_._internal_radius(), target);
+    }
+  }
+
+  // double minor = 7;
+  if (CheckHasBit(cached_has_bits, 0x00000020U)) {
+    if (::absl::bit_cast<::uint64_t>(this_._internal_minor()) != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteDoubleToArray(
+          7, this_._internal_minor(), target);
+    }
+  }
+
+  // double t0 = 8;
+  if (CheckHasBit(cached_has_bits, 0x00000040U)) {
+    if (::absl::bit_cast<::uint64_t>(this_._internal_t0()) != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteDoubleToArray(
+          8, this_._internal_t0(), target);
+    }
+  }
+
+  // double t1 = 9;
+  if (CheckHasBit(cached_has_bits, 0x00000080U)) {
+    if (::absl::bit_cast<::uint64_t>(this_._internal_t1()) != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteDoubleToArray(
+          9, this_._internal_t1(), target);
+    }
+  }
+
+  if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
+    target =
+        ::_pbi::WireFormat::InternalSerializeUnknownFieldsToArray(
+            this_._internal_metadata_.unknown_fields<::google::protobuf::UnknownFieldSet>(::google::protobuf::UnknownFieldSet::default_instance), target, stream);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:laika_proto.BRepCurve)
+  return target;
+}
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+::size_t BRepCurve::ByteSizeLong(const MessageLite& base) {
+  const BRepCurve& this_ = static_cast<const BRepCurve&>(base);
+#else   // PROTOBUF_CUSTOM_VTABLE
+::size_t BRepCurve::ByteSizeLong() const {
+  const BRepCurve& this_ = *this;
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  // @@protoc_insertion_point(message_byte_size_start:laika_proto.BRepCurve)
+  ::size_t total_size = 0;
+
+  ::uint32_t cached_has_bits [[maybe_unused]] = 0;
+
+  ::_pbi::Prefetch5LinesFrom7Lines(&this_);
+  cached_has_bits = this_._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x000000ffU)) {
+    // .laika_proto.NurbsCurve nurbs = 2;
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      total_size += 1 +
+                    ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.nurbs_);
+    }
+    // .laika_proto.Point origin = 3;
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      total_size += 1 +
+                    ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.origin_);
+    }
+    // .laika_proto.Vector x = 4;
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      total_size += 1 +
+                    ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.x_);
+    }
+    // .laika_proto.Vector y = 5;
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      total_size += 1 +
+                    ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.y_);
+    }
+    // double radius = 6;
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+      if (::absl::bit_cast<::uint64_t>(this_._internal_radius()) != 0) {
+        total_size += 9;
+      }
+    }
+    // double minor = 7;
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
+      if (::absl::bit_cast<::uint64_t>(this_._internal_minor()) != 0) {
+        total_size += 9;
+      }
+    }
+    // double t0 = 8;
+    if (CheckHasBit(cached_has_bits, 0x00000040U)) {
+      if (::absl::bit_cast<::uint64_t>(this_._internal_t0()) != 0) {
+        total_size += 9;
+      }
+    }
+    // double t1 = 9;
+    if (CheckHasBit(cached_has_bits, 0x00000080U)) {
+      if (::absl::bit_cast<::uint64_t>(this_._internal_t1()) != 0) {
+        total_size += 9;
+      }
+    }
+  }
+   {
+    // .laika_proto.BRepCurveKind kind = 1;
+    if (CheckHasBit(cached_has_bits, 0x00000100U)) {
+      if (this_._internal_kind() != 0) {
+        total_size += 1 +
+                      ::_pbi::WireFormatLite::EnumSize(this_._internal_kind());
+      }
+    }
+  }
+  return this_.MaybeComputeUnknownFieldsSize(total_size,
+                                             &this_._impl_._cached_size_);
+}
+
+void BRepCurve::MergeImpl(::google::protobuf::MessageLite& to_msg,
+                      const ::google::protobuf::MessageLite& from_msg) {
+   auto* const _this = static_cast<BRepCurve*>(&to_msg);
+  auto& from = static_cast<const BRepCurve&>(from_msg);
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    from.CheckHasBitConsistency();
+  }
+  ::google::protobuf::Arena* arena = _this->GetArena();
+  // @@protoc_insertion_point(class_specific_merge_from_start:laika_proto.BRepCurve)
+  ABSL_DCHECK_NE(&from, _this);
+  ::uint32_t cached_has_bits = 0;
+  (void)cached_has_bits;
+
+  cached_has_bits = from._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x000000ffU)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      ABSL_DCHECK(from._impl_.nurbs_ != nullptr);
+      if (_this->_impl_.nurbs_ == nullptr) {
+        _this->_impl_.nurbs_ = Super_::CopyConstruct(arena, *from._impl_.nurbs_);
+      } else {
+        _this->_impl_.nurbs_->MergeFrom(*from._impl_.nurbs_);
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      ABSL_DCHECK(from._impl_.origin_ != nullptr);
+      if (_this->_impl_.origin_ == nullptr) {
+        _this->_impl_.origin_ = Super_::CopyConstruct(arena, *from._impl_.origin_);
+      } else {
+        _this->_impl_.origin_->MergeFrom(*from._impl_.origin_);
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      ABSL_DCHECK(from._impl_.x_ != nullptr);
+      if (_this->_impl_.x_ == nullptr) {
+        _this->_impl_.x_ = Super_::CopyConstruct(arena, *from._impl_.x_);
+      } else {
+        _this->_impl_.x_->MergeFrom(*from._impl_.x_);
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      ABSL_DCHECK(from._impl_.y_ != nullptr);
+      if (_this->_impl_.y_ == nullptr) {
+        _this->_impl_.y_ = Super_::CopyConstruct(arena, *from._impl_.y_);
+      } else {
+        _this->_impl_.y_->MergeFrom(*from._impl_.y_);
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+      if (::absl::bit_cast<::uint64_t>(from._internal_radius()) != 0) {
+        _this->_impl_.radius_ = from._impl_.radius_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
+      if (::absl::bit_cast<::uint64_t>(from._internal_minor()) != 0) {
+        _this->_impl_.minor_ = from._impl_.minor_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000040U)) {
+      if (::absl::bit_cast<::uint64_t>(from._internal_t0()) != 0) {
+        _this->_impl_.t0_ = from._impl_.t0_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000080U)) {
+      if (::absl::bit_cast<::uint64_t>(from._internal_t1()) != 0) {
+        _this->_impl_.t1_ = from._impl_.t1_;
+      }
+    }
+  }
+  if (CheckHasBit(cached_has_bits, 0x00000100U)) {
+    if (from._internal_kind() != 0) {
+      _this->_impl_.kind_ = from._impl_.kind_;
+    }
+  }
+  _this->_impl_._has_bits_[0] |= cached_has_bits;
+  _this->_internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
+      from._internal_metadata_);
+}
+
+void BRepCurve::CopyFrom(const BRepCurve& from) {
+  // @@protoc_insertion_point(class_specific_copy_from_start:laika_proto.BRepCurve)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+
+void BRepCurve::InternalSwap(BRepCurve* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
+  using ::std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  ::google::protobuf::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.kind_)
+      + sizeof(BRepCurve::_impl_.kind_)
+      - PROTOBUF_FIELD_OFFSET(BRepCurve, _impl_.nurbs_)>(
+          reinterpret_cast<char*>(&_impl_.nurbs_),
+          reinterpret_cast<char*>(&other->_impl_.nurbs_));
+}
+
+::google::protobuf::Metadata BRepCurve::GetMetadata() const {
+  return Super_::GetMetadataImpl(GetClassData()->full());
+}
+// ===================================================================
+
+void BRepSurface::clear_nurbs() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (_impl_.nurbs_ != nullptr) _impl_.nurbs_->Clear();
+  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+}
+void BRepSurface::clear_origin() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (_impl_.origin_ != nullptr) _impl_.origin_->Clear();
+  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+}
+void BRepSurface::clear_x() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (_impl_.x_ != nullptr) _impl_.x_->Clear();
+  ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
+}
+void BRepSurface::clear_y() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (_impl_.y_ != nullptr) _impl_.y_->Clear();
+  ClearHasBit(_impl_._has_bits_[0], 0x00000008U);
+}
+void BRepSurface::clear_z() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (_impl_.z_ != nullptr) _impl_.z_->Clear();
+  ClearHasBit(_impl_._has_bits_[0], 0x00000010U);
+}
+BRepSurface::BRepSurface(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : Super_(arena, BRepSurface_get_class_data()) {
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : Super_(arena) {
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  SharedCtor(arena);
+  // @@protoc_insertion_point(arena_constructor:laika_proto.BRepSurface)
+}
+PROTOBUF_NDEBUG_INLINE BRepSurface::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
+    [[maybe_unused]] const ::laika_proto::BRepSurface& from_msg)
+      : _has_bits_{from._has_bits_} {}
+
+BRepSurface::BRepSurface(
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    const BRepSurface& from)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : Super_(arena, BRepSurface_get_class_data()) {
+
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : Super_(arena) {
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  BRepSurface* const _this = this;
+  (void)_this;
+  _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
+      from._internal_metadata_);
+  new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
+  ::uint32_t cached_has_bits = _impl_._has_bits_[0];
+  _impl_.nurbs_ = (CheckHasBit(cached_has_bits, 0x00000001U))
+                 ? Super_::CopyConstruct(arena, *from._impl_.nurbs_)
+                 : nullptr;
+  _impl_.origin_ = (CheckHasBit(cached_has_bits, 0x00000002U))
+                 ? Super_::CopyConstruct(arena, *from._impl_.origin_)
+                 : nullptr;
+  _impl_.x_ = (CheckHasBit(cached_has_bits, 0x00000004U))
+                 ? Super_::CopyConstruct(arena, *from._impl_.x_)
+                 : nullptr;
+  _impl_.y_ = (CheckHasBit(cached_has_bits, 0x00000008U))
+                 ? Super_::CopyConstruct(arena, *from._impl_.y_)
+                 : nullptr;
+  _impl_.z_ = (CheckHasBit(cached_has_bits, 0x00000010U))
+                 ? Super_::CopyConstruct(arena, *from._impl_.z_)
+                 : nullptr;
+  _impl_.profile_ = (CheckHasBit(cached_has_bits, 0x00000020U))
+                 ? Super_::CopyConstruct(arena, *from._impl_.profile_)
+                 : nullptr;
+  ::memcpy(reinterpret_cast<char*>(&_impl_) +
+               offsetof(Impl_, radius_),
+           reinterpret_cast<const char*>(&from._impl_) +
+               offsetof(Impl_, radius_),
+           offsetof(Impl_, kind_) -
+               offsetof(Impl_, radius_) +
+               sizeof(Impl_::kind_));
+
+  // @@protoc_insertion_point(copy_constructor:laika_proto.BRepSurface)
+}
+PROTOBUF_NDEBUG_INLINE BRepSurface::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+     {}
+
+inline void BRepSurface::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
+  new (&_impl_) Impl_(internal_visibility(), arena);
+  ::memset(reinterpret_cast<char*>(&_impl_) +
+               offsetof(Impl_, nurbs_),
+           0,
+           offsetof(Impl_, kind_) -
+               offsetof(Impl_, nurbs_) +
+               sizeof(Impl_::kind_));
+}
+BRepSurface::~BRepSurface() {
+  // @@protoc_insertion_point(destructor:laika_proto.BRepSurface)
+  SharedDtor(*this);
+}
+inline void BRepSurface::SharedDtor(MessageLite& self) {
+  BRepSurface& this_ = static_cast<BRepSurface&>(self);
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    this_.CheckHasBitConsistency();
+  }
+  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
+  ABSL_DCHECK(this_.GetArena() == nullptr);
+  delete this_._impl_.nurbs_;
+  delete this_._impl_.origin_;
+  delete this_._impl_.x_;
+  delete this_._impl_.y_;
+  delete this_._impl_.z_;
+  delete this_._impl_.profile_;
+  this_._impl_.~Impl_();
+}
+
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const
+    ::google::protobuf::internal::ClassDataFull BRepSurface_class_data_ =
+        BRepSurface::InternalGenerateClassData_(BRepSurface_globals_._default);
+
+PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
+BRepSurface::GetClassData() const {
+  ::google::protobuf::internal::PrefetchToLocalCache(&BRepSurface_class_data_);
+  ::google::protobuf::internal::PrefetchToLocalCache(BRepSurface_class_data_.tc_table);
+  return BRepSurface_class_data_.base();
+}
+#else
+PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
+BRepSurface::GetClassData() const {
+  ::google::protobuf::internal::PrefetchToLocalCache(&BRepSurface_globals_);
+  ::google::protobuf::internal::PrefetchToLocalCache(
+      ::google::protobuf::internal::MessageGlobalsBase::ToParseTableBase(&BRepSurface_globals_));
+  return BRepSurface_globals_.GetClassData();
+}
+#endif  // !PROTOBUF_MESSAGE_GLOBALS
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+PROTOBUF_CONSTINIT
+PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const BRepSurface::ParseTableT_
+    BRepSurface::_table_ =
+        BRepSurface::InternalGenerateParseTable_(BRepSurface_class_data_.base());
+#endif  // !PROTOBUF_MESSAGE_GLOBALS
+PROTOBUF_NOINLINE void BRepSurface::Clear() {
+  auto& this_ [[maybe_unused]] = *this;
+  // @@protoc_insertion_point(message_clear_start:laika_proto.BRepSurface)
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  ::uint32_t cached_has_bits [[maybe_unused]] = 0;
+
+  cached_has_bits = this_._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x0000003fU)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      ABSL_DCHECK(this_._impl_.nurbs_ != nullptr);
+      this_._impl_.nurbs_->Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      ABSL_DCHECK(this_._impl_.origin_ != nullptr);
+      this_._impl_.origin_->Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      ABSL_DCHECK(this_._impl_.x_ != nullptr);
+      this_._impl_.x_->Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      ABSL_DCHECK(this_._impl_.y_ != nullptr);
+      this_._impl_.y_->Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+      ABSL_DCHECK(this_._impl_.z_ != nullptr);
+      this_._impl_.z_->Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
+      ABSL_DCHECK(this_._impl_.profile_ != nullptr);
+      this_._impl_.profile_->Clear();
+    }
+  }
+  if (BatchCheckHasBit(cached_has_bits, 0x000000c0U)) {
+    ::memset(&this_._impl_.radius_, 0,
+             static_cast<::size_t>(
+                 reinterpret_cast<char*>(&this_._impl_.minor_) -
+                 reinterpret_cast<char*>(&this_._impl_.radius_)) +
+                 sizeof(_impl_.minor_));
+  }
+  if (BatchCheckHasBit(cached_has_bits, 0x00001f00U)) {
+    ::memset(&this_._impl_.u0_, 0,
+             static_cast<::size_t>(
+                 reinterpret_cast<char*>(&this_._impl_.kind_) -
+                 reinterpret_cast<char*>(&this_._impl_.u0_)) +
+                 sizeof(_impl_.kind_));
+  }
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<::google::protobuf::UnknownFieldSet>();
+}
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+::uint8_t* PROTOBUF_NONNULL BRepSurface::_InternalSerialize(
+    const ::google::protobuf::MessageLite& base, ::uint8_t* PROTOBUF_NONNULL target,
+    ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) {
+  const BRepSurface& this_ = static_cast<const BRepSurface&>(base);
+#else   // PROTOBUF_CUSTOM_VTABLE
+::uint8_t* PROTOBUF_NONNULL BRepSurface::_InternalSerialize(
+    ::uint8_t* PROTOBUF_NONNULL target,
+    ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const {
+  const BRepSurface& this_ = *this;
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    this_.CheckHasBitConsistency();
+  }
+  // @@protoc_insertion_point(serialize_to_array_start:laika_proto.BRepSurface)
+  ::uint32_t cached_has_bits = 0;
+  (void)cached_has_bits;
+
+  cached_has_bits = this_._impl_._has_bits_[0];
+  // .laika_proto.BRepSurfaceKind kind = 1;
+  if (CheckHasBit(cached_has_bits, 0x00001000U)) {
+    if (this_._internal_kind() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteEnumToArray(
+          1, this_._internal_kind(), target);
+    }
+  }
+
+  // .laika_proto.NurbsSurface nurbs = 2;
+  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+    target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+        2, *this_._impl_.nurbs_, this_._impl_.nurbs_->GetCachedSize(), target,
+        stream);
+  }
+
+  // .laika_proto.Point origin = 3;
+  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+        3, *this_._impl_.origin_, this_._impl_.origin_->GetCachedSize(), target,
+        stream);
+  }
+
+  // .laika_proto.Vector x = 4;
+  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+        4, *this_._impl_.x_, this_._impl_.x_->GetCachedSize(), target,
+        stream);
+  }
+
+  // .laika_proto.Vector y = 5;
+  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+        5, *this_._impl_.y_, this_._impl_.y_->GetCachedSize(), target,
+        stream);
+  }
+
+  // .laika_proto.Vector z = 6;
+  if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+    target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+        6, *this_._impl_.z_, this_._impl_.z_->GetCachedSize(), target,
+        stream);
+  }
+
+  // double radius = 7;
+  if (CheckHasBit(cached_has_bits, 0x00000040U)) {
+    if (::absl::bit_cast<::uint64_t>(this_._internal_radius()) != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteDoubleToArray(
+          7, this_._internal_radius(), target);
+    }
+  }
+
+  // double minor = 8;
+  if (CheckHasBit(cached_has_bits, 0x00000080U)) {
+    if (::absl::bit_cast<::uint64_t>(this_._internal_minor()) != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteDoubleToArray(
+          8, this_._internal_minor(), target);
+    }
+  }
+
+  // double u0 = 9;
+  if (CheckHasBit(cached_has_bits, 0x00000100U)) {
+    if (::absl::bit_cast<::uint64_t>(this_._internal_u0()) != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteDoubleToArray(
+          9, this_._internal_u0(), target);
+    }
+  }
+
+  // double u1 = 10;
+  if (CheckHasBit(cached_has_bits, 0x00000200U)) {
+    if (::absl::bit_cast<::uint64_t>(this_._internal_u1()) != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteDoubleToArray(
+          10, this_._internal_u1(), target);
+    }
+  }
+
+  // double v0 = 11;
+  if (CheckHasBit(cached_has_bits, 0x00000400U)) {
+    if (::absl::bit_cast<::uint64_t>(this_._internal_v0()) != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteDoubleToArray(
+          11, this_._internal_v0(), target);
+    }
+  }
+
+  // double v1 = 12;
+  if (CheckHasBit(cached_has_bits, 0x00000800U)) {
+    if (::absl::bit_cast<::uint64_t>(this_._internal_v1()) != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteDoubleToArray(
+          12, this_._internal_v1(), target);
+    }
+  }
+
+  // .laika_proto.BRepCurve profile = 13;
+  if (CheckHasBit(cached_has_bits, 0x00000020U)) {
+    target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+        13, *this_._impl_.profile_, this_._impl_.profile_->GetCachedSize(), target,
+        stream);
+  }
+
+  if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
+    target =
+        ::_pbi::WireFormat::InternalSerializeUnknownFieldsToArray(
+            this_._internal_metadata_.unknown_fields<::google::protobuf::UnknownFieldSet>(::google::protobuf::UnknownFieldSet::default_instance), target, stream);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:laika_proto.BRepSurface)
+  return target;
+}
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+::size_t BRepSurface::ByteSizeLong(const MessageLite& base) {
+  const BRepSurface& this_ = static_cast<const BRepSurface&>(base);
+#else   // PROTOBUF_CUSTOM_VTABLE
+::size_t BRepSurface::ByteSizeLong() const {
+  const BRepSurface& this_ = *this;
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  // @@protoc_insertion_point(message_byte_size_start:laika_proto.BRepSurface)
+  ::size_t total_size = 0;
+
+  ::uint32_t cached_has_bits [[maybe_unused]] = 0;
+
+  ::_pbi::Prefetch5LinesFrom7Lines(&this_);
+  cached_has_bits = this_._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x000000ffU)) {
+    // .laika_proto.NurbsSurface nurbs = 2;
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      total_size += 1 +
+                    ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.nurbs_);
+    }
+    // .laika_proto.Point origin = 3;
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      total_size += 1 +
+                    ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.origin_);
+    }
+    // .laika_proto.Vector x = 4;
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      total_size += 1 +
+                    ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.x_);
+    }
+    // .laika_proto.Vector y = 5;
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      total_size += 1 +
+                    ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.y_);
+    }
+    // .laika_proto.Vector z = 6;
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+      total_size += 1 +
+                    ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.z_);
+    }
+    // .laika_proto.BRepCurve profile = 13;
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
+      total_size += 1 +
+                    ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.profile_);
+    }
+    // double radius = 7;
+    if (CheckHasBit(cached_has_bits, 0x00000040U)) {
+      if (::absl::bit_cast<::uint64_t>(this_._internal_radius()) != 0) {
+        total_size += 9;
+      }
+    }
+    // double minor = 8;
+    if (CheckHasBit(cached_has_bits, 0x00000080U)) {
+      if (::absl::bit_cast<::uint64_t>(this_._internal_minor()) != 0) {
+        total_size += 9;
+      }
+    }
+  }
+  if (BatchCheckHasBit(cached_has_bits, 0x00001f00U)) {
+    // double u0 = 9;
+    if (CheckHasBit(cached_has_bits, 0x00000100U)) {
+      if (::absl::bit_cast<::uint64_t>(this_._internal_u0()) != 0) {
+        total_size += 9;
+      }
+    }
+    // double u1 = 10;
+    if (CheckHasBit(cached_has_bits, 0x00000200U)) {
+      if (::absl::bit_cast<::uint64_t>(this_._internal_u1()) != 0) {
+        total_size += 9;
+      }
+    }
+    // double v0 = 11;
+    if (CheckHasBit(cached_has_bits, 0x00000400U)) {
+      if (::absl::bit_cast<::uint64_t>(this_._internal_v0()) != 0) {
+        total_size += 9;
+      }
+    }
+    // double v1 = 12;
+    if (CheckHasBit(cached_has_bits, 0x00000800U)) {
+      if (::absl::bit_cast<::uint64_t>(this_._internal_v1()) != 0) {
+        total_size += 9;
+      }
+    }
+    // .laika_proto.BRepSurfaceKind kind = 1;
+    if (CheckHasBit(cached_has_bits, 0x00001000U)) {
+      if (this_._internal_kind() != 0) {
+        total_size += 1 +
+                      ::_pbi::WireFormatLite::EnumSize(this_._internal_kind());
+      }
+    }
+  }
+  return this_.MaybeComputeUnknownFieldsSize(total_size,
+                                             &this_._impl_._cached_size_);
+}
+
+void BRepSurface::MergeImpl(::google::protobuf::MessageLite& to_msg,
+                      const ::google::protobuf::MessageLite& from_msg) {
+   auto* const _this = static_cast<BRepSurface*>(&to_msg);
+  auto& from = static_cast<const BRepSurface&>(from_msg);
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    from.CheckHasBitConsistency();
+  }
+  ::google::protobuf::Arena* arena = _this->GetArena();
+  // @@protoc_insertion_point(class_specific_merge_from_start:laika_proto.BRepSurface)
+  ABSL_DCHECK_NE(&from, _this);
+  ::uint32_t cached_has_bits = 0;
+  (void)cached_has_bits;
+
+  cached_has_bits = from._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x000000ffU)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      ABSL_DCHECK(from._impl_.nurbs_ != nullptr);
+      if (_this->_impl_.nurbs_ == nullptr) {
+        _this->_impl_.nurbs_ = Super_::CopyConstruct(arena, *from._impl_.nurbs_);
+      } else {
+        _this->_impl_.nurbs_->MergeFrom(*from._impl_.nurbs_);
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      ABSL_DCHECK(from._impl_.origin_ != nullptr);
+      if (_this->_impl_.origin_ == nullptr) {
+        _this->_impl_.origin_ = Super_::CopyConstruct(arena, *from._impl_.origin_);
+      } else {
+        _this->_impl_.origin_->MergeFrom(*from._impl_.origin_);
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      ABSL_DCHECK(from._impl_.x_ != nullptr);
+      if (_this->_impl_.x_ == nullptr) {
+        _this->_impl_.x_ = Super_::CopyConstruct(arena, *from._impl_.x_);
+      } else {
+        _this->_impl_.x_->MergeFrom(*from._impl_.x_);
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      ABSL_DCHECK(from._impl_.y_ != nullptr);
+      if (_this->_impl_.y_ == nullptr) {
+        _this->_impl_.y_ = Super_::CopyConstruct(arena, *from._impl_.y_);
+      } else {
+        _this->_impl_.y_->MergeFrom(*from._impl_.y_);
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+      ABSL_DCHECK(from._impl_.z_ != nullptr);
+      if (_this->_impl_.z_ == nullptr) {
+        _this->_impl_.z_ = Super_::CopyConstruct(arena, *from._impl_.z_);
+      } else {
+        _this->_impl_.z_->MergeFrom(*from._impl_.z_);
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
+      ABSL_DCHECK(from._impl_.profile_ != nullptr);
+      if (_this->_impl_.profile_ == nullptr) {
+        _this->_impl_.profile_ = Super_::CopyConstruct(arena, *from._impl_.profile_);
+      } else {
+        _this->_impl_.profile_->MergeFrom(*from._impl_.profile_);
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000040U)) {
+      if (::absl::bit_cast<::uint64_t>(from._internal_radius()) != 0) {
+        _this->_impl_.radius_ = from._impl_.radius_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000080U)) {
+      if (::absl::bit_cast<::uint64_t>(from._internal_minor()) != 0) {
+        _this->_impl_.minor_ = from._impl_.minor_;
+      }
+    }
+  }
+  if (BatchCheckHasBit(cached_has_bits, 0x00001f00U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000100U)) {
+      if (::absl::bit_cast<::uint64_t>(from._internal_u0()) != 0) {
+        _this->_impl_.u0_ = from._impl_.u0_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000200U)) {
+      if (::absl::bit_cast<::uint64_t>(from._internal_u1()) != 0) {
+        _this->_impl_.u1_ = from._impl_.u1_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000400U)) {
+      if (::absl::bit_cast<::uint64_t>(from._internal_v0()) != 0) {
+        _this->_impl_.v0_ = from._impl_.v0_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000800U)) {
+      if (::absl::bit_cast<::uint64_t>(from._internal_v1()) != 0) {
+        _this->_impl_.v1_ = from._impl_.v1_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00001000U)) {
+      if (from._internal_kind() != 0) {
+        _this->_impl_.kind_ = from._impl_.kind_;
+      }
+    }
+  }
+  _this->_impl_._has_bits_[0] |= cached_has_bits;
+  _this->_internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
+      from._internal_metadata_);
+}
+
+void BRepSurface::CopyFrom(const BRepSurface& from) {
+  // @@protoc_insertion_point(class_specific_copy_from_start:laika_proto.BRepSurface)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+
+void BRepSurface::InternalSwap(BRepSurface* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
+  using ::std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  ::google::protobuf::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.kind_)
+      + sizeof(BRepSurface::_impl_.kind_)
+      - PROTOBUF_FIELD_OFFSET(BRepSurface, _impl_.nurbs_)>(
+          reinterpret_cast<char*>(&_impl_.nurbs_),
+          reinterpret_cast<char*>(&other->_impl_.nurbs_));
+}
+
+::google::protobuf::Metadata BRepSurface::GetMetadata() const {
+  return Super_::GetMetadataImpl(GetClassData()->full());
+}
+// ===================================================================
+
 void BRepVertex::clear_point() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   if (_impl_.point_ != nullptr) _impl_.point_->Clear();
-  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
 }
 BRepVertex::BRepVertex(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
 #if defined(PROTOBUF_CUSTOM_VTABLE)
@@ -2103,7 +4067,9 @@ PROTOBUF_NDEBUG_INLINE BRepVertex::Impl_::Impl_(
     [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
     [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
     [[maybe_unused]] const ::laika_proto::BRepVertex& from_msg)
-      : _has_bits_{from._has_bits_} {}
+      : _has_bits_{from._has_bits_},
+        guid_(arena, from.guid_),
+        attributes_json_(arena, from.attributes_json_) {}
 
 BRepVertex::BRepVertex(
     ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
@@ -2120,7 +4086,7 @@ BRepVertex::BRepVertex(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
   ::uint32_t cached_has_bits = _impl_._has_bits_[0];
-  _impl_.point_ = (CheckHasBit(cached_has_bits, 0x00000001U))
+  _impl_.point_ = (CheckHasBit(cached_has_bits, 0x00000004U))
                  ? Super_::CopyConstruct(arena, *from._impl_.point_)
                  : nullptr;
   _impl_.tolerance_ = from._impl_.tolerance_;
@@ -2130,7 +4096,8 @@ BRepVertex::BRepVertex(
 PROTOBUF_NDEBUG_INLINE BRepVertex::Impl_::Impl_(
     [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
     [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-     {}
+      : guid_(arena),
+        attributes_json_(arena) {}
 
 inline void BRepVertex::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
@@ -2152,6 +4119,8 @@ inline void BRepVertex::SharedDtor(MessageLite& self) {
   }
   this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(this_.GetArena() == nullptr);
+  this_._impl_.guid_.Destroy();
+  this_._impl_.attributes_json_.Destroy();
   delete this_._impl_.point_;
   this_._impl_.~Impl_();
 }
@@ -2189,9 +4158,17 @@ PROTOBUF_NOINLINE void BRepVertex::Clear() {
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
   cached_has_bits = this_._impl_._has_bits_[0];
-  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
-    ABSL_DCHECK(this_._impl_.point_ != nullptr);
-    this_._impl_.point_->Clear();
+  if (BatchCheckHasBit(cached_has_bits, 0x00000007U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      this_._impl_.guid_.ClearNonDefaultToEmpty();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      this_._impl_.attributes_json_.ClearNonDefaultToEmpty();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      ABSL_DCHECK(this_._impl_.point_ != nullptr);
+      this_._impl_.point_->Clear();
+    }
   }
   this_._impl_.tolerance_ = 0;
   _impl_._has_bits_.Clear();
@@ -2218,18 +4195,38 @@ PROTOBUF_NOINLINE void BRepVertex::Clear() {
 
   cached_has_bits = this_._impl_._has_bits_[0];
   // .laika_proto.Point point = 1;
-  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
     target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
         1, *this_._impl_.point_, this_._impl_.point_->GetCachedSize(), target,
         stream);
   }
 
   // double tolerance = 2;
-  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
     if (::absl::bit_cast<::uint64_t>(this_._internal_tolerance()) != 0) {
       target = stream->EnsureSpace(target);
       target = ::_pbi::WireFormatLite::WriteDoubleToArray(
           2, this_._internal_tolerance(), target);
+    }
+  }
+
+  // string guid = 3;
+  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+    if (!this_._internal_guid().empty()) {
+      const ::std::string& _s = this_._internal_guid();
+      ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
+          _s.data(), static_cast<int>(_s.length()), ::google::protobuf::internal::WireFormatLite::SERIALIZE, "laika_proto.BRepVertex.guid");
+      target = stream->WriteStringMaybeAliased(3, _s, target);
+    }
+  }
+
+  // string attributes_json = 4;
+  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (!this_._internal_attributes_json().empty()) {
+      const ::std::string& _s = this_._internal_attributes_json();
+      ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
+          _s.data(), static_cast<int>(_s.length()), ::google::protobuf::internal::WireFormatLite::SERIALIZE, "laika_proto.BRepVertex.attributes_json");
+      target = stream->WriteStringMaybeAliased(4, _s, target);
     }
   }
 
@@ -2256,14 +4253,28 @@ PROTOBUF_NOINLINE void BRepVertex::Clear() {
 
   ::_pbi::Prefetch5LinesFrom7Lines(&this_);
   cached_has_bits = this_._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x00000003U)) {
-    // .laika_proto.Point point = 1;
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+    // string guid = 3;
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      if (!this_._internal_guid().empty()) {
+        total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
+                                        this_._internal_guid());
+      }
+    }
+    // string attributes_json = 4;
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      if (!this_._internal_attributes_json().empty()) {
+        total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
+                                        this_._internal_attributes_json());
+      }
+    }
+    // .laika_proto.Point point = 1;
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
       total_size += 1 +
                     ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.point_);
     }
     // double tolerance = 2;
-    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
       if (::absl::bit_cast<::uint64_t>(this_._internal_tolerance()) != 0) {
         total_size += 9;
       }
@@ -2287,8 +4298,26 @@ void BRepVertex::MergeImpl(::google::protobuf::MessageLite& to_msg,
   (void)cached_has_bits;
 
   cached_has_bits = from._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x00000003U)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      if (!from._internal_guid().empty()) {
+        _this->_internal_set_guid(from._internal_guid());
+      } else {
+        if (_this->_impl_.guid_.IsDefault()) {
+          _this->_internal_set_guid("");
+        }
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      if (!from._internal_attributes_json().empty()) {
+        _this->_internal_set_attributes_json(from._internal_attributes_json());
+      } else {
+        if (_this->_impl_.attributes_json_.IsDefault()) {
+          _this->_internal_set_attributes_json("");
+        }
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
       ABSL_DCHECK(from._impl_.point_ != nullptr);
       if (_this->_impl_.point_ == nullptr) {
         _this->_impl_.point_ = Super_::CopyConstruct(arena, *from._impl_.point_);
@@ -2296,7 +4325,7 @@ void BRepVertex::MergeImpl(::google::protobuf::MessageLite& to_msg,
         _this->_impl_.point_->MergeFrom(*from._impl_.point_);
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
       if (::absl::bit_cast<::uint64_t>(from._internal_tolerance()) != 0) {
         _this->_impl_.tolerance_ = from._impl_.tolerance_;
       }
@@ -2317,8 +4346,12 @@ void BRepVertex::CopyFrom(const BRepVertex& from) {
 
 void BRepVertex::InternalSwap(BRepVertex* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_DCHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.guid_, &other->_impl_.guid_, arena);
+  ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.attributes_json_, &other->_impl_.attributes_json_, arena);
   ::google::protobuf::internal::memswap<
       PROTOBUF_FIELD_OFFSET(BRepVertex, _impl_.tolerance_)
       + sizeof(BRepVertex::_impl_.tolerance_)
@@ -2341,20 +4374,62 @@ BRepCurveOnSurface::BRepCurveOnSurface(::google::protobuf::Arena* PROTOBUF_NULLA
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:laika_proto.BRepCurveOnSurface)
 }
+PROTOBUF_NDEBUG_INLINE BRepCurveOnSurface::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
+    [[maybe_unused]] const ::laika_proto::BRepCurveOnSurface& from_msg)
+      : _has_bits_{from._has_bits_},
+        range_ {
+          visibility, ::_pbi::InternalMetadataOffset::Build<
+              ::laika_proto::BRepCurveOnSurface,
+              PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurveOnSurface, _impl_.range_)>()
+          , arena, from.range_
+        }
+        ,
+        range_2_ {
+          visibility, ::_pbi::InternalMetadataOffset::Build<
+              ::laika_proto::BRepCurveOnSurface,
+              PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurveOnSurface, _impl_.range_2_)>()
+          , arena, from.range_2_
+        }
+     {}
+
 BRepCurveOnSurface::BRepCurveOnSurface(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const BRepCurveOnSurface& from)
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    const BRepCurveOnSurface& from)
 #if defined(PROTOBUF_CUSTOM_VTABLE)
-    : Super_(arena, BRepCurveOnSurface_get_class_data()),
+    : Super_(arena, BRepCurveOnSurface_get_class_data()) {
+
 #else   // PROTOBUF_CUSTOM_VTABLE
-    : Super_(arena),
+    : Super_(arena) {
 #endif  // PROTOBUF_CUSTOM_VTABLE
-      _impl_(from._impl_) {
+  BRepCurveOnSurface* const _this = this;
+  (void)_this;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
+  new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
+  ::memcpy(reinterpret_cast<char*>(&_impl_) +
+               offsetof(Impl_, surface_index_),
+           reinterpret_cast<const char*>(&from._impl_) +
+               offsetof(Impl_, surface_index_),
+           offsetof(Impl_, curve_2d_index_2_) -
+               offsetof(Impl_, surface_index_) +
+               sizeof(Impl_::curve_2d_index_2_));
+
+  // @@protoc_insertion_point(copy_constructor:laika_proto.BRepCurveOnSurface)
 }
 PROTOBUF_NDEBUG_INLINE BRepCurveOnSurface::Impl_::Impl_(
     [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
     [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+      : range_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepCurveOnSurface,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurveOnSurface, _impl_.range_)>()
+         }
+        ,
+        range_2_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepCurveOnSurface,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepCurveOnSurface, _impl_.range_2_)>()
+         }
      {}
 
 inline void BRepCurveOnSurface::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
@@ -2413,7 +4488,15 @@ PROTOBUF_NOINLINE void BRepCurveOnSurface::Clear() {
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
   cached_has_bits = this_._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x00000007U)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x00000003U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      _impl_.range_.Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      _impl_.range_2_.Clear();
+    }
+  }
+  if (BatchCheckHasBit(cached_has_bits, 0x0000001cU)) {
     ::memset(&this_._impl_.surface_index_, 0,
              static_cast<::size_t>(
                  reinterpret_cast<char*>(&this_._impl_.curve_2d_index_2_) -
@@ -2444,7 +4527,7 @@ PROTOBUF_NOINLINE void BRepCurveOnSurface::Clear() {
 
   cached_has_bits = this_._impl_._has_bits_[0];
   // int32 surface_index = 1;
-  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
     if (this_._internal_surface_index() != 0) {
       target =
           ::google::protobuf::internal::WireFormatLite::WriteInt32ToArrayWithField<1>(
@@ -2453,7 +4536,7 @@ PROTOBUF_NOINLINE void BRepCurveOnSurface::Clear() {
   }
 
   // int32 curve_2d_index = 2;
-  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
     if (this_._internal_curve_2d_index() != 0) {
       target =
           ::google::protobuf::internal::WireFormatLite::WriteInt32ToArrayWithField<2>(
@@ -2462,11 +4545,25 @@ PROTOBUF_NOINLINE void BRepCurveOnSurface::Clear() {
   }
 
   // int32 curve_2d_index_2 = 3;
-  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000010U)) {
     if (this_._internal_curve_2d_index_2() != 0) {
       target =
           ::google::protobuf::internal::WireFormatLite::WriteInt32ToArrayWithField<3>(
               stream, this_._internal_curve_2d_index_2(), target);
+    }
+  }
+
+  // repeated double range = 4;
+  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+    if (this_._internal_range_size() > 0) {
+      target = stream->WriteFixedPacked(4, this_._internal_range(), target);
+    }
+  }
+
+  // repeated double range_2 = 5;
+  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (this_._internal_range_2_size() > 0) {
+      target = stream->WriteFixedPacked(5, this_._internal_range_2(), target);
     }
   }
 
@@ -2493,23 +4590,43 @@ PROTOBUF_NOINLINE void BRepCurveOnSurface::Clear() {
 
   ::_pbi::Prefetch5LinesFrom7Lines(&this_);
   cached_has_bits = this_._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x00000007U)) {
-    // int32 surface_index = 1;
+  if (BatchCheckHasBit(cached_has_bits, 0x0000001fU)) {
+    // repeated double range = 4;
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      ::size_t data_size = ::size_t{8} *
+          ::_pbi::FromIntSize(this_._internal_range_size());
+      ::size_t tag_size = data_size == 0
+          ? 0
+          : 1 + ::_pbi::WireFormatLite::Int32Size(
+                              static_cast<::int32_t>(data_size));
+      total_size += tag_size + data_size;
+    }
+    // repeated double range_2 = 5;
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      ::size_t data_size = ::size_t{8} *
+          ::_pbi::FromIntSize(this_._internal_range_2_size());
+      ::size_t tag_size = data_size == 0
+          ? 0
+          : 1 + ::_pbi::WireFormatLite::Int32Size(
+                              static_cast<::int32_t>(data_size));
+      total_size += tag_size + data_size;
+    }
+    // int32 surface_index = 1;
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
       if (this_._internal_surface_index() != 0) {
         total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(
             this_._internal_surface_index());
       }
     }
     // int32 curve_2d_index = 2;
-    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
       if (this_._internal_curve_2d_index() != 0) {
         total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(
             this_._internal_curve_2d_index());
       }
     }
     // int32 curve_2d_index_2 = 3;
-    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
       if (this_._internal_curve_2d_index_2() != 0) {
         total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(
             this_._internal_curve_2d_index_2());
@@ -2533,18 +4650,24 @@ void BRepCurveOnSurface::MergeImpl(::google::protobuf::MessageLite& to_msg,
   (void)cached_has_bits;
 
   cached_has_bits = from._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x00000007U)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000001fU)) {
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      _this->_internal_mutable_range()->MergeFrom(from._internal_range());
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      _this->_internal_mutable_range_2()->MergeFrom(from._internal_range_2());
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
       if (from._internal_surface_index() != 0) {
         _this->_impl_.surface_index_ = from._impl_.surface_index_;
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
       if (from._internal_curve_2d_index() != 0) {
         _this->_impl_.curve_2d_index_ = from._impl_.curve_2d_index_;
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
       if (from._internal_curve_2d_index_2() != 0) {
         _this->_impl_.curve_2d_index_2_ = from._impl_.curve_2d_index_2_;
       }
@@ -2567,6 +4690,8 @@ void BRepCurveOnSurface::InternalSwap(BRepCurveOnSurface* PROTOBUF_RESTRICT PROT
   using ::std::swap;
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  _impl_.range_.InternalSwap(&other->_impl_.range_);
+  _impl_.range_2_.InternalSwap(&other->_impl_.range_2_);
   ::google::protobuf::internal::memswap<
       PROTOBUF_FIELD_OFFSET(BRepCurveOnSurface, _impl_.curve_2d_index_2_)
       + sizeof(BRepCurveOnSurface::_impl_.curve_2d_index_2_)
@@ -2600,7 +4725,16 @@ PROTOBUF_NDEBUG_INLINE BRepEdge::Impl_::Impl_(
               PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.pcurves_)>()
           , arena, from.pcurves_
         }
-     {}
+        ,
+        range_ {
+          visibility, ::_pbi::InternalMetadataOffset::Build<
+              ::laika_proto::BRepEdge,
+              PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.range_)>()
+          , arena, from.range_
+        }
+        ,
+        guid_(arena, from.guid_),
+        attributes_json_(arena, from.attributes_json_) {}
 
 BRepEdge::BRepEdge(
     ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
@@ -2633,7 +4767,14 @@ PROTOBUF_NDEBUG_INLINE BRepEdge::Impl_::Impl_(
             ::laika_proto::BRepEdge,
             PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.pcurves_)>()
          }
-     {}
+        ,
+        range_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepEdge,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepEdge, _impl_.range_)>()
+         }
+        ,
+        guid_(arena),
+        attributes_json_(arena) {}
 
 inline void BRepEdge::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
@@ -2655,6 +4796,8 @@ inline void BRepEdge::SharedDtor(MessageLite& self) {
   }
   this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(this_.GetArena() == nullptr);
+  this_._impl_.guid_.Destroy();
+  this_._impl_.attributes_json_.Destroy();
   this_._impl_.~Impl_();
 }
 
@@ -2691,16 +4834,28 @@ PROTOBUF_NOINLINE void BRepEdge::Clear() {
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
   cached_has_bits = this_._impl_._has_bits_[0];
-  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
-    _impl_.pcurves_.Clear();
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      _impl_.pcurves_.Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      _impl_.range_.Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      this_._impl_.guid_.ClearNonDefaultToEmpty();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      this_._impl_.attributes_json_.ClearNonDefaultToEmpty();
+    }
   }
-  if (BatchCheckHasBit(cached_has_bits, 0x0000003eU)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x000000f0U)) {
     ::memset(&this_._impl_.curve_3d_index_, 0,
              static_cast<::size_t>(
-                 reinterpret_cast<char*>(&this_._impl_.degenerated_) -
+                 reinterpret_cast<char*>(&this_._impl_.end_vertex_) -
                  reinterpret_cast<char*>(&this_._impl_.curve_3d_index_)) +
-                 sizeof(_impl_.degenerated_));
+                 sizeof(_impl_.end_vertex_));
   }
+  this_._impl_.degenerated_ = false;
   _impl_._has_bits_.Clear();
   _internal_metadata_.Clear<::google::protobuf::UnknownFieldSet>();
 }
@@ -2725,7 +4880,7 @@ PROTOBUF_NOINLINE void BRepEdge::Clear() {
 
   cached_has_bits = this_._impl_._has_bits_[0];
   // int32 curve_3d_index = 1;
-  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000010U)) {
     if (this_._internal_curve_3d_index() != 0) {
       target =
           ::google::protobuf::internal::WireFormatLite::WriteInt32ToArrayWithField<1>(
@@ -2734,7 +4889,7 @@ PROTOBUF_NOINLINE void BRepEdge::Clear() {
   }
 
   // int32 start_vertex = 2;
-  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000020U)) {
     if (this_._internal_start_vertex() != 0) {
       target =
           ::google::protobuf::internal::WireFormatLite::WriteInt32ToArrayWithField<2>(
@@ -2743,7 +4898,7 @@ PROTOBUF_NOINLINE void BRepEdge::Clear() {
   }
 
   // int32 end_vertex = 3;
-  if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000080U)) {
     if (this_._internal_end_vertex() != 0) {
       target =
           ::google::protobuf::internal::WireFormatLite::WriteInt32ToArrayWithField<3>(
@@ -2752,7 +4907,7 @@ PROTOBUF_NOINLINE void BRepEdge::Clear() {
   }
 
   // double tolerance = 4;
-  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000040U)) {
     if (::absl::bit_cast<::uint64_t>(this_._internal_tolerance()) != 0) {
       target = stream->EnsureSpace(target);
       target = ::_pbi::WireFormatLite::WriteDoubleToArray(
@@ -2761,7 +4916,7 @@ PROTOBUF_NOINLINE void BRepEdge::Clear() {
   }
 
   // bool degenerated = 5;
-  if (CheckHasBit(cached_has_bits, 0x00000020U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000100U)) {
     if (this_._internal_degenerated() != 0) {
       target = stream->EnsureSpace(target);
       target = ::_pbi::WireFormatLite::WriteBoolToArray(
@@ -2778,6 +4933,33 @@ PROTOBUF_NOINLINE void BRepEdge::Clear() {
       target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
           6, repfield, repfield.GetCachedSize(), target,
           stream);
+    }
+  }
+
+  // repeated double range = 7;
+  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (this_._internal_range_size() > 0) {
+      target = stream->WriteFixedPacked(7, this_._internal_range(), target);
+    }
+  }
+
+  // string guid = 8;
+  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (!this_._internal_guid().empty()) {
+      const ::std::string& _s = this_._internal_guid();
+      ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
+          _s.data(), static_cast<int>(_s.length()), ::google::protobuf::internal::WireFormatLite::SERIALIZE, "laika_proto.BRepEdge.guid");
+      target = stream->WriteStringMaybeAliased(8, _s, target);
+    }
+  }
+
+  // string attributes_json = 9;
+  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    if (!this_._internal_attributes_json().empty()) {
+      const ::std::string& _s = this_._internal_attributes_json();
+      ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
+          _s.data(), static_cast<int>(_s.length()), ::google::protobuf::internal::WireFormatLite::SERIALIZE, "laika_proto.BRepEdge.attributes_json");
+      target = stream->WriteStringMaybeAliased(9, _s, target);
     }
   }
 
@@ -2804,7 +4986,7 @@ PROTOBUF_NOINLINE void BRepEdge::Clear() {
 
   ::_pbi::Prefetch5LinesFrom7Lines(&this_);
   cached_has_bits = this_._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x0000003fU)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x000000ffU)) {
     // repeated .laika_proto.BRepCurveOnSurface pcurves = 6;
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
       total_size += 1UL * this_._internal_pcurves_size();
@@ -2812,35 +4994,61 @@ PROTOBUF_NOINLINE void BRepEdge::Clear() {
         total_size += ::google::protobuf::internal::WireFormatLite::MessageSize(msg);
       }
     }
-    // int32 curve_3d_index = 1;
+    // repeated double range = 7;
     if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      ::size_t data_size = ::size_t{8} *
+          ::_pbi::FromIntSize(this_._internal_range_size());
+      ::size_t tag_size = data_size == 0
+          ? 0
+          : 1 + ::_pbi::WireFormatLite::Int32Size(
+                              static_cast<::int32_t>(data_size));
+      total_size += tag_size + data_size;
+    }
+    // string guid = 8;
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      if (!this_._internal_guid().empty()) {
+        total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
+                                        this_._internal_guid());
+      }
+    }
+    // string attributes_json = 9;
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      if (!this_._internal_attributes_json().empty()) {
+        total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
+                                        this_._internal_attributes_json());
+      }
+    }
+    // int32 curve_3d_index = 1;
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
       if (this_._internal_curve_3d_index() != 0) {
         total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(
             this_._internal_curve_3d_index());
       }
     }
     // int32 start_vertex = 2;
-    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
       if (this_._internal_start_vertex() != 0) {
         total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(
             this_._internal_start_vertex());
       }
     }
     // double tolerance = 4;
-    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000040U)) {
       if (::absl::bit_cast<::uint64_t>(this_._internal_tolerance()) != 0) {
         total_size += 9;
       }
     }
     // int32 end_vertex = 3;
-    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000080U)) {
       if (this_._internal_end_vertex() != 0) {
         total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(
             this_._internal_end_vertex());
       }
     }
+  }
+   {
     // bool degenerated = 5;
-    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000100U)) {
       if (this_._internal_degenerated() != 0) {
         total_size += 2;
       }
@@ -2864,36 +5072,57 @@ void BRepEdge::MergeImpl(::google::protobuf::MessageLite& to_msg,
   (void)cached_has_bits;
 
   cached_has_bits = from._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x0000003fU)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x000000ffU)) {
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
       _this->_internal_mutable_pcurves()->InternalMergeFromWithArena(
           ::google::protobuf::MessageLite::internal_visibility(), arena,
           from._internal_pcurves());
     }
     if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      _this->_internal_mutable_range()->MergeFrom(from._internal_range());
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      if (!from._internal_guid().empty()) {
+        _this->_internal_set_guid(from._internal_guid());
+      } else {
+        if (_this->_impl_.guid_.IsDefault()) {
+          _this->_internal_set_guid("");
+        }
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      if (!from._internal_attributes_json().empty()) {
+        _this->_internal_set_attributes_json(from._internal_attributes_json());
+      } else {
+        if (_this->_impl_.attributes_json_.IsDefault()) {
+          _this->_internal_set_attributes_json("");
+        }
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
       if (from._internal_curve_3d_index() != 0) {
         _this->_impl_.curve_3d_index_ = from._impl_.curve_3d_index_;
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
       if (from._internal_start_vertex() != 0) {
         _this->_impl_.start_vertex_ = from._impl_.start_vertex_;
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000040U)) {
       if (::absl::bit_cast<::uint64_t>(from._internal_tolerance()) != 0) {
         _this->_impl_.tolerance_ = from._impl_.tolerance_;
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000080U)) {
       if (from._internal_end_vertex() != 0) {
         _this->_impl_.end_vertex_ = from._impl_.end_vertex_;
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
-      if (from._internal_degenerated() != 0) {
-        _this->_impl_.degenerated_ = from._impl_.degenerated_;
-      }
+  }
+  if (CheckHasBit(cached_has_bits, 0x00000100U)) {
+    if (from._internal_degenerated() != 0) {
+      _this->_impl_.degenerated_ = from._impl_.degenerated_;
     }
   }
   _this->_impl_._has_bits_[0] |= cached_has_bits;
@@ -2911,9 +5140,14 @@ void BRepEdge::CopyFrom(const BRepEdge& from) {
 
 void BRepEdge::InternalSwap(BRepEdge* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_DCHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
   _impl_.pcurves_.InternalSwap(&other->_impl_.pcurves_);
+  _impl_.range_.InternalSwap(&other->_impl_.range_);
+  ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.guid_, &other->_impl_.guid_, arena);
+  ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.attributes_json_, &other->_impl_.attributes_json_, arena);
   ::google::protobuf::internal::memswap<
       PROTOBUF_FIELD_OFFSET(BRepEdge, _impl_.degenerated_)
       + sizeof(BRepEdge::_impl_.degenerated_)
@@ -3146,7 +5380,7 @@ void BRepWire::InternalSwap(BRepWire* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) 
 void BRepFace::clear_facecolor() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   if (_impl_.facecolor_ != nullptr) _impl_.facecolor_->Clear();
-  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00000008U);
 }
 BRepFace::BRepFace(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
 #if defined(PROTOBUF_CUSTOM_VTABLE)
@@ -3168,7 +5402,9 @@ PROTOBUF_NDEBUG_INLINE BRepFace::Impl_::Impl_(
               PROTOBUF_FIELD_OFFSET(::laika_proto::BRepFace, _impl_.wires_)>()
           , arena, from.wires_
         }
-     {}
+        ,
+        guid_(arena, from.guid_),
+        attributes_json_(arena, from.attributes_json_) {}
 
 BRepFace::BRepFace(
     ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
@@ -3185,7 +5421,7 @@ BRepFace::BRepFace(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
   ::uint32_t cached_has_bits = _impl_._has_bits_[0];
-  _impl_.facecolor_ = (CheckHasBit(cached_has_bits, 0x00000002U))
+  _impl_.facecolor_ = (CheckHasBit(cached_has_bits, 0x00000008U))
                  ? Super_::CopyConstruct(arena, *from._impl_.facecolor_)
                  : nullptr;
   ::memcpy(reinterpret_cast<char*>(&_impl_) +
@@ -3205,7 +5441,9 @@ PROTOBUF_NDEBUG_INLINE BRepFace::Impl_::Impl_(
             ::laika_proto::BRepFace,
             PROTOBUF_FIELD_OFFSET(::laika_proto::BRepFace, _impl_.wires_)>()
          }
-     {}
+        ,
+        guid_(arena),
+        attributes_json_(arena) {}
 
 inline void BRepFace::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
@@ -3227,6 +5465,8 @@ inline void BRepFace::SharedDtor(MessageLite& self) {
   }
   this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(this_.GetArena() == nullptr);
+  this_._impl_.guid_.Destroy();
+  this_._impl_.attributes_json_.Destroy();
   delete this_._impl_.facecolor_;
   this_._impl_.~Impl_();
 }
@@ -3264,16 +5504,22 @@ PROTOBUF_NOINLINE void BRepFace::Clear() {
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
   cached_has_bits = this_._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x00000003U)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
       _impl_.wires_.Clear();
     }
     if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      this_._impl_.guid_.ClearNonDefaultToEmpty();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      this_._impl_.attributes_json_.ClearNonDefaultToEmpty();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
       ABSL_DCHECK(this_._impl_.facecolor_ != nullptr);
       this_._impl_.facecolor_->Clear();
     }
   }
-  if (BatchCheckHasBit(cached_has_bits, 0x0000000cU)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x00000030U)) {
     ::memset(&this_._impl_.tolerance_, 0,
              static_cast<::size_t>(
                  reinterpret_cast<char*>(&this_._impl_.surface_index_) -
@@ -3304,7 +5550,7 @@ PROTOBUF_NOINLINE void BRepFace::Clear() {
 
   cached_has_bits = this_._impl_._has_bits_[0];
   // int32 surface_index = 1;
-  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000020U)) {
     if (this_._internal_surface_index() != 0) {
       target =
           ::google::protobuf::internal::WireFormatLite::WriteInt32ToArrayWithField<1>(
@@ -3325,7 +5571,7 @@ PROTOBUF_NOINLINE void BRepFace::Clear() {
   }
 
   // double tolerance = 3;
-  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000010U)) {
     if (::absl::bit_cast<::uint64_t>(this_._internal_tolerance()) != 0) {
       target = stream->EnsureSpace(target);
       target = ::_pbi::WireFormatLite::WriteDoubleToArray(
@@ -3334,10 +5580,30 @@ PROTOBUF_NOINLINE void BRepFace::Clear() {
   }
 
   // .laika_proto.Color facecolor = 4;
-  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
     target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
         4, *this_._impl_.facecolor_, this_._impl_.facecolor_->GetCachedSize(), target,
         stream);
+  }
+
+  // string guid = 5;
+  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (!this_._internal_guid().empty()) {
+      const ::std::string& _s = this_._internal_guid();
+      ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
+          _s.data(), static_cast<int>(_s.length()), ::google::protobuf::internal::WireFormatLite::SERIALIZE, "laika_proto.BRepFace.guid");
+      target = stream->WriteStringMaybeAliased(5, _s, target);
+    }
+  }
+
+  // string attributes_json = 6;
+  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (!this_._internal_attributes_json().empty()) {
+      const ::std::string& _s = this_._internal_attributes_json();
+      ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
+          _s.data(), static_cast<int>(_s.length()), ::google::protobuf::internal::WireFormatLite::SERIALIZE, "laika_proto.BRepFace.attributes_json");
+      target = stream->WriteStringMaybeAliased(6, _s, target);
+    }
   }
 
   if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
@@ -3363,7 +5629,7 @@ PROTOBUF_NOINLINE void BRepFace::Clear() {
 
   ::_pbi::Prefetch5LinesFrom7Lines(&this_);
   cached_has_bits = this_._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000003fU)) {
     // repeated .laika_proto.BRepRef wires = 2;
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
       total_size += 1UL * this_._internal_wires_size();
@@ -3371,19 +5637,33 @@ PROTOBUF_NOINLINE void BRepFace::Clear() {
         total_size += ::google::protobuf::internal::WireFormatLite::MessageSize(msg);
       }
     }
-    // .laika_proto.Color facecolor = 4;
+    // string guid = 5;
     if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      if (!this_._internal_guid().empty()) {
+        total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
+                                        this_._internal_guid());
+      }
+    }
+    // string attributes_json = 6;
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      if (!this_._internal_attributes_json().empty()) {
+        total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
+                                        this_._internal_attributes_json());
+      }
+    }
+    // .laika_proto.Color facecolor = 4;
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
       total_size += 1 +
                     ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.facecolor_);
     }
     // double tolerance = 3;
-    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
       if (::absl::bit_cast<::uint64_t>(this_._internal_tolerance()) != 0) {
         total_size += 9;
       }
     }
     // int32 surface_index = 1;
-    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
       if (this_._internal_surface_index() != 0) {
         total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(
             this_._internal_surface_index());
@@ -3408,13 +5688,31 @@ void BRepFace::MergeImpl(::google::protobuf::MessageLite& to_msg,
   (void)cached_has_bits;
 
   cached_has_bits = from._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000003fU)) {
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
       _this->_internal_mutable_wires()->InternalMergeFromWithArena(
           ::google::protobuf::MessageLite::internal_visibility(), arena,
           from._internal_wires());
     }
     if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      if (!from._internal_guid().empty()) {
+        _this->_internal_set_guid(from._internal_guid());
+      } else {
+        if (_this->_impl_.guid_.IsDefault()) {
+          _this->_internal_set_guid("");
+        }
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      if (!from._internal_attributes_json().empty()) {
+        _this->_internal_set_attributes_json(from._internal_attributes_json());
+      } else {
+        if (_this->_impl_.attributes_json_.IsDefault()) {
+          _this->_internal_set_attributes_json("");
+        }
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
       ABSL_DCHECK(from._impl_.facecolor_ != nullptr);
       if (_this->_impl_.facecolor_ == nullptr) {
         _this->_impl_.facecolor_ = Super_::CopyConstruct(arena, *from._impl_.facecolor_);
@@ -3422,12 +5720,12 @@ void BRepFace::MergeImpl(::google::protobuf::MessageLite& to_msg,
         _this->_impl_.facecolor_->MergeFrom(*from._impl_.facecolor_);
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
       if (::absl::bit_cast<::uint64_t>(from._internal_tolerance()) != 0) {
         _this->_impl_.tolerance_ = from._impl_.tolerance_;
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
       if (from._internal_surface_index() != 0) {
         _this->_impl_.surface_index_ = from._impl_.surface_index_;
       }
@@ -3448,9 +5746,13 @@ void BRepFace::CopyFrom(const BRepFace& from) {
 
 void BRepFace::InternalSwap(BRepFace* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_DCHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
   _impl_.wires_.InternalSwap(&other->_impl_.wires_);
+  ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.guid_, &other->_impl_.guid_, arena);
+  ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.attributes_json_, &other->_impl_.attributes_json_, arena);
   ::google::protobuf::internal::memswap<
       PROTOBUF_FIELD_OFFSET(BRepFace, _impl_.surface_index_)
       + sizeof(BRepFace::_impl_.surface_index_)
@@ -3896,6 +6198,346 @@ void BRepSolid::InternalSwap(BRepSolid* PROTOBUF_RESTRICT PROTOBUF_NONNULL other
 }
 // ===================================================================
 
+BRepExact::BRepExact(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : Super_(arena, BRepExact_get_class_data()) {
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : Super_(arena) {
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  SharedCtor(arena);
+  // @@protoc_insertion_point(arena_constructor:laika_proto.BRepExact)
+}
+PROTOBUF_NDEBUG_INLINE BRepExact::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
+    [[maybe_unused]] const ::laika_proto::BRepExact& from_msg)
+      : _has_bits_{from._has_bits_},
+        curves_2d_ {
+          visibility, ::_pbi::InternalMetadataOffset::Build<
+              ::laika_proto::BRepExact,
+              PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.curves_2d_)>()
+          , arena, from.curves_2d_
+        }
+        ,
+        curves_3d_ {
+          visibility, ::_pbi::InternalMetadataOffset::Build<
+              ::laika_proto::BRepExact,
+              PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.curves_3d_)>()
+          , arena, from.curves_3d_
+        }
+        ,
+        surfaces_ {
+          visibility, ::_pbi::InternalMetadataOffset::Build<
+              ::laika_proto::BRepExact,
+              PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.surfaces_)>()
+          , arena, from.surfaces_
+        }
+        ,
+        edges_ {
+          visibility, ::_pbi::InternalMetadataOffset::Build<
+              ::laika_proto::BRepExact,
+              PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.edges_)>()
+          , arena, from.edges_
+        }
+     {}
+
+BRepExact::BRepExact(
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    const BRepExact& from)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : Super_(arena, BRepExact_get_class_data()) {
+
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : Super_(arena) {
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  BRepExact* const _this = this;
+  (void)_this;
+  _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
+      from._internal_metadata_);
+  new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
+
+  // @@protoc_insertion_point(copy_constructor:laika_proto.BRepExact)
+}
+PROTOBUF_NDEBUG_INLINE BRepExact::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+      : curves_2d_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepExact,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.curves_2d_)>()
+         }
+        ,
+        curves_3d_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepExact,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.curves_3d_)>()
+         }
+        ,
+        surfaces_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepExact,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.surfaces_)>()
+         }
+        ,
+        edges_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::BRepExact,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::BRepExact, _impl_.edges_)>()
+         }
+     {}
+
+inline void BRepExact::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
+  new (&_impl_) Impl_(internal_visibility(), arena);
+}
+BRepExact::~BRepExact() {
+  // @@protoc_insertion_point(destructor:laika_proto.BRepExact)
+  SharedDtor(*this);
+}
+inline void BRepExact::SharedDtor(MessageLite& self) {
+  BRepExact& this_ = static_cast<BRepExact&>(self);
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    this_.CheckHasBitConsistency();
+  }
+  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
+  ABSL_DCHECK(this_.GetArena() == nullptr);
+  this_._impl_.~Impl_();
+}
+
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const
+    ::google::protobuf::internal::ClassDataFull BRepExact_class_data_ =
+        BRepExact::InternalGenerateClassData_(BRepExact_globals_._default);
+
+PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
+BRepExact::GetClassData() const {
+  ::google::protobuf::internal::PrefetchToLocalCache(&BRepExact_class_data_);
+  ::google::protobuf::internal::PrefetchToLocalCache(BRepExact_class_data_.tc_table);
+  return BRepExact_class_data_.base();
+}
+#else
+PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
+BRepExact::GetClassData() const {
+  ::google::protobuf::internal::PrefetchToLocalCache(&BRepExact_globals_);
+  ::google::protobuf::internal::PrefetchToLocalCache(
+      ::google::protobuf::internal::MessageGlobalsBase::ToParseTableBase(&BRepExact_globals_));
+  return BRepExact_globals_.GetClassData();
+}
+#endif  // !PROTOBUF_MESSAGE_GLOBALS
+#ifndef PROTOBUF_MESSAGE_GLOBALS
+PROTOBUF_CONSTINIT
+PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const BRepExact::ParseTableT_
+    BRepExact::_table_ =
+        BRepExact::InternalGenerateParseTable_(BRepExact_class_data_.base());
+#endif  // !PROTOBUF_MESSAGE_GLOBALS
+PROTOBUF_NOINLINE void BRepExact::Clear() {
+  auto& this_ [[maybe_unused]] = *this;
+  // @@protoc_insertion_point(message_clear_start:laika_proto.BRepExact)
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  ::uint32_t cached_has_bits [[maybe_unused]] = 0;
+
+  cached_has_bits = this_._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      _impl_.curves_2d_.Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      _impl_.curves_3d_.Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      _impl_.surfaces_.Clear();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      _impl_.edges_.Clear();
+    }
+  }
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<::google::protobuf::UnknownFieldSet>();
+}
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+::uint8_t* PROTOBUF_NONNULL BRepExact::_InternalSerialize(
+    const ::google::protobuf::MessageLite& base, ::uint8_t* PROTOBUF_NONNULL target,
+    ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) {
+  const BRepExact& this_ = static_cast<const BRepExact&>(base);
+#else   // PROTOBUF_CUSTOM_VTABLE
+::uint8_t* PROTOBUF_NONNULL BRepExact::_InternalSerialize(
+    ::uint8_t* PROTOBUF_NONNULL target,
+    ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const {
+  const BRepExact& this_ = *this;
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    this_.CheckHasBitConsistency();
+  }
+  // @@protoc_insertion_point(serialize_to_array_start:laika_proto.BRepExact)
+  ::uint32_t cached_has_bits = 0;
+  (void)cached_has_bits;
+
+  cached_has_bits = this_._impl_._has_bits_[0];
+  // repeated .laika_proto.BRepCurve curves_2d = 1;
+  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+    for (unsigned i = 0, n = static_cast<unsigned>(
+                             this_._internal_curves_2d_size());
+         i < n; i++) {
+      const auto& repfield = this_._internal_curves_2d().Get(i);
+      target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+          1, repfield, repfield.GetCachedSize(), target,
+          stream);
+    }
+  }
+
+  // repeated .laika_proto.BRepCurve curves_3d = 2;
+  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    for (unsigned i = 0, n = static_cast<unsigned>(
+                             this_._internal_curves_3d_size());
+         i < n; i++) {
+      const auto& repfield = this_._internal_curves_3d().Get(i);
+      target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+          2, repfield, repfield.GetCachedSize(), target,
+          stream);
+    }
+  }
+
+  // repeated .laika_proto.BRepSurface surfaces = 3;
+  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    for (unsigned i = 0, n = static_cast<unsigned>(
+                             this_._internal_surfaces_size());
+         i < n; i++) {
+      const auto& repfield = this_._internal_surfaces().Get(i);
+      target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+          3, repfield, repfield.GetCachedSize(), target,
+          stream);
+    }
+  }
+
+  // repeated .laika_proto.BRepEdge edges = 4;
+  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    for (unsigned i = 0, n = static_cast<unsigned>(
+                             this_._internal_edges_size());
+         i < n; i++) {
+      const auto& repfield = this_._internal_edges().Get(i);
+      target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+          4, repfield, repfield.GetCachedSize(), target,
+          stream);
+    }
+  }
+
+  if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
+    target =
+        ::_pbi::WireFormat::InternalSerializeUnknownFieldsToArray(
+            this_._internal_metadata_.unknown_fields<::google::protobuf::UnknownFieldSet>(::google::protobuf::UnknownFieldSet::default_instance), target, stream);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:laika_proto.BRepExact)
+  return target;
+}
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+::size_t BRepExact::ByteSizeLong(const MessageLite& base) {
+  const BRepExact& this_ = static_cast<const BRepExact&>(base);
+#else   // PROTOBUF_CUSTOM_VTABLE
+::size_t BRepExact::ByteSizeLong() const {
+  const BRepExact& this_ = *this;
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  // @@protoc_insertion_point(message_byte_size_start:laika_proto.BRepExact)
+  ::size_t total_size = 0;
+
+  ::uint32_t cached_has_bits [[maybe_unused]] = 0;
+
+  ::_pbi::Prefetch5LinesFrom7Lines(&this_);
+  cached_has_bits = this_._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+    // repeated .laika_proto.BRepCurve curves_2d = 1;
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      total_size += 1UL * this_._internal_curves_2d_size();
+      for (const auto& msg : this_._internal_curves_2d()) {
+        total_size += ::google::protobuf::internal::WireFormatLite::MessageSize(msg);
+      }
+    }
+    // repeated .laika_proto.BRepCurve curves_3d = 2;
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      total_size += 1UL * this_._internal_curves_3d_size();
+      for (const auto& msg : this_._internal_curves_3d()) {
+        total_size += ::google::protobuf::internal::WireFormatLite::MessageSize(msg);
+      }
+    }
+    // repeated .laika_proto.BRepSurface surfaces = 3;
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      total_size += 1UL * this_._internal_surfaces_size();
+      for (const auto& msg : this_._internal_surfaces()) {
+        total_size += ::google::protobuf::internal::WireFormatLite::MessageSize(msg);
+      }
+    }
+    // repeated .laika_proto.BRepEdge edges = 4;
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      total_size += 1UL * this_._internal_edges_size();
+      for (const auto& msg : this_._internal_edges()) {
+        total_size += ::google::protobuf::internal::WireFormatLite::MessageSize(msg);
+      }
+    }
+  }
+  return this_.MaybeComputeUnknownFieldsSize(total_size,
+                                             &this_._impl_._cached_size_);
+}
+
+void BRepExact::MergeImpl(::google::protobuf::MessageLite& to_msg,
+                      const ::google::protobuf::MessageLite& from_msg) {
+   auto* const _this = static_cast<BRepExact*>(&to_msg);
+  auto& from = static_cast<const BRepExact&>(from_msg);
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    from.CheckHasBitConsistency();
+  }
+  ::google::protobuf::Arena* arena = _this->GetArena();
+  // @@protoc_insertion_point(class_specific_merge_from_start:laika_proto.BRepExact)
+  ABSL_DCHECK_NE(&from, _this);
+  ::uint32_t cached_has_bits = 0;
+  (void)cached_has_bits;
+
+  cached_has_bits = from._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      _this->_internal_mutable_curves_2d()->InternalMergeFromWithArena(
+          ::google::protobuf::MessageLite::internal_visibility(), arena,
+          from._internal_curves_2d());
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      _this->_internal_mutable_curves_3d()->InternalMergeFromWithArena(
+          ::google::protobuf::MessageLite::internal_visibility(), arena,
+          from._internal_curves_3d());
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      _this->_internal_mutable_surfaces()->InternalMergeFromWithArena(
+          ::google::protobuf::MessageLite::internal_visibility(), arena,
+          from._internal_surfaces());
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      _this->_internal_mutable_edges()->InternalMergeFromWithArena(
+          ::google::protobuf::MessageLite::internal_visibility(), arena,
+          from._internal_edges());
+    }
+  }
+  _this->_impl_._has_bits_[0] |= cached_has_bits;
+  _this->_internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
+      from._internal_metadata_);
+}
+
+void BRepExact::CopyFrom(const BRepExact& from) {
+  // @@protoc_insertion_point(class_specific_copy_from_start:laika_proto.BRepExact)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+
+void BRepExact::InternalSwap(BRepExact* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
+  using ::std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  _impl_.curves_2d_.InternalSwap(&other->_impl_.curves_2d_);
+  _impl_.curves_3d_.InternalSwap(&other->_impl_.curves_3d_);
+  _impl_.surfaces_.InternalSwap(&other->_impl_.surfaces_);
+  _impl_.edges_.InternalSwap(&other->_impl_.edges_);
+}
+
+::google::protobuf::Metadata BRepExact::GetMetadata() const {
+  return Super_::GetMetadataImpl(GetClassData()->full());
+}
+// ===================================================================
+
 void BRep::clear_curves_2d() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.curves_2d_.Clear();
@@ -3914,7 +6556,7 @@ void BRep::clear_surfaces() {
 void BRep::clear_surfacecolor() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   if (_impl_.surfacecolor_ != nullptr) _impl_.surfacecolor_->Clear();
-  ClearHasBit(_impl_._has_bits_[0], 0x00000800U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00001000U);
 }
 BRep::BRep(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
 #if defined(PROTOBUF_CUSTOM_VTABLE)
@@ -3994,7 +6636,8 @@ PROTOBUF_NDEBUG_INLINE BRep::Impl_::Impl_(
         }
         ,
         guid_(arena, from.guid_),
-        name_(arena, from.name_) {}
+        name_(arena, from.name_),
+        units_(arena, from.units_) {}
 
 BRep::BRep(
     ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
@@ -4011,8 +6654,11 @@ BRep::BRep(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
   ::uint32_t cached_has_bits = _impl_._has_bits_[0];
-  _impl_.surfacecolor_ = (CheckHasBit(cached_has_bits, 0x00000800U))
+  _impl_.surfacecolor_ = (CheckHasBit(cached_has_bits, 0x00001000U))
                  ? Super_::CopyConstruct(arena, *from._impl_.surfacecolor_)
+                 : nullptr;
+  _impl_.exact_ = (CheckHasBit(cached_has_bits, 0x00002000U))
+                 ? Super_::CopyConstruct(arena, *from._impl_.exact_)
                  : nullptr;
   ::memcpy(reinterpret_cast<char*>(&_impl_) +
                offsetof(Impl_, width_),
@@ -4073,7 +6719,8 @@ PROTOBUF_NDEBUG_INLINE BRep::Impl_::Impl_(
          }
         ,
         guid_(arena),
-        name_(arena) {}
+        name_(arena),
+        units_(arena) {}
 
 inline void BRep::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
@@ -4097,7 +6744,9 @@ inline void BRep::SharedDtor(MessageLite& self) {
   ABSL_DCHECK(this_.GetArena() == nullptr);
   this_._impl_.guid_.Destroy();
   this_._impl_.name_.Destroy();
+  this_._impl_.units_.Destroy();
   delete this_._impl_.surfacecolor_;
+  delete this_._impl_.exact_;
   this_._impl_.~Impl_();
 }
 
@@ -4160,7 +6809,7 @@ PROTOBUF_NOINLINE void BRep::Clear() {
       _impl_.shells_.Clear();
     }
   }
-  if (BatchCheckHasBit(cached_has_bits, 0x00000f00U)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x00003f00U)) {
     if (CheckHasBit(cached_has_bits, 0x00000100U)) {
       _impl_.solids_.Clear();
     }
@@ -4171,17 +6820,25 @@ PROTOBUF_NOINLINE void BRep::Clear() {
       this_._impl_.name_.ClearNonDefaultToEmpty();
     }
     if (CheckHasBit(cached_has_bits, 0x00000800U)) {
+      this_._impl_.units_.ClearNonDefaultToEmpty();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00001000U)) {
       ABSL_DCHECK(this_._impl_.surfacecolor_ != nullptr);
       this_._impl_.surfacecolor_->Clear();
     }
+    if (CheckHasBit(cached_has_bits, 0x00002000U)) {
+      ABSL_DCHECK(this_._impl_.exact_ != nullptr);
+      this_._impl_.exact_->Clear();
+    }
   }
-  if (BatchCheckHasBit(cached_has_bits, 0x00007000U)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000c000U)) {
     ::memset(&this_._impl_.width_, 0,
              static_cast<::size_t>(
-                 reinterpret_cast<char*>(&this_._impl_.is_locked_) -
+                 reinterpret_cast<char*>(&this_._impl_.is_visible_) -
                  reinterpret_cast<char*>(&this_._impl_.width_)) +
-                 sizeof(_impl_.is_locked_));
+                 sizeof(_impl_.is_visible_));
   }
+  this_._impl_.is_locked_ = false;
   _impl_._has_bits_.Clear();
   _internal_metadata_.Clear<::google::protobuf::UnknownFieldSet>();
 }
@@ -4334,7 +6991,7 @@ PROTOBUF_NOINLINE void BRep::Clear() {
   }
 
   // double width = 12;
-  if (CheckHasBit(cached_has_bits, 0x00001000U)) {
+  if (CheckHasBit(cached_has_bits, 0x00004000U)) {
     if (::absl::bit_cast<::uint64_t>(this_._internal_width()) != 0) {
       target = stream->EnsureSpace(target);
       target = ::_pbi::WireFormatLite::WriteDoubleToArray(
@@ -4343,24 +7000,41 @@ PROTOBUF_NOINLINE void BRep::Clear() {
   }
 
   // .laika_proto.Color surfacecolor = 13;
-  if (CheckHasBit(cached_has_bits, 0x00000800U)) {
+  if (CheckHasBit(cached_has_bits, 0x00001000U)) {
     target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
         13, *this_._impl_.surfacecolor_, this_._impl_.surfacecolor_->GetCachedSize(), target,
         stream);
   }
 
   // optional bool is_visible = 15;
-  if (CheckHasBit(cached_has_bits, 0x00002000U)) {
+  if (CheckHasBit(cached_has_bits, 0x00008000U)) {
     target = stream->EnsureSpace(target);
     target = ::_pbi::WireFormatLite::WriteBoolToArray(
         15, this_._internal_is_visible(), target);
   }
 
   // optional bool is_locked = 16;
-  if (CheckHasBit(cached_has_bits, 0x00004000U)) {
+  if (CheckHasBit(cached_has_bits, 0x00010000U)) {
     target = stream->EnsureSpace(target);
     target = ::_pbi::WireFormatLite::WriteBoolToArray(
         16, this_._internal_is_locked(), target);
+  }
+
+  // string units = 17;
+  if (CheckHasBit(cached_has_bits, 0x00000800U)) {
+    if (!this_._internal_units().empty()) {
+      const ::std::string& _s = this_._internal_units();
+      ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
+          _s.data(), static_cast<int>(_s.length()), ::google::protobuf::internal::WireFormatLite::SERIALIZE, "laika_proto.BRep.units");
+      target = stream->WriteStringMaybeAliased(17, _s, target);
+    }
+  }
+
+  // .laika_proto.BRepExact exact = 18;
+  if (CheckHasBit(cached_has_bits, 0x00002000U)) {
+    target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+        18, *this_._impl_.exact_, this_._impl_.exact_->GetCachedSize(), target,
+        stream);
   }
 
   if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
@@ -4386,8 +7060,8 @@ PROTOBUF_NOINLINE void BRep::Clear() {
 
   ::_pbi::Prefetch5LinesFrom7Lines(&this_);
   cached_has_bits = this_._impl_._has_bits_[0];
-  total_size += static_cast<bool>(0x00004000U & cached_has_bits) * 3;
-  total_size += static_cast<bool>(0x00002000U & cached_has_bits) * 2;
+  total_size += static_cast<bool>(0x00010000U & cached_has_bits) * 3;
+  total_size += static_cast<bool>(0x00008000U & cached_has_bits) * 2;
   if (BatchCheckHasBit(cached_has_bits, 0x000000ffU)) {
     // repeated .laika_proto.NurbsCurve curves_2d = 3;
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
@@ -4446,7 +7120,7 @@ PROTOBUF_NOINLINE void BRep::Clear() {
       }
     }
   }
-  if (BatchCheckHasBit(cached_has_bits, 0x00001f00U)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x00007f00U)) {
     // repeated .laika_proto.BRepSolid solids = 11;
     if (CheckHasBit(cached_has_bits, 0x00000100U)) {
       total_size += 1UL * this_._internal_solids_size();
@@ -4468,13 +7142,25 @@ PROTOBUF_NOINLINE void BRep::Clear() {
                                         this_._internal_name());
       }
     }
-    // .laika_proto.Color surfacecolor = 13;
+    // string units = 17;
     if (CheckHasBit(cached_has_bits, 0x00000800U)) {
+      if (!this_._internal_units().empty()) {
+        total_size += 2 + ::google::protobuf::internal::WireFormatLite::StringSize(
+                                        this_._internal_units());
+      }
+    }
+    // .laika_proto.Color surfacecolor = 13;
+    if (CheckHasBit(cached_has_bits, 0x00001000U)) {
       total_size += 1 +
                     ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.surfacecolor_);
     }
+    // .laika_proto.BRepExact exact = 18;
+    if (CheckHasBit(cached_has_bits, 0x00002000U)) {
+      total_size += 2 +
+                    ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.exact_);
+    }
     // double width = 12;
-    if (CheckHasBit(cached_has_bits, 0x00001000U)) {
+    if (CheckHasBit(cached_has_bits, 0x00004000U)) {
       if (::absl::bit_cast<::uint64_t>(this_._internal_width()) != 0) {
         total_size += 9;
       }
@@ -4540,7 +7226,7 @@ void BRep::MergeImpl(::google::protobuf::MessageLite& to_msg,
           from._internal_shells());
     }
   }
-  if (BatchCheckHasBit(cached_has_bits, 0x00007f00U)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000ff00U)) {
     if (CheckHasBit(cached_has_bits, 0x00000100U)) {
       _this->_internal_mutable_solids()->InternalMergeFromWithArena(
           ::google::protobuf::MessageLite::internal_visibility(), arena,
@@ -4565,6 +7251,15 @@ void BRep::MergeImpl(::google::protobuf::MessageLite& to_msg,
       }
     }
     if (CheckHasBit(cached_has_bits, 0x00000800U)) {
+      if (!from._internal_units().empty()) {
+        _this->_internal_set_units(from._internal_units());
+      } else {
+        if (_this->_impl_.units_.IsDefault()) {
+          _this->_internal_set_units("");
+        }
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00001000U)) {
       ABSL_DCHECK(from._impl_.surfacecolor_ != nullptr);
       if (_this->_impl_.surfacecolor_ == nullptr) {
         _this->_impl_.surfacecolor_ = Super_::CopyConstruct(arena, *from._impl_.surfacecolor_);
@@ -4572,17 +7267,25 @@ void BRep::MergeImpl(::google::protobuf::MessageLite& to_msg,
         _this->_impl_.surfacecolor_->MergeFrom(*from._impl_.surfacecolor_);
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00001000U)) {
+    if (CheckHasBit(cached_has_bits, 0x00002000U)) {
+      ABSL_DCHECK(from._impl_.exact_ != nullptr);
+      if (_this->_impl_.exact_ == nullptr) {
+        _this->_impl_.exact_ = Super_::CopyConstruct(arena, *from._impl_.exact_);
+      } else {
+        _this->_impl_.exact_->MergeFrom(*from._impl_.exact_);
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00004000U)) {
       if (::absl::bit_cast<::uint64_t>(from._internal_width()) != 0) {
         _this->_impl_.width_ = from._impl_.width_;
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00002000U)) {
+    if (CheckHasBit(cached_has_bits, 0x00008000U)) {
       _this->_impl_.is_visible_ = from._impl_.is_visible_;
     }
-    if (CheckHasBit(cached_has_bits, 0x00004000U)) {
-      _this->_impl_.is_locked_ = from._impl_.is_locked_;
-    }
+  }
+  if (CheckHasBit(cached_has_bits, 0x00010000U)) {
+    _this->_impl_.is_locked_ = from._impl_.is_locked_;
   }
   _this->_impl_._has_bits_[0] |= cached_has_bits;
   _this->_internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
@@ -4614,6 +7317,7 @@ void BRep::InternalSwap(BRep* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   _impl_.solids_.InternalSwap(&other->_impl_.solids_);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.guid_, &other->_impl_.guid_, arena);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_, &other->_impl_.name_, arena);
+  ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.units_, &other->_impl_.units_, arena);
   ::google::protobuf::internal::memswap<
       PROTOBUF_FIELD_OFFSET(BRep, _impl_.is_locked_)
       + sizeof(BRep::_impl_.is_locked_)

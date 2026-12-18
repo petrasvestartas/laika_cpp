@@ -1,4 +1,5 @@
 #include "curve.h"
+#include "brep.pb.h"
 #include <algorithm>
 #include <cmath>
 
@@ -16,6 +17,18 @@ Vector unit(const Vector& v) {
 
 nlohmann::ordered_json triple(const Point& p) {
     return {p[0], p[1], p[2]};
+}
+
+void point_to_proto(const Point& p, laika_proto::Point* out) {
+    out->set_x(p[0]);
+    out->set_y(p[1]);
+    out->set_z(p[2]);
+}
+
+void vector_to_proto(const Vector& v, laika_proto::Vector* out) {
+    out->set_x(v[0]);
+    out->set_y(v[1]);
+    out->set_z(v[2]);
 }
 
 // The parameter of the point of a parabola (minor 0, radius its focal length) or hyperbola branch nearest to (u, v) in its frame.
@@ -429,6 +442,40 @@ Curve Curve::jsonload(const nlohmann::json& data) {
     c.m_minor = data.at("minor");
     c.m_domain = {data.at("domain").at(0), data.at("domain").at(1)};
     return c.m_kind > Kind::Hyperbola ? Curve() : c;
+}
+
+laika_proto::BRepCurve Curve::to_proto() const {
+    laika_proto::BRepCurve proto;
+    proto.set_kind(static_cast<laika_proto::BRepCurveKind>(m_kind));
+    if (m_kind == Kind::Nurbs) {
+        if (m_nurbs)
+            *proto.mutable_nurbs() = m_nurbs->to_proto();
+        return proto;
+    }
+    point_to_proto(m_origin, proto.mutable_origin());
+    vector_to_proto(m_x, proto.mutable_x());
+    vector_to_proto(m_y, proto.mutable_y());
+    proto.set_radius(m_radius);
+    proto.set_minor(m_minor);
+    proto.set_t0(m_domain[0]);
+    proto.set_t1(m_domain[1]);
+    return proto;
+}
+
+Curve Curve::from_proto(const laika_proto::BRepCurve& proto) {
+    if (proto.kind() == laika_proto::CURVE_NURBS)
+        return proto.has_nurbs() ? Curve(NurbsCurve::from_proto(proto.nurbs())) : Curve();
+    if (proto.kind() > laika_proto::CURVE_HYPERBOLA)
+        return Curve();
+    Curve c;
+    c.m_kind = static_cast<Kind>(proto.kind());
+    c.m_origin = Point(proto.origin().x(), proto.origin().y(), proto.origin().z());
+    c.m_x = Vector(proto.x().x(), proto.x().y(), proto.x().z());
+    c.m_y = Vector(proto.y().x(), proto.y().y(), proto.y().z());
+    c.m_radius = proto.radius();
+    c.m_minor = proto.minor();
+    c.m_domain = {proto.t0(), proto.t1()};
+    return c;
 }
 
 Curve2d Curve2d::line(double u0, double v0, double u1, double v1) {
