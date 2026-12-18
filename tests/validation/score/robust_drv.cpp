@@ -235,6 +235,58 @@ static void run_query(const std::string& line) {
         return;
     }
 
+    if (cmd == "SHADOW") {
+        // SHADOW <path> <index> <sx> <sy> <sz> <fuzzy>: for a copy of the part moved by s, from our own mesh of the part, face by face:
+        // J, the integral of |n.e| over its boundary for e = s/|s| (twice its shadow along e, more where a line along e crosses the
+        // boundary more than twice); the slab, the integral of |n.s|, twice the part a-b and b-a each leave to first order in |s|; and the
+        // slab lost, that integral over the facets that stand less than twice their face's tolerance and the fuzzy value off their copy,
+        // each at least 1e-7 as the boolean takes them, which it may take for one face. Then the mesh's area and the largest tolerance of
+        // the faces, edges and vertices.
+        std::string path;
+        int index = -1;
+        double s[3] = {0.0, 0.0, 0.0}, fuzzy = 0.0;
+        in >> path >> index >> s[0] >> s[1] >> s[2] >> fuzzy;
+        try {
+            const BRep b = load_step(path, index);
+            const double d = std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
+            if (!(d > 0.0) || !(fuzzy >= 0.0)) throw std::runtime_error("SHADOW needs a shift and a fuzzy value");
+            const std::vector<Mesh> meshes = b.face_meshes();
+            if (meshes.size() != b.m_faces.size()) throw std::runtime_error("SHADOW needs a mesh of each face");
+            double J = 0.0, slab = 0.0, lost = 0.0, area = 0.0;
+            for (size_t fi = 0; fi < meshes.size(); ++fi) {
+                const double band = 2.0 * std::max(b.m_faces[fi].tolerance, 1e-7) + std::max(fuzzy, 1e-7);
+                for (const size_t f : meshes[fi].faces()) {
+                    const std::optional<std::vector<size_t>> v = meshes[fi].face_vertices(f);
+                    if (!v || v->size() < 3) continue;
+                    // Newell's sum: twice the vector area of the polygon.
+                    double w[3] = {0.0, 0.0, 0.0};
+                    for (size_t i = 0; i < v->size(); ++i) {
+                        const std::optional<Point> p = meshes[fi].vertex_point((*v)[i]), q = meshes[fi].vertex_point((*v)[(i + 1) % v->size()]);
+                        if (!p || !q) continue;
+                        w[0] += ((*p)[1] - (*q)[1]) * ((*p)[2] + (*q)[2]);
+                        w[1] += ((*p)[2] - (*q)[2]) * ((*p)[0] + (*q)[0]);
+                        w[2] += ((*p)[0] - (*q)[0]) * ((*p)[1] + (*q)[1]);
+                    }
+                    const double n = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+                    if (!(n > 0.0)) continue;
+                    const double ws = std::abs(w[0] * s[0] + w[1] * s[1] + w[2] * s[2]);
+                    J += 0.5 * ws / d;
+                    slab += 0.5 * ws;
+                    if (ws / n <= band) lost += 0.5 * ws;
+                    area += 0.5 * n;
+                }
+            }
+            double tol[3] = {0.0, 0.0, 0.0};
+            for (const auto& f : b.m_faces) tol[0] = std::max(tol[0], f.tolerance);
+            for (const auto& x : b.m_edges) tol[1] = std::max(tol[1], x.tolerance);
+            for (const auto& x : b.m_vertices) tol[2] = std::max(tol[2], x.tolerance);
+            std::cout << "SHADOW\tok\t" << J << "\t" << slab << "\t" << lost << "\t" << area << "\t" << tol[0] << "\t" << tol[1] << "\t" << tol[2] << "\n" << std::flush;
+        } catch (const std::exception& e) {
+            std::cout << "SHADOW\tFAIL\t" << clean(e.what()) << "\n" << std::flush;
+        }
+        return;
+    }
+
     if (cmd == "BOOL") {
         std::string path;
         int index = -1;

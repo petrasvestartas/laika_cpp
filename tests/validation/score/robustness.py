@@ -195,6 +195,16 @@ def parse_bool(lines):
     return {'status': 'CRASH', 'secs': 0.0, 'notes': 'no BOOL line'}
 
 
+def parse_shadow(lines):
+    # SHADOW ok J slab lost area face_tol edge_tol vertex_tol: from the driver's own mesh of A, face by face, for B = A moved by s (robust_drv.cpp)
+    for l in lines:
+        if l.startswith('SHADOW\tok'):
+            w = l.split('\t')
+            return {'J': float(w[2]), 'slab': float(w[3]), 'lost': float(w[4]), 'area': float(w[5]),
+                    'face_tol': float(w[6]), 'edge_tol': float(w[7]), 'vertex_tol': float(w[8])}
+    return None
+
+
 def make_b_xform(info, regime):
     diag = info['diag']
     offset = max(diag * 0.12, 1e-3)
@@ -249,7 +259,7 @@ def scale_factor_for(regime):
     return 1.0
 
 
-def check_results(info, regime, ref_vols, results, delta=0.0):
+def check_results(info, regime, ref_vols, results, delta=0.0, shadow=None):
     issues = []
     vol_a = info['vol']
     area_a = info['area']
@@ -304,6 +314,38 @@ def check_results(info, regime, ref_vols, results, delta=0.0):
             issues.append('WRONG_VOL: a-b Lipschitz %.10g outside [-%.10g, %.10g]' % (AB, lip_bound, lip_bound))
         if BA is not None and (BA < -lip_bound or BA > lip_bound):
             issues.append('WRONG_VOL: b-a Lipschitz %.10g outside [-%.10g, %.10g]' % (BA, lip_bound, lip_bound))
+        # The bounds above hold as well for a B taken for A, where a-b = b-a = 0 and I = U = |A|. Below them: B is A moved by s, |s| = delta,
+        # so to first order a-b and b-a each leave half the slab, the integral of |n.s| over A's boundary (delta times twice A's shadow along s
+        # at least), from our own mesh of A. Where a face of A and its copy stand less than twice the face's tolerance and the fuzzy value
+        # apart (each at least 1e-7), a boolean may take them for one and lose the slab between them: the driver sums that as lost. A shift that leaves more than
+        # that must give a-b and b-a of at least half of what is left, each measured within its closure error, and a-b = b-a, as |A| = |B|,
+        # within the slab lost.
+        if shadow is not None and shadow['slab'] > 0.0:
+            first = 0.5 * shadow['slab']
+            lost = shadow['lost']
+            need = 0.5 * (first - lost)
+            closure = {op: r['closure'] if math.isfinite(r.get('closure', float('nan'))) else 0.0 for op, r in results.items() if r['status'] == 'ok'}
+            if need > 0.0:
+                # What each result leaves or adds, and how far its measure may be off. I and U are weighed against A: where one of them
+                # gives |A| to the last digits it is A's own faces, whose closure error is A's and cancels.
+                said = []
+                if AB is not None:
+                    said.append(('a-b', AB, closure['a-b']))
+                if BA is not None:
+                    said.append(('b-a', BA, closure['b-a']))
+                if I is not None:
+                    same = abs(I - vol_a) <= 1e-12 * abs(vol_a)
+                    said.append(('|A| - intersection', vol_a - I, 0.0 if same else closure_a + closure['intersection']))
+                if U is not None:
+                    same = abs(U - vol_a) <= 1e-12 * abs(vol_a)
+                    said.append(('union - |A|', U - vol_a, 0.0 if same else closure_a + closure['union']))
+                if X is not None:
+                    said.append(('xor / 2', 0.5 * X, 0.5 * closure['xor']))
+                for name, got, err in said:
+                    if got + err < need:
+                        issues.append('WRONG_VOL: %s %.10g below %.10g, half of what a shift by %.3g leaves (%.10g to first order, %.3g of it in slabs its tolerances may lose; closure %.3g)' % (name, got, need, delta, first, lost, err))
+            if AB is not None and BA is not None and abs(AB - BA) > lost + closure['a-b'] + closure['b-a']:
+                issues.append('WRONG_VOL: a-b %.10g and b-a %.10g differ by more than the slab %.3g their tolerances may lose and their closure errors (|A| = |B|)' % (AB, BA, lost))
         id_tol = max(abs(vol_a) * 1e-4, lip_bound)
     else:
         id_tol = max(abs(vol_a_scaled) * 1e-3, 2.0 * band_scaled + 1e-12 * s3)
@@ -478,7 +520,17 @@ def main():
                     for op in OPS:
                         reg_rows.extend(run_bool_query(part['rel'], sub, op, path, 'none', xb, 1e-7, reg_res))
                     if reg_rows:
-                        for iss in check_results(info, regime, ref_vols, reg_res, delta):
+                        # The slab A's boundary sweeps along this shift, from the driver's mesh of A; a driver without SHADOW gives none, and no lower bound
+                        shadow_lines, shadow_timed_out = send_query(proc, 'SHADOW %s -1 %.17g %.17g %.17g %.17g' % (path, dx, dy, dz, 1e-7), limit)
+                        if shadow_timed_out:
+                            try:
+                                proc.kill()
+                                proc.wait()
+                            except Exception:
+                                pass
+                            proc = spawn(drv)
+                        shadow = None if shadow_timed_out else parse_shadow(shadow_lines)
+                        for iss in check_results(info, regime, ref_vols, reg_res, delta, shadow):
                             reg_rows.append({'part': part['rel'], 'regime': sub, 'op': 'check', 'status': 'WRONG', 'issue': iss})
                         emit_rows(reg_rows)
                 continue
