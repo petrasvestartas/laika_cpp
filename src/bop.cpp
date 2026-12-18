@@ -8,6 +8,7 @@
 #include "brep_measure.h"
 #include "nurbs_memo.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -525,6 +526,14 @@ struct Builder {
             }
             return solids[o].get();
         };
+        // A point asked again, as the middle of an edge between two pieces is, takes the answer it had.
+        std::map<std::array<std::uint64_t, 5>, brep_classify::State> asked;
+        const auto state_at = [&](const brep_classify::Solid& classifier, int other, const Point& p, double tolerance) {
+            const std::array<std::uint64_t, 5> key{static_cast<std::uint64_t>(other), std::bit_cast<std::uint64_t>(p[0]), std::bit_cast<std::uint64_t>(p[1]), std::bit_cast<std::uint64_t>(p[2]), std::bit_cast<std::uint64_t>(tolerance)};
+            if (const auto found = asked.find(key); found != asked.end())
+                return found->second;
+            return asked[key] = brep_classify::point(classifier, p, tolerance);
+        };
         for (const auto& [unused, group] : groups) {
             const int other = 1 - ds.faces[pieces[group[0]].face].operand;
             int state = 2, first = -1, in = 0, out = 0;
@@ -556,7 +565,7 @@ struct Builder {
                     // A point on the other operand tells nothing: a piece that touches it where it was sampled, as a ball does a face, is asked at other places.
                     std::vector<Point> points{piece.point};
                     for (size_t k = 0; k < points.size() && state == 2; ++k) {
-                        const brep_classify::State s = brep_classify::point(*classifier, points[k], tolerance);
+                        const brep_classify::State s = state_at(*classifier, other, points[k], tolerance);
                         state = s == brep_classify::State::Inside ? 1 : s == brep_classify::State::Outside ? -1 : 2;
                         on = on || s == brep_classify::State::Boundary;
                         if (k == 0 && state == 2)
@@ -617,7 +626,7 @@ struct Builder {
                 if (!classifier)
                     continue;
                 const auto ask = [&](const Point& p, double tolerance) {
-                    crossed = crossed || brep_classify::point(*classifier, p, std::max(tolerance, 1e-7) + ds.fuzzy) == (piece.state == 1 ? brep_classify::State::Outside : brep_classify::State::Inside);
+                    crossed = crossed || state_at(*classifier, 1 - ds.faces[piece.face].operand, p, std::max(tolerance, 1e-7) + ds.fuzzy) == (piece.state == 1 ? brep_classify::State::Outside : brep_classify::State::Inside);
                 };
                 try {
                     for (const Point& p : places(piece))
