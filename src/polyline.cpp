@@ -1166,12 +1166,7 @@ Polyline Polyline::operator-() const {
 // Transformation
 // ═══════════════════════════════════════════════════════════════════════════
 void Polyline::transform(const Xform& xform) {
-
-    for (size_t i = 0; i < point_count(); i++) {
-        Point point = get_point(i);
-        point.transform(xform);
-        set_point(i, point);
-    }
+    xform.transform_points(_coords);
 }
 
 Polyline Polyline::transformed(const Xform& xform) const {
