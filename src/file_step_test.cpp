@@ -1623,6 +1623,40 @@ MINI_TEST("FileStep", "BRep Read Edge Through The Poles Of A Ball") {
     }
 }
 
+MINI_TEST("FileStep", "BRep Read An Edge From The Seam Whose Pcurve Runs The Whole Curve") {
+    // A rounded square tube with caps, its side face's loop starting with a bottom edge that runs from the seam over the first quarter of a curve the file gives the pcurve of for the whole curve, the bottom's other edge with none: projected, that edge started on the far side of the seam, and the loop with it
+    const std::vector<BRep> read = step_read_text(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        "#1=CARTESIAN_POINT('',(1.,0.,0.));#2=CARTESIAN_POINT('',(0.,-1.,0.));#3=CARTESIAN_POINT('',(1.,0.,1.));\n"
+        "#11=VERTEX_POINT('',#1);#12=VERTEX_POINT('',#2);#13=VERTEX_POINT('',#3);\n"
+        "#20=CARTESIAN_POINT('',(1.,0.,0.));#21=CARTESIAN_POINT('',(1.,-1.,0.));#22=CARTESIAN_POINT('',(-1.,-1.,0.));#23=CARTESIAN_POINT('',(-1.,1.,0.));#24=CARTESIAN_POINT('',(1.,1.,0.));#25=CARTESIAN_POINT('',(1.,0.,0.));\n"
+        "#26=B_SPLINE_CURVE_WITH_KNOTS('',2,(#20,#21,#22,#23,#24,#25),.UNSPECIFIED.,.F.,.F.,(3,1,1,1,3),(0.,1.,2.,3.,4.),.UNSPECIFIED.);\n"
+        "#30=CARTESIAN_POINT('',(1.,0.,0.));#31=CARTESIAN_POINT('',(1.,0.,1.));#32=CARTESIAN_POINT('',(1.,1.,0.));#33=CARTESIAN_POINT('',(1.,1.,1.));#34=CARTESIAN_POINT('',(-1.,1.,0.));#35=CARTESIAN_POINT('',(-1.,1.,1.));\n"
+        "#36=CARTESIAN_POINT('',(-1.,-1.,0.));#37=CARTESIAN_POINT('',(-1.,-1.,1.));#38=CARTESIAN_POINT('',(1.,-1.,0.));#39=CARTESIAN_POINT('',(1.,-1.,1.));#40=CARTESIAN_POINT('',(1.,0.,0.));#41=CARTESIAN_POINT('',(1.,0.,1.));\n"
+        "#42=B_SPLINE_SURFACE_WITH_KNOTS('',2,1,((#30,#31),(#32,#33),(#34,#35),(#36,#37),(#38,#39),(#40,#41)),.UNSPECIFIED.,.T.,.F.,.F.,(3,1,1,1,3),(2,2),(0.,1.,2.,3.,4.),(0.,1.),.UNSPECIFIED.);\n"
+        "#43=( GEOMETRIC_REPRESENTATION_CONTEXT(2) PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('2D SPACE','') );\n"
+        "#44=CARTESIAN_POINT('',(4.,0.));#45=CARTESIAN_POINT('',(0.,0.));#46=B_SPLINE_CURVE_WITH_KNOTS('',1,(#44,#45),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,4.),.UNSPECIFIED.);\n"
+        "#47=DEFINITIONAL_REPRESENTATION('',(#46),#43);#48=PCURVE('',#42,#47);#49=SURFACE_CURVE('',#26,(#48),.CURVE_3D.);\n"
+        "#50=CARTESIAN_POINT('',(1.,0.,0.));#51=CARTESIAN_POINT('',(1.,1.,0.));#52=CARTESIAN_POINT('',(-1.,1.,0.));#53=CARTESIAN_POINT('',(-1.,-1.,0.));#54=CARTESIAN_POINT('',(0.,-1.,0.));\n"
+        "#55=B_SPLINE_CURVE_WITH_KNOTS('',2,(#50,#51,#52,#53,#54),.UNSPECIFIED.,.F.,.F.,(3,1,1,3),(0.,1.,2.,3.),.UNSPECIFIED.);\n"
+        "#56=CARTESIAN_POINT('',(1.,0.,1.));#57=CARTESIAN_POINT('',(1.,1.,1.));#58=CARTESIAN_POINT('',(-1.,1.,1.));#59=CARTESIAN_POINT('',(-1.,-1.,1.));#60=CARTESIAN_POINT('',(1.,-1.,1.));#61=CARTESIAN_POINT('',(1.,0.,1.));\n"
+        "#62=B_SPLINE_CURVE_WITH_KNOTS('',2,(#56,#57,#58,#59,#60,#61),.UNSPECIFIED.,.T.,.F.,(3,1,1,1,3),(0.,1.,2.,3.,4.),.UNSPECIFIED.);\n"
+        "#63=DIRECTION('',(0.,0.,1.));#64=DIRECTION('',(0.,0.,-1.));#65=DIRECTION('',(1.,0.,0.));#66=VECTOR('',#63,1.);#67=LINE('',#1,#66);\n"
+        "#70=CARTESIAN_POINT('',(4.,0.));#71=CARTESIAN_POINT('',(4.,1.));#72=B_SPLINE_CURVE_WITH_KNOTS('',1,(#70,#71),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);#73=DEFINITIONAL_REPRESENTATION('',(#72),#43);#74=PCURVE('',#42,#73);#75=SURFACE_CURVE('',#67,(#74),.CURVE_3D.);\n"
+        "#76=CARTESIAN_POINT('',(0.,1.));#77=CARTESIAN_POINT('',(4.,1.));#78=B_SPLINE_CURVE_WITH_KNOTS('',1,(#76,#77),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,4.),.UNSPECIFIED.);#79=DEFINITIONAL_REPRESENTATION('',(#78),#43);#80=PCURVE('',#42,#79);#85=SURFACE_CURVE('',#62,(#80),.CURVE_3D.);\n"
+        "#81=EDGE_CURVE('',#11,#12,#49,.T.);#82=EDGE_CURVE('',#11,#12,#55,.T.);#83=EDGE_CURVE('',#11,#13,#75,.T.);#84=EDGE_CURVE('',#13,#13,#85,.T.);\n"
+        "#90=ORIENTED_EDGE('',*,*,#82,.T.);#91=ORIENTED_EDGE('',*,*,#81,.F.);#92=ORIENTED_EDGE('',*,*,#83,.T.);#93=ORIENTED_EDGE('',*,*,#84,.F.);#94=ORIENTED_EDGE('',*,*,#83,.F.);\n"
+        "#95=EDGE_LOOP('',(#91,#92,#93,#94,#90));#96=FACE_OUTER_BOUND('',#95,.T.);#97=ADVANCED_FACE('',(#96),#42,.T.);\n"
+        "#100=AXIS2_PLACEMENT_3D('',#2,#64,#65);#101=PLANE('',#100);\n"
+        "#102=ORIENTED_EDGE('',*,*,#81,.T.);#103=ORIENTED_EDGE('',*,*,#82,.F.);#104=EDGE_LOOP('',(#102,#103));#105=FACE_OUTER_BOUND('',#104,.T.);#106=ADVANCED_FACE('',(#105),#101,.T.);\n"
+        "#110=AXIS2_PLACEMENT_3D('',#3,#63,#65);#111=PLANE('',#110);\n"
+        "#112=ORIENTED_EDGE('',*,*,#84,.T.);#113=EDGE_LOOP('',(#112));#114=FACE_OUTER_BOUND('',#113,.T.);#115=ADVANCED_FACE('',(#114),#111,.T.);\n"
+        "#130=CLOSED_SHELL('',(#97,#106,#115));#131=MANIFOLD_SOLID_BREP('',#130);\n"
+        "ENDSEC;\nEND-ISO-10303-21;\n", "seam_start.step");
+    MINI_CHECK(read.size() == 1 && read[0].is_valid() && read[0].is_solid() && read[0].face_count() == 3);
+    MINI_CHECK(read.size() == 1 && std::abs(read[0].volume_exact() - 10.0 / 3.0) < 1e-9);
+}
+
 MINI_TEST("FileStep", "BRep Read Sphere And Torus Bounded By Holes Alone") {
     // a unit sphere cut at x = 1/2, the circle across the sphere's angle 0: its sense on the sphere tells the cap from the ball, with or without a VERTEX_LOOP
     const double pi = 3.14159265358979323846;

@@ -5532,6 +5532,10 @@ public:
                 const auto [x, y, z, w] = pc.get_cv_4d(i);
                 pc.set_cv_4d(i, x + shift[0] * w, y + shift[1] * w, z, w);
             }
+            // A pcurve of the whole curve an edge takes a stretch of shares the curve's parameter (SURFACE_CURVE): the edge's stretch of it is the edge's pcurve.
+            if (NurbsCurve part = pc; pc.domain_start() <= world.domain_start() && world.domain_end() <= pc.domain_end() && world.domain_end() - world.domain_start() < pc.domain_end() - pc.domain_start() &&
+                part.trim(world.domain_start(), world.domain_end()) && deviation(part) < deviation(pc))
+                pc = std::move(part);
             NurbsCurve flipped = pc;
             if (!flipped.reverse()) continue;
             const auto matched = [&](const NurbsCurve& item) {
