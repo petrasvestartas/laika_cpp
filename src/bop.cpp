@@ -332,27 +332,6 @@ struct Builder {
 
     bool parted = false; // two faces with the same bounds meet at a point and lie apart at others
 
-    /// Whether a piece and a surface that cross in ripples hold no more between them, on either side, than a layer of some thickness
-    bool within(const Piece& piece, const Surface& other, double thickness) const {
-        const Region& region = region_of(piece);
-        const Surface& s = ds.surface_of(ds.faces[piece.face]);
-        constexpr int n = 24;
-        double over = 0.0, under = 0.0, area = 0.0;
-        for (int i = 0; i < n * n; ++i) {
-            const double u = region.lo[0] + (i / n + 0.5) * (region.hi[0] - region.lo[0]) / n, v = region.lo[1] + (i % n + 0.5) * (region.hi[1] - region.lo[1]) / n;
-            if (region.state(Point(u, v, 0)) != 1)
-                continue;
-            const std::vector<Vector> d = s.evaluate(u, v, 1);
-            const double cell = d[1].cross(d[2]).magnitude();
-            const Point p = s.point_at(u, v);
-            const auto [x, y] = other.closest_parameters(p);
-            const double off = (p - other.point_at(x, y)).dot(other.normal_at(x, y).normalized());
-            (off > 0.0 ? over : under) += cell * std::abs(off);
-            area += cell;
-        }
-        return std::max(over, under) <= thickness * area;
-    }
-
     Vector normal(const Piece& piece, const Point& p) const {
         const Face& f = ds.faces[piece.face];
         const Surface& s = ds.surface_of(f);
@@ -404,9 +383,9 @@ struct Builder {
                         const auto [u, v] = sb.closest_parameters(a.point);
                         if (sb.point_at(u, v).distance(a.point) > reach || region_of(b).state(Point(u, v, 0)) < 0)
                             continue;
-                        // Faces that cross between their bounds, and no section was found, may meet right at the point. Those of which none is drawn are one where what lies between them is within their tolerance.
+                        // Faces that cross between their bounds, and no section was found, may meet right at the point.
                         const std::vector<Point> spread = places(a);
-                        if (std::any_of(spread.begin(), spread.end(), [&](const Point& p) { return sb.distance(p) > reach; }) && !(ds.alike_faces.count({a.face, b.face}) && within(a, sb, reach))) {
+                        if (std::any_of(spread.begin(), spread.end(), [&](const Point& p) { return sb.distance(p) > reach; })) {
                             parted = true;
                             continue;
                         }
@@ -421,23 +400,21 @@ struct Builder {
                 }
     }
 
-    /// Whether pieces with the same bounds lie apart as faces of one surface do not (what their edges grew to holds the edges together, not the faces): 1 where one lies off the other on one side only by more than their faces' own tolerances, the fuzzy value and 1e-6, and each takes the side of the other's face where it lies; 2 where they cross each other and lie apart by more than their bounds allow, unless they are faces of one shape whose ripple holds no more between them than that.
+    /// Whether pieces with the same bounds lie apart as faces of one surface do not (what their edges grew to holds the edges together, not the faces): 1 where one lies off the other on one side only by more than their faces' own tolerances, the fuzzy value and 1e-6, and each takes the side of the other's face where it lies; 2 where they cross each other by more than that.
     int apart(Piece& a, Piece& b) {
         if (!sample(a))
             return 0;
         const Face &fa = ds.faces[a.face], &fb = ds.faces[b.face];
         const Surface& sb = ds.surface_of(fb);
-        const double slack = std::max(ds.fuzzy, 1e-7) + 1e-6, tight = fa.tolerance + fb.tolerance + slack, own = loose(a) + loose(b) + slack;
-        bool over = false, under = false, above = false, below = false;
+        const double tight = fa.tolerance + fb.tolerance + std::max(ds.fuzzy, 1e-7) + 1e-6;
+        bool above = false, below = false;
         for (const Point& p : places(a)) {
             const auto [u, v] = sb.closest_parameters(p);
             const double off = (p - sb.point_at(u, v)).dot(sb.normal_at(u, v).normalized());
-            over = over || off > own;
-            under = under || off < -own;
             above = above || off > tight;
             below = below || off < -tight;
         }
-        if ((!over && !under && above == below) || (over && under && ds.alike_faces.count({a.face, b.face}) && within(a, sb, own)))
+        if (!above && !below)
             return 0;
         if (above && below)
             return 2;
@@ -451,17 +428,6 @@ struct Builder {
             if (const double off = outward(fa, ds.surface_of(fa), b.point); std::abs(off) > tight)
                 b.side = off > 0.0 ? -1 : 1;
         return 1;
-    }
-
-    /// How far a piece may lie off its surface: its face's tolerance, or that of its tightest edge as the operand gave it where all of them are looser
-    double loose(const Piece& piece) const {
-        const Face& f = ds.faces[piece.face];
-        double tightest = 1e300;
-        for (int image : piece.images)
-            for (int k : ds.family(image))
-                if (const PaveBlock& block = ds.blocks[k]; block.edge >= 0 && ds.edges[block.edge].operand == f.operand)
-                    tightest = std::min(tightest, ds.edges[block.edge].tolerance);
-        return tightest < 1e300 ? std::max(f.tolerance, tightest) : f.tolerance;
     }
 
     std::vector<std::array<int, 2>> faint_votes;

@@ -907,6 +907,8 @@ MINI_TEST("BRep BOP", "Blocks Between The Same Vertices") {
         v.tolerance = 1e-5;
     for (BRepEdge& e : a.m_edges)
         e.tolerance = 1e-5;
+    for (BRepFace& f : a.m_faces)
+        f.tolerance = 1e-5;
     const BRep b = a.transformed(Xform::translation(1e-4, 0, 0) * Xform::rotation_z(5, true) * Xform::translation(-1e-4, 0, 0));
     const bop::DS ds = bop::fill(a, b, 0.0);
     int common = 0;
@@ -1961,8 +1963,8 @@ MINI_TEST("BRep BOP", "Turned Arch Moved By A Hair") {
 }
 
 MINI_TEST("BRep BOP", "Rippled Dome Turned On Its Axis") {
-    // A dome of no revolution by a ripple that ends at the rim, turned an eighth about its axis: it crosses itself in eight sectors at a thousandth, where no section is drawn, up to 0.02 apart. Bounds loose by more than the ripple takes away make one dome of the two; tight ones do not.
-    const auto dome = [](double loose) {
+    // A dome of no revolution by a ripple that ends at the rim, turned an eighth about its axis: it crosses itself in eight sectors at a thousandth, where no section is drawn, up to 0.02 apart. Faces held that loosely make one dome of the two; faces held tighter do not, however loose their bounds.
+    const auto dome = [](double loose, double held) {
         // The control of x^n over [-12, 12] in degree 5, and z = 20 + 0.02 (100 - x^2 - y^2) + s (x^3 y - x y^3) (100 - x^2 - y^2).
         const auto power = [](int n, int i) {
             std::array<double, 6> e{1.0};
@@ -1987,17 +1989,20 @@ MINI_TEST("BRep BOP", "Rippled Dome Turned On Its Axis") {
             edge.tolerance = loose;
         for (BRepVertex& vertex : body.m_vertices)
             vertex.tolerance = loose;
+        for (BRepFace& face : body.m_faces)
+            face.tolerance = held;
         return body;
     };
     const auto turned = [](const BRep& body) { return body.transformed(Xform::rotation_z(45, true)); };
     const double volume = Tolerance::PI * 2000 + Tolerance::PI * 100;
-    const BRep loose = dome(4e-3), tight = dome(1e-7);
+    const BRep loose = dome(2e-2, 2e-2), bound = dome(4e-3, 1e-7), tight = dome(1e-7, 1e-7);
     MINI_CHECK(std::abs(tight.volume_exact() - volume) < 1e-6);
     bop::Report report;
     const BRep common = bop::apply(loose, turned(loose), bop::Operation::Intersection, 1e-7, &report);
     MINI_CHECK(report.solid && report.failure.empty() && common.face_count() == 4 && std::abs(common.volume_exact() - volume) < 1e-4);
     const BRep rest = bop::apply(loose, turned(loose), bop::Operation::Difference, 1e-7, &report);
     MINI_CHECK(report.failure.empty() && rest.face_count() == 0);
+    MINI_CHECK(honest(bound, turned(bound), bop::Operation::Intersection, volume - 1.125, 0.01));
     MINI_CHECK(honest(tight, turned(tight), bop::Operation::Intersection, volume - 1.125, 0.01));
 }
 
