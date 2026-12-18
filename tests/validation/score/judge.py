@@ -36,7 +36,7 @@ CATS = ['equal', 'volume-only', 'different', 'fail']
 
 def num(x):
     try:
-        return float(x.replace('(mesh)', ''))
+        return float(x.split('(')[0])
     except ValueError:
         return float('nan')
 

@@ -92,7 +92,7 @@ def ours(c, n, wire, ops):
         try:
             p = drv(['bool', c[4], c[5], op, c[3], f], wire)
             line = next((l for l in p.stdout.splitlines() if l.startswith('BOOL')), 'BOOL %s CRASH' % op).split(None, 10)
-            panels.append(dict(json.load(open(f)), volume=float(line[9].replace('(mesh)', ''))) if line[2] == 'ok' else dict(EMPTY, error=' '.join([line[2]] + line[10:])))
+            panels.append(dict(json.load(open(f)), volume=float(line[9].split('(')[0])) if line[2] == 'ok' else dict(EMPTY, error=' '.join([line[2]] + line[10:])))
         except Exception as e:
             panels.append(dict(EMPTY, error='TIMEOUT' if isinstance(e, subprocess.TimeoutExpired) else 'no result'))
         panels[-1]['name'] = NAMES[op]
