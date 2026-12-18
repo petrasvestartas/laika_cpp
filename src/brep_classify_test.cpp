@@ -498,6 +498,36 @@ MINI_TEST("BRep Native Classification", "Parity Ray Crosses The Gap Between Pcur
     MINI_CHECK(brep_classify::face_uv(shape, 0, Point(-1.5, 0, 0), 1e-12) == brep_classify::State::Outside);
 }
 
+MINI_TEST("BRep Native Classification", "A Turn Within Knot Spans Between Two Even Samples") {
+    // The top edge dives to v -3.5 and back within knot spans 0.0005 wide, all between two of its even samples 0.0625 apart: the notch it cuts is outside the face.
+    BRep shape;
+    auto surface = NurbsSurface::create(false, false, 1, 1, 2, 2, {Point(-2,-12,0), Point(-2,2,0), Point(2,-12,0), Point(2,2,0)});
+    MINI_CHECK(surface.set_domain(0, -2, 2) && surface.set_domain(1, -12, 2));
+    const int support = shape.add_surface(surface);
+    const std::vector<Point> cvs = {Point(1,1,0), Point(0.8,1,0), Point(0.6,1,0), Point(0.52,1,0), Point(0.5,-5,0), Point(0.48,1,0), Point(0.3,1,0), Point(0,1,0)};
+    const std::vector<double> knots = {0, 0, 1, 1.0005, 1.001, 1.0015, 1.002, 2, 2};
+    NurbsCurve top(3, false, 3, 8);
+    for (int i = 0; i < 8; ++i)
+        top.set_cv(i, cvs[i]);
+    for (int i = 0; i < 9; ++i)
+        top.set_nurbsknot(i, knots[i]);
+    const std::vector<Point> corners = {Point(0,-10,0), Point(1,-10,0), Point(1,1,0), Point(0,1,0)};
+    for (const Point& corner : corners)
+        shape.add_vertex(corner);
+    std::vector<BRepRef> edges;
+    for (int i = 0; i < 4; ++i) {
+        const NurbsCurve curve = i == 2 ? top : NurbsCurve::create(false, 1, {corners[i], corners[(i + 1) % 4]});
+        const int edge = shape.add_edge(shape.add_curve_3d(curve), i, (i + 1) % 4);
+        shape.add_pcurve(edge, support, shape.add_curve_2d(curve));
+        edges.push_back({edge, BRepOrientation::Forward});
+    }
+    shape.add_face(support, {{shape.add_wire(edges), BRepOrientation::Forward}});
+    const brep_classify::Solid prepared(shape, 1e-7, true);
+    MINI_CHECK(brep_classify::face_uv(shape, 0, Point(0.5, -2, 0), 1e-7) == brep_classify::State::Outside);
+    for (const Point& uv : {Point(0.5, -2, 0), Point(0.5, -8, 0), Point(0.25, -2, 0)})
+        MINI_CHECK(brep_classify::face_uv(prepared, 0, uv, 1e-7) == brep_classify::face_uv(shape, 0, uv, 1e-7));
+}
+
 MINI_TEST("BRep Native Classification", "Prepared Solid Answers As The Model") {
     const std::vector<BRep> shapes = {BRep::create_box(2, 2, 2), BRep::create_sphere(1.0), BRep::create_torus(1.0, 0.25),
         BRep::create_block_with_hole(2, 2, 1, 0.3).transformed(Xform::rotation(Vector(1, 2, 3), 0.7))};

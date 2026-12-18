@@ -282,9 +282,31 @@ bool met(const xyz& p, const xyz& q) {
 }
 
 void sample(const Curve& curve, double t0, double t1, const std::array<double, 2>& turn, std::vector<xyz>& loop, std::vector<Region::Arc>& pieces) {
-    const int n = samples(curve);
+    const int m = samples(curve);
+    std::vector<double> ts;
+    std::vector<xyz> even;
+    for (int k = 0; k <= m; ++k)
+        ts.push_back(t0 + (t1 - t0) * k / m), even.push_back(curve.point(ts.back()));
+    if (curve.kind() == Curve::Kind::Nurbs && t1 != t0) {
+        // A knot span between two samples can hold a whole turn of the curve that no bend of the samples shows: its middle is sampled too where it lies off their chord by more than they bend.
+        const auto bend = [&](size_t k) { return k < 1 || k >= (size_t)m ? 0.0 : 0.5 * std::hypot(even[k - 1][0] - 2.0 * even[k][0] + even[k + 1][0], even[k - 1][1] - 2.0 * even[k][1] + even[k + 1][1]); };
+        const std::vector<double> knots = curve.nurbs().get_span_vector();
+        for (size_t i = 0; i + 1 < knots.size(); ++i) {
+            const double s0 = (knots[i] - t0) / (t1 - t0) * m, s1 = (knots[i + 1] - t0) / (t1 - t0) * m, low = std::floor(std::min(s0, s1));
+            if (low < 0.0 || low >= m || std::max(s0, s1) > low + 1.0)
+                continue;
+            const size_t k = (size_t)low;
+            const double mid = 0.5 * (knots[i] + knots[i + 1]);
+            const xyz p = curve.point(mid), &a = even[k], &b = even[k + 1];
+            const double ux = b[0] - a[0], uy = b[1] - a[1], px = p[0] - a[0], py = p[1] - a[1], w = ux * ux + uy * uy > 0.0 ? std::clamp((px * ux + py * uy) / (ux * ux + uy * uy), 0.0, 1.0) : 0.0;
+            if (std::hypot(px - w * ux, py - w * uy) > std::max(bend(k), bend(k + 1)) + 1e-9 * std::hypot(ux, uy))
+                ts.push_back(mid);
+        }
+        std::sort(ts.begin(), ts.end(), [&](double a, double b) { return t0 < t1 ? a < b : a > b; });
+    }
+    const int n = (int)ts.size() - 1;
     const auto at = [&](int k) {
-        const xyz p = curve.point(t0 + (t1 - t0) * k / n);
+        const xyz p = curve.point(ts[k]);
         return xyz{p[0] + turn[0], p[1] + turn[1], p[2]};
     };
     if (!loop.empty() && met(loop.back(), at(0)))
@@ -295,7 +317,7 @@ void sample(const Curve& curve, double t0, double t1, const std::array<double, 2
     for (int k = 0; k <= n; ++k) {
         loop.push_back(at(k));
         if (k < n)
-            pieces.push_back({&curve, t0 + (t1 - t0) * k / n, t0 + (t1 - t0) * (k + 1) / n, 0.0, turn});
+            pieces.push_back({&curve, ts[k], ts[k + 1], 0.0, turn});
     }
     // Half the second difference of the samples: four times the sagitta of an even bend.
     for (int k = 1; k < n; ++k) {
