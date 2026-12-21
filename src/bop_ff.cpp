@@ -1616,7 +1616,7 @@ bool overlap(const Context& c, const std::vector<std::pair<Node, double>>& found
     return false;
 }
 
-// IntPolyh_Intersection::AnalyzeIntersection: two freeform faces as triangles over a grid, a cell per knot span and degree, nine to twenty-four a side. Where more than 200 pairs of triangles meet and those within cos 0.996 of parallel are as many as one face has triangles, the surfaces run along each other and IntPatch starts no line.
+// IntPolyh_Intersection::AnalyzeIntersection, TrianglesDeflectionsRefinementBSB: two freeform faces as triangles over a grid, a cell per knot span and degree, thirty-two to two hundred and fifty-six a side. Where more than 200 pairs of triangles meet and those within cos 0.996 of parallel are as many as one face has triangles, the surfaces run along each other and IntPatch starts no line.
 bool parallel(const Context& c) {
     if (c.a.analytic || c.b.analytic)
         return false;
@@ -1630,7 +1630,7 @@ bool parallel(const Context& c) {
     for (int s = 0; s < 2; ++s) {
         const Side& side = s ? c.b : c.a;
         const NurbsSurface& ns = side.nurbs();
-        const int nu = std::clamp(ns.span_count(0) * ns.degree(0), 9, 24), nv = std::clamp(ns.span_count(1) * ns.degree(1), 9, 24);
+        const int nu = std::clamp(ns.span_count(0) * ns.degree(0), 32, 256), nv = std::clamp(ns.span_count(1) * ns.degree(1), 32, 256);
         std::vector<xyz> grid;
         grid.reserve((nu + 1) * (nv + 1));
         for (int i = 0; i <= nu; ++i)

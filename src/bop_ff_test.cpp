@@ -1014,3 +1014,34 @@ MINI_TEST("Bop FF", "A Section That Crosses A Bound Both Sheets Share Is Cut The
         MINI_CHECK(std::min(at(block.first).distance(Point(5, 0, 0)) + at(block.last).distance(Point(5, 1, 0)), at(block.last).distance(Point(5, 0, 0)) + at(block.first).distance(Point(5, 1, 0))) < 1e-6);
     }
 }
+
+MINI_TEST("Bop FF", "Helical Thread Flanks And Curved Fillets Crossing At Five Degrees") {
+    // IntPolyh_Intersection::AnalyzeIntersection, TrianglesDeflectionsRefinementBSB: opposing helical thread flanks need per-span sampling past 24 so chords do not alias across the cylinder, and one-span curved fillets blending a circular rim to a straight one with opposed v directions need refined cells so opposite quad-diagonal sagittas do not pierce across the near-circular band.
+    std::vector<Point> up, down;
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j <= 128; ++j) {
+            const double ang = 0.25 * Tolerance::PI * j, r = 13.0 + 2.0 * i;
+            up.push_back(Point(r * std::cos(ang), r * std::sin(ang), 0.08 * j + 0.04 * i));
+            down.push_back(Point(r * std::cos(ang), r * std::sin(ang), 0.08 * j + 0.04 * (1 - i)));
+        }
+    const BRep flank_a = patch(NurbsSurface::create(false, false, 1, 3, 2, 129, up));
+    const BRep flank_b = patch(NurbsSurface::create(false, false, 1, 3, 2, 129, down)).transformed(Xform::rotation_z(5, true));
+    const bop_ff::Result helix = bop_ff::intersect(flank_a, 0, flank_b, 0, 0.0);
+    MINI_CHECK(!helix.alike && helix.curves.size() == 1 && worst_fit(flank_a, 0, flank_b, 0, helix) <= 1.0);
+
+    const std::vector<std::array<double, 4>> cvs_a = {
+        {0.0, -14.01707838328, 12.7, 1.0}, {0.298874488404, -13.99342909782, 12.7, 1.0}, {0.597748976808, -13.97781047494, 12.7, 1.0}, {0.896623465211, -13.97, 12.7, 1.0}, {1.195497953615, -13.97, 12.7, 1.0},
+        {0.0, -18.44814282226, 12.7, 0.753600282528}, {0.303409861111, -18.57975322187, 12.7, 0.742335460281}, {0.604073850805, -18.72376357476, 12.7, 0.730846069114}, {0.901613143339, -18.88037986934, 12.7, 0.719112285099}, {1.195497953615, -19.05, 12.7, 0.707106781187},
+        {0.0, -19.05, 17.09, 1.0}, {0.298874488404, -19.05, 17.2625, 1.0}, {0.597748976808, -19.05, 17.435, 1.0}, {0.896623465211, -19.05, 17.6075, 1.0}, {1.195497953615, -19.05, 17.78, 1.0}};
+    std::vector<std::array<double, 4>> cvs_b;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 4; j >= 0; --j) {
+            std::array<double, 4> q = cvs_a[i * 5 + j];
+            q[0] = -q[0];
+            cvs_b.push_back(q);
+        }
+    const BRep fillet_a = face(2, 4, {0, 0, 1, 1}, {0, 0, 0, 0, 1, 1, 1, 1}, cvs_a);
+    const BRep fillet_b = face(2, 4, {0, 0, 1, 1}, {0, 0, 0, 0, 1, 1, 1, 1}, cvs_b).transformed(Xform::rotation_z(5, true));
+    const bop_ff::Result cross = bop_ff::intersect(fillet_a, 0, fillet_b, 0, 0.0);
+    MINI_CHECK(!cross.alike && !cross.curves.empty() && worst_fit(fillet_a, 0, fillet_b, 0, cross) <= 1.0);
+}
