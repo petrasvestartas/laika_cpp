@@ -303,6 +303,8 @@ struct Filler {
     std::vector<std::pair<int, bool>> avoid_extension{}; // a vertex, and whether it grew to hold the crossing
     std::vector<double> ff_held{};
     std::vector<std::pair<int, int>> micro{};
+    int ef_start = 0;
+    std::vector<std::pair<int, double>> ef_spans{};
 
     bool extent_covers(int v, int ia, int ib, int mode, const Point& q, double ctol, double current_tol) const {
         const int rv = ds.real(v);
@@ -1697,6 +1699,8 @@ struct Filler {
     }
 
     void perform_ef() {
+        ef_start = static_cast<int>(ds.vertices.size());
+        ef_spans.clear();
         std::vector<int> hits;
         for (int o = 0; o < 2; ++o)
             for (int e : act_e[o]) {
@@ -1841,6 +1845,95 @@ struct Filler {
                     }
                 }
             }
+        treat_ef_vertices();
+    }
+
+    void treat_ef_vertices() {
+        std::set<int> pre;
+        for (int i = 0; i < ef_start; ++i)
+            pre.insert(ds.real(i));
+        std::map<int, double> spans;
+        for (const auto& [v, span] : ef_spans) {
+            const int rv = ds.real(v);
+            if (rv >= ef_start && ds.vertices[rv].operand < 0 && !pre.count(rv))
+                spans[rv] = std::max(spans[rv], std::max(tol(rv), span));
+        }
+        if (spans.size() < 2)
+            return;
+        std::vector<int> verts;
+        std::vector<FlatBvh::Item> items;
+        verts.reserve(spans.size());
+        items.reserve(spans.size());
+        for (const auto& [v, r] : spans) {
+            verts.push_back(v);
+            Box b;
+            b.add(at(v), r);
+            items.push_back({b.lo, b.hi, v});
+        }
+        FlatBvh bvh;
+        bvh.build(std::move(items));
+        std::vector<int> parent(ds.vertices.size());
+        std::iota(parent.begin(), parent.end(), 0);
+        const auto root = [&](int v) {
+            while (parent[v] != v)
+                v = parent[v] = parent[parent[v]];
+            return v;
+        };
+        std::vector<int> hits;
+        for (int v : verts) {
+            Box b;
+            b.add(at(v), spans[v]);
+            hits.clear();
+            bvh.query_box(b.lo, b.hi, ds.fuzzy, [&](int w) { hits.push_back(w); });
+            std::sort(hits.begin(), hits.end());
+            for (int w : hits)
+                if (v < w && at(v).distance(at(w)) < spans[v] + spans[w] + ds.fuzzy)
+                    parent[root(v)] = root(w);
+        }
+        std::map<int, std::vector<int>> groups;
+        for (int v : verts)
+            groups[root(v)].push_back(v);
+        std::set<int> merged;
+        for (const auto& entry : groups)
+            if (entry.second.size() > 1)
+                merged.insert(ds.merge(entry.second));
+        if (merged.empty())
+            return;
+        for (int o = 0; o < 2; ++o)
+            for (int e : act_e[o]) {
+                Edge& edge = ds.edges[e];
+                if (edge.degenerated || std::none_of(edge.paves.begin() + 2, edge.paves.end(), [&](const Pave& p) { return merged.count(ds.real(p.vertex)); }))
+                    continue;
+                const Curve& c = ds.curve_of(edge);
+                std::vector<Pave> ord = ordered(edge);
+                for (Pave& p : ord)
+                    p.vertex = ds.real(p.vertex);
+                for (Pave& p : edge.paves)
+                    p.vertex = ds.real(p.vertex);
+                for (size_t k = 2; k < edge.paves.size(); ++k) {
+                    const int mv = edge.paves[k].vertex;
+                    if (!merged.count(mv))
+                        continue;
+                    double lo = edge.t0, hi = edge.t1;
+                    for (const Pave& q : ord)
+                        if (q.vertex != mv) {
+                            if (q.t < edge.paves[k].t)
+                                lo = std::max(lo, q.t);
+                            else if (q.t > edge.paves[k].t)
+                                hi = std::min(hi, q.t);
+                        }
+                    const double nt = std::clamp(parameter(c, at(mv), lo, hi), edge.t0, edge.t1);
+                    edge.paves[k].t = nt;
+                    grow(mv, c.point_at(nt).distance(at(mv)) + edge.tolerance);
+                }
+            }
+        for (Face& f : ds.faces) {
+            std::vector<int> unique;
+            for (int v : f.in_vertices)
+                if (const int rv = ds.real(v); std::find(unique.begin(), unique.end(), rv) == unique.end())
+                    unique.push_back(rv);
+            f.in_vertices = std::move(unique);
+        }
     }
 
     void ef_point(int e, int fid, double t, Point uv) {
@@ -1954,8 +2047,8 @@ struct Filler {
             return;
         }
         // PerformEF (IsPointInFace): a near miss past the tolerances of the edge and the face, the fuzzy value aside, is no vertex.
-        const double own = edge.tolerance + f.tolerance + 1e-12;
-        if (s.point_at(uv[0], uv[1]).distance(p) >= (straight(c) && flat ? std::max(own, reach) : own))
+        const double own = edge.tolerance + f.tolerance + 1e-12, span = straight(c) && flat ? std::max(own, reach) : own;
+        if (s.point_at(uv[0], uv[1]).distance(p) >= span)
             return;
         const int v = vertex_at(e, f, p, edge.tolerance);
         add_pave(e, v, t);
@@ -1964,6 +2057,7 @@ struct Filler {
         if (made.operand < 0) {
             made.reach = std::max(made.reach, reach);
             extents.push_back({e, fid, v, reach, 2, through ? std::vector<Point>{c.point_at(part[0]), c.point_at(part[1])} : std::vector<Point>{}});
+            ef_spans.push_back({v, std::max(tol(v), span)});
         }
         if (state == 1 && std::find(f.in_vertices.begin(), f.in_vertices.end(), v) == f.in_vertices.end())
             f.in_vertices.push_back(v);

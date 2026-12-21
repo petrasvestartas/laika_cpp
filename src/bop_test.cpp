@@ -2784,3 +2784,30 @@ MINI_TEST("BRep BOP", "A Cap Bounded By A Circle Within Its Vertex's Tolerance")
     MINI_CHECK(report.solid && report.failure.empty() && result.face_count() == 3);
     MINI_CHECK(report.solid && std::abs(brep_measure::volume(result) - 5.0 * Tolerance::PI * 0.02 * 0.02) < 1e-12);
 }
+
+MINI_TEST("BRep BOP", "Edge Crossings Of Lines And Planes Fuse Across Their Reach") {
+    // PerformEF gives each new line/plane crossing half its common range for TreatNewVertices: where a tight crease and a slightly dropped loose one cross the other operand's wall and chamfer 2e-4 apart, within that reach, OCCT fuses them into one vertex with no micro section edge between.
+    const double drop = 1.74e-5;
+    const std::array<Point, 10> p{
+        Point(-20, -14, -1), Point(-20, -5, -1), Point(-20, -5, 0), Point(-20, -8.5, 0), Point(-20, -9, 0.5),
+        Point(-20, -9, 2), Point(-20, -10, 2), Point(-20, -10, 0.5 - drop), Point(-20, -10.5, 0), Point(-20, -14, 0)};
+    std::vector<Curve> ring;
+    for (size_t i = 0; i < p.size(); ++i)
+        ring.push_back(Curve::line(p[i], p[(i + 1) % p.size()]));
+    BRep bar = brep_sweep::extrude(brep_sweep::face(ring), Vector(40, 0, 0));
+    for (BRepEdge& e : bar.m_edges) {
+        const Point &a = bar.m_vertices[e.start_vertex].point, &b = bar.m_vertices[e.end_vertex].point;
+        if (std::abs(a[1] + 10) < 1e-6 && std::abs(b[1] + 10) < 1e-6 && std::abs(a[2] - 0.5) < 1e-4 && std::abs(b[2] - 0.5) < 1e-4)
+            e.tolerance = 1.25e-5;
+    }
+    bar.update_tolerances();
+    MINI_CHECK(bar.is_valid());
+    const BRep turned = bar.transformed(Xform::rotation_z(5, true));
+    const std::array<std::array<int, 3>, 5> expected{{{22, 52, 32}, {46, 106, 62}, {30, 68, 44}, {30, 68, 44}, {60, 120, 64}}};
+    for (bop::Operation op : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor}) {
+        bop::Report report;
+        const BRep r = bop::apply(bar, turned, op, 1e-7, &report);
+        const auto& exp = expected[static_cast<int>(op)];
+        MINI_CHECK(report.solid && report.failure.empty() && r.face_count() == exp[0] && r.edge_count() == exp[1] && r.vertex_count() == exp[2]);
+    }
+}
