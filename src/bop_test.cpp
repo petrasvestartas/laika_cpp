@@ -2939,3 +2939,52 @@ MINI_TEST("BRep BOP", "Section Valid Range Between Asymmetric Vertex Spheres") {
             ++sec_blocks;
     MINI_CHECK(sec_blocks == 2);
 }
+
+MINI_TEST("BRep BOP", "Bound Pave On Natural Freeform Rim And Quadric Quartic") {
+    // PutBoundPaveOnCurve, CorrectSurfaceBoundaries, IntPatch_RstInt: a freeform bulged barrel sharing its top and bottom circles with a turned copy stops its walked sections on those natural domain bounds and cuts the shared circles there; unequal skew cylinders cut their degree-7 closed-form section at one face's loose bound inside the other.
+    BRep barrel = BRep::create_cylinder(2, 2);
+    for (BRepFace& face : barrel.m_faces)
+        if (barrel.m_surfaces[face.surface_index].kind() == Surface::Kind::Cylinder) {
+            NurbsSurface s = barrel.m_surfaces[face.surface_index].nurbs();
+            s.increase_degree(1, 2);
+            for (int i = 1; i + 1 < s.cv_count(0); ++i) {
+                const Point p = s.get_cv(i, 1);
+                const double w = s.weight(i, 1);
+                s.set_cv(i, 1, Point(p[0] + 0.5 * w, p[1] + 0.3 * w, p[2]));
+            }
+            barrel.m_surfaces[face.surface_index] = Surface(s);
+            for (BRepEdge& e : barrel.m_edges) {
+                const Curve& c3 = barrel.m_curves_3d[e.curve_3d_index];
+                if (c3.kind() == Curve::Kind::Circle)
+                    for (BRepCurveOnSurface& pc : e.pcurves)
+                        if (pc.surface_index == face.surface_index)
+                            pc.curve_2d_index = barrel.add_curve_2d(Curve2d(bop::project(c3, c3.domain().first, c3.domain().second, barrel.m_surfaces[face.surface_index]).nurbs()));
+            }
+        }
+    MINI_CHECK(barrel.is_valid());
+    const BRep turned = barrel.transformed(Xform::rotation_z(30, true));
+    double volumes[5]{};
+    const bop::Operation ops[5] = {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor};
+    for (int i = 0; i < 5; ++i) {
+        bop::Report report;
+        const BRep r = bop::apply(barrel, turned, ops[i], 0.0, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && r.is_valid());
+        volumes[i] = brep_measure::volume(r, 1e-7);
+    }
+    MINI_CHECK(std::abs(volumes[1] - (volumes[0] + volumes[2] + volumes[3])) < 1e-4 && std::abs(volumes[4] - (volumes[2] + volumes[3])) < 1e-4);
+    const Curve half = Curve::circle(Point(0, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), 10, 0, Tolerance::PI), other_half = Curve::circle(Point(0, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), 10, Tolerance::PI, 2 * Tolerance::PI);
+    BRep split = brep_sweep::extrude(brep_sweep::face({half, other_half}), Vector(0, 0, 50)).transformed(Xform::rotation_z(-1e-4));
+    for (BRepEdge& e : split.m_edges)
+        if (Curve& line = split.m_curves_3d[e.curve_3d_index]; line.kind() == Curve::Kind::Line) {
+            const Point p = line.point_at(line.domain().first);
+            line = line.transformed(Xform::translation(p[0] * 2.5e-5, p[1] * 2.5e-5, 0));
+            e.tolerance = split.m_vertices[e.start_vertex].tolerance = split.m_vertices[e.end_vertex].tolerance = 3e-4;
+        }
+    const Xform tilt = Xform::translation(0, 0, 25) * Xform::rotation_x(30, true) * Xform::translation(0, 0, -25);
+    const BRep rod = BRep::create_cylinder(8, 50).transformed(tilt), whole = BRep::create_cylinder(10, 50);
+    for (bop::Operation op : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference}) {
+        bop::Report report;
+        const BRep r = bop::apply(split, rod, op, 1e-7, &report), exp = bop::apply(whole, rod, op, 1e-7);
+        MINI_CHECK(report.solid && report.failure.empty() && std::abs(brep_measure::volume(r, 1e-7) - brep_measure::volume(exp, 1e-7)) < 1e-2);
+    }
+}

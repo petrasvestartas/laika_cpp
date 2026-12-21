@@ -3046,15 +3046,22 @@ struct Filler {
         return false;
     }
 
-    bool section_left_bound(const Section& c, double t, int side) const {
-        const Region& region = ds.faces[side ? c.face_b : c.face_a].region;
+    bool section_on_bound(const Section& c, double t, int side, bool widened_only) const {
+        const Face& face = ds.faces[side ? c.face_b : c.face_a];
+        const Surface& s = ds.surface_of(face);
+        const Region& region = face.region;
         const Point uv = (side ? c.pcurve_b : c.pcurve_a)->point_at(t);
         for (int d = 0; d < 2; ++d) {
             const double period = region.period[d], lo = region.lo[d], hi = region.hi[d];
             if (period > 0.0 && hi - lo >= period - region.eps)
                 continue;
+            const bool bounded = widened_only && period == 0.0 && (s.kind() == Surface::Kind::Nurbs
+                || (s.kind() == Surface::Kind::Extrusion && d == 0 && s.profile().kind() == Curve::Kind::Nurbs)
+                || (s.kind() == Surface::Kind::Revolution && d == 1 && s.profile().kind() == Curve::Kind::Nurbs));
+            const auto [dom_lo, dom_hi] = bounded ? s.domain(d) : std::pair{-1e300, 1e300};
             const double x = period > 0.0 ? lo + std::remainder(uv[d] - lo, period) : uv[d];
-            if (std::abs(x - lo) <= region.eps || std::abs(x - hi) <= region.eps || (period > 0.0 && std::abs(x + period - hi) <= region.eps))
+            if ((lo > dom_lo + region.eps && std::abs(x - lo) <= region.eps)
+                || (hi < dom_hi - region.eps && (std::abs(x - hi) <= region.eps || (period > 0.0 && std::abs(x + period - hi) <= region.eps))))
                 return true;
         }
         return false;
@@ -3193,7 +3200,7 @@ struct Filler {
         const int ia = c.face_a, ib = c.face_b;
         const Point q = c.world->point_at(t);
         for (int side : {0, 1}) {
-            if (!section_left_bound(c, t, side))
+            if (!section_on_bound(c, t, side, false))
                 continue;
             const Face& other = ds.faces[side ? ia : ib];
             const Surface& so = ds.surface_of(other);
@@ -3281,7 +3288,9 @@ struct Filler {
         const Curve& w = *c.world;
         const auto [t0, t1] = w.domain();
         const size_t made = ds.vertices.size();
+        const Surface::Kind ka = ds.surface_of(ds.faces[ia]).kind(), kb = ds.surface_of(ds.faces[ib]).kind();
         const bool planes = form(ds.faces[ia], ia).kind() == Surface::Kind::Plane && form(ds.faces[ib], ib).kind() == Surface::Kind::Plane;
+        const bool closed_cut = w.kind() != Curve::Kind::Nurbs || (ka >= Surface::Kind::Plane && ka <= Surface::Kind::Torus && kb >= Surface::Kind::Plane && kb <= Surface::Kind::Torus);
         const auto valid = [&](double t) { return ds.faces[ia].region.state(c.pcurve_a->point_at(t)) >= 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(t)) >= 0; };
         const auto deep = [&](double t, bool cross) {
             double next = t0 + t1 - t;
@@ -3301,11 +3310,16 @@ struct Filler {
                 return false;
             if (planes)
                 return true;
-            const bool left_a = section_left_bound(c, t, 0), left_b = section_left_bound(c, t, 1);
-            const bool off = !left_a && !left_b, both = left_a && left_b;
-            if (w.kind() == Curve::Kind::Nurbs)
-                return off || (!held_end(t) && deep(t, true) && (both || !section_crease(c, t)));
-            return !both && deep(t, !off);
+            const bool bound_a = section_on_bound(c, t, 0, false), bound_b = section_on_bound(c, t, 1, false);
+            const bool any_bound = bound_a || bound_b, both_bounds = bound_a && bound_b;
+            if (!closed_cut && !any_bound)
+                return true;
+            if (w.kind() == Curve::Kind::Nurbs && any_bound && held_end(t))
+                return false;
+            const bool widened_a = section_on_bound(c, t, 0, true), widened_b = section_on_bound(c, t, 1, true);
+            if (closed_cut)
+                return (!widened_a || !widened_b) && deep(t, any_bound);
+            return deep(t, true) && ((!widened_a && !widened_b) || both_bounds || !section_crease(c, t));
         };
         if (ends(t0)) {
             const int v = ds.add_vertex(w.point_at(t0), c.tolerance);
