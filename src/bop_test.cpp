@@ -9,8 +9,10 @@
 #include "brep_sew.h"
 #include "brep_sweep.h"
 #include "mini_test.h"
+#include "nurbssurface.h"
 #include "xform.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 using namespace laika_cpp;
@@ -2593,6 +2595,97 @@ MINI_TEST("BRep BOP", "Edge Weaving About A Face It Lies On") {
     bop::Report report;
     const BRep result = bop::apply(fitted, brep_sweep::extrude(arch(), Vector(0, 0, 3)), bop::Operation::Intersection, 0.0, &report);
     MINI_CHECK(report.failure.empty() && result.face_count() == 6 && result.edge_count() == 12 && result.vertex_count() == 8);
+}
+
+MINI_TEST("BRep BOP", "Section Walk Ending On An Edge That Weaves About The Other Face") {
+    // The rim of a hawse bridge was fitted to the bore it sits in: it weaves about the bore's wall by up to fifty tolerances and crosses it more often than the edge search finds. Each wall of the bridge rises from the rim and its section with the bore ends where it leaves the wall across the rim, at a vertex on it: the piece of the section up to that vertex runs along a block of the rim without ending with it, and is that block, so the bore is cut all along the rim.
+    // The rim, a cubic of twenty Bezier arcs, and the bore, as the hull of integration/benchy has them
+    const std::array<double, 21> knots = {0.0028552414484220002, 0.003010337667828, 0.0031654338872329998, 0.003320530106638, 0.0034756263260439998, 0.0036307225454490001, 0.0037858187648539998, 0.003940914984259, 0.0040184630939620004, 0.0040960112036649999, 0.0041735593133670002, 0.0042511074230699997, 0.004328655532773, 0.0044062036424750003, 0.0045612998618810002, 0.0047163960812859999, 0.0047939441909890003, 0.0048714923006909997, 0.0050265885200970004, 0.0051816847395020002, 0.005336780958907};
+    const std::array<std::array<double, 3>, 42> cvs = {{
+        {23.457756526728001, -5.178609108821, 19.108817960938001},
+        {23.480088949251002, -5.1503334433700001, 19.089802260510002},
+        {23.503811502893999, -5.1205402903059998, 19.071090893861001},
+        {23.554447543944999, -5.0575505229550002, 19.034760107657},
+        {23.581362961698002, -5.0243512641940002, 19.017138718291001},
+        {23.638804834148999, -4.9542119037830004, 18.983663613867002},
+        {23.669332646476001, -4.9172698887769997, 18.967808706970001},
+        {23.734399064487999, -4.8393828738210001, 18.938769396287999},
+        {23.768938361402, -4.7984373996979999, 18.925587743996999},
+        {23.842237790494998, -4.7125604203920002, 18.903076766001998},
+        {23.881004758764, -4.6676218886190002, 18.893751297005},
+        {23.962657262076, -4.5741804141419999, 18.880328162198001},
+        {24.005550923693999, -4.5256704856600001, 18.876240709838999},
+        {24.094802120571, -4.426142817223, 18.874666219333001},
+        {24.141162933539, -4.3751252734800001, 18.877196102212999},
+        {24.212245855559999, -4.2980871531830003, 18.886658313400002},
+        {24.23619079569, -4.272328537071, 18.890751856944},
+        {24.284339860266002, -4.2209368238270004, 18.900851752607998},
+        {24.308543392341001, -4.1953044483999999, 18.906858313330002},
+        {24.356940125329999, -4.1444646348059999, 18.920749307497001},
+        {24.381132588128999, -4.119258009618, 18.928633605984},
+        {24.429232703008999, -4.0695583364949997, 18.946174274701001},
+        {24.453139661264998, -4.0450659803180002, 18.955830186124},
+        {24.500412971962, -3.9970478961050002, 18.976747011034},
+        {24.523778846540999, -3.9735225730080002, 18.988007274868998},
+        {24.569752441218, -3.9276378383189998, 19.011922387548001},
+        {24.592359973238, -3.9052785001229999, 19.024576570032},
+        {24.658793535261001, -3.8401554761769998, 19.064282220816999},
+        {24.701206609962998, -3.7993722922919999, 19.093068971293},
+        {24.78154998106, -3.7234785529060002, 19.153447162005001},
+        {24.819489200157001, -3.6883561014759998, 19.185031246933001},
+        {24.872981676083, -3.6397246992949999, 19.233373754921001},
+        {24.890247232061999, -3.6241856947610001, 19.249652278406},
+        {24.923674789427999, -3.5943857273419999, 19.282390567774002},
+        {24.939837681726001, -3.5801238486160001, 19.298850648479},
+        {24.986788274312001, -3.5390943950959999, 19.348379033766001},
+        {25.016021567357999, -3.5140958622539999, 19.381572072429002},
+        {25.070804087831, -3.4681493462650002, 19.447666179178999},
+        {25.096355382052, -3.4471996251419998, 19.480569844463002},
+        {25.144248093279, -3.4087269889109999, 19.545708126049998},
+        {25.166591010739999, -3.391203065395, 19.577945640374001},
+        {25.187551847868001, -3.3751185898910001, 19.609752163806998}}};
+    NurbsCurve rim(3, false, 4, 42);
+    rim.m_nurbsknot.clear();
+    for (size_t i = 0; i < knots.size(); ++i)
+        rim.m_nurbsknot.insert(rim.m_nurbsknot.end(), i == 0 || i + 1 == knots.size() ? 3 : 2, knots[i]);
+    for (int i = 0; i < 42; ++i)
+        rim.set_cv(i, Point(cvs[i][0], cvs[i][1], cvs[i][2]));
+    const auto ruled = [](const NurbsCurve& c0, const NurbsCurve& c1) {
+        NurbsSurface s;
+        s.create_raw(3, false, c0.order(), 2, c0.cv_count(), 2);
+        s.m_nurbsknot[0] = c0.m_nurbsknot;
+        s.m_nurbsknot[1] = {0.0, 1.0};
+        for (int i = 0; i < c0.cv_count(); ++i) {
+            s.set_cv(i, 0, c0.get_cv(i));
+            s.set_cv(i, 1, c1.get_cv(i));
+        }
+        return s;
+    };
+    const auto shifted = [](NurbsCurve c, const Vector& d) {
+        c.transform(Xform::translation(d[0], d[1], d[2]));
+        return c;
+    };
+    const Vector up(-0.8616206572830516, 0, 2.8736057215531713), in(0, 1, 0);
+    const NurbsSurface wall = ruled(rim, shifted(rim, up));
+    std::vector<BRep> sheets = {brep_sew::face(wall, 1e-6), brep_sew::face(ruled(shifted(rim, in), shifted(rim, in + up)), 1e-6), brep_sew::face(ruled(rim, shifted(rim, in)), 1e-6), brep_sew::face(ruled(shifted(rim, up), shifted(rim, up + in)), 1e-6)};
+    for (double u : {knots.front(), knots.back()}) {
+        const NurbsCurve rail = wall.iso_curve(1, u);
+        sheets.push_back(brep_sew::face(ruled(rail, shifted(rail, in)), 1e-6));
+    }
+    const BRep bridge = brep_sew::solid(sheets, 1e-5);
+    const Vector axis(0.7071067811866493, -0.6984011233336535, -0.11061587104094556), origin = Vector(24.198656672801327, -4.574626653109219, 20.86803163687767) - axis * 3.0;
+    BRep bore = BRep::create_cylinder(2.0, 6.0);
+    bore.transform(Xform::rotation(Vector(0, 0, 1).cross(axis).normalized(), std::acos(axis[2])));
+    bore.transform(Xform::translation(origin[0], origin[1], origin[2]));
+    std::array<double, 3> volumes{};
+    for (bop::Operation operation : {bop::Operation::Union, bop::Operation::Intersection, bop::Operation::Difference}) {
+        bop::Report report;
+        const BRep result = bop::apply(bridge, bore, operation, 0.0, &report);
+        MINI_CHECK(report.failure.empty() && report.solid);
+        volumes[static_cast<int>(operation)] = result.volume_exact(1e-7);
+    }
+    const double whole = bore.volume_exact(1e-7), part = bridge.volume_exact(1e-7), outside = volumes[static_cast<int>(bop::Operation::Difference)];
+    MINI_CHECK(outside > 0.3 && outside < 0.4 && std::abs(volumes[static_cast<int>(bop::Operation::Union)] - whole - outside) < 1e-5 && std::abs(volumes[static_cast<int>(bop::Operation::Intersection)] - part + outside) < 1e-5);
 }
 
 MINI_TEST("BRep BOP", "Edge Rising A Few Tolerances Off A Face It Lies On") {
