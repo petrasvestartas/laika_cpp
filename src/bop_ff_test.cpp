@@ -927,3 +927,22 @@ MINI_TEST("Bop FF", "Symmetric Step Over Saddle Retries Off Perpendicular Branch
             north += c.curve.point_at(t).distance(Point(0.305627, 205.2789, 57.249184)) < 1e-4;
     MINI_CHECK(north == 1);
 }
+
+MINI_TEST("Bop FF", "A Section That Ends Inside A Rim Both Sheets Share Cuts It") {
+    // 00281040_fillet_16 against its copy turned 5 degrees: two sheets z = y^2 g(x) on one rim y = 0, along which they touch, whose g cross at x = 5. Their section x = 5 runs from where their far edges cross down to the rim and ends there on the bounds of both, inside the common block of the rims. No pave holds that end: PutBoundPaveOnCurve puts a vertex there, and the rims are cut at it.
+    const auto sheet = [](double g0, double g1) {
+        BRep b = patch(NurbsSurface::create(false, false, 1, 2, 2, 3, {{0, 0, 0}, {0, 2.5, 0}, {0, 5, 25 * g0}, {10, 0, 0}, {10, 2.5, 0}, {10, 5, 25 * g1}}));
+        b.add_solid({{b.add_shell({{0, BRepOrientation::Forward}}), BRepOrientation::Forward}});
+        return b;
+    };
+    const BRep a = sheet(0.1, 0.3), b = sheet(0.3, 0.1);
+    const bop::DS ds = bop::fill(a, b, 0.0);
+    const std::vector<int>&rim_a = ds.edges[0].blocks, &rim_b = ds.edges[4].blocks, &piece = ds.faces[0].sc_blocks;
+    MINI_CHECK(rim_a.size() == 2 && rim_b.size() == 2 && ds.blocks[rim_a[0]].common >= 0 && ds.blocks[rim_a[1]].common >= 0);
+    MINI_CHECK(piece.size() == 1 && ds.faces[1].sc_blocks == piece);
+    const auto at = [&](const bop::Pave& p) { return ds.vertices[ds.real(p.vertex)].point; };
+    for (int k : piece) {
+        const bop::PaveBlock& block = ds.blocks[k];
+        MINI_CHECK(std::min(at(block.first).distance(Point(5, 0, 0)) + at(block.last).distance(Point(5, 5, 5)), at(block.last).distance(Point(5, 0, 0)) + at(block.first).distance(Point(5, 5, 5))) < 1e-6);
+    }
+}

@@ -3222,13 +3222,21 @@ struct Filler {
             return ds.faces[ia].region.state(c.pcurve_a->point_at(mid)) > 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(mid)) > 0
                 && !(cross && ((section_crease(c, t) && section_crease(c, mid)) || bound_covered_to_pave(c, t)));
         };
+        const auto held_end = [&](double t) {
+            return std::any_of(c.paves.begin(), c.paves.end(), [&](const Pave& p) {
+                return at(p.vertex).distance(w.point_at(t)) <= 2.0 * (std::max(tol(p.vertex), extended_reach(p.vertex, ia, ib, 0)) + c.tolerance + ds.fuzzy);
+            });
+        };
         const auto ends = [&](double t) {
             if (section_near_pave(c, t) || !section_inside(c, ia, ib, t, t0 + t1 - t) || !valid(t))
                 return false;
             if (planes)
                 return true;
-            const bool off = !section_left_bound(c, t, 0) && !section_left_bound(c, t, 1);
-            return w.kind() == Curve::Kind::Nurbs ? off : (!section_left_bound(c, t, 0) || !section_left_bound(c, t, 1)) && deep(t, !off);
+            const bool left_a = section_left_bound(c, t, 0), left_b = section_left_bound(c, t, 1);
+            const bool off = !left_a && !left_b, both = left_a && left_b;
+            if (w.kind() == Curve::Kind::Nurbs)
+                return off || (!held_end(t) && deep(t, true) && (both || !section_crease(c, t)));
+            return !both && deep(t, !off);
         };
         if (ends(t0)) {
             const int v = ds.add_vertex(w.point_at(t0), c.tolerance);
