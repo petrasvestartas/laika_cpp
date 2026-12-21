@@ -2691,4 +2691,35 @@ namespace laika_cpp {
         MINI_CHECK(worst < 1e-7);
     }
 
+    MINI_TEST("BRep", "Thin Torus Band Sharing Closed Edge With Reversed Cylinder Grid") {
+        const double pi = Tolerance::PI, two_pi = 2.0 * pi, R = 32.55, r = 0.3;
+        const double v0 = -pi + 0.024, v1 = -0.5 * pi - 0.024;
+        const double r0 = R + r * std::cos(v0), x0 = -r * std::sin(v0), r1 = R + r * std::cos(v1), x1 = -r * std::sin(v1);
+        BRep b;
+        const Surface cyl = Surface::cylinder(Point(x0, 0, 0), Vector(1, 0, 0), Vector(0, 0, 1), r0, {0.0, two_pi, -3.0, 0.0});
+        const Surface tor = Surface::torus(Point(0, 0, 0), Vector(-1, 0, 0), Vector(0, 0, 1), R, r, {0.0, two_pi, -pi, -0.5 * pi});
+        const int s_cyl = b.add_surface(cyl), s_tor = b.add_surface(tor);
+        const int vb = b.add_vertex(cyl.point_at(two_pi, -3.0)), vm = b.add_vertex(tor.point_at(0.0, v0)), vt = b.add_vertex(tor.point_at(0.0, v1));
+        const int e_bot = b.add_edge(b.add_curve_3d(Curve::circle(Point(x0 - 3.0, 0, 0), Vector(0, 0, 1), Vector(0, 1, 0), r0, 0.0, two_pi)), vb, vb);
+        const int e_cs = b.add_edge(b.add_curve_3d(Curve::line(cyl.point_at(two_pi, -3.0), cyl.point_at(two_pi, 0.0))), vb, vm);
+        const int e_mid = b.add_edge(b.add_curve_3d(Curve::circle(Point(x0, 0, 0), Vector(0, 0, 1), Vector(0, 1, 0), r0, 0.0, two_pi)), vm, vm);
+        const int e_ts = b.add_edge(b.add_curve_3d(Curve::circle(Point(0, 0, R), Vector(0, 0, 1), Vector(-1, 0, 0), r, v0, v1)), vm, vt);
+        const int e_top = b.add_edge(b.add_curve_3d(Curve::circle(Point(x1, 0, 0), Vector(0, 0, 1), Vector(0, 1, 0), r1, 0.0, two_pi)), vt, vt);
+        b.add_pcurve(e_bot, s_cyl, b.add_curve_2d(Curve2d::line(two_pi, -3.0, 0.0, -3.0)));
+        b.add_pcurve(e_cs, s_cyl, b.add_curve_2d(Curve2d::line(two_pi, -3.0, two_pi, 0.0)), b.add_curve_2d(Curve2d::line(0.0, -3.0, 0.0, 0.0)));
+        b.add_pcurve(e_mid, s_cyl, b.add_curve_2d(Curve2d::line(two_pi, 0.0, 0.0, 0.0)));
+        b.add_pcurve(e_mid, s_tor, b.add_curve_2d(Curve2d::line(0.0, v0, two_pi, v0)));
+        b.add_pcurve(e_ts, s_tor, b.add_curve_2d(Curve2d::line(two_pi, v0, two_pi, v1)), b.add_curve_2d(Curve2d::line(0.0, v0, 0.0, v1)), {0.0, v1 - v0}, {0.0, v1 - v0});
+        b.add_pcurve(e_top, s_tor, b.add_curve_2d(Curve2d::line(0.0, v1, two_pi, v1)));
+        const int f_cyl = b.add_face(s_cyl, {{b.add_wire({{e_cs, BRepOrientation::Forward}, {e_mid, BRepOrientation::Forward}, {e_cs, BRepOrientation::Reversed}, {e_bot, BRepOrientation::Reversed}}), BRepOrientation::Forward}});
+        const int f_tor = b.add_face(s_tor, {{b.add_wire({{e_mid, BRepOrientation::Forward}, {e_ts, BRepOrientation::Forward}, {e_top, BRepOrientation::Reversed}, {e_ts, BRepOrientation::Reversed}}), BRepOrientation::Forward}});
+        b.add_shell({{f_cyl, BRepOrientation::Forward}, {f_tor, BRepOrientation::Forward}});
+        b.update_tolerances();
+        MINI_CHECK(b.is_valid());
+        const double exact_area = two_pi * r * (R * (v1 - v0) + r * (std::sin(v1) - std::sin(v0)));
+        const std::vector<Mesh> fm = b.face_meshes();
+        MINI_CHECK(fm.size() == 2 && !fm[1].face.empty() && fm[1].face.size() < 8000);
+        MINI_CHECK(std::abs(fm[1].area() - exact_area) < 0.2 * exact_area);
+    }
+
 } // namespace laika_cpp

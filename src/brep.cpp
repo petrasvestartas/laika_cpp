@@ -1187,6 +1187,8 @@ std::vector<std::pair<double, Point>> grid_side_points(
     const std::pair<double, double> dv = srf.domain(1);
     const double utol = (du.second - du.first) * 0.001;
     const double vtol = (dv.second - dv.first) * 0.001;
+    const bool closed_u = srf.is_closed(0);
+    const bool closed_v = srf.is_closed(1);
     std::vector<std::pair<double, Point>> pts;
 
     for (const std::pair<const size_t, VertexData>& entry : grid.vertex) {
@@ -1197,14 +1199,21 @@ std::vector<std::pair<double, Point>> grid_side_points(
         if (iu == vd.attributes.end() || iv == vd.attributes.end())
             continue;
 
-        if ((at_v0 && std::abs(iv->second - dv.first) < vtol * 0.1) || (at_v1 && std::abs(iv->second - dv.second) < vtol * 0.1))
+        if ((at_v0 && std::abs(iv->second - dv.first) < vtol * 0.1)
+            || (at_v1 && (std::abs(iv->second - dv.second) < vtol * 0.1 || (closed_v && std::abs(iv->second - dv.first) < vtol * 0.1))))
             pts.push_back({iu->second, vd.position()});
-        else if ((at_u0 && std::abs(iu->second - du.first) < utol * 0.1) || (at_u1 && std::abs(iu->second - du.second) < utol * 0.1))
+        else if ((at_u0 && std::abs(iu->second - du.first) < utol * 0.1)
+            || (at_u1 && (std::abs(iu->second - du.second) < utol * 0.1 || (closed_u && std::abs(iu->second - du.first) < utol * 0.1))))
             pts.push_back({iv->second, vd.position()});
     }
 
     std::sort(pts.begin(), pts.end(), parameter_less);
     pts.erase(std::unique(pts.begin(), pts.end(), parameter_equal), pts.end());
+
+    if (!pts.empty() && (at_v0 || at_v1) && closed_u && std::abs(pts.front().first - du.first) < utol * 0.1 && std::abs(pts.back().first - du.second) >= utol * 0.1)
+        pts.push_back({du.second, pts.front().second});
+    else if (!pts.empty() && (at_u0 || at_u1) && closed_v && std::abs(pts.front().first - dv.first) < vtol * 0.1 && std::abs(pts.back().first - dv.second) >= vtol * 0.1)
+        pts.push_back({dv.second, pts.front().second});
 
     return pts;
 }
