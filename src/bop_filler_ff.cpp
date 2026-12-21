@@ -1077,8 +1077,9 @@ int Filler::existing_block(const PaveBlock& block, bool bounds) const {
             const double fat = (same_ends ? std::max({tol(block.first.vertex), tol(block.last.vertex), tol(old.first.vertex), tol(old.last.vertex)}) : std::max(tol(old.first.vertex), tol(old.last.vertex))) + ds.fuzzy;
             double reach = ds.block_tolerance(old) + c.tolerance + ds.fuzzy;
             // Most blocks lie farther off than the most any of them may.
-            const double off = off_block(old, mid);
-            if (off > std::max({std::max(reach, fat) * (in_both ? 2.0 : 1.0), same_ends || strip ? 1e-3 : 0.0, in_both ? held : 0.0}))
+            const double limit = std::max({std::max(reach, fat) * (in_both ? 2.0 : 1.0), same_ends || strip ? 1e-3 : 0.0, in_both ? held : 0.0});
+            const double off = off_block(old, mid, limit);
+            if (off > limit)
                 continue;
             bool shared = old.common >= 0;
             for (const Face& g : ds.faces)
@@ -1100,8 +1101,8 @@ int Filler::existing_block(const PaveBlock& block, bool bounds) const {
             const auto in_span = [&](const Point& p, double ptol) {
                 double t = oc.kind() != Curve::Kind::Nurbs ? parameter(oc, p, lo, hi) : oc.closest_parameter(p);
                 if (oc.kind() == Curve::Kind::Nurbs && (t < lo || t > hi)) {
-                    NurbsCurve piece = oc.nurbs();
-                    if (!piece.trim(lo, hi))
+                    NurbsCurve piece;
+                    if (!curve_intersection::trimmed_piece(oc.nurbs(), lo, hi, piece))
                         return false;
                     t = piece.closest_parameter(p);
                 }

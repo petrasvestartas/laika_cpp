@@ -900,7 +900,10 @@ void Filler::put_se_in_other_faces() {
                     continue;
                 const Point p_mid = c.point_at(mid);
                 const std::vector<int> existing = face_blocks(f);
-                if (std::any_of(existing.begin(), existing.end(), [&](int eb) { return off_block(ds.blocks[eb], p_mid) <= btol + ds.block_tolerance(ds.blocks[eb]) + ds.fuzzy + check; }))
+                if (std::any_of(existing.begin(), existing.end(), [&](int eb) {
+                        const double lim = btol + ds.block_tolerance(ds.blocks[eb]) + ds.fuzzy + check;
+                        return off_block(ds.blocks[eb], p_mid, lim) <= lim;
+                    }))
                     continue;
                 f.in_blocks.push_back(sb);
                 ds.pcurves[{sb, fid}] = owned(project(c, block.first.t, block.last.t, s));

@@ -2,6 +2,7 @@
 #include "bop_builder_face.h"
 #include "bop_ds.h"
 #include "bop_ff.h"
+#include "bop_filler_internal.h"
 #include "brep_area.h"
 #include "brep_check.h"
 #include "brep_fillet.h"
@@ -13,6 +14,7 @@
 #include "xform.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 
 using namespace laika_cpp;
@@ -3241,4 +3243,40 @@ MINI_TEST("BRep BOP", "Winding Classification Uses Unwelded Coarse Face Meshes")
     const bool by_winding = std::any_of(report.log.begin(), report.log.end(), [](const std::string& l) { return l == "classified by winding number"; });
     MINI_CHECK(by_winding && report.solid && report.failure.empty());
     MINI_CHECK(!outer.has_mesh() && std::abs(brep_measure::volume(result, 1e-5) - 8.0) < 1e-3);
+}
+
+MINI_TEST("BRep BOP", "Many Span High Degree Edges Prune Off Block Queries") {
+    std::vector<Point> pts;
+    for (int i = 0; i < 200; ++i) {
+        const double s = static_cast<double>(i) / 199.0;
+        pts.push_back(Point(100.0 * s, std::sin(12.0 * s), std::cos(12.0 * s)));
+    }
+    BRep brep;
+    const int ci = brep.add_curve_3d(Curve(NurbsCurve::create(false, 9, pts)));
+    const auto [t0, t1] = brep.m_curves_3d[ci].domain();
+    const int v0 = brep.add_vertex(brep.m_curves_3d[ci].point_at(t0), 1e-7);
+    const int v1 = brep.add_vertex(brep.m_curves_3d[ci].point_at(t1), 1e-7);
+    brep.add_edge(ci, v0, v1, 1e-7);
+
+    bop::DS ds;
+    bop::detail::Filler filler{ds};
+    filler.init(brep, brep);
+    std::vector<Point> mids;
+    for (int i = 0; i < 200; ++i) {
+        const double a = t0 + (t1 - t0) * i / 200.0;
+        const double b = t0 + (t1 - t0) * (i + 1) / 200.0;
+        const int va = ds.add_vertex(brep.m_curves_3d[ci].point_at(a), 1e-7);
+        const int vb = ds.add_vertex(brep.m_curves_3d[ci].point_at(b), 1e-7);
+        ds.blocks.push_back({0, -1, {va, a}, {vb, b}, -1, 1e-7});
+        mids.push_back(brep.m_curves_3d[ci].point_at(0.5 * (a + b)));
+    }
+
+    const auto start = std::chrono::steady_clock::now();
+    int hits = 0;
+    for (int i = 0; i < 200; ++i)
+        for (int j = 0; j < 200; ++j)
+            hits += filler.on_block(ds.blocks[i], mids[j], 1e-4) ? 1 : 0;
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    MINI_CHECK(hits == 200);
+    MINI_CHECK(ms < 100.0);
 }

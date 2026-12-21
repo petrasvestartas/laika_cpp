@@ -192,8 +192,8 @@ struct Filler {
     template <class Held> void tolerant_ef(int e, int fid, double tolerance, const curve_surface_intersection::Result& exact, const Held& held);
     void make_blocks();
     std::pair<int, int> key(const PaveBlock& b) const { return ds.block_key(b); }
-    double off_block(const PaveBlock& b, const Point& p) const { return ds.off_block(b, p); }
-    bool on_block(const PaveBlock& b, const Point& p, double tolerance) const { return off_block(b, p) <= tolerance; }
+    double off_block(const PaveBlock& b, const Point& p, double within = 1e300) const { return ds.off_block(b, p, within); }
+    bool on_block(const PaveBlock& b, const Point& p, double tolerance) const { return off_block(b, p, tolerance) <= tolerance; }
     bool coincide(const PaveBlock& a, const PaveBlock& b, double tolerance) const;
     void join(int a, int b);
     bool alike(const PaveBlock& a, const PaveBlock& b, double s = 0.5) const;

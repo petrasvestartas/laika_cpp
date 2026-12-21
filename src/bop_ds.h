@@ -217,8 +217,8 @@ struct DS {
     /// The pcurve of a piece [t0, t1] of an operand's edge on one of its faces, as the face's wire uses it: the edge's own pcurve and the matching range
     Span edge_pcurve(const Edge& e, int local_face, BRepOrientation orientation, double t0, double t1) const;
     Point block_point(const PaveBlock& b, double s) const;
-    /// How far a point lies from a block, between its paves
-    double off_block(const PaveBlock& b, const Point& p) const;
+    /// How far a point lies from a block, between its paves; above `within` when its active control hull clears the point by more
+    double off_block(const PaveBlock& b, const Point& p, double within = 1e300) const;
     double block_tolerance(const PaveBlock& b) const { return std::max(b.tolerance, b.edge >= 0 ? edges[b.edge].tolerance : curves[b.curve].tolerance); }
     /// A block whose ends became one vertex that covers it: no edge of the result
     bool micro(const PaveBlock& b) const { return b.first.vertex == b.last.vertex && block_point(b, 0.5).distance(vertices[b.first.vertex].point) <= vertices[b.first.vertex].tolerance + block_tolerance(b); }

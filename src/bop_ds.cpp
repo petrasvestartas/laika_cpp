@@ -1,6 +1,9 @@
 #include "bop_ds.h"
+#include "curve_intersection.h"
+#include "nurbsknot.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 
 namespace laika_cpp::bop {
@@ -430,18 +433,47 @@ Point DS::block_point(const PaveBlock& b, double s) const {
     return block_curve(b).point_at(b.first.t + s * (b.last.t - b.first.t));
 }
 
-double DS::off_block(const PaveBlock& b, const Point& p) const {
+double DS::off_block(const PaveBlock& b, const Point& p, double within) const {
     if (degenerated(b))
         return 1e300;
     const Curve& c = block_curve(b);
     const double lo = std::min(b.first.t, b.last.t), hi = std::max(b.first.t, b.last.t);
     if (c.kind() != Curve::Kind::Nurbs)
         return c.point_at(parameter(c, p, lo, hi)).distance(p);
+    const NurbsCurve& nc = c.nurbs();
+    if (lo < hi && within < 1e300 && nc.cv_count() >= nc.order()) {
+        const int s0 = nurbsknot::find_span(nc.order(), nc.cv_count(), nc.m_nurbsknot, std::nextafter(lo, hi));
+        const int s1 = nurbsknot::find_span(nc.order(), nc.cv_count(), nc.m_nurbsknot, std::nextafter(hi, lo));
+        const int last = std::min(nc.cv_count() - 1, s1 + nc.order() - 1);
+        xyz box_lo = nc.control(s0), box_hi = box_lo;
+        bool positive = true;
+        for (int i = s0; i <= last && positive; ++i) {
+            const double w = nc.weight(i);
+            const xyz q = nc.control(i);
+            positive = w > 0.0 && std::isfinite(w) && std::isfinite(q[0] + q[1] + q[2]);
+            for (int d = 0; d < 3; ++d) {
+                box_lo[d] = std::min(box_lo[d], q[d]);
+                box_hi[d] = std::max(box_hi[d], q[d]);
+            }
+        }
+        if (positive) {
+            const double scale = 64.0 * std::numeric_limits<double>::epsilon() *
+                std::max({std::abs(box_lo[0]), std::abs(box_hi[0]), std::abs(box_lo[1]), std::abs(box_hi[1]), std::abs(box_lo[2]), std::abs(box_hi[2])});
+            const double lim = within + scale;
+            double d2 = 0.0;
+            for (int d = 0; d < 3; ++d) {
+                const double gap = p[d] < box_lo[d] ? box_lo[d] - p[d] : p[d] > box_hi[d] ? p[d] - box_hi[d] : 0.0;
+                d2 += gap * gap;
+            }
+            if (d2 > lim * lim)
+                return 1e300;
+        }
+    }
     double t = c.closest_parameter(p);
     if (t < lo || t > hi) {
         // A closest point outside the range may still have a near twin inside it on a closed curve.
-        NurbsCurve piece = c.nurbs();
-        if (!piece.trim(lo, hi))
+        NurbsCurve piece;
+        if (!curve_intersection::trimmed_piece(nc, lo, hi, piece))
             return 1e300;
         t = piece.closest_parameter(p);
         return piece.point_at(t).distance(p);

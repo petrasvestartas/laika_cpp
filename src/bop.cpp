@@ -775,7 +775,7 @@ struct Builder {
                     double nearest = 1e300;
                     for (int f : {c.face_a, c.face_b})
                         for (const EdgeUse& u : uses[f])
-                            nearest = std::min(nearest, ds.off_block(ds.blocks[u.image], p));
+                            nearest = std::min(nearest, ds.off_block(ds.blocks[u.image], p, nearest));
                     off = std::max(off, nearest);
                 }
                 area += 0.5 * off * off;
