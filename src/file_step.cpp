@@ -6782,9 +6782,9 @@ public:
             }
         }
 
-        // A tolerance from a fit the edge no longer has: what its pcurves miss it by now, between the samples too.
+        // A tolerance from a fit the edge no longer has, once it has its analytic curve: what its pcurves miss it by now, between the samples too.
         for (size_t i = 0; i < brep.m_edges.size(); ++i)
-            if (BRepEdge& e = brep.m_edges[i]; !e.degenerated && e.tolerance > 1.001 * brep_check::deviation(brep, (int)i) + 1e-7)
+            if (BRepEdge& e = brep.m_edges[i]; e.curve_3d_index >= 0 && brep.m_curves_3d[e.curve_3d_index].kind() != Curve::Kind::Nurbs && !e.degenerated && e.tolerance > 1.001 * brep_check::deviation(brep, (int)i) + 1e-7)
                 e.tolerance = std::max(line_gaps[std::abs(ids.edges[i])], brep_check::deviation(brep, (int)i, 4096));
 
         bool current = false;
