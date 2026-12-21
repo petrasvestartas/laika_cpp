@@ -334,19 +334,18 @@ Side make_side_from_box(const BRep& brep, int face, const std::array<double, 4>&
             side.closed[d] = form.period(d) > 0.0 ? box[2 * d + 1] - box[2 * d] >= form.period(d) * (1.0 - 1e-9)
                                                   : box[2 * d] <= domain.first && box[2 * d + 1] >= domain.second && side.full->is_closed(d);
         }
-        side.surface = side.form.nurbs();
+        side.surface = side.form.nurbs().bare();
         side.has_surface = true;
         side.box = box;
         side.implicit = analytic_implicit(form);
     } else {
-        side.surface = *side.full;
+        side.surface = side.full->bare();
         side.has_surface = true;
         for (int d = 0; d < 2; ++d) {
             const std::pair<double, double> domain = side.full->domain(d);
             const bool whole = box[2 * d] <= domain.first && box[2 * d + 1] >= domain.second;
-            NurbsSurface trimmed = side.surface;
-            if (!whole && trimmed.trim(d, {box[2 * d], box[2 * d + 1]}))
-                side.surface = trimmed;
+            if (NurbsSurface trimmed; !whole && side.surface.trimmed_bare(d, {box[2 * d], box[2 * d + 1]}, trimmed))
+                side.surface = std::move(trimmed);
             side.box[2 * d] = side.surface.domain(d).first;
             side.box[2 * d + 1] = side.surface.domain(d).second;
             side.closed[d] = whole && side.full->is_closed(d);

@@ -159,19 +159,18 @@ NurbsSurface patch(const Surface& form, const Region& region) {
                 a = std::max(a, -0.5 * Tolerance::PI), b = std::min(b, 0.5 * Tolerance::PI);
             cut.set_domain(d, a, b);
         }
-        return cut.nurbs();
+        return cut.nurbs().bare();
     }
     const NurbsSurface& s = form.nurbs();
-    NurbsSurface result = s;
+    NurbsSurface result = s.bare();
     for (int d = 0; d < 2; ++d) {
         const auto [lo, hi] = s.domain(d);
         const double pad = 0.02 * (region.hi[d] - region.lo[d]) + 1e-9 * (hi - lo);
         const double a = std::max(lo, region.lo[d] - pad), b = std::min(hi, region.hi[d] + pad);
         if (region.loops.empty() || region.lo[d] < lo - pad || region.hi[d] > hi + pad || b - a >= (1 - 1e-9) * (hi - lo) || b <= a)
             continue;
-        NurbsSurface cut = result;
-        if (cut.trim(d, {a, b}))
-            result = cut;
+        if (NurbsSurface cut; result.trimmed_bare(d, {a, b}, cut))
+            result = std::move(cut);
     }
     return result;
 }

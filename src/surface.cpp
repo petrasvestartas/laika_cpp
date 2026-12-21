@@ -149,8 +149,8 @@ bool Surface::set_domain(int dir, double t0, double t1) {
     if (!(t0 < t1) || dir < 0 || dir > 1)
         return false;
     if (m_kind == Kind::Nurbs) {
-        NurbsSurface trimmed = *m_nurbs;
-        if (!trimmed.trim(dir, {t0, t1}))
+        NurbsSurface trimmed;
+        if (!m_nurbs->trimmed_bare(dir, {t0, t1}, trimmed))
             return false;
         m_nurbs = std::make_shared<const NurbsSurface>(std::move(trimmed));
     } else
@@ -324,7 +324,7 @@ void Surface::transform(const Xform& xform) {
     double s = Curve::similarity(xform);
     const bool flat = m_kind == Kind::Plane && std::abs(x.dot(y)) <= 1e-12 * x.magnitude() * y.magnitude() && x.magnitude() > 0.0 && y.magnitude() > 0.0;
     if (m_kind == Kind::Nurbs || (!(s > 0.0) && !flat)) {
-        NurbsSurface moved = nurbs();
+        NurbsSurface moved = nurbs().bare();
         moved.transform(xform);
         *this = Surface(moved);
         return;
@@ -354,7 +354,7 @@ Surface Surface::transformed(const Xform& xform) const {
 
 void Surface::reverse(int dir) {
     if (m_kind == Kind::Nurbs) {
-        NurbsSurface reversed = *m_nurbs;
+        NurbsSurface reversed = m_nurbs->bare();
         reversed.reverse(dir);
         m_nurbs = std::make_shared<const NurbsSurface>(std::move(reversed));
         return;

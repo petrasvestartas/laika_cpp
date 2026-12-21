@@ -82,7 +82,7 @@ inline Recognised* recognised(const NurbsSurface& surface, double tolerance) {
     add(key, &tolerance, 1);
     std::unique_ptr<Recognised>& entry = Scope::active->forms[key];
     if (!entry)
-        entry = std::make_unique<Recognised>(Recognised{surface, std::nullopt});
+        entry = std::make_unique<Recognised>(Recognised{surface.bare(), std::nullopt});
     return entry.get();
 }
 

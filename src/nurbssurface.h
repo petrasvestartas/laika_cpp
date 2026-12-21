@@ -120,6 +120,9 @@ public:
     /// Return a transformed copy.
     NurbsSurface transformed(const Xform& xform) const;
 
+    /// Copy only the layout, nurbsknots and control points, without display data or a cached mesh.
+    NurbsSurface bare() const;
+
     // ═══════════════════════════════════════════════════════════════════════════
     // Initialization
     // ═══════════════════════════════════════════════════════════════════════════
@@ -390,6 +393,12 @@ public:
     /// trim on a surface known to be valid, dir 0 or 1.
     bool trim_valid(int dir, const std::pair<double, double>& domain);
 
+    /// The piece of a surface between two parameters in dir as trim leaves it, cut from the spans around them; false where the whole surface has to be trimmed.
+    bool trim_piece(int dir, const std::pair<double, double>& domain, NurbsSurface& piece) const;
+
+    /// Cut a bare piece of this surface in dir, slicing local spans via trim_piece when possible and falling back to bare().trim(dir, domain).
+    bool trimmed_bare(int dir, const std::pair<double, double>& domain, NurbsSurface& out) const;
+
     /// Approximate a normal offset with native adaptive residual checks.
     NurbsSurface offset(double distance, double tolerance = 1e-7) const;
 
@@ -498,6 +507,9 @@ private:
     /// Copy every field but the guid.
     void deep_copy_from(const NurbsSurface& src);
 
+    /// Copy display fields and geometry without the guid or cached mesh.
+    NurbsSurface without_mesh() const;
+
     /// Zero every CV, false when the layout is unset.
     bool zero_cvs();
 
@@ -548,11 +560,15 @@ private:
     /// Return two triangles through the corners tagged u and v, one when the u = 0 side is a point, one shared normal.
     Mesh mesh_planar() const;
 
-    /// Pack the CV rows across dir into one curve along dir with cv_size * cv_count(1 - dir) doubles per CV.
+    /// Pack [first, first + count) CV rows across dir into one curve along dir with cv_size * cv_count(1 - dir) doubles per CV.
+    NurbsCurve to_curve(int dir, int first, int count) const;
     NurbsCurve to_curve(int dir) const;
 
-    /// Unpack a curve made by to_curve back into this surface along dir.
-    bool from_curve(const NurbsCurve& crv, int dir);
+    /// Move packed dir-0 CVs and knots into a curve when possible, otherwise copy via to_curve(dir).
+    NurbsCurve take_curve(int dir);
+
+    /// Unpack or move a curve made by to_curve/take_curve back into this surface along dir.
+    bool from_curve(NurbsCurve&& crv, int dir);
 };
 
 } // namespace laika_cpp

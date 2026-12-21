@@ -1099,8 +1099,8 @@ const NurbsSurface* rectangle_patch(const NurbsSurface& surface, const std::arra
     for (const auto& [at, patch] : patches)
         if (at == rectangle)
             return patch ? &*patch : nullptr;
-    NurbsSurface patch = surface;
-    const bool cut = patch.trim(0, {rectangle[0], rectangle[1]}) && patch.trim(1, {rectangle[2], rectangle[3]});
+    NurbsSurface su, patch;
+    const bool cut = surface.trimmed_bare(0, {rectangle[0], rectangle[1]}, su) && su.trimmed_bare(1, {rectangle[2], rectangle[3]}, patch);
     patches.emplace_back(rectangle, cut ? std::optional<NurbsSurface>(std::move(patch)) : std::nullopt);
     return cut ? &*patches.back().second : nullptr;
 }
@@ -1151,7 +1151,7 @@ ParameterMatch parameter_match(
             if (patch)
                 parameter_diagnostic("Composition bound unresolved", part, *patch, diagnostic);
             else {
-                NurbsSurface failed = surface;
+                NurbsSurface failed = surface.bare();
                 if (failed.trim(0, {rectangle[0], rectangle[1]}))
                     failed.trim(1, {rectangle[2], rectangle[3]});
                 parameter_diagnostic("Patch extraction failed", part, failed, diagnostic);
@@ -1184,20 +1184,22 @@ bool graph_piece(
     double tolerance
 ) {
     const Point uv = pcurve.point_at(std::midpoint(pcurve.domain_start(), pcurve.domain_end()));
-    NurbsSurface patch = surface;
+    const NurbsSurface* current = &surface;
+    NurbsSurface pieces[2];
     for (int d = 0; d < 2; ++d) {
         const std::vector<double> spans = surface.get_span_vector(d);
         if (uv[d] < spans.front() || uv[d] > spans.back())
             return true;
         for (size_t i = 1; i < spans.size(); ++i)
             if (uv[d] >= spans[i - 1] && uv[d] <= spans[i]) {
-                if (!patch.trim(d, {spans[i - 1], spans[i]}))
+                if (!current->trimmed_bare(d, {spans[i - 1], spans[i]}, pieces[d]))
                     return false;
+                current = &pieces[d];
                 break;
             }
     }
     double reached = 0.0;
-    if (!certified_composition(curve, pcurve, patch, tolerance * 0.125, reached))
+    if (!certified_composition(curve, pcurve, *current, tolerance * 0.125, reached))
         return false;
     append_overlap(result, pcurve);
     return true;
@@ -1266,19 +1268,19 @@ bool least_squares(const std::array<Vector, 3>& columns, const Vector& rhs, Vect
     return solve(normal, projected, solution);
 }
 
-Vector bounded_step(const Part& part, const Vector& parameters, Vector step) {
+Vector bounded_step(const NurbsCurve& curve, const NurbsSurface& surface, const Vector& parameters, Vector step) {
     const std::array<std::pair<double, double>, 3> domains = {
-        std::pair(part.curve.domain_start(), part.curve.domain_end()), part.surface.domain(0), part.surface.domain(1)
+        std::pair(curve.domain_start(), curve.domain_end()), surface.domain(0), surface.domain(1)
     };
     const double scale = std::max({1.0, 4.0 * std::abs(step[0]), 4.0 * std::abs(step[1]), 4.0 * std::abs(step[2])});
     step = step / scale;
-    const double gap = part.curve.point_at(parameters[0]).distance(part.surface.point_at(parameters[1], parameters[2]));
+    const double gap = curve.point_at(parameters[0]).distance(surface.point_at(parameters[1], parameters[2]));
     for (int iteration = 0; iteration < 20; ++iteration) {
         Vector next;
         for (int d = 0; d < 3; ++d)
             next[d] = std::clamp(parameters[d] - step[d] * (domains[d].second - domains[d].first),
                 domains[d].first, domains[d].second);
-        const double distance = part.curve.point_at(next[0]).distance(part.surface.point_at(next[1], next[2]));
+        const double distance = curve.point_at(next[0]).distance(surface.point_at(next[1], next[2]));
         if (std::isfinite(distance) && distance < gap)
             return next;
 
@@ -1288,13 +1290,14 @@ Vector bounded_step(const Part& part, const Vector& parameters, Vector step) {
 }
 
 bool refine(
-    const Part& part,
+    const NurbsCurve& curve,
+    const NurbsSurface& surface,
     double tolerance,
     Hit& hit,
     bool seeded
 ) {
     const std::array<std::pair<double, double>, 3> domains = {
-        std::pair(part.curve.domain_start(), part.curve.domain_end()), part.surface.domain(0), part.surface.domain(1)
+        std::pair(curve.domain_start(), curve.domain_end()), surface.domain(0), surface.domain(1)
     };
     Vector parameters;
     Vector widths;
@@ -1304,8 +1307,8 @@ bool refine(
         widths[d] = domains[d].second - domains[d].first;
     }
     for (int iteration = 0; iteration < 40; ++iteration) {
-        const std::vector<Vector> c = part.curve.evaluate(parameters[0], 1);
-        const std::vector<Vector> s = part.surface.evaluate(parameters[1], parameters[2], 1);
+        const std::vector<Vector> c = curve.evaluate(parameters[0], 1);
+        const std::vector<Vector> s = surface.evaluate(parameters[1], parameters[2], 1);
         const Vector residual = c[0] - s[0];
         const std::array<Vector, 3> columns = {c[1] * widths[0], s[2] * -widths[1], s[1] * -widths[2]};
         Vector step;
@@ -1313,7 +1316,7 @@ bool refine(
             break;
         if (!std::isfinite(step[0]) || !std::isfinite(step[1]) || !std::isfinite(step[2]))
             return false;
-        const Vector next = bounded_step(part, parameters, step);
+        const Vector next = bounded_step(curve, surface, parameters, step);
         if (next[0] == parameters[0] && next[1] == parameters[1] && next[2] == parameters[2])
             break;
         parameters = next;
@@ -1321,12 +1324,12 @@ bool refine(
     hit.t = parameters[0];
     hit.u = parameters[1];
     hit.v = parameters[2];
-    hit.point = part.curve.point_at(parameters[0]);
-    const double distance = hit.point.distance(part.surface.point_at(parameters[1], parameters[2]));
+    hit.point = curve.point_at(parameters[0]);
+    const double distance = hit.point.distance(surface.point_at(parameters[1], parameters[2]));
     if (!finite(hit.point) || !std::isfinite(distance) || distance > tolerance * 0.25)
         return false;
-    const std::vector<Vector> c = part.curve.evaluate(parameters[0], 1);
-    const std::vector<Vector> s = part.surface.evaluate(parameters[1], parameters[2], 1);
+    const std::vector<Vector> c = curve.evaluate(parameters[0], 1);
+    const std::vector<Vector> s = surface.evaluate(parameters[1], parameters[2], 1);
     const Vector normal = s[2].cross(s[1]);
     hit.tangent = std::abs(normal.dot(c[1])) <= 1e-7 * normal.magnitude() * c[1].magnitude();
     return true;
@@ -1358,18 +1361,18 @@ bool contact_gradient(
         std::isfinite(gradient[1]) && std::isfinite(gradient[2]);
 }
 
-bool contact_step(const Part& part, const Vector& parameters, double scale, Vector& step) {
+bool contact_step(const NurbsCurve& curve, const NurbsSurface& surface, const Vector& parameters, double scale, Vector& step) {
     Vector gradient;
     double value = 0.0;
-    if (!contact_gradient(part.curve, part.surface, parameters, gradient, value) || std::abs(value) > 1e-4)
+    if (!contact_gradient(curve, surface, parameters, gradient, value) || std::abs(value) > 1e-4)
         return false;
 
-    const std::vector<Vector> c = part.curve.evaluate(parameters[0], 1);
-    const std::vector<Vector> s = part.surface.evaluate(parameters[1], parameters[2], 1);
+    const std::vector<Vector> c = curve.evaluate(parameters[0], 1);
+    const std::vector<Vector> s = surface.evaluate(parameters[1], parameters[2], 1);
     const Vector residual = c[0] - s[0];
-    const std::pair<double, double> u = part.surface.domain(0);
-    const std::pair<double, double> v = part.surface.domain(1);
-    const Vector widths(part.curve.domain_end() - part.curve.domain_start(), u.second - u.first, v.second - v.first);
+    const std::pair<double, double> u = surface.domain(0);
+    const std::pair<double, double> v = surface.domain(1);
+    const Vector widths(curve.domain_end() - curve.domain_start(), u.second - u.first, v.second - v.first);
     const std::array<Vector, 3> columns = {c[1] * widths[0], s[2] * -widths[1], s[1] * -widths[2]};
     for (int i = 0; i < 3; ++i)
         gradient[i] *= widths[i];
@@ -1388,20 +1391,20 @@ bool contact_step(const Part& part, const Vector& parameters, double scale, Vect
     return std::isfinite(step[0]) && std::isfinite(step[1]) && std::isfinite(step[2]);
 }
 
-bool polish_contact(const Part& part, double tolerance, Hit& hit) {
+bool polish_contact(const NurbsCurve& curve, const NurbsSurface& surface, double tolerance, Hit& hit) {
     Bounds a;
     Bounds b;
-    if (!bounds(part.curve, a) || !bounds(part.surface, b))
+    if (!bounds(curve, a) || !bounds(surface, b))
         return false;
 
     const double length = std::max(a.lo.distance(a.hi), b.lo.distance(b.hi));
     const std::array<std::pair<double, double>, 3> domains = {
-        std::pair(part.curve.domain_start(), part.curve.domain_end()), part.surface.domain(0), part.surface.domain(1)
+        std::pair(curve.domain_start(), curve.domain_end()), surface.domain(0), surface.domain(1)
     };
     Vector parameters(hit.t, hit.u, hit.v);
     for (int iteration = 0; iteration < 24; ++iteration) {
         Vector step;
-        if (!contact_step(part, parameters, length * length, step))
+        if (!contact_step(curve, surface, parameters, length * length, step))
             break;
 
         Vector next;
@@ -1414,11 +1417,11 @@ bool polish_contact(const Part& part, double tolerance, Hit& hit) {
     }
     Vector gradient;
     double value = 0.0;
-    if (!contact_gradient(part.curve, part.surface, parameters, gradient, value) || std::abs(value) > 1e-9)
+    if (!contact_gradient(curve, surface, parameters, gradient, value) || std::abs(value) > 1e-9)
         return false;
 
-    const Point point = part.curve.point_at(parameters[0]);
-    const double gap = point.distance(part.surface.point_at(parameters[1], parameters[2]));
+    const Point point = curve.point_at(parameters[0]);
+    const double gap = point.distance(surface.point_at(parameters[1], parameters[2]));
     const double error = std::min(tolerance * 0.25, (a.roundoff + b.roundoff) * 4.0);
     if (!finite(point) || !std::isfinite(gap) || gap > error)
         return false;
@@ -1527,24 +1530,29 @@ std::shared_ptr<const Cells> cells_of(const NurbsSurface& surface, const std::ve
             return std::static_pointer_cast<const Cells>(found->second);
     }
     const auto made = std::make_shared<Cells>();
-    // Every cell is cut from here: a mesh the surface has cached would be copied with each of them.
-    NurbsSurface bare = surface;
-    bare.m_mesh = Mesh();
-    bare.m_mesh_key.clear();
     for (size_t iu = 1; iu < us.size() && made->cut; ++iu) {
         if (!(us[iu] > us[iu - 1]))
             continue;
-        NurbsSurface su = bare;
-        if (us.size() > 2 && !su.trim(0, {us[iu - 1], us[iu]})) {
+        NurbsSurface su;
+        if (us.size() > 2 && !surface.trimmed_bare(0, {us[iu - 1], us[iu]}, su)) {
             made->cut = false;
             break;
         }
+        const NurbsSurface& row = us.size() > 2 ? su : surface;
         for (size_t iv = 1; iv < vs.size() && made->cut; ++iv) {
             if (!(vs[iv] > vs[iv - 1]))
                 continue;
-            NurbsSurface sv = su;
+            NurbsSurface sv;
+            if (vs.size() > 2) {
+                if (!row.trimmed_bare(1, {vs[iv - 1], vs[iv]}, sv)) {
+                    made->cut = false;
+                    break;
+                }
+            } else {
+                sv = row.bare();
+            }
             Bounds sb;
-            if ((vs.size() > 2 && !sv.trim(1, {vs[iv - 1], vs[iv]})) || !bounds(sv, sb)) {
+            if (!bounds(sv, sb)) {
                 made->cut = false;
                 break;
             }
@@ -1559,10 +1567,6 @@ std::shared_ptr<const Cells> cells_of(const NurbsSurface& surface, const std::ve
 }
 
 void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurface& surface, double tolerance) {
-    Part original{curve, surface, 0};
-    // Every piece is cut from here: a mesh the surface has cached would be copied with each of them.
-    original.surface.m_mesh = Mesh();
-    original.surface.m_mesh_key.clear();
     Bounds original_curve;
     Bounds original_surface;
     if (!bounds(curve, original_curve) || !bounds(surface, original_surface)) {
@@ -1579,9 +1583,16 @@ void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurfa
         for (size_t i = 1; i < cs.size() && ok; ++i) {
             if (!(cs[i] > cs[i - 1]))
                 continue;
-            NurbsCurve pc = curve;
+            NurbsCurve pc;
+            if (!curve_intersection::trim_piece(curve, cs[i - 1], cs[i], pc)) {
+                pc = curve;
+                if (!pc.trim(cs[i - 1], cs[i])) {
+                    ok = false;
+                    break;
+                }
+            }
             Bounds cb;
-            if (!pc.trim(cs[i - 1], cs[i]) || !bounds(pc, cb)) {
+            if (!bounds(pc, cb)) {
                 ok = false;
                 break;
             }
@@ -1624,10 +1635,10 @@ void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurfa
             if (c_pieces.empty() || s_cells.empty())
                 return;
         } else {
-            work = {original};
+            work.push_back({curve, surface.bare(), 0});
         }
     } else {
-        work = {original};
+        work.push_back({curve, surface.bare(), 0});
     }
     const size_t work_limit = std::min<size_t>(1500000, std::max<size_t>(200000, 32000 * work.size()));
     for (size_t iteration = 0; !work.empty() && iteration < work_limit; ++iteration) {
@@ -1645,12 +1656,12 @@ void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurfa
         const double sb = b.lo.distance(b.hi);
         if (std::max(ca, sb) <= tolerance * 0.125) {
             Hit hit;
-            if (!refine(part, tolerance, hit, false)) {
+            if (!refine(part.curve, part.surface, tolerance, hit, false)) {
                 fail(result, "Unresolved local curve/surface root enclosure");
                 continue;
             }
-            const bool refined = refine(original, precision, hit, true);
-            const bool contact = polish_contact(original, precision, hit);
+            const bool refined = refine(curve, surface, precision, hit, true);
+            const bool contact = polish_contact(curve, surface, precision, hit);
             if (refined || contact)
                 append_hit(result, curve, surface, hit, tolerance);
             else
@@ -1660,14 +1671,14 @@ void intersect_general(Result& result, const NurbsCurve& curve, const NurbsSurfa
         // Flat pieces in contact need no more cutting: along a tangency they would only multiply down to the tolerance.
         if (flat_part(part, tolerance * 0.125)) {
             Hit hit;
-            const bool local = refine(part, tolerance, hit, false);
+            const bool local = refine(part.curve, part.surface, tolerance, hit, false);
             if (!local) {
                 hit.t = std::midpoint(part.curve.domain_start(), part.curve.domain_end());
                 hit.u = std::midpoint(part.surface.domain(0).first, part.surface.domain(0).second);
                 hit.v = std::midpoint(part.surface.domain(1).first, part.surface.domain(1).second);
             }
-            const bool refined = local && refine(original, precision, hit, true);
-            const bool contact = polish_contact(original, precision, hit);
+            const bool refined = local && refine(curve, surface, precision, hit, true);
+            const bool contact = polish_contact(curve, surface, precision, hit);
             if (refined || contact)
                 append_hit(result, curve, surface, hit, tolerance);
             else if (local)
@@ -1709,7 +1720,7 @@ const surface_ray::Form* surface_form(const NurbsSurface& surface, double tolera
             return entry->form ? &*entry->form : nullptr;
     if (known.size() == 16)
         known.erase(known.begin());
-    known.push_back(std::make_unique<Recognised>(Recognised{std::move(key), surface, std::nullopt}));
+    known.push_back(std::make_unique<Recognised>(Recognised{std::move(key), surface.bare(), std::nullopt}));
     Recognised& entry = *known.back();
     const nurbs_implicit::Implicit f = nurbs_implicit::recognize(entry.surface, tolerance);
     if (f.kind >= 2 && f.kind <= 5)
@@ -1743,7 +1754,6 @@ bool implicit_hits(Result& result, const NurbsCurve& curve, const NurbsSurface& 
     const double slope = f.kind == 4 ? 4.0 * reach : f.kind == 5 ? 4.0 * (reach * reach + f.radius * f.radius + f.minor * f.minor) * reach +
         8.0 * f.radius * f.radius * reach : 2.0 * reach;
     const double band = (form->band + slope * 2.0 * tolerance) * (1.0 + 1e-6);
-    const Part original{curve, surface, 0};
     const double precision = std::min(tolerance, (a.roundoff + b.roundoff) * 32.0);
     const double infinity = std::numeric_limits<double>::infinity();
     const std::vector<double> spans = nurbsknot::span_vector(curve.order(), curve.cv_count(), curve.m_nurbsknot);
@@ -1830,8 +1840,8 @@ bool implicit_hits(Result& result, const NurbsCurve& curve, const NurbsSurface& 
                     if (!meets(form->boxes[i * patches.count(1) + j]) || !nurbs_implicit::nearest(patches, middle, size, uv) || charted({uv[0], uv[0], uv[1], uv[1]}))
                         continue;
                     Hit hit{{}, t, uv[0], uv[1], false};
-                    const bool refined = refine(original, precision, hit, true);
-                    const bool contact = polish_contact(original, precision, hit);
+                    const bool refined = refine(curve, surface, precision, hit, true);
+                    const bool contact = polish_contact(curve, surface, precision, hit);
                     if (!refined && !contact)
                         return false;
                     append_hit(found, curve, surface, hit, tolerance);
@@ -2240,7 +2250,7 @@ static ParameterMatch same_parameter_once(const NurbsCurve& curve, const NurbsCu
     if (!coordinate_retry)
         return finish(original);
     NurbsCurve local_world = curve;
-    NurbsSurface local_surface = surface;
+    NurbsSurface local_surface = surface.bare();
     if (!exact_world_chart(local_world, local_surface))
         return finish(original); // Preserve the original coordinate-guard diagnostic.
     return finish(same_parameter_impl(local_world, pcurve, local_surface, tolerance, diagnostic, nullptr, failure));

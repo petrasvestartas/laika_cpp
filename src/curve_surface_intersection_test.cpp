@@ -1118,6 +1118,43 @@ MINI_TEST("Curve Surface Native", "A Cached Mesh Costs Nothing") {
         return best;
     };
     MINI_CHECK(seconds(meshed) < 10 * seconds(plain));
+
+    // A cached adaptive mesh is dropped by split, trim, bare and trim_piece, and never copied across memoised intersections.
+    const NurbsSurface dense = plain;
+    MINI_CHECK(dense.mesh_adaptive(3.0).number_of_vertices() > 500);
+    MINI_CHECK(dense.bare().m_mesh.is_empty() && dense.bare().m_mesh_key.empty());
+    const auto [lo, hi] = dense.split(0, 4.5);
+    MINI_CHECK(lo.is_valid() && hi.is_valid() && lo.m_mesh.is_empty() && hi.m_mesh.is_empty() && lo.m_mesh_key.empty());
+    NurbsSurface trimmed = dense;
+    MINI_CHECK(trimmed.trim(1, {1.25, 6.75}) && trimmed.m_mesh.is_empty() && trimmed.m_mesh_key.empty());
+    for (int dir : {0, 1}) {
+        NurbsSurface rational = plain.bare();
+        MINI_CHECK(rational.to_rational());
+        for (int i = 0; i < rational.cv_count(0); ++i)
+            for (int j = 0; j < rational.cv_count(1); ++j)
+                MINI_CHECK(rational.set_weight(i, j, 1.0 + 0.1 * ((i + 2 * j) % 5)));
+        MINI_CHECK(rational.insert_nurbsknot(dir, 3.0, 2));
+        for (const std::pair<double, double>& range : {std::pair{0.0, 2.5}, {2.25, 5.75}, {3.0, 6.5}, {5.25, rational.domain(dir).second}}) {
+            NurbsSurface piece, whole = rational.bare();
+            MINI_CHECK(whole.trim(dir, range));
+            if (rational.trim_piece(dir, range, piece))
+                MINI_CHECK(piece.m_cv == whole.m_cv && piece.m_nurbsknot[0] == whole.m_nurbsknot[0] && piece.m_nurbsknot[1] == whole.m_nurbsknot[1]);
+        }
+    }
+    const auto memo_seconds = [&](const NurbsSurface& surface) {
+        nurbs_memo::Scope scope;
+        const auto first = curve_surface_intersection::intersect(curve, surface, 1e-7);
+        MINI_CHECK(first.points.size() == 4);
+        double best = 1e300;
+        for (int k = 0; k < 5; ++k) {
+            const auto start = std::chrono::steady_clock::now();
+            for (int r = 0; r < 8; ++r)
+                MINI_CHECK(curve_surface_intersection::intersect(curve, surface, 1e-7).points.size() == 4);
+            best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        }
+        return best;
+    };
+    MINI_CHECK(memo_seconds(dense) < 4 * memo_seconds(plain));
 }
 
 MINI_TEST("Curve Surface Native", "A Witness On A Knot Line Is Bounded By Both Cells") {
