@@ -2975,12 +2975,15 @@ struct Filler {
             double max_kept = -1.0;
             bool removed = false;
             for (const Entry& e : list) {
-                const Curve& w = *ds.curves[e.ps->curve].world;
+                const Section& ec = ds.curves[e.ps->curve];
+                const Curve& w = *ec.world;
                 const auto [d0, d1] = w.domain();
                 const bool at_end = e.t <= d0 + 1e-9 * (d1 - d0) || e.t >= d1 - 1e-9 * (d1 - d0);
                 std::vector<std::pair<int, int>>& twins = e.ps->twins;
-                const auto there = std::find_if(twins.begin(), twins.end(), [&](const auto& tw) { return ds.real(tw.first) == v && at(tw.second).distance(e.q) <= before.at(ds.real(tw.second)) + e.tol_r3d + ds.fuzzy; });
+                const auto there = std::find_if(twins.begin(), twins.end(), [&](const auto& tw) { return ds.real(tw.first) == v && at(tw.second).distance(e.q) <= held_tol(before, tw.second) + e.tol_r3d + ds.fuzzy; });
+                const double reach_v = std::max(held_tol(before, v), extended_reach(v, ec.face_a, ec.face_b, 0)) + e.tol_r3d + best->tol_r3d + ds.fuzzy;
                 const bool junction = at_end && there == twins.end()
+                    && best->q.distance(e.q) <= reach_v
                     && w_best.point_at(parameter(w_best, e.q, b0, b1)).distance(e.q) <= e.tol_r3d + best->tol_r3d + ds.fuzzy;
                 const double check_dist = 100.0 * std::max(e.tol_r3d * e.tol_r3d, best->sq_dist);
                 if (!junction && e.sq_dist > check_dist && e.sin_angle < 0.5) {

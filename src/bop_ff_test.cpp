@@ -857,3 +857,48 @@ MINI_TEST("Bop FF", "Needles Turned About A Line Through Their Seams") {
         MINI_CHECK(r.curves.size() == 7 && ends == 2 && worst < 1e-7);
     }
 }
+
+MINI_TEST("Bop FF", "Interior Pave Is Not Kept At A Split Section End Past Its Reach") {
+    const double pi = Tolerance::PI;
+    BRep a = patch(Surface::cone(Point(-3.469, 0.515, 0.25), Vector(0, -1, 0), Vector(-1, 0, 0), 0.0547472, 0.0099484, {pi, 3 * pi, 0.69287, 1.03339}));
+    a.add_solid({{a.add_shell({{0, BRepOrientation::Forward}}), BRepOrientation::Forward}});
+    const Surface cyl = Surface::cylinder(Point(-3.781, 0, 0.25), Vector(1, 0, 0), Vector(0, 1, 0), 0.1875, {0, pi, 0, 0.625});
+    BRep b;
+    const int srf = b.add_surface(cyl);
+    const std::array<std::pair<double, double>, 6> uv = {{{0, 0}, {pi, 0}, {pi, 0.26424}, {pi, 0.35976}, {pi, 0.625}, {0, 0.625}}};
+    std::vector<int> v;
+    for (const auto& [u, w] : uv)
+        v.push_back(b.add_vertex(cyl.point_at(u, w)));
+    std::vector<BRepRef> wire;
+    for (size_t i = 0; i < uv.size(); ++i) {
+        const size_t j = (i + 1) % uv.size();
+        NurbsCurve c3 = (i == 2)
+            ? Curve::circle(Point(-3.469, -0.1844, 0.25), Vector(-1, 0, 0), Vector(0, 0, 1), 0.04776, 0, pi).nurbs()
+            : cyl.nurbs().iso_curve(uv[i].second == uv[j].second ? 0 : 1, uv[i].second == uv[j].second ? uv[i].second : uv[i].first);
+        if (i != 2) {
+            if (uv[i].second == uv[j].second) {
+                if (uv[j].first < uv[i].first)
+                    c3.reverse();
+            } else {
+                c3.trim(std::min(uv[i].second, uv[j].second), std::max(uv[i].second, uv[j].second));
+                if (uv[j].second < uv[i].second)
+                    c3.reverse();
+            }
+        }
+        NurbsCurve c2 = (i == 2)
+            ? NurbsCurve::create(false, 2, {Point(pi, 0.26424, 0), Point(pi - 0.52, 0.312, 0), Point(pi, 0.35976, 0)})
+            : NurbsCurve::create(false, 1, {Point(uv[i].first, uv[i].second, 0), Point(uv[j].first, uv[j].second, 0)});
+        c2.set_domain(c3.domain_start(), c3.domain_end());
+        const int e = b.add_edge(b.add_curve_3d(c3), v[i], v[j], i == 2 ? 0.014 : 0.0);
+        b.add_pcurve(e, srf, b.add_curve_2d(c2));
+        wire.push_back({e, BRepOrientation::Forward});
+    }
+    b.add_face(srf, {{b.add_wire(wire), BRepOrientation::Forward}});
+    b.add_solid({{b.add_shell({{0, BRepOrientation::Forward}}), BRepOrientation::Forward}});
+    const bop::DS ds = bop::fill(a, b.transformed(Xform::rotation_z(5, true)), 1e-7);
+    double max_vtol = 0.0;
+    for (const bop::Vertex& vt : ds.vertices)
+        max_vtol = std::max(max_vtol, vt.tolerance);
+    MINI_CHECK(ds.curves.size() == 2 && ds.curves[0].paves.size() == 3 && ds.curves[1].paves.size() == 2);
+    MINI_CHECK(max_vtol < 0.015);
+}
