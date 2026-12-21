@@ -1073,3 +1073,10 @@ MINI_TEST("Bop FF", "Multi Span Extruded Spline Seeds Narrow Lobe") {
     const bop_ff::Result r = bop_ff::intersect(wall, 0, arch, 0, 1e-7);
     MINI_CHECK(r.curves.size() == 2 && worst_fit(wall, 0, arch, 0, r) <= 1.0);
 }
+
+MINI_TEST("Bop FF", "Recognized Nurbs Cylinders Keep Unbroken Ellipse Arc") {
+    const BRep a = patch(Surface::cylinder(Point(15, -10, 0), Vector(0, 1, 0), Vector(1, 0, -0.25).normalized(), 1.5, {-1.2, 0.0, 0.0, 20.0}).nurbs());
+    const BRep b = a.transformed(Xform::rotation_z(5.0, true));
+    const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 1e-7);
+    MINI_CHECK(r.curves.size() == 1);
+}

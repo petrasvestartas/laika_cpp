@@ -2357,20 +2357,7 @@ struct AnalyticTrim {
     }
 
     double cylinder_ellipse_start(const intersection_analytic::Section& s) const {
-        std::array<Vector, 2> axis;
-        for (int k = 0; k < 2; ++k) {
-            if (sides[k]->analytic) {
-                axis[k] = form[k].z();
-                continue;
-            }
-            const NurbsSurface& full = sides[k]->full_nurbs();
-            const int d = full.degree(0) == 1 ? 0 : 1;
-            const double m = 0.5 * (full.domain(1 - d).first + full.domain(1 - d).second);
-            const P3 p0 = d ? full.point_at(m, full.domain(1).first) : full.point_at(full.domain(0).first, m);
-            const P3 p1 = d ? full.point_at(m, full.domain(1).second) : full.point_at(full.domain(0).second, m);
-            axis[k] = form[k].z() * (form[k].z().dot(p1 - p0) < 0 ? -1.0 : 1.0);
-        }
-        Vector sum = axis[0] + axis[1], difference = axis[0] - axis[1];
+        Vector sum = form[0].z() + form[1].z(), difference = form[0].z() - form[1].z();
         sum.normalize_self();
         difference.normalize_self();
         const Vector x = std::abs(s.curve.z().dot(sum)) > std::abs(s.curve.z().dot(difference)) ? difference : sum;
@@ -2395,7 +2382,7 @@ struct AnalyticTrim {
 
     bool emit_pieces(const intersection_analytic::Section& s, SectionCuts& sc, Result& result) const {
         std::sort(sc.cuts.begin(), sc.cuts.end());
-        const bool ellipses = s.curve.kind() == laika_cpp::Curve::Kind::Ellipse && form[0].kind() == Surface::Kind::Cylinder && form[1].kind() == Surface::Kind::Cylinder;
+        const bool ellipses = s.curve.kind() == laika_cpp::Curve::Kind::Ellipse && form[0].kind() == Surface::Kind::Cylinder && form[1].kind() == Surface::Kind::Cylinder && c.a.analytic && c.b.analytic;
         bool origin = ellipses;
         double start = 0.0;
         const auto [first, last] = s.curve.domain();
