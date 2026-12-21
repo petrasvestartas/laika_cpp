@@ -1,6 +1,7 @@
 #include "mini_test.h"
 #include "bop.h"
 #include "brep_check.h"
+#include "brep_sweep.h"
 #include "file_step.h"
 #include "nurbscurve.h"
 #include "nurbssurface.h"
@@ -2450,5 +2451,20 @@ MINI_TEST("FileStep", "BRep Read Closed BSpline Face Split At Seam Without Seam 
         "closed_bspline_split_at_seam.step");
     MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].is_solid());
     MINI_CHECK(!shapes[0].mesh().is_empty() && std::abs(shapes[0].volume_exact() - Tolerance::PI) < 1e-7);
+}
+
+MINI_TEST("FileStep", "BRep Round Trip Keeps Surface Of Revolution And Linear Extrusion") {
+    const Curve arc(NurbsCurve::create(false, 2, {Point(2, 0, 0), Point(3, 0, 1), Point(2, 0, 2)}));
+    const BRep rev = brep_sweep::revolve(brep_sweep::face({arc, Curve::line(Point(2, 0, 2), Point(2, 0, 0))}), Point(0, 0, 0), Vector(0, 0, 1), 2.0 * Tolerance::PI);
+    const BRep ext = brep_sweep::extrude(brep_sweep::face({arc, Curve::line(Point(2, 0, 2), Point(2, 0, 0))}), Vector(0, 3, 0));
+    const std::string p_rev = serialization_path("test_rev_roundtrip.step"), p_ext = serialization_path("test_ext_roundtrip.step");
+    MINI_CHECK(file_step::write_file_step_brep(rev, p_rev) && file_step::write_file_step_brep(ext, p_ext));
+    const std::vector<BRep> r_rev = file_step::read_file_step_breps(p_rev, 1e-7), r_ext = file_step::read_file_step_breps(p_ext, 1e-7);
+    MINI_CHECK(r_rev.size() == 1 && r_rev[0].is_valid() && r_rev[0].is_solid() && std::abs(r_rev[0].volume_exact() - rev.volume_exact()) < 1e-6);
+    MINI_CHECK(r_ext.size() == 1 && r_ext[0].is_valid() && r_ext[0].is_solid() && std::abs(r_ext[0].volume_exact() - ext.volume_exact()) < 1e-6);
+    const auto has_kind = [](const BRep& b, Surface::Kind k) {
+        return std::any_of(b.m_surfaces.begin(), b.m_surfaces.end(), [&](const Surface& s) { return s.kind() == k; });
+    };
+    MINI_CHECK(has_kind(r_rev[0], Surface::Kind::Revolution) && has_kind(r_ext[0], Surface::Kind::Extrusion));
 }
 }

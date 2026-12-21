@@ -486,6 +486,18 @@ public:
         return vid[vi] = w.write_raw("VERTEX_POINT('',#" + std::to_string(w.write_point(p[0], p[1], p[2])) + ")");
     }
 
+    /// Return the curve entity id for a 3D curve (LINE, CIRCLE, ELLIPSE, or B-spline).
+    int curve_id(const Curve& curve) {
+        if (curve.kind() == Curve::Kind::Line)
+            return w.write_raw("LINE('',#" + std::to_string(w.write_point(curve.origin()[0], curve.origin()[1], curve.origin()[2])) + ",#" +
+                std::to_string(w.write_raw("VECTOR('',#" + std::to_string(w.write_direction(curve.x())) + ",1.)")) + ")");
+        if (curve.kind() == Curve::Kind::Circle || curve.kind() == Curve::Kind::Ellipse)
+            return w.write_raw(std::string(curve.kind() == Curve::Kind::Circle ? "CIRCLE" : "ELLIPSE") + "('',#" +
+                std::to_string(w.write_axis(curve.origin(), curve.z(), curve.x())) + "," + fmt(curve.radius()) +
+                (curve.kind() == Curve::Kind::Circle ? "" : "," + fmt(curve.minor())) + ")");
+        return w.write_nurbs_curve(curve.nurbs());
+    }
+
     /// Return the EDGE_CURVE id of a brep edge, emitting it once.
     int edge_id(int ei) {
 
@@ -498,12 +510,7 @@ public:
         const Curve curve = brep.edge_curve(ei);
         const NurbsCurve& world = curve.nurbs();
         const bool analytic = curve.kind() == Curve::Kind::Line || curve.kind() == Curve::Kind::Circle || curve.kind() == Curve::Kind::Ellipse;
-        // A line, circle or ellipse as itself, trimmed by the edge's vertices and running with its parameter; pcurves only where edge, pcurve and surface are all B-splines in one parameter.
-        const int c = !analytic ? w.write_nurbs_curve(world)
-            : curve.kind() == Curve::Kind::Line ? w.write_raw("LINE('',#" + std::to_string(w.write_point(curve.origin()[0], curve.origin()[1], curve.origin()[2])) + ",#" +
-                std::to_string(w.write_raw("VECTOR('',#" + std::to_string(w.write_direction(curve.x())) + ",1.)")) + ")")
-            : w.write_raw(std::string(curve.kind() == Curve::Kind::Circle ? "CIRCLE" : "ELLIPSE") + "('',#" + std::to_string(w.write_axis(curve.origin(), curve.z(), curve.x())) + "," + fmt(curve.radius()) +
-                (curve.kind() == Curve::Kind::Circle ? "" : "," + fmt(curve.minor())) + ")");
+        const int c = curve_id(curve);
 
         if (c < 0)
             return eid[ei] = -1;
@@ -511,23 +518,33 @@ public:
         std::vector<int> pcurves;
         bool seam = false;
 
-        for (const BRepCurveOnSurface& pc : e.pcurves)
-            for (int k = 0; k < 2 && !analytic && brep.m_surfaces[pc.surface_index].kind() == Surface::Kind::Nurbs; k++) {
+        for (const BRepCurveOnSurface& pc : e.pcurves) {
+            const Surface::Kind sk = brep.m_surfaces[pc.surface_index].kind();
+            if (sk != Surface::Kind::Nurbs && sk != Surface::Kind::Revolution && sk != Surface::Kind::Extrusion)
+                continue;
+            for (int k = 0; k < 2; k++) {
                 const int ci = k == 0 ? pc.curve_2d_index : pc.curve_2d_index_2;
-                NurbsCurve c2d = ci >= 0 && brep.m_curves_2d[ci].kind() == Curve::Kind::Nurbs ? brep.pcurve_nurbs(pc, k == 1) : NurbsCurve();
-                const int srf = c2d.is_valid() ? surface_id(pc.surface_index) : -1;
-                const int curve = srf >= 0 && c2d.set_domain(world.domain_start(), world.domain_end()) ? w.write_nurbs_curve(c2d, true) : -1;
+                if (ci < 0 || (sk == Surface::Kind::Nurbs && (analytic || brep.m_curves_2d[ci].kind() != Curve::Kind::Nurbs)))
+                    continue;
+                NurbsCurve c2d = brep.pcurve_nurbs(pc, k == 1);
+                if (!c2d.is_valid() || (analytic && c2d.degree() != 1))
+                    continue;
+                const double t0 = analytic ? curve.domain().first : world.domain_start();
+                const double t1 = analytic ? curve.domain().second : world.domain_end();
+                const int srf = surface_id(pc.surface_index);
+                const int pcc = srf >= 0 && c2d.set_domain(t0, t1) ? w.write_nurbs_curve(c2d, true) : -1;
 
-                if (curve < 0)
+                if (pcc < 0)
                     continue;
 
                 if (context_2d < 0)
                     context_2d = w.write_raw("(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('2D SPACE',''))");
 
-                const int rep = w.write_raw("DEFINITIONAL_REPRESENTATION('',(#" + std::to_string(curve) + "),#" + std::to_string(context_2d) + ")");
+                const int rep = w.write_raw("DEFINITIONAL_REPRESENTATION('',(#" + std::to_string(pcc) + "),#" + std::to_string(context_2d) + ")");
                 pcurves.push_back(w.write_raw("PCURVE('',#" + std::to_string(srf) + ",#" + std::to_string(rep) + ")"));
                 seam = seam || k == 1;
             }
+        }
 
         const int geometry = pcurves.empty() ? c : w.write_raw(std::string(seam ? "SEAM_CURVE" : "SURFACE_CURVE") + "('',#" + std::to_string(c) + "," + fmt_ref_list(pcurves) + ",.PCURVE_S1.)");
         const int sv = vertex_id(e.start_vertex);
@@ -550,8 +567,25 @@ public:
         const Surface& s = brep.m_surfaces[si];
         const Surface::Kind kind = s.kind();
 
-        if (kind != Surface::Kind::Plane && kind != Surface::Kind::Cylinder && kind != Surface::Kind::Cone && kind != Surface::Kind::Sphere && kind != Surface::Kind::Torus)
+        if (kind == Surface::Kind::Nurbs)
             return sid[si] = w.write_nurbs_surface(s.nurbs());
+
+        if (kind == Surface::Kind::Revolution || kind == Surface::Kind::Extrusion) {
+            const Curve prof = s.profile();
+            const int pid = prof.is_valid() ? curve_id(prof) : -1;
+            if (pid < 0)
+                return sid[si] = w.write_nurbs_surface(s.nurbs());
+            if (kind == Surface::Kind::Extrusion) {
+                const int vec = w.write_raw("VECTOR('',#" + std::to_string(w.write_direction(s.z())) + ",1.)");
+                return sid[si] = w.write_raw("SURFACE_OF_LINEAR_EXTRUSION('',#" + std::to_string(pid) + ",#" + std::to_string(vec) + ")");
+            }
+            const Vector z = s.right_handed() ? s.z() : s.z() * -1.0;
+            const Surface written = Surface::revolution(s.origin(), z, prof);
+            const double u = 0.5 * (s.domain(0).first + s.domain(0).second) + 1e-3, v = 0.5 * (s.domain(1).first + s.domain(1).second) + 1e-3;
+            flipped[si] = written.normal_at(u, v).dot(s.normal_at(u, v)) < 0.0;
+            const int ax = w.write_raw("AXIS1_PLACEMENT('',#" + std::to_string(w.write_point(s.origin()[0], s.origin()[1], s.origin()[2])) + ",#" + std::to_string(w.write_direction(z)) + ")");
+            return sid[si] = w.write_raw("SURFACE_OF_REVOLUTION('',#" + std::to_string(pid) + ",#" + std::to_string(ax) + ")");
+        }
 
         // The same surface on a right-handed placement, a cone widening along its axis; the face's sense follows the normal of what is written.
         const Vector z = kind == Surface::Kind::Cone && s.minor() < 0.0 ? s.z() * -1.0 : s.z();
