@@ -455,6 +455,17 @@ MINI_TEST("Intersection Analytic", "Cylinders Touching Where The Sweep Starts") 
     }
 }
 
+MINI_TEST("Intersection Analytic", "Torus Saddle Crossing Not Wrapped Across Cut") {
+    const Surface plane = Surface::plane(Point(0, 0, 3), Zv, Xv, {-5, 5, -5, 5});
+    const Surface torus = Surface::torus(Point(0, 0, 2.5), Yv * -1.0, Xv * -1.0, 1.0, 0.5, {-0.5 * pi, 0.0, 0.5 * pi, pi});
+    const Result r = surface_surface(plane, torus, 2e-7, 1e-13);
+    int at_saddle = 0;
+    for (const Section& s : r.curves)
+        for (double t : {s.curve.domain().first, s.curve.domain().second})
+            at_saddle += s.curve.point_at(t).distance(Point(0, 0, 3)) < 1e-9;
+    MINI_CHECK(r.done && at_saddle == 4);
+}
+
 MINI_TEST("Intersection Analytic", "Curve Torus Touching") {
     const Surface torus = surface(Kind::Torus, Point(0, 0, 0), Z, 3, 1);
     for (double turn : {0.0, 0.9, 2.2}) {

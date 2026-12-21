@@ -1205,7 +1205,7 @@ struct Builder {
             return true;
         };
         // A closed chain cut to the keys inside the boxes, each end where it passes out of them. Between two keys not both inside, the chain is halved wherever its chord passes the boxes: a section that runs along the swept lines is inside over less than a step.
-        const auto chain = [&](const std::function<xyz(double)>& at, double k0, double k1) {
+        const auto chain = [&](const std::function<xyz(double)>& at, double k0, double k1, bool cut = false) {
             const int m = 720;
             std::vector<double> key;
             std::vector<char> in;
@@ -1242,7 +1242,7 @@ struct Builder {
             };
             // IntPatch walks a section of a torus, which has no end where the sweep starts: the piece that arrives there and the one that leaves are one.
             size_t head = 0, tail = key.size();
-            if ((a.kind == FormKind::Torus || b.kind == FormKind::Torus) && in.front() && in.back() && (at(k0) - last).length() <= tol) {
+            if (!cut && (a.kind == FormKind::Torus || b.kind == FormKind::Torus) && in.front() && in.back() && (at(k0) - last).length() <= tol) {
                 while (in[head])
                     ++head;
                 while (in[tail - 1])
@@ -1334,7 +1334,7 @@ struct Builder {
             if (cuts.empty())
                 return chain(at, 0.0, two_pi);
             for (size_t i = 0; i < cuts.size(); ++i)
-                chain(at, cuts[i], i + 1 < cuts.size() ? cuts[i + 1] : cuts[0] + two_pi);
+                chain(at, cuts[i], i + 1 < cuts.size() ? cuts[i + 1] : cuts[0] + two_pi, true);
         };
         for (int i = 0; i < n; ++i) {
             if (d[i] < 0 && d[i + 1] >= 0)
