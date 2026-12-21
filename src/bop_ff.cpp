@@ -2096,60 +2096,78 @@ std::array<double, 2> paces(const Surface& f, const laika_cpp::Curve& c) {
 // IntPatch_ImpImpIntersection with GeomInt_LineConstructor: the closed-form sections of two recognised surfaces, each kept where it
 // passes the uv boxes of both faces and cut where it crosses a seam of a face that closes around it or another section of the pair.
 // False where no closed form applies.
-bool closed_form(const Context& c, Result& result) {
-    const std::array<const Side*, 2> sides = {&c.a, &c.b};
-    std::array<Surface, 2> form;
+struct SectionCuts {
+    std::vector<double> cuts{};
+    std::vector<double> kept{};
+    bool seamed = false;
+    bool has_inside = false;
+};
+
+struct AnalyticTrim {
+    using UV = std::pair<double, double>;
+    using UVs = std::array<UV, 2>;
+    using Paces = std::array<std::array<double, 2>, 2>;
+    static constexpr int grid_n = 256;
+
     struct Seam {
         int side, d;
         double angle;
-        bool walked; // of a face that passes the angle origin without ending there: only a section IntPatch walks is cut, and keeps a vertex
+        bool walked;
     };
-    std::vector<Seam> seams;
-    for (int s = 0; s < 2; ++s) {
-        // Only a form the surface has to rounding: a loose one moves the section off the face it is to cut.
-        form[s] = sides[s]->analytic ? sides[s]->form : Surface::recognized(sides[s]->nurbs(), 1e-10 * sides[s]->size);
-        if (form[s].kind() == Surface::Kind::Nurbs)
-            return false;
-    }
-    // Where a face runs all or nearly all the way around, its section is cut at the angle its box starts from; where an analytic face passes its angle origin, a walked section is cut there and keeps a vertex (origin_cut).
-    for (int s = 0; s < 2; ++s)
-        for (int d = 0; d < 2; ++d) {
-            const auto [lo, hi] = form[s].domain(d);
-            const double period = form[s].period(d);
-            if (period > 0 && hi - lo > 0.9 * period && !(sides[s]->analytic && !sides[s]->closed[d]))
-                seams.push_back({s, d, lo, false});
-            if (origin_cut(*sides[s], form[1 - s], s, d))
-                seams.push_back({s, d, 0.0, true});
-        }
-    // How far inside the uv box of a face a parameter of a point of a section lies, negative outside.
     struct Bounds {
         double lo, hi, period, slack;
     };
-    std::array<std::array<Bounds, 2>, 2> box;
-    for (int s = 0; s < 2; ++s)
-        for (int d = 0; d < 2; ++d) {
-            const auto [lo, hi] = form[s].domain(d);
-            box[s][d] = {lo, hi, form[s].period(d), 1e-9 * (hi - lo)};
+
+    const Context& c;
+    std::array<const Side*, 2> sides{&c.a, &c.b};
+    std::array<Surface, 2> form{};
+    std::vector<Seam> seams{};
+    std::array<std::array<Bounds, 2>, 2> box{};
+    double rec_fit = 0.0;
+
+    bool init() {
+        for (int s = 0; s < 2; ++s) {
+            form[s] = sides[s]->analytic ? sides[s]->form : Surface::recognized(sides[s]->nurbs(), 1e-10 * sides[s]->size);
+            if (form[s].kind() == Surface::Kind::Nurbs)
+                return false;
         }
-    using UV = std::pair<double, double>;
-    const auto inside = [&](int s, int d, const UV& uv) {
+        for (int s = 0; s < 2; ++s)
+            for (int d = 0; d < 2; ++d) {
+                const auto [lo, hi] = form[s].domain(d);
+                const double period = form[s].period(d);
+                if (period > 0 && hi - lo > 0.9 * period && !(sides[s]->analytic && !sides[s]->closed[d]))
+                    seams.push_back({s, d, lo, false});
+                if (origin_cut(*sides[s], form[1 - s], s, d))
+                    seams.push_back({s, d, 0.0, true});
+                box[s][d] = {lo, hi, period, 1e-9 * (hi - lo)};
+            }
+        rec_fit = (c.a.analytic ? 0.0 : 1e-10 * c.a.size) + (c.b.analytic ? 0.0 : 1e-10 * c.b.size);
+        return true;
+    }
+
+    double inside(int s, int d, const UV& uv) const {
         const auto& [lo, hi, period, slack] = box[s][d];
         const double w = d ? uv.second : uv.first;
         return slack + (period > 0 && w > hi ? -std::min(w - hi, lo + period - w) : std::min(w - lo, hi - w));
-    };
-    using UVs = std::array<UV, 2>;
-    const auto parameters = [&](const xyz& p) { return UVs{form[0].closest_parameters(p), form[1].closest_parameters(p)}; };
-    const auto least = [&](const UVs& uv) { return std::min(std::min(inside(0, 0, uv[0]), inside(0, 1, uv[0])), std::min(inside(1, 0, uv[1]), inside(1, 1, uv[1]))); };
-    const auto strictly = [&](const UVs& uv) {
-        bool in = true;
+    }
+
+    UVs parameters(const xyz& p) const { return {form[0].closest_parameters(p), form[1].closest_parameters(p)}; }
+
+    double least(const UVs& uv) const {
+        return std::min(std::min(inside(0, 0, uv[0]), inside(0, 1, uv[0])), std::min(inside(1, 0, uv[1]), inside(1, 1, uv[1])));
+    }
+
+    bool strictly(const UVs& uv) const {
         for (int s = 0; s < 2; ++s)
             for (int d = 0; d < 2; ++d)
-                in = in && inside(s, d, uv[s]) > box[s][d].slack;
-        return in;
-    };
-    const auto both = [&](const intersection_analytic::Section& s, double t) { return least(parameters(s.curve.point(t))); };
-    // The bound of the box a point lies on along each parameter, -1 for none.
-    const auto beside = [&](int s, const xyz& p) {
+                if (!(inside(s, d, uv[s]) > box[s][d].slack))
+                    return false;
+        return true;
+    }
+
+    double both(const intersection_analytic::Section& s, double t) const { return least(parameters(s.curve.point(t))); }
+
+    std::array<int, 2> beside(int s, const xyz& p) const {
         const UV uv = form[s].closest_parameters(p);
         std::array<int, 2> bound{};
         for (int d = 0; d < 2; ++d) {
@@ -2158,9 +2176,9 @@ bool closed_form(const Context& c, Result& result) {
             bound[d] = std::abs(std::remainder(w - lo, turn)) <= slack ? 0 : std::abs(std::remainder(w - hi, turn)) <= slack ? 1 : -1;
         }
         return bound;
-    };
-    // How far the foot of a point of a section moves at least before a parameter of it changes by `by`: nothing to go by next to an axis.
-    const auto travel = [&](int s, int d, const UV& uv, double by) {
+    }
+
+    double travel(int s, int d, const UV& uv, double by) const {
         const Surface& f = form[s];
         const Surface::Kind kind = f.kind();
         if (kind == Surface::Kind::Plane || (d && (kind == Surface::Kind::Cylinder || kind == Surface::Kind::Cone)))
@@ -2168,12 +2186,13 @@ bool closed_form(const Context& c, Result& result) {
         const double arm = kind == Surface::Kind::Cylinder ? f.radius() : kind == Surface::Kind::Cone ? std::abs(f.radius() + uv.second * std::sin(f.minor()))
             : d ? (kind == Surface::Kind::Torus ? f.minor() : f.radius()) : kind == Surface::Kind::Sphere ? f.radius() * std::cos(uv.second) : std::abs(f.radius() + f.minor() * std::cos(uv.second));
         return arm > 1e3 * c.tol ? 0.99 * arm * std::sin(std::min(std::abs(by), Tolerance::PI / 2)) : 0.0;
-    };
-    // A sample farther from where its parameters change sides than a section runs to the ends of a range settles the range: it is left out of the search.
-    using Paces = std::array<std::array<double, 2>, 2>;
-    const auto far = [&](const Paces& pace, int side, int d, const UVs& uv, double by, double reach) { return travel(side, d, uv[side], by) > 1.001 * pace[side][d] * reach + 1e-3 * c.tol; };
-    // 1 and -1 for parameters that stay inside or leave the boxes wherever the section goes within `reach`, 0 for neither.
-    const auto stays = [&](const Paces& pace, const UVs& uv, double reach) {
+    }
+
+    bool far(const Paces& pace, int side, int d, const UVs& uv, double by, double reach) const {
+        return travel(side, d, uv[side], by) > 1.001 * pace[side][d] * reach + 1e-3 * c.tol;
+    }
+
+    int stays(const Paces& pace, const UVs& uv, double reach) const {
         bool in = true;
         for (int side = 0; side < 2; ++side)
             for (int d = 0; d < 2; ++d) {
@@ -2184,12 +2203,11 @@ bool closed_form(const Context& c, Result& result) {
                 in = in && settled;
             }
         return in ? 1 : 0;
-    };
-    const int n = 256;
-    const double rec_fit = (c.a.analytic ? 0.0 : 1e-10 * c.a.size) + (c.b.analytic ? 0.0 : 1e-10 * c.b.size);
-    const intersection_analytic::Result exact = intersection_analytic::surface_surface(form[0], form[1], c.tol, std::clamp(rec_fit, 1e-13, c.tol), [&](const laika_cpp::Curve& section) {
+    }
+
+    bool section_enters_boxes(const laika_cpp::Curve& section) const {
         const Paces pace = {paces(form[0], section), paces(form[1], section)};
-        const double step = (section.domain().second - section.domain().first) / n;
+        const double step = (section.domain().second - section.domain().first) / grid_n;
         std::vector<std::pair<double, double>> open = {section.domain()};
         while (!open.empty()) {
             const auto [lo, hi] = open.back();
@@ -2202,10 +2220,9 @@ bool closed_form(const Context& c, Result& result) {
                 open.insert(open.end(), {{lo, t}, {t, hi}});
         }
         return false;
-    });
-    if (!exact.done || exact.coincident)
-        return false;
-    const auto bisect = [](double lo, double hi, const auto& low) {
+    }
+
+    template <class Low> static double bisect(double lo, double hi, const Low& low) {
         for (int it = 0; it < 60; ++it) {
             const double middle = 0.5 * (lo + hi);
             double& end = low(middle) ? lo : hi;
@@ -2214,58 +2231,57 @@ bool closed_form(const Context& c, Result& result) {
             end = middle;
         }
         return 0.5 * (lo + hi);
-    };
-    std::vector<std::vector<double>> cuts(exact.curves.size()), kept(exact.curves.size());
-    std::vector<bool> seamed(exact.curves.size(), false); // a closed section that starts on a seam
-    std::vector<bool> has_inside(exact.curves.size(), false);
-    for (size_t i = 0; i < exact.curves.size(); ++i) {
-        const intersection_analytic::Section& s = exact.curves[i];
+    }
+
+    double length_margin(int side, int d, const UV& uv, const xyz& foot) const {
+        const double step = 1e-3 * (box[side][d].hi - box[side][d].lo);
+        return (inside(side, d, uv) - box[side][d].slack) * form[side].point(uv.first + (d ? 0.0 : step), uv.second + (d ? step : 0.0)).distance(foot) / step;
+    }
+
+    std::array<double, 4> length_margins(const intersection_analytic::Section& s, double t) const {
+        const UVs uv = parameters(s.curve.point(t));
+        std::array<double, 4> g{};
+        for (int side = 0; side < 2; ++side) {
+            const xyz foot = form[side].point(uv[side].first, uv[side].second);
+            for (int d = 0; d < 2; ++d)
+                g[2 * side + d] = length_margin(side, d, uv[side], foot);
+        }
+        return g;
+    }
+
+    void add_exit_cut(const intersection_analytic::Section& s, SectionCuts& sc, double in, double out) const {
+        const auto shortest = [&](double t) { const std::array<double, 4> g = length_margins(s, t); return *std::min_element(g.begin(), g.end()); };
+        const double far_t = shortest(out) < -0.1 * c.tol ? bisect(in, out, [&](double t) { return shortest(t) >= -0.1 * c.tol; }) : bisect(in, out, [&](double t) { return both(s, t) >= 0; });
+        const std::array<double, 4> g = length_margins(s, far_t);
+        const int k = static_cast<int>(std::min_element(g.begin(), g.end()) - g.begin());
+        const auto own = [&](double t) {
+            const UV uv = form[k / 2].closest_parameters(s.curve.point(t));
+            return length_margin(k / 2, k % 2, uv, form[k / 2].point(uv.first, uv.second));
+        };
+        sc.cuts.push_back(own(in) >= -1e-12 * c.size ? bisect(in, far_t, [&](double t) { return own(t) >= 0; }) : far_t);
+    }
+
+    void collect_cuts(const intersection_analytic::Section& s, SectionCuts& sc) const {
         const auto [t0, t1] = s.curve.domain();
-        const auto at = [&](int k) { return t0 + (t1 - t0) * k / n; };
-        // A section ends on the bound it crosses, to rounding: the bound it is furthest outside of where it has left the boxes. Where it grazes one bound, the rounding of a file putting it outside by less than a tenth of the tolerance, and crosses another beside it, that other ends it.
-        const auto length = [&](int side, int d, const UV& uv, const xyz& foot) {
-            const double step = 1e-3 * (box[side][d].hi - box[side][d].lo);
-            return (inside(side, d, uv) - box[side][d].slack) * form[side].point(uv.first + (d ? 0.0 : step), uv.second + (d ? step : 0.0)).distance(foot) / step;
-        };
-        const auto lengths = [&](double t) {
-            const UVs uv = parameters(s.curve.point(t));
-            std::array<double, 4> g{};
-            for (int side = 0; side < 2; ++side) {
-                const xyz foot = form[side].point(uv[side].first, uv[side].second);
-                for (int d = 0; d < 2; ++d)
-                    g[2 * side + d] = length(side, d, uv[side], foot);
-            }
-            return g;
-        };
-        const auto leave = [&](double in, double out) {
-            const auto shortest = [&](double t) { const std::array<double, 4> g = lengths(t); return *std::min_element(g.begin(), g.end()); };
-            const double far = shortest(out) < -0.1 * c.tol ? bisect(in, out, [&](double t) { return shortest(t) >= -0.1 * c.tol; }) : bisect(in, out, [&](double t) { return both(s, t) >= 0; });
-            const std::array<double, 4> g = lengths(far);
-            const int k = static_cast<int>(std::min_element(g.begin(), g.end()) - g.begin());
-            const auto own = [&](double t) {
-                const UV uv = form[k / 2].closest_parameters(s.curve.point(t));
-                return length(k / 2, k % 2, uv, form[k / 2].point(uv.first, uv.second));
-            };
-            cuts[i].push_back(own(in) >= -1e-12 * c.size ? bisect(in, far, [&](double t) { return own(t) >= 0; }) : far);
-        };
-        cuts[i] = {t0, t1};
+        const auto at = [&](int k) { return t0 + (t1 - t0) * k / grid_n; };
+        sc.cuts = {t0, t1};
         const Paces pace = {paces(form[0], s.curve), paces(form[1], s.curve)};
-        std::vector<std::optional<UVs>> samples(n + 1);
+        std::vector<std::optional<UVs>> samples(grid_n + 1);
         const auto sample = [&](int k) -> const UVs& {
             if (!samples[k])
                 samples[k] = parameters(s.curve.point(at(k)));
             return *samples[k];
         };
         const auto settled = [&](const auto& settles) {
-            std::vector<int> sign(n + 1, 0);
-            std::vector<std::array<int, 2>> open = {{0, n}};
+            std::vector<int> sign(grid_n + 1, 0);
+            std::vector<std::array<int, 2>> open = {{0, grid_n}};
             while (!open.empty()) {
                 const auto [lo, hi] = open.back();
                 open.pop_back();
                 const int k = (lo + hi) / 2;
                 if (lo > hi)
                     continue;
-                if (const int found = settles(sample(k), (std::max(k - lo, hi - k) + 1) * (t1 - t0) / n))
+                if (const int found = settles(sample(k), (std::max(k - lo, hi - k) + 1) * (t1 - t0) / grid_n))
                     std::fill(sign.begin() + lo, sign.begin() + hi + 1, found);
                 else
                     open.insert(open.end(), {{lo, k - 1}, {k + 1, hi}});
@@ -2274,17 +2290,16 @@ bool closed_form(const Context& c, Result& result) {
         };
         const std::vector<int> sign = settled([&](const UVs& uv, double reach) { return stays(pace, uv, reach); });
         const auto within = [&](int k) { return sign[k] ? sign[k] > 0 : least(sample(k)) >= 0; };
-        for (int k = 0; k <= n; ++k)
-            has_inside[i] = has_inside[i] || within(k);
-        for (int k = 0; k <= n; ++k) {
-            if (k < n && within(k) != within(k + 1))
-                leave(within(k) ? at(k) : at(k + 1), within(k) ? at(k + 1) : at(k));
-            // A piece shorter than the sampling: the margin peaks between two samples outside, or between an end and the one next to it.
+        for (int k = 0; k <= grid_n; ++k)
+            sc.has_inside = sc.has_inside || within(k);
+        for (int k = 0; k <= grid_n; ++k) {
+            if (k < grid_n && within(k) != within(k + 1))
+                add_exit_cut(s, sc, within(k) ? at(k) : at(k + 1), within(k) ? at(k + 1) : at(k));
             if (sign[k] || within(k))
                 continue;
-            const double here = least(sample(k)), before = k ? least(sample(k - 1)) : -1e300, after = k < n ? least(sample(k + 1)) : -1e300;
+            const double here = least(sample(k)), before = k ? least(sample(k - 1)) : -1e300, after = k < grid_n ? least(sample(k + 1)) : -1e300;
             if (here >= before && here >= after && (here > before || here > after)) {
-                const double first = at(std::max(k - 1, 0)), last = at(std::min(k + 1, n));
+                const double first = at(std::max(k - 1, 0)), last = at(std::min(k + 1, grid_n));
                 double lo = first, hi = last;
                 const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
                 bool out = false;
@@ -2296,8 +2311,9 @@ bool closed_form(const Context& c, Result& result) {
                     (left ? hi : lo) = left ? m2 : m1;
                 }
                 if (!out && both(s, 0.5 * (lo + hi)) >= 0) {
-                    has_inside[i] = true;
-                    leave(0.5 * (lo + hi), first), leave(0.5 * (lo + hi), last);
+                    sc.has_inside = true;
+                    add_exit_cut(s, sc, 0.5 * (lo + hi), first);
+                    add_exit_cut(s, sc, 0.5 * (lo + hi), last);
                 }
             }
         }
@@ -2305,53 +2321,84 @@ bool closed_form(const Context& c, Result& result) {
             if (seam.walked && s.curve.kind() != laika_cpp::Curve::Kind::Nurbs)
                 continue;
             const auto off = [&](const UVs& uv) { return std::remainder((seam.d ? uv[seam.side].second : uv[seam.side].first) - seam.angle, box[seam.side][seam.d].period); };
-            const double first = off(sample(0)), last = off(sample(n));
-            seamed[i] = seamed[i] || std::abs(first) <= 1e-9 || (s.curve.is_closed() && std::abs(first) < 1.0 && (first < 0) != (last < 0));
-            // A sweep that starts or stops on the origin has its end where the walked line is cut.
+            const double first = off(sample(0)), last = off(sample(grid_n));
+            sc.seamed = sc.seamed || std::abs(first) <= 1e-9 || (s.curve.is_closed() && std::abs(first) < 1.0 && (first < 0) != (last < 0));
             if (seam.walked && std::abs(first) <= 1e-9)
-                kept[i].push_back(t0);
+                sc.kept.push_back(t0);
             if (seam.walked && std::abs(last) <= 1e-9)
-                kept[i].push_back(t1);
-            // Beside a pole or an apex the angle turns between two samples: they are halved until it is told which way.
-            const std::function<void(double, double, double, double, int)> cross = [&](double lo, double g0, double hi, double g1, int depth) {
+                sc.kept.push_back(t1);
+            const auto cross = [&](const auto& self, double lo, double g0, double hi, double g1, int depth) -> void {
                 if (std::max(std::abs(g0), std::abs(g1)) >= 1.0 && std::abs(std::remainder(g1 - g0, box[seam.side][seam.d].period)) > 0.5 && depth < 40) {
                     const double mid = 0.5 * (lo + hi), gm = off(parameters(s.curve.point(mid)));
-                    cross(lo, g0, mid, gm, depth + 1);
-                    cross(mid, gm, hi, g1, depth + 1);
+                    self(self, lo, g0, mid, gm, depth + 1);
+                    self(self, mid, gm, hi, g1, depth + 1);
                 } else if ((g0 < 0) != (g1 < 0) && std::abs(g0) < 1.0 && std::abs(g1) < 1.0) {
-                    cuts[i].push_back(bisect(lo, hi, [&](double t) { return (off(parameters(s.curve.point(t))) < 0) == (g0 < 0); }));
+                    sc.cuts.push_back(bisect(lo, hi, [&](double t) { return (off(parameters(s.curve.point(t))) < 0) == (g0 < 0); }));
                     if (seam.walked)
-                        kept[i].push_back(cuts[i].back());
+                        sc.kept.push_back(sc.cuts.back());
                 }
             };
             const std::vector<int> clear = settled([&](const UVs& uv, double reach) { return far(pace, seam.side, seam.d, uv, off(uv), reach) ? 1 : 0; });
-            for (int k = 0; k < n; ++k) {
-                if (clear[k] || clear[k + 1])
-                    continue;
-                cross(at(k), off(sample(k)), at(k + 1), off(sample(k + 1)), 0);
-            }
+            for (int k = 0; k < grid_n; ++k)
+                if (!clear[k] && !clear[k + 1])
+                    cross(cross, at(k), off(sample(k)), at(k + 1), off(sample(k + 1)), 0);
         }
-        for (size_t j = 0; j < i && has_inside[i]; ++j)
-            if (has_inside[j])
-                try {
-                    const intersection_analytic::Section& o = exact.curves[j];
-                    for (const P3& hit_pt : conic_hits(s.curve, o.curve, c.tol)) {
-                        cuts[i].push_back(laika_cpp::Curve::wrapped(s.curve.closest_parameter(hit_pt), t0, s.curve.period()));
-                        cuts[j].push_back(laika_cpp::Curve::wrapped(o.curve.closest_parameter(hit_pt), o.curve.domain().first, o.curve.period()));
-                    }
-                } catch (const std::exception&) {
-                }
     }
-    for (size_t i = 0; i < exact.curves.size(); ++i) {
-        const intersection_analytic::Section& s = exact.curves[i];
-        std::sort(cuts[i].begin(), cuts[i].end());
-        // The ellipses of two cylinders keep a vertex where IntAna_QuadQuadGeo starts them: on the axis d1 - d2 of the one normal to d1 + d2 and the reverse, d the axes along their surfaces' lengths.
+
+    bool singular(const P3& p) const {
+        for (const Surface& f : form) {
+            const UV uv = f.closest_parameters(p);
+            const std::vector<Vector> d = f.evaluate(uv.first, uv.second, 1);
+            if (std::min(d[1].magnitude(), d[2].magnitude()) <= 1e-9 * std::max(d[1].magnitude(), d[2].magnitude()))
+                return true;
+        }
+        return false;
+    }
+
+    double cylinder_ellipse_start(const intersection_analytic::Section& s) const {
+        std::array<Vector, 2> axis;
+        for (int k = 0; k < 2; ++k) {
+            if (sides[k]->analytic) {
+                axis[k] = form[k].z();
+                continue;
+            }
+            const NurbsSurface& full = sides[k]->full_nurbs();
+            const int d = full.degree(0) == 1 ? 0 : 1;
+            const double m = 0.5 * (full.domain(1 - d).first + full.domain(1 - d).second);
+            const P3 p0 = d ? full.point_at(m, full.domain(1).first) : full.point_at(full.domain(0).first, m);
+            const P3 p1 = d ? full.point_at(m, full.domain(1).second) : full.point_at(full.domain(0).second, m);
+            axis[k] = form[k].z() * (form[k].z().dot(p1 - p0) < 0 ? -1.0 : 1.0);
+        }
+        Vector sum = axis[0] + axis[1], difference = axis[0] - axis[1];
+        sum.normalize_self();
+        difference.normalize_self();
+        const Vector x = std::abs(s.curve.z().dot(sum)) > std::abs(s.curve.z().dot(difference)) ? difference : sum;
+        const P3 centre = s.curve.origin();
+        return laika_cpp::Curve::wrapped(s.curve.closest_parameter(P3(centre[0] + x[0] * s.curve.radius(), centre[1] + x[1] * s.curve.radius(), centre[2] + x[2] * s.curve.radius())), s.curve.domain().first, s.curve.period());
+    }
+
+    bool tangent_along_bound(const intersection_analytic::Section& s, double a, double b) const {
+        if (!s.tangent)
+            return false;
+        for (int side = 0; side < 2; ++side)
+            for (int d = 0; d < 2; ++d) {
+                const std::array<int, 2> first = beside(side, s.curve.point(a));
+                bool along = first[d] >= 0 && !(form[side].period(d) > 0 && form[side].domain(d).second - form[side].domain(d).first >= (1.0 - 1e-9) * form[side].period(d));
+                for (int m = 1; m <= 8 && along; ++m)
+                    along = beside(side, s.curve.point(a + (b - a) * m / 8))[d] == first[d];
+                if (along)
+                    return true;
+            }
+        return false;
+    }
+
+    bool emit_pieces(const intersection_analytic::Section& s, SectionCuts& sc, Result& result) const {
+        std::sort(sc.cuts.begin(), sc.cuts.end());
         const bool ellipses = s.curve.kind() == laika_cpp::Curve::Kind::Ellipse && form[0].kind() == Surface::Kind::Cylinder && form[1].kind() == Surface::Kind::Cylinder;
         bool origin = ellipses;
         double start = 0.0;
         const auto [first, last] = s.curve.domain();
-        const bool whole = !seamed[i] && std::all_of(cuts[i].begin(), cuts[i].end(), [&](double t) { return std::min(t - first, last - t) <= 1e-8 * (last - first); });
-        // The whole circle or ellipse a plane cuts from a sphere, cylinder or cone starts where IntAna_QuadQuadGeo starts it, the surfaces as they say themselves.
+        const bool whole = !sc.seamed && std::all_of(sc.cuts.begin(), sc.cuts.end(), [&](double t) { return std::min(t - first, last - t) <= 1e-8 * (last - first); });
         for (int flat = 0; flat < 2 && !origin && whole && s.curve.period() > 0 && s.curve.is_closed() && c.a.analytic && c.b.analytic; ++flat) {
             const Surface &plane = form[flat], &round = form[1 - flat];
             const int kind = round.kind() == Surface::Kind::Sphere ? 2 : round.kind() == Surface::Kind::Cylinder ? 3 : round.kind() == Surface::Kind::Cone ? 4 : 0;
@@ -2362,78 +2409,41 @@ bool closed_form(const Context& c, Result& result) {
             if (s.curve.point_at(start).distance(at) > c.tol)
                 continue;
             origin = true;
-            cuts[i].push_back(start);
-            std::sort(cuts[i].begin(), cuts[i].end());
+            sc.cuts.push_back(start);
+            std::sort(sc.cuts.begin(), sc.cuts.end());
         }
-        // Any other closed section cut elsewhere runs on through its own origin, unless that is a pole or an apex, where its pcurve ends.
-        const auto singular = [&](const P3& p) {
-            for (const Surface& f : form) {
-                const std::pair<double, double> uv = f.closest_parameters(p);
-                const std::vector<Vector> d = f.evaluate(uv.first, uv.second, 1);
-                if (std::min(d[1].magnitude(), d[2].magnitude()) <= 1e-9 * std::max(d[1].magnitude(), d[2].magnitude()))
-                    return true;
-            }
-            return false;
-        };
-        // The closed quartic of two quadrics, which IntAna_IntQuadQuad sweeps, keeps the vertex it starts and ends at unless cut elsewhere away from a pole or apex; a torus is walked, and so are two cylinders (IntPatch_ImpImpIntersection_6), which start at their seams.
         const auto quadric = [](const Surface& f) { return f.kind() == Surface::Kind::Sphere || f.kind() == Surface::Kind::Cylinder || f.kind() == Surface::Kind::Cone; };
-        const bool uncut = std::all_of(cuts[i].begin(), cuts[i].end(), [&](double t) { return std::min(t - first, last - t) <= 1e-8 * (last - first); });
-        const bool swept = s.curve.kind() == laika_cpp::Curve::Kind::Nurbs && (c.a.analytic || c.b.analytic) && quadric(form[0]) && quadric(form[1]) && !ellipses && (form[0].kind() != Surface::Kind::Cylinder || form[1].kind() != Surface::Kind::Cylinder)
+        const bool uncut = std::all_of(sc.cuts.begin(), sc.cuts.end(), [&](double t) { return std::min(t - first, last - t) <= 1e-8 * (last - first); });
+        const bool swept = s.curve.kind() == laika_cpp::Curve::Kind::Nurbs && (c.a.analytic || c.b.analytic) && quadric(form[0]) && quadric(form[1]) && !ellipses
+            && (form[0].kind() != Surface::Kind::Cylinder || form[1].kind() != Surface::Kind::Cylinder)
             && s.curve.point_at(first).distance(s.curve.point_at(last)) <= c.tol && (uncut || singular(s.curve.point_at(first)));
         if (ellipses) {
-            std::array<Vector, 2> axis;
-            for (int k = 0; k < 2; ++k) {
-                if (sides[k]->analytic) {
-                    axis[k] = form[k].z();
-                    continue;
-                }
-                const NurbsSurface& full = sides[k]->full_nurbs();
-                const int d = full.degree(0) == 1 ? 0 : 1;
-                const double m = 0.5 * (full.domain(1 - d).first + full.domain(1 - d).second);
-                const P3 p0 = d ? full.point_at(m, full.domain(1).first) : full.point_at(full.domain(0).first, m), p1 = d ? full.point_at(m, full.domain(1).second) : full.point_at(full.domain(0).second, m);
-                axis[k] = form[k].z() * (form[k].z().dot(p1 - p0) < 0 ? -1.0 : 1.0);
-            }
-            Vector sum = axis[0] + axis[1], difference = axis[0] - axis[1];
-            sum.normalize_self();
-            difference.normalize_self();
-            const Vector x = std::abs(s.curve.z().dot(sum)) > std::abs(s.curve.z().dot(difference)) ? difference : sum;
-            const P3 centre = s.curve.origin();
-            start = laika_cpp::Curve::wrapped(s.curve.closest_parameter(P3(centre[0] + x[0] * s.curve.radius(), centre[1] + x[1] * s.curve.radius(), centre[2] + x[2] * s.curve.radius())), s.curve.domain().first, s.curve.period());
-            cuts[i].push_back(start);
-            std::sort(cuts[i].begin(), cuts[i].end());
+            start = cylinder_ellipse_start(s);
+            sc.cuts.push_back(start);
+            std::sort(sc.cuts.begin(), sc.cuts.end());
         }
-        const auto at_start = [&](double t) { return (origin && std::abs(std::remainder(t - start, s.curve.period())) <= 1e-12) || (swept && (t == first || t == last)) || std::find(kept[i].begin(), kept[i].end(), t) != kept[i].end(); };
-        if (cuts[i].size() > 2 && !seamed[i] && s.curve.period() > 0 && s.curve.is_closed() && std::min(cuts[i][1] - first, last - cuts[i][cuts[i].size() - 2]) > 1e-8 * (last - first) && !singular(s.curve.point_at(first))) {
-            cuts[i].erase(cuts[i].begin());
-            cuts[i].back() = cuts[i].front() + s.curve.period();
+        const auto at_start = [&](double t) {
+            return (origin && std::abs(std::remainder(t - start, s.curve.period())) <= 1e-12) || (swept && (t == first || t == last))
+                || std::find(sc.kept.begin(), sc.kept.end(), t) != sc.kept.end();
+        };
+        if (sc.cuts.size() > 2 && !sc.seamed && s.curve.period() > 0 && s.curve.is_closed()
+            && std::min(sc.cuts[1] - first, last - sc.cuts[sc.cuts.size() - 2]) > 1e-8 * (last - first) && !singular(s.curve.point_at(first))) {
+            sc.cuts.erase(sc.cuts.begin());
+            sc.cuts.back() = sc.cuts.front() + s.curve.period();
         }
-        for (size_t k = 0; k + 1 < cuts[i].size(); ++k) {
-            const double a = cuts[i][k], b = cuts[i][k + 1];
-            // A piece no wider than the slack of the boxes is the corner two cuts leave, no section, unless it runs inside them without it.
-            if ((b - a <= 1e-8 * (s.curve.domain().second - s.curve.domain().first) && !strictly(parameters(s.curve.point(0.5 * (a + b))))) || both(s, 0.5 * (a + b)) < 0 || s.curve.point_at(a).distance(s.curve.point_at(0.5 * (a + b))) + s.curve.point_at(b).distance(s.curve.point_at(0.5 * (a + b))) <= c.tol)
-                continue;
-            // IntPatch_Restriction: a tangent section along a bound of a face's box, no seam, is an edge of that face lying on the other.
-            bool edge = false;
-            for (int side = 0; side < 2 && s.tangent; ++side)
-                for (int d = 0; d < 2; ++d) {
-                    const std::array<int, 2> first = beside(side, s.curve.point(a));
-                    bool along = first[d] >= 0 && !(form[side].period(d) > 0 && form[side].domain(d).second - form[side].domain(d).first >= (1.0 - 1e-9) * form[side].period(d));
-                    for (int m = 1; m <= 8 && along; ++m)
-                        along = beside(side, s.curve.point(a + (b - a) * m / 8))[d] == first[d];
-                    edge = edge || along;
-                }
-            if (edge)
+        for (size_t k = 0; k + 1 < sc.cuts.size(); ++k) {
+            const double a = sc.cuts[k], b = sc.cuts[k + 1], mid = 0.5 * (a + b);
+            if ((b - a <= 1e-8 * (last - first) && !strictly(parameters(s.curve.point(mid)))) || both(s, mid) < 0
+                || s.curve.point_at(a).distance(s.curve.point_at(mid)) + s.curve.point_at(b).distance(s.curve.point_at(mid)) <= c.tol
+                || tangent_along_bound(s, a, b))
                 continue;
             laika_cpp::Curve piece = s.curve;
-            Curve curve;
             if (!piece.set_domain(a, b))
                 return false;
-            // Between freeform faces the section is the NURBS it always was; an analytic face has its pcurve as the closed form gives it.
             if (!c.a.analytic && !c.b.analytic)
                 piece = laika_cpp::Curve(piece.nurbs());
             std::array<Curve2d, 2> on;
             std::array<const Curve2d*, 2> given{};
-            // BuildPCurves runs over the piece: the pcurve of the whole section, near enough in space, may miss the parameters of an end beside a pole, and the piece is then fitted by itself.
             const auto ends_there = [&](const Side& side, const Curve2d& p) {
                 for (double t : {a, b}) {
                     const P3 uv = p.point_at(t);
@@ -2443,21 +2453,48 @@ bool closed_form(const Context& c, Result& result) {
                 }
                 return true;
             };
-            for (int k = 0; k < 2; ++k)
-                if (sides[k]->analytic && pcurve_piece(k ? s.on_b : s.on_a, *sides[k], a, b, on[k]) && ends_there(*sides[k], on[k]))
-                    given[k] = &on[k];
-            if (exact_curve(c, piece, given, s.fit + rec_fit, curve)) {
-                // A piece its pcurves cannot follow is not of these patches: the form's extent is not the face's.
-                if (curve.tolerance > std::max(c.tol, 1e-6 * c.size))
-                    return false;
-                curve.bound = {at_start(a), at_start(b)};
-                result.curves.push_back(std::move(curve));
-            } else
+            for (int side = 0; side < 2; ++side)
+                if (sides[side]->analytic && pcurve_piece(side ? s.on_b : s.on_a, *sides[side], a, b, on[side]) && ends_there(*sides[side], on[side]))
+                    given[side] = &on[side];
+            Curve curve;
+            if (!exact_curve(c, piece, given, s.fit + rec_fit, curve) || curve.tolerance > std::max(c.tol, 1e-6 * c.size))
                 return false;
+            curve.bound = {at_start(a), at_start(b)};
+            result.curves.push_back(std::move(curve));
         }
+        return true;
     }
+};
+
+bool closed_form(const Context& c, Result& result) {
+    AnalyticTrim trim{c};
+    if (!trim.init())
+        return false;
+    const intersection_analytic::Result exact = intersection_analytic::surface_surface(
+        trim.form[0], trim.form[1], c.tol, std::clamp(trim.rec_fit, 1e-13, c.tol),
+        [&](const laika_cpp::Curve& section) { return trim.section_enters_boxes(section); });
+    if (!exact.done || exact.coincident)
+        return false;
+    std::vector<SectionCuts> sections(exact.curves.size());
+    for (size_t i = 0; i < exact.curves.size(); ++i) {
+        const intersection_analytic::Section& s = exact.curves[i];
+        trim.collect_cuts(s, sections[i]);
+        for (size_t j = 0; j < i && sections[i].has_inside; ++j)
+            if (sections[j].has_inside)
+                try {
+                    const intersection_analytic::Section& o = exact.curves[j];
+                    for (const P3& hit_pt : conic_hits(s.curve, o.curve, c.tol)) {
+                        sections[i].cuts.push_back(laika_cpp::Curve::wrapped(s.curve.closest_parameter(hit_pt), s.curve.domain().first, s.curve.period()));
+                        sections[j].cuts.push_back(laika_cpp::Curve::wrapped(o.curve.closest_parameter(hit_pt), o.curve.domain().first, o.curve.period()));
+                    }
+                } catch (const std::exception&) {
+                }
+    }
+    for (size_t i = 0; i < exact.curves.size(); ++i)
+        if (!trim.emit_pieces(exact.curves[i], sections[i], result))
+            return false;
     for (const intersection_analytic::Hit& hit : exact.points)
-        if (least(parameters(hit.point)) >= 0)
+        if (trim.least(trim.parameters(hit.point)) >= 0)
             result.points.push_back({hit.point, uv_at(c.a, hit.point, nullptr, c.tol), uv_at(c.b, hit.point, nullptr, c.tol), c.tol});
     result.certified = true;
     return true;

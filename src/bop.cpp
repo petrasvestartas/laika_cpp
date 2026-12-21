@@ -98,6 +98,37 @@ struct Builder {
             std::move(pcurve), backwards == along(b, r), internal, gap};
     }
 
+    bool face_remains_intact(const Face& f, const std::vector<EdgeUse>& list, const std::vector<int>& source, size_t boundary) const {
+        if (list.size() != boundary)
+            return false;
+        const BRep& brep = ds.brep(f.operand);
+        bool changed = false;
+        for (size_t i = 0; i < boundary && !changed; ++i) {
+            const PaveBlock& b = ds.blocks[source[i]];
+            changed = std::count_if(list.begin(), list.begin() + static_cast<std::ptrdiff_t>(boundary), [&](const EdgeUse& u) { return u.image == list[i].image; }) > 1;
+            if (changed || b.edge < 0 || ds.edges[b.edge].degenerated)
+                continue;
+            const Edge& e = ds.edges[b.edge];
+            const int v0 = ds.vertex_offset[e.operand] + brep.m_edges[e.local].start_vertex, v1 = ds.vertex_offset[e.operand] + brep.m_edges[e.local].end_vertex;
+            changed = e.blocks.size() > 1 || b.common >= 0 || ds.real(v0) != v0 || ds.real(v1) != v1 || ds.block_key(b) != std::minmax(v0, v1);
+        }
+        if (!changed)
+            return true;
+        std::map<int, std::vector<int>> incident;
+        for (size_t i = 0; i < boundary; ++i) {
+            if (ds.degenerated(ds.blocks[list[i].image]))
+                continue;
+            for (int v : {list[i].start, list[i].end}) {
+                std::vector<int>& edges = incident[ds.real(v)];
+                if (std::find(edges.begin(), edges.end(), list[i].image) == edges.end())
+                    edges.push_back(list[i].image);
+                if (edges.size() > 2)
+                    return false;
+            }
+        }
+        return true;
+    }
+
     /// FillImagesFaces: each face of both operands cut by its In and Sc edges
     void split_faces() {
         uses.resize(ds.faces.size());
@@ -175,36 +206,10 @@ struct Builder {
                     list.push_back(use_of(b, false, pcurve, true, f));
                     list.push_back(use_of(b, true, pcurve.reversed(), true, f));
                 }
-            bool multi = false;
-            if (list.size() == boundary && !pinched) {
-                // A vertex the boundary runs through more than twice pinches the face. BOPAlgo_Builder keeps a face whose edges are each their own image (one pave block, in no common block, between its own vertices: FillImagesContainer); where one changed, BuildDraftFace refuses a pinched face and it is built anew. So is one whose boundary runs along an edge twice, a seam or a slit, which its own loops would give one pcurve for both.
-                bool changed = false;
-                for (size_t i = 0; i < boundary && !changed; ++i) {
-                    const PaveBlock& b = ds.blocks[source[i]];
-                    changed = std::count_if(list.begin(), list.begin() + static_cast<std::ptrdiff_t>(boundary), [&](const EdgeUse& u) { return u.image == list[i].image; }) > 1;
-                    if (changed || b.edge < 0 || ds.edges[b.edge].degenerated)
-                        continue;
-                    const Edge& e = ds.edges[b.edge];
-                    const int v0 = ds.vertex_offset[e.operand] + brep.m_edges[e.local].start_vertex, v1 = ds.vertex_offset[e.operand] + brep.m_edges[e.local].end_vertex;
-                    changed = e.blocks.size() > 1 || b.common >= 0 || ds.real(v0) != v0 || ds.real(v1) != v1 || ds.block_key(b) != std::minmax(v0, v1);
-                }
-                std::map<int, std::vector<int>> incident;
-                for (size_t i = 0; i < boundary && changed && !multi; ++i) {
-                    if (ds.degenerated(ds.blocks[list[i].image]))
-                        continue;
-                    for (int v : {list[i].start, list[i].end}) {
-                        std::vector<int>& edges = incident[ds.real(v)];
-                        if (std::find(edges.begin(), edges.end(), list[i].image) == edges.end())
-                            edges.push_back(list[i].image);
-                        multi = multi || edges.size() > 2;
-                    }
-                }
-            }
             std::vector<std::vector<std::vector<int>>> faces;
-            if (list.size() == boundary && !pinched && !multi)
+            if (!pinched && face_remains_intact(f, list, source, boundary))
                 faces.push_back(wires);
-            else
-            {
+            else {
                 const size_t noted = report.log.size();
                 faces = build_faces(list, f.region, report.log);
                 for (size_t k = noted; k < report.log.size(); ++k)
@@ -801,6 +806,97 @@ struct Builder {
         return edge_image[r] = result.add_edge(shared->second, v0, v1, tolerance, whole(span) ? std::array<double, 2>{0.0, 0.0} : std::array<double, 2>{span.t0, span.t1});
     }
 
+    void emit_internal_wires(const Piece& piece, const Surface& s, int surface, bool shifted_turn, const std::array<double, 2>& period_center,
+                             std::vector<BRepRef>& wires, std::vector<int>& held_vertices) {
+        if (piece.internals.empty())
+            return;
+        std::vector<int> unique_internals;
+        for (int idx : piece.internals) {
+            const int img = uses[piece.face][idx].image;
+            if (std::none_of(unique_internals.begin(), unique_internals.end(), [&](int other) { return uses[piece.face][other].image == img; }))
+                unique_internals.push_back(idx);
+        }
+        for (bool trimmed = true; trimmed;) {
+            std::map<int, int> deg;
+            for (int v : held_vertices)
+                deg[v] += 2;
+            for (int idx : unique_internals) {
+                ++deg[ds.real(uses[piece.face][idx].start)];
+                ++deg[ds.real(uses[piece.face][idx].end)];
+            }
+            const size_t before = unique_internals.size();
+            unique_internals.erase(std::remove_if(unique_internals.begin(), unique_internals.end(), [&](int idx) {
+                const EdgeUse& u = uses[piece.face][idx];
+                if (ds.blocks[u.image].edge >= 0)
+                    return false;
+                const int v0 = ds.real(u.start), v1 = ds.real(u.end);
+                return (ds.vertices[v0].joint && deg[v0] <= 1) || (ds.vertices[v1].joint && deg[v1] <= 1);
+            }), unique_internals.end());
+            trimmed = unique_internals.size() != before;
+        }
+        std::vector<bool> taken(unique_internals.size(), false);
+        for (size_t i = 0; i < unique_internals.size(); ++i) {
+            if (taken[i])
+                continue;
+            taken[i] = true;
+            std::vector<size_t> group = {i};
+            for (size_t q = 0; q < group.size(); ++q) {
+                const EdgeUse& cur = uses[piece.face][unique_internals[group[q]]];
+                const int v0 = ds.real(cur.start), v1 = ds.real(cur.end);
+                for (size_t j = 0; j < unique_internals.size(); ++j) {
+                    if (taken[j])
+                        continue;
+                    const EdgeUse& next = uses[piece.face][unique_internals[j]];
+                    const int u0 = ds.real(next.start), u1 = ds.real(next.end);
+                    if (u0 == v0 || u0 == v1 || u1 == v0 || u1 == v1) {
+                        taken[j] = true;
+                        group.push_back(j);
+                    }
+                }
+            }
+            std::vector<BRepRef> refs;
+            for (size_t k : group) {
+                const EdgeUse& use = uses[piece.face][unique_internals[k]];
+                held_vertices.insert(held_vertices.end(), {ds.real(use.start), ds.real(use.end)});
+                const int edge = emit_edge(use.image);
+                refs.push_back({edge, BRepOrientation::Internal});
+                auto& slot = slots[{edge, surface}][use.reversed];
+                if (slot.empty()) {
+                    slot.push_back(use.reversed ? use.pcurve.reversed() : use.pcurve);
+                    const Point mid = slot.back().at(0.5);
+                    for (int d = 0; d < 2 && shifted_turn; ++d)
+                        if (s.period(d) > 0.0)
+                            slot.back().shift[d] += std::round((period_center[d] - mid[d]) / s.period(d)) * s.period(d);
+                }
+            }
+            wires.push_back({result.add_wire(refs), BRepOrientation::Forward});
+        }
+    }
+
+    void emit_internal_vertices(const Piece& piece, const Surface& s, double face_tol, const std::vector<int>& held_vertices) {
+        for (int fid : {piece.face, piece.twin >= 0 ? pieces[piece.twin].face : -1}) {
+            if (fid < 0 || ds.faces[fid].in_vertices.empty())
+                continue;
+            const Face& src = ds.faces[fid];
+            std::vector<int> blocked = held_vertices;
+            for (const std::vector<int>* blocks : {&src.in_blocks, &src.sc_blocks})
+                for (int b : *blocks)
+                    blocked.insert(blocked.end(), {ds.real(ds.blocks[b].first.vertex), ds.real(ds.blocks[b].last.vertex)});
+            for (int e : src.edges)
+                for (const Pave& p : ds.edges[e].paves)
+                    blocked.push_back(ds.real(p.vertex));
+            std::sort(blocked.begin(), blocked.end());
+            for (int v : src.in_vertices) {
+                const int rv = ds.real(v);
+                if (std::binary_search(blocked.begin(), blocked.end(), rv))
+                    continue;
+                const auto [u, w] = s.closest_parameters(ds.vertices[rv].point);
+                if (s.point_at(u, w).distance(ds.vertices[rv].point) <= ds.vertices[rv].tolerance + face_tol + std::max(ds.fuzzy, 1e-7) && inside_piece(piece, Point(u, w, 0)))
+                    emit_vertex(rv);
+            }
+        }
+    }
+
     int emit_face(const Piece& piece) {
         const Face& f = ds.faces[piece.face];
         const BRep& brep = ds.brep(f.operand);
@@ -861,90 +957,8 @@ struct Builder {
             }
             wires.push_back({result.add_wire(refs), BRepOrientation::Forward});
         }
-        if (!piece.internals.empty()) {
-            std::vector<int> unique_internals;
-            for (int idx : piece.internals) {
-                const int img = uses[piece.face][idx].image;
-                if (std::none_of(unique_internals.begin(), unique_internals.end(), [&](int other) { return uses[piece.face][other].image == img; }))
-                    unique_internals.push_back(idx);
-            }
-            for (bool trimmed = true; trimmed;) {
-                std::map<int, int> deg;
-                for (int v : held_vertices)
-                    deg[v] += 2;
-                for (int idx : unique_internals) {
-                    ++deg[ds.real(uses[piece.face][idx].start)];
-                    ++deg[ds.real(uses[piece.face][idx].end)];
-                }
-                const size_t before = unique_internals.size();
-                unique_internals.erase(std::remove_if(unique_internals.begin(), unique_internals.end(), [&](int idx) {
-                    const EdgeUse& u = uses[piece.face][idx];
-                    if (ds.blocks[u.image].edge >= 0)
-                        return false;
-                    const int v0 = ds.real(u.start), v1 = ds.real(u.end);
-                    return (ds.vertices[v0].joint && deg[v0] <= 1) || (ds.vertices[v1].joint && deg[v1] <= 1);
-                }), unique_internals.end());
-                trimmed = unique_internals.size() != before;
-            }
-            std::vector<bool> taken(unique_internals.size(), false);
-            for (size_t i = 0; i < unique_internals.size(); ++i) {
-                if (taken[i])
-                    continue;
-                taken[i] = true;
-                std::vector<size_t> group = {i};
-                for (size_t q = 0; q < group.size(); ++q) {
-                    const EdgeUse& cur = uses[piece.face][unique_internals[group[q]]];
-                    const int v0 = ds.real(cur.start), v1 = ds.real(cur.end);
-                    for (size_t j = 0; j < unique_internals.size(); ++j) {
-                        if (taken[j])
-                            continue;
-                        const EdgeUse& next = uses[piece.face][unique_internals[j]];
-                        const int u0 = ds.real(next.start), u1 = ds.real(next.end);
-                        if (u0 == v0 || u0 == v1 || u1 == v0 || u1 == v1) {
-                            taken[j] = true;
-                            group.push_back(j);
-                        }
-                    }
-                }
-                std::vector<BRepRef> refs;
-                for (size_t k : group) {
-                    const EdgeUse& use = uses[piece.face][unique_internals[k]];
-                    held_vertices.insert(held_vertices.end(), {ds.real(use.start), ds.real(use.end)});
-                    const int edge = emit_edge(use.image);
-                    refs.push_back({edge, BRepOrientation::Internal});
-                    auto& slot = slots[{edge, surface}][use.reversed];
-                    if (!slot.empty())
-                        continue;
-                    slot.push_back(use.reversed ? use.pcurve.reversed() : use.pcurve);
-                    const Point mid = slot.back().at(0.5);
-                    for (int d = 0; d < 2 && shifted_turn; ++d)
-                        if (s.period(d) > 0.0)
-                            slot.back().shift[d] += std::round((period_center[d] - mid[d]) / s.period(d)) * s.period(d);
-                }
-                wires.push_back({result.add_wire(refs), BRepOrientation::Forward});
-            }
-        }
-        for (int fid : {piece.face, piece.twin >= 0 ? pieces[piece.twin].face : -1}) {
-            if (fid < 0 || ds.faces[fid].in_vertices.empty())
-                continue;
-            const Face& src = ds.faces[fid];
-            std::vector<int> blocked = held_vertices;
-            for (const std::vector<int>* blocks : {&src.in_blocks, &src.sc_blocks})
-                for (int b : *blocks)
-                    blocked.insert(blocked.end(), {ds.real(ds.blocks[b].first.vertex), ds.real(ds.blocks[b].last.vertex)});
-            for (int e : src.edges)
-                for (const Pave& p : ds.edges[e].paves)
-                    blocked.push_back(ds.real(p.vertex));
-            std::sort(blocked.begin(), blocked.end());
-            for (int v : src.in_vertices) {
-                const int rv = ds.real(v);
-                if (std::binary_search(blocked.begin(), blocked.end(), rv))
-                    continue;
-                const auto [u, w] = s.closest_parameters(ds.vertices[rv].point);
-                if (s.point_at(u, w).distance(ds.vertices[rv].point) <= ds.vertices[rv].tolerance + f.tolerance + std::max(ds.fuzzy, 1e-7) && inside_piece(piece, Point(u, w, 0)))
-                    emit_vertex(rv);
-            }
-        }
+        emit_internal_wires(piece, s, surface, shifted_turn, period_center, wires, held_vertices);
+        emit_internal_vertices(piece, s, f.tolerance, held_vertices);
         return result.add_face(surface, wires, f.tolerance);
     }
 
