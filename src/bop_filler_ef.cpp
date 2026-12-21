@@ -86,7 +86,7 @@ template <class Held> void Filler::tolerant_ef(int e, int fid, double tolerance,
         const std::array<double, 2> part = flat ? common_part(c, edge, spot, tolerance, [&](const Point& q) { return s.closest_point(q).distance(q); }) : std::array<double, 2>{edge.t0, edge.t1};
         if (part[0] > edge.t0 && part[1] < edge.t1)
             measure(spot = 0.5 * (part[0] + part[1]), distance, uv);
-        ef_point(e, fid, spot, uv);
+        ef_point(e, fid, spot, uv, tolerance);
     };
     for (int i = 0; i <= n;) {
         if (state[i] < 0) {
@@ -118,12 +118,23 @@ template <class Held> void Filler::tolerant_ef(int e, int fid, double tolerance,
                     (d1 < d2 ? hi : lo) = d1 < d2 ? m2 : m1;
                 }
                 measure(0.5 * (lo + hi), distance, uv);
-                ef_point(e, fid, 0.5 * (lo + hi), uv);
+                ef_point(e, fid, 0.5 * (lo + hi), uv, tolerance);
             }
         } else if (!covered(t[i]))
             touch(i > 0 ? t[i - 1] : t[i], i < n ? t[i + 1] : t[i], false);
         i = j + 1;
     }
+}
+
+/// IntTools_BeanFaceIntersector::ComputeAroundExactIntersection: where an edge held more loosely than LOOSE crosses a face more than once, each shallow crossing is met within APART alone, so that no two become one.
+static constexpr double APART = 3e-7, LOOSE = 1e-6;
+
+static intersection_analytic::Result crossings(const Curve& curve, const Surface& surface, double tolerance) {
+    const intersection_analytic::Result wide = intersection_analytic::curve_surface(curve, surface, tolerance);
+    if (tolerance <= LOOSE || std::none_of(wide.points.begin(), wide.points.end(), [](const intersection_analytic::Hit& hit) { return hit.tangent; }))
+        return wide;
+    const intersection_analytic::Result exact = intersection_analytic::curve_surface(curve, surface, APART);
+    return exact.points.size() > wide.points.size() ? exact : wide;
 }
 
 /// IntAna_IntConicQuad for an edge and a face that have forms: the clean crossings of the edge's range with the whole surface. False where there is no closed form, where the edge touches the surface or meets it at a shallow angle, or comes within the tolerance of it without crossing: those are the tolerant intersection's.
@@ -134,7 +145,7 @@ bool Filler::closed_form_ef(int e, int fid, double tolerance, curve_surface_inte
     const Surface& surface = form(ds.faces[fid], fid);
     if (curve.kind() == Curve::Kind::Nurbs || surface.kind() == Surface::Kind::Nurbs)
         return false;
-    const intersection_analytic::Result exact = intersection_analytic::curve_surface(curve, surface, tolerance);
+    const intersection_analytic::Result exact = crossings(curve, surface, tolerance);
     if (!exact.done || exact.coincident)
         return false;
     const Curve& c = ds.curve_of(edge);
@@ -504,10 +515,12 @@ void Filler::perform_ef() {
                     ds.log.push_back("EF incomplete: " + r.failure);
                 // A hit inside a part the edge lies on, where the search outside that part began, is no crossing. Beside a rise each is looked at again in the block the others have left of the edge.
                 const auto holds = [&](double t) { return [t](const std::array<double, 2>& part) { return t > part[0] && t < part[1]; }; };
+                const auto on_face = [&](const curve_surface_intersection::Hit& hit) { return f.region.state(Point(hit.u, hit.v, 0)) >= 0; };
+                const double nearness = tolerance > LOOSE && std::count_if(r.points.begin(), r.points.end(), on_face) > 1 ? APART : tolerance;
                 for (size_t pass = 0; pass < (rises.empty() ? 1 : 2); ++pass)
                     for (const curve_surface_intersection::Hit& hit : r.points)
                         if (!on_edge(hit.t) && (std::none_of(parts.begin(), parts.end(), holds(hit.t)) || std::any_of(rises.begin(), rises.end(), holds(hit.t))))
-                            ef_point(e, fid, hit.t, Point(hit.u, hit.v, 0));
+                            ef_point(e, fid, hit.t, Point(hit.u, hit.v, 0), nearness);
                 const auto over = [&](const curve_surface_intersection::Overlap& run, bool last) {
                     if (s.kind() == Surface::Kind::Nurbs)
                         return last ? run.pcurve.point_at_end() : run.pcurve.point_at_start();
@@ -528,7 +541,7 @@ void Filler::perform_ef() {
                             add_pave(e, vertex_at(e, f, c.point_at(t), edge.tolerance), t);
                     }
                 // What the closed form leaves alone, a touch or a near miss, is the tolerant intersection's whatever the numeric one made of it.
-                if (!searched || cut || ef_need_tolerant || tolerance > 1e-6 || (on < 5 && !exact && form(e).kind() != Curve::Kind::Nurbs && form(f, fid).kind() != Surface::Kind::Nurbs))
+                if (!searched || cut || ef_need_tolerant || tolerance > LOOSE || (on < 5 && !exact && form(e).kind() != Curve::Kind::Nurbs && form(f, fid).kind() != Surface::Kind::Nurbs))
                     tolerant_ef(e, fid, tolerance, r, on_edge);
                 // Between two parts on the face the edge rises off it or dips under it. What lies between is lost unless the edge has a vertex at both ends of the gap and leaves the face elsewhere too, or the gap is long and so deep that the faces of the edge leave the face there as well: where it lies on the face at every place looked at, its faces and the face are one on both sides, whatever vertices it has where it crosses the face within the tolerance. A gap whose top stands over a loop of the face, not inside it, loses nothing of the face: so an edge runs on past the end of a surface that ends where the face does, its distance to the surface the distance to that end.
                 for (size_t k = 1; k < parts.size(); ++k) {
@@ -636,7 +649,7 @@ void Filler::treat_ef_vertices() {
     }
 }
 
-void Filler::ef_point(int e, int fid, double t, Point uv) {
+void Filler::ef_point(int e, int fid, double t, Point uv, double nearness) {
     Face& f = ds.faces[fid];
     if (f.region.state(uv) < 0 || std::any_of(f.edges.begin(), f.edges.end(), [&](int g) { return held(e, g, t); }))
         return;
@@ -661,7 +674,7 @@ void Filler::ef_point(int e, int fid, double t, Point uv) {
     std::array<double, 2> part{t, t};
     bool through = false;
     if (sine <= 0.05) {
-        part = common_part(c, pb, t, tolerance, gap);
+        part = common_part(c, pb, t, nearness, gap);
         // IntTools_EdgeFace::MakeType: a common part that stops short of the edge's ends is a vertex, however long: where the edge passes through the surface in it, there.
         const auto above = [&](double at) {
             const Point q = c.point_at(at);

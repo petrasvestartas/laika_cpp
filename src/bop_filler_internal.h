@@ -188,7 +188,7 @@ struct Filler {
     bool follow(const Edge& edge, const Surface& s, double tolerance, std::vector<curve_surface_intersection::Hit>& hits) const;
     void perform_ef();
     void treat_ef_vertices();
-    void ef_point(int e, int fid, double t, Point uv);
+    void ef_point(int e, int fid, double t, Point uv, double nearness);
     template <class Held> void tolerant_ef(int e, int fid, double tolerance, const curve_surface_intersection::Result& exact, const Held& held);
     void make_blocks();
     std::pair<int, int> key(const PaveBlock& b) const { return ds.block_key(b); }

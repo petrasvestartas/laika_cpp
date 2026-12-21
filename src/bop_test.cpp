@@ -54,6 +54,25 @@ bool honest(const BRep& a, double x, double y, double z, bop::Operation operatio
     return honest(a, moved(a, x, y, z), operation, volume, slack);
 }
 
+/// The end arc of a fillet from the wall x = -hypot(1, 0.0099) down to the floor z = 0, which it dips 4.9e-5 under before it ends on it at x = 0.0099
+Curve dipping(double y) {
+    return Curve::circle(Point(0, y, 1), Vector(-1, 0, 0), Vector(0, 0, -1), std::hypot(1.0, 0.0099), 0.0, 0.5 * Tolerance::PI + std::atan(0.0099));
+}
+
+/// The area between the floor and the arc under it
+double dip() {
+    return (1 + 0.0099 * 0.0099) * std::atan(0.0099) - 0.0099;
+}
+
+/// A body whose circular edges hold 6e-5
+BRep loose_arcs(BRep body) {
+    for (size_t e = 0; e < body.m_edges.size(); ++e)
+        if (body.edge_curve(static_cast<int>(e)).kind() == Curve::Kind::Circle)
+            body.m_edges[e].tolerance = 6e-5;
+    body.update_tolerances();
+    return body;
+}
+
 /// A body whose edges and vertices hold at least a tolerance
 BRep loosened(BRep body, double tolerance) {
     for (BRepEdge& edge : body.m_edges)
@@ -3055,4 +3074,20 @@ MINI_TEST("BRep BOP", "EE Vertex Reach Is The Same In Either Operand Order") {
             }
     }
     MINI_CHECK(crossings == 4);
+}
+
+MINI_TEST("BRep BOP", "Fillet Dipping Under A Coplanar Floor Within Its Edge Tolerance") {
+    // IntTools_BeanFaceIntersector::ComputeAroundExactIntersection: each end arc crosses the floor twice, 0.02 apart and nowhere farther off it than its tolerance. The first crossing is a vertex of its own, not one the arc's end grows to hold.
+    const Point a = dipping(0).point_at(0), b(0.0099, 0, 0), c(6, 0, 0), d(6, 0, 4), e(a[0], 0, 4);
+    const BRep bar = loose_arcs(brep_sweep::extrude(brep_sweep::face({dipping(0), Curve::line(b, c), Curve::line(c, d), Curve::line(d, e), Curve::line(e, a)}), Vector(0, 20, 0)));
+    const BRep box = moved(BRep::create_box(30, 40, 3), 10, 10, 1.5);
+    const bop::DS ds = bop::fill(bar, box, 1e-7);
+    int made = 0;
+    for (const bop::Edge& edge : ds.edges)
+        if (edge.operand == 0 && ds.curve_of(edge).kind() == Curve::Kind::Circle)
+            made += static_cast<int>(edge.paves.size()) - 2;
+    MINI_CHECK(made == 2 && std::all_of(ds.vertices.begin(), ds.vertices.end(), [](const bop::Vertex& v) { return v.tolerance < 1e-4; }));
+    bop::Report report;
+    const BRep above = bop::apply(bar, box, bop::Operation::Difference, 1e-7, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && std::abs(above.volume_exact(1e-9) - 20 * (6 - a[0] + dip())) < 1e-7);
 }
