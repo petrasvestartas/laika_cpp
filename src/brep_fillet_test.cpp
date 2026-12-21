@@ -166,6 +166,25 @@ MINI_TEST("BRep Fillet", "Chain Of Tangent Edges") {
     MINI_CHECK(throws([&] { return fillet(block, {rim[0]}); }));
 }
 
+MINI_TEST("BRep Fillet", "Chain Rail Across A Bend In A Wall's Parameters") {
+    // A stadium block whose straight wall is a cubic with a double knot: it stays tangent to its half cylinders but its curvature jumps half way. The top rim, one closed tangent chain, is rounded to 1: the round's rail fitted along the wall lags the exact contact across the jump and lies a few tolerances off the wall, which the wedge's edge must carry for the boolean to take the rail as lying on it.
+    const double L = 30, W = 10, H = 6, r = 1;
+    NurbsCurve wall(3, false, 4, 6);
+    wall.m_nurbsknot = {0, 0, 0, 0.5, 0.5, 1, 1, 1};
+    const Point cv[6]{Point(0, 0, 0), Point(3, 0, 0), Point(10, 0.6, 0), Point(20, -0.6, 0), Point(L - 3, 0, 0), Point(L, 0, 0)};
+    for (int i = 0; i < 6; ++i)
+        wall.set_cv(i, cv[i]);
+    const BRep block = brep_sweep::extrude(brep_sweep::face({Curve(wall), brep_sweep::arc(Point(L, 0, 0), Point(L + W / 2, W / 2, 0), Point(L, W, 0)), Curve::line(Point(L, W, 0), Point(0, W, 0)), brep_sweep::arc(Point(0, W, 0), Point(-W / 2, W / 2, 0), Point(0, 0, 0))}), Vector(0, 0, H));
+    const std::vector<brep_fillet::Edge> rim = at_height(block, H, r);
+    MINI_CHECK(block.is_solid() && rim.size() >= 4);
+    const BRep rounded = fillet(block, rim);
+    double perimeter = 0.0;
+    for (const brep_fillet::Edge& e : rim)
+        perimeter += block.edge_curve(e.edge).nurbs().length();
+    const double sliver = (1 - pi / 4) * r * r * perimeter;
+    MINI_CHECK(brep_check::check(rounded).valid() && rounded.is_solid() && std::abs(block.volume_exact(1e-9) - rounded.volume_exact(1e-9) - sliver) < 0.1 * sliver);
+}
+
 MINI_TEST("BRep Fillet", "Radius Running Along An Edge") {
     // From 1 to 2 up a cube's edge, and from 2 to nothing: the sliver's area (1 - pi/4) r^2 summed along it.
     const BRep cube = box(10, 10, 10);

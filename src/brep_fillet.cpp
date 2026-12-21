@@ -1240,6 +1240,35 @@ bool on_face_rim(const BRep& b, int face, int except, const Point& x, double tol
     return false;
 }
 
+/// A rail fitted through the sections of a chain keeps to its face only as closely as the fit: across a bend in the face's parameters it lags the exact contact and lies a few tolerances off. Each edge of a sewn wedge that runs on a face of the chain carries how far it lies off it, as OCCT's blends carry their approximation error.
+void hold_rails_to_faces(BRep& wedge, const std::vector<Spine>& sp, double tol) {
+    for (int k = 0; k < wedge.edge_count(); ++k) {
+        BRepEdge& e = wedge.m_edges[k];
+        if (e.curve_3d_index < 0)
+            continue;
+        const Curve c = wedge.edge_curve(k);
+        std::vector<double> at;
+        if (c.kind() == Curve::Kind::Nurbs) {
+            const std::vector<double>& knots = c.nurbs().m_nurbsknot;
+            for (size_t i = 1; i < knots.size(); ++i)
+                for (int q = 1; q < 4 && knots[i - 1] < knots[i]; ++q)
+                    at.push_back(knots[i - 1] + (knots[i] - knots[i - 1]) * q / 4);
+        } else
+            for (int q = 1; q < 32; ++q)
+                at.push_back(c.domain().first + (c.domain().second - c.domain().first) * q / 32);
+        double best = 1e300;
+        for (const Spine& s : sp)
+            for (const Surface& face : s.surface) {
+                double worst = 0.0;
+                for (double t : at)
+                    worst = std::max(worst, face.distance(c.point_at(t)));
+                best = std::min(best, worst);
+            }
+        if (best > tol && best < 1e-3)
+            e.tolerance = std::max(e.tolerance, 2.0 * best);
+    }
+}
+
 bool append_wedge_segment(const std::function<Cross(double)>& eval_cross, double u0, double u1, double beyond, double tol, std::vector<BRep>& sheets, int depth = 0, const bool* allow_kink_split = nullptr) {
     const auto apex_of = [beyond](const Cross& x) {
         const Point middle = x.p + (x.q - x.p) * 0.5;
@@ -2635,7 +2664,9 @@ bool try_g1_closed_loop(const BRep& solid, const brep_classify::Solid& classifie
                     if (!append_wedge_segment([&](double u) { return seg_cross(k, u); }, 0.0, 1.0, beyond, fit_tol, sheets, 0, &used_g1_alt))
                         return false;
                 }
-                loop_tools.push_back({brep_sew::solid(sheets, tol), convex, {cross_start[0], cross_start[0]}, {false, false}});
+                BRep loop_solid = brep_sew::solid(sheets, tol);
+                hold_rails_to_faces(loop_solid, sp, tol);
+                loop_tools.push_back({std::move(loop_solid), convex, {cross_start[0], cross_start[0]}, {false, false}});
             } else {
                 struct SubChain {
                     size_t k_first = 0, k_last = 0;
@@ -2892,6 +2923,7 @@ bool try_g1_closed_loop(const BRep& solid, const brep_classify::Solid& classifie
                             chain_sheets.push_back(brep_sweep::face({end_conic_arc(xc), Curve::line(xc.q, ap), Curve::line(ap, xc.p)}, {}, tol));
                     }
                     BRep w_solid = brep_sew::solid(chain_sheets, tol);
+                    hold_rails_to_faces(w_solid, sp, tol);
                     for (const BRep& clp : clippers)
                         w_solid = combined(w_solid, clp, bop::Operation::Intersection);
                     raw_wedges[si] = std::move(w_solid);
