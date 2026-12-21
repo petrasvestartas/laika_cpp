@@ -2,7 +2,7 @@
 //   score_drv bool <specA> <specB> <op> <tol> [dump.json]
 //     OPS <volA> <validA> <volB> <validB>                       only with SCORE_OPS=1, before the boolean
 //     BOOL <op> <status> <bool_s> <faces> <edges> <vertices> <valid> <solid> <volume> [message]
-//       volume: exact; where that throws, brep_check's over the pcurves marked "(sampled)", else the mesh's marked "(mesh)"
+//       volume: exact; where that throws, the sum of its solids' exact ones marked "(solids)", else brep_check's over the pcurves marked "(sampled)", else the mesh's marked "(mesh)"
 //     CLOSURE <error>                                           after an ok BOOL, built with -DSCORE_CLOSURE (link.sh, where
 //       brep_measure has volume_closure): how far the result's volume can move as its faces do not close; OPS then ends
 //       with the operands' closure errors
@@ -158,7 +158,15 @@ static std::string volume_text(const BRep& r, double& closure) {
 #else
     try { o << r.volume_exact(); } catch (const std::exception&) {
 #endif
-        double v = std::nan("");
+        double v = r.m_solids.empty() ? std::nan("") : 0.0;
+        try {
+            for (int i = 0; i < static_cast<int>(r.m_solids.size()); ++i)
+                v += brep_measure::solid_volume(r, i, 1e-7);
+        } catch (...) { v = std::nan(""); }
+        if (std::isfinite(v)) {
+            o << v << "(solids)";
+            return o.str();
+        }
 #if __has_include("brep_check.h")
         try { v = brep_check::solid_volume(r); } catch (...) {}
         if (std::isfinite(v)) {
