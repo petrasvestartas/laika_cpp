@@ -1631,7 +1631,8 @@ bool parallel(const Context& c) {
     for (int s = 0; s < 2; ++s) {
         const Side& side = s ? c.b : c.a;
         const NurbsSurface& ns = side.nurbs();
-        const int nu = std::clamp(ns.span_count(0) * ns.degree(0), 32, 256), nv = std::clamp(ns.span_count(1) * ns.degree(1), 32, 256);
+        const int nu = std::clamp(ns.span_count(0) * ns.degree(0), 32, ns.span_count(1) * ns.degree(1) > 32 ? 256 : 1024);
+        const int nv = std::clamp(ns.span_count(1) * ns.degree(1), 32, ns.span_count(0) * ns.degree(0) > 32 ? 256 : 1024);
         std::vector<xyz> grid;
         grid.reserve((nu + 1) * (nv + 1));
         for (int i = 0; i <= nu; ++i)

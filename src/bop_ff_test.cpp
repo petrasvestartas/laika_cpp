@@ -1097,3 +1097,17 @@ MINI_TEST("Bop FF", "A Crease Section Along A Shared Circular Bound Does Not Cut
         spurious += c.paves.size() > 3;
     MINI_CHECK(!ds.curves.empty() && spurious == 0);
 }
+
+MINI_TEST("Bop FF", "High Degree Multi Turn Thread Flank Runout") {
+    std::vector<Point> pts;
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 173; ++j) {
+            const double ang = (16.0 * Tolerance::PI * j) / 172.0, r = 36.5 + 5.0 * i;
+            const double end = std::max(0, j - 150);
+            pts.push_back(Point(r * std::cos(ang), r * std::sin(ang), 0.32 * j + 4.0 * i - 0.02 * end * end));
+        }
+    const BRep a = patch(NurbsSurface::create(false, false, 1, 3, 2, 173, pts));
+    const BRep b = a.transformed(Xform::rotation_z(-5.0, true));
+    const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 1e-7);
+    MINI_CHECK(!r.alike && !r.curves.empty() && worst_fit(a, 0, b, 0, r) <= 1.0);
+}
