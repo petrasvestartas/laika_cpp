@@ -443,10 +443,22 @@ struct Builder {
         return 1;
     }
 
-    std::vector<std::array<int, 2>> faint_votes;
+    /// Per piece the count of shared edges that say inside and outside, those it leaves steeply and those it leaves almost along the other operand; and the sections only one operand's pieces have
+    struct EdgeVotes {
+        std::vector<std::array<int, 2>> clear, faint;
+        std::vector<std::pair<int, std::vector<int>>> lone_sections;
+    };
 
-    /// BOPTools_AlgoTools::IsInternalFace: at an edge shared with the other operand, a piece is inside it when it leaves the edge below the nearest of that operand's faces there; per piece the count of edges that say inside and outside
-    std::vector<std::array<int, 2>> edge_states(std::map<int, int>& operands, std::vector<std::pair<int, std::vector<int>>>& lone_sections) {
+    /// BOPTools_AlgoTools::MinStep3D, GetFaceDir: whether a piece is narrower at an edge than the step into it, and has no direction there
+    bool thin(const Piece& piece, const PaveBlock& block, const Vector& inward) const {
+        const Face& f = ds.faces[piece.face];
+        const double step = std::max(2.0 * (ds.block_tolerance(block) + f.tolerance), 5e-6);
+        const auto [u, v] = ds.surface_of(f).closest_parameters(ds.block_point(block, 0.5) + inward * step);
+        return !inside_piece(piece, Point(u, v, 0));
+    }
+
+    /// BOPTools_AlgoTools::IsInternalFace: at an edge shared with the other operand, a piece is inside it when it leaves the edge below the nearest of that operand's faces there. A wary count passes over the edges where one of the two is thin.
+    EdgeVotes edge_states(std::map<int, int>& operands, bool wary) {
         struct Side {
             int piece;
             Vector inward, outward;
@@ -481,7 +493,8 @@ struct Builder {
                 }
         }
         // A piece that leaves a shared edge almost along the other operand's face there is told by the edges it leaves steeply, where it has any; shallow edges that disagree tell nothing.
-        std::vector<std::array<int, 2>> votes(pieces.size(), {0, 0}), faint = votes;
+        const std::vector<std::array<int, 2>> none(pieces.size(), {0, 0});
+        EdgeVotes votes{none, none, {}};
         for (const auto& [image, sides] : around) {
             std::vector<int> lone_pieces;
             for (const Side& p : sides) {
@@ -498,16 +511,16 @@ struct Builder {
                 const bool doubled = nearest && std::any_of(sides.begin(), sides.end(), [&](const Side& q) {
                     return ds.faces[pieces[q.piece].face].operand != ds.faces[pieces[p.piece].face].operand && q.inward.dot(nearest->inward) > 1.0 - 1e-9 && q.outward.dot(nearest->outward) < 0.0;
                 });
-                const double height = nearest && !doubled ? p.inward.dot(nearest->outward) : 0.0;
+                const bool told = nearest && !doubled && !(wary && (thin(pieces[p.piece], ds.blocks[image], p.inward) || thin(pieces[nearest->piece], ds.blocks[image], nearest->inward)));
+                const double height = told ? p.inward.dot(nearest->outward) : 0.0;
                 if (!nearest && ds.blocks[image].edge < 0)
                     lone_pieces.push_back(p.piece);
                 if (std::abs(height) > 1e-3)
-                    ++(std::abs(height) > 0.1 ? votes : faint)[p.piece][height < 0.0 ? 0 : 1];
+                    ++(std::abs(height) > 0.1 ? votes.clear : votes.faint)[p.piece][height < 0.0 ? 0 : 1];
             }
             if (!lone_pieces.empty())
-                lone_sections.push_back({image, std::move(lone_pieces)});
+                votes.lone_sections.push_back({image, std::move(lone_pieces)});
         }
-        faint_votes = faint;
         return votes;
     }
 
@@ -580,8 +593,19 @@ struct Builder {
     void classify() {
         std::map<int, int> operands = block_operands();
         const std::map<int, std::vector<int>> groups = group_unshared_pieces(operands);
-        std::vector<std::pair<int, std::vector<int>>> lone_sections;
-        const std::vector<std::array<int, 2>> votes = edge_states(operands, lone_sections);
+        EdgeVotes told = edge_states(operands, false);
+        const auto divided = [&](const auto& group) {
+            const auto says = [&](int side) { return std::any_of(group.second.begin(), group.second.end(), [&](int k) { return told.clear[k][side] > 0; }); };
+            return says(0) && says(1);
+        };
+        if (std::any_of(groups.begin(), groups.end(), divided)) {
+            const EdgeVotes wary = edge_states(operands, true);
+            for (const auto& group : groups)
+                if (divided(group))
+                    for (int k : group.second)
+                        told.clear[k] = wary.clear[k], told.faint[k] = wary.faint[k];
+        }
+        const auto& [votes, faint_votes, lone_sections] = told;
         std::array<Box, 2> op_box;
         for (const Face& f : ds.faces)
             for (int d = 0; d < 3; ++d) {

@@ -6,6 +6,7 @@
 #include "brep_check.h"
 #include "brep_fillet.h"
 #include "brep_measure.h"
+#include "brep_sew.h"
 #include "brep_sweep.h"
 #include "mini_test.h"
 #include "xform.h"
@@ -3090,4 +3091,37 @@ MINI_TEST("BRep BOP", "Fillet Dipping Under A Coplanar Floor Within Its Edge Tol
     bop::Report report;
     const BRep above = bop::apply(bar, box, bop::Operation::Difference, 1e-7, &report);
     MINI_CHECK(report.solid && report.failure.empty() && std::abs(above.volume_exact(1e-9) - 20 * (6 - a[0] + dip())) < 1e-7);
+}
+
+MINI_TEST("BRep BOP", "Wall Ending Under A Fillet Within Its Edge Tolerance") {
+    // BOPTools_AlgoTools::GetFaceDir: the wall the fillet runs into is a strip no wider than the arc's tolerance where the arc dips under the floor, turned over there. It has no direction at that edge, and what it would say of the floor's pieces is not counted against their other edges.
+    const auto at = [](const Point& p, double y) { return Point(p[0], y, p[2]); };
+    const auto sheet = [](const std::vector<Point>& corners) {
+        std::vector<Curve> sides;
+        for (size_t i = 0; i < corners.size(); ++i)
+            sides.push_back(Curve::line(corners[i], corners[(i + 1) % corners.size()]));
+        return brep_sweep::face(sides);
+    };
+    const Point a = dipping(0).point_at(0), b(0.0099, 0, 0), c(6, 0, 0), d(6, 0, 4), e(a[0], 0, 4), f(-4, 0, 4), g(-4, 0, 0);
+    const BRep front = brep_sweep::face({dipping(0), Curve::line(b, c), Curve::line(c, d), Curve::line(d, e), Curve::line(e, a)}), bar = brep_sweep::extrude(front, Vector(0, 10, 0));
+    std::vector<BRep> sheets = {front, sheet({b, c, at(c, 20), at(g, 20), at(g, 10), at(b, 10)}), sheet({c, d, at(d, 20), at(c, 20)}), sheet({e, d, at(d, 20), at(f, 20), at(f, 10), at(e, 10)}),
+        sheet({a, e, at(e, 10), at(a, 10)}), sheet({at(g, 10), at(f, 10), at(f, 20), at(g, 20)}), sheet({at(c, 20), at(d, 20), at(f, 20), at(g, 20)}),
+        brep_sweep::face({dipping(10), Curve::line(at(b, 10), at(g, 10)), Curve::line(at(g, 10), at(f, 10)), Curve::line(at(f, 10), at(e, 10)), Curve::line(at(e, 10), at(a, 10))})};
+    for (int k = 0; k < bar.face_count(); ++k)
+        if (bar.m_surfaces[bar.m_faces[k].surface_index].kind() == Surface::Kind::Cylinder)
+            sheets.push_back(brep_sew::faces(bar, {k}));
+    const BRep body = loose_arcs(brep_sew::solid(sheets));
+    const Xform turn = Xform::translation(1, 12, 0) * Xform::rotation_z(30, true) * Xform::translation(-1, -12, 0);
+    const BRep box = moved(BRep::create_box(30, 40, 3), 0, 12, 1.5).transformed(turn);
+    const double above = 10 * (6 - a[0] + dip()) + 100;
+    for (const auto& [op, volume] : {std::pair(bop::Operation::Intersection, body.volume_exact(1e-9) - above), std::pair(bop::Operation::Difference, above)}) {
+        bop::Report report;
+        const BRep r = bop::apply(body, box, op, 1e-7, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && std::abs(r.volume_exact(1e-9) - volume) < 1e-7);
+    }
+    for (bop::Operation op : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor}) {
+        bop::Report report;
+        bop::apply(body, body.transformed(turn), op, 1e-7, &report);
+        MINI_CHECK(report.solid && report.failure.empty());
+    }
 }
