@@ -1725,7 +1725,7 @@ Result sections(const Surface& first, const Surface& second, double tolerance, d
         bool crossing = ruled_a && (b.kind == FormKind::Cylinder || b.kind == FormKind::Cone) && cross.length() > angular;
         if (crossing) {
             const double miss = std::abs(d.dot(unit(cross))), apart = std::abs(envelope(a, centre).radius - envelope(b, centre).radius);
-            crossing = cylinders ? apart <= 1e-13 * std::max(a.radius, b.radius) && miss <= std::min(tolerance, 1e-7) : miss + apart <= 0.5 * tolerance;
+            crossing = cylinders ? apart <= std::max(slack, 1e-13 * std::max(a.radius, b.radius)) && miss <= std::max(slack, std::min(tolerance, 1e-7)) : miss + apart <= 0.5 * tolerance;
         }
         const xyz apex = singular(first).empty() ? a.frame.o : singular(first)[0];
         if (a.kind == FormKind::Cone && b.kind == FormKind::Cone && (singular(second)[0] - apex).length() <= tolerance) {

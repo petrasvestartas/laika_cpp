@@ -466,6 +466,13 @@ MINI_TEST("Intersection Analytic", "Torus Saddle Crossing Not Wrapped Across Cut
     MINI_CHECK(r.done && at_saddle == 4);
 }
 
+MINI_TEST("Intersection Analytic", "Crossing Equal Cylinders Within Recognition Slack") {
+    const Surface a = Surface::cylinder(Point(0, 0, 1.5), Xv, Zv * -1.0, 1.5, {-0.5 * pi, 0.5 * pi, -2, 2});
+    const Surface b = Surface::cylinder(Point(0, 0, 1.5 + 5e-10), Vector(std::cos(0.4), std::sin(0.4), 0), Zv * -1.0, 1.5 + 5e-10, {-0.5 * pi, 0.5 * pi, -2, 2});
+    const Result r = surface_surface(a, b, 2e-7, 1e-9);
+    MINI_CHECK(kinds(r, {Shape::Ellipse, Shape::Ellipse}) && worst(a, b, r) < 1e-8);
+}
+
 MINI_TEST("Intersection Analytic", "Curve Torus Touching") {
     const Surface torus = surface(Kind::Torus, Point(0, 0, 0), Z, 3, 1);
     for (double turn : {0.0, 0.9, 2.2}) {
