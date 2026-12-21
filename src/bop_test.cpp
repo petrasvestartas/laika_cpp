@@ -2988,3 +2988,32 @@ MINI_TEST("BRep BOP", "Bound Pave On Natural Freeform Rim And Quadric Quartic") 
         MINI_CHECK(report.solid && report.failure.empty() && std::abs(brep_measure::volume(r, 1e-7) - brep_measure::volume(exp, 1e-7)) < 1e-2);
     }
 }
+
+MINI_TEST("BRep BOP", "ForceInterfEF Coincident BSpline Arc On Face") {
+    // IntTools_EdgeFace::IsCoincident: a B-spline edge whose control polygon is circular uses the 1.5 * te + tf B-spline criterion (from its stored Curve::Kind::Nurbs representation, not a recognized circle) so a tilted B-spline arc rising above te + tf in its middle is put in the face.
+    const Xform tilt = Xform::rotation_x(10, true);
+    const BRep base = BRep::create_box(10, 10, 4).transformed(tilt * Xform::translation(0, 0, -2));
+    const Point p0(2, 0, 0), p1(3, 0, 1), p2(1, 0, 1);
+    BRep wedge = brep_sweep::revolve(brep_sweep::face({Curve::line(p0, p1), Curve::line(p1, p2), Curve::line(p2, p0)}), Point(0, 0, 0), Vector(0, 0, 1), Tolerance::PI / 3);
+    for (BRepEdge& e : wedge.m_edges) {
+        Curve& c = wedge.m_curves_3d[e.curve_3d_index];
+        if (c.kind() == Curve::Kind::Circle && std::abs(c.point_at(c.domain().first)[2]) < 1e-9) {
+            c = Curve(c.nurbs());
+            e.range = {0.0, 0.0};
+            wedge.m_vertices[e.start_vertex].tolerance = wedge.m_vertices[e.end_vertex].tolerance = 2e-5;
+        }
+    }
+    const Point pivot(2 * std::cos(Tolerance::PI / 6), 2 * std::sin(Tolerance::PI / 6), 0);
+    wedge.transform(tilt * Xform::translation(0, 0, 4.5e-6) * Xform::translation(pivot[0], pivot[1], 0)
+        * Xform::rotation(Vector(-std::sin(Tolerance::PI / 6), std::cos(Tolerance::PI / 6), 0), -2.6e-6 * 180 / Tolerance::PI, true) * Xform::translation(-pivot[0], -pivot[1], 0));
+    MINI_CHECK(wedge.is_valid());
+    const bop::DS ds = bop::fill(base, wedge, 0.0);
+    int top_in = 0;
+    for (const bop::Face& f : ds.faces)
+        if (f.operand == 0)
+            top_in += static_cast<int>(f.in_blocks.size());
+    MINI_CHECK(top_in == 1);
+    bop::Report report;
+    const BRep cut = bop::apply(base, wedge, bop::Operation::Difference, 0.0, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && cut.is_valid());
+}

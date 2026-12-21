@@ -2232,7 +2232,7 @@ struct Filler {
     std::vector<int> face_blocks(const Face& f) const { return ds.face_blocks(static_cast<int>(&f - ds.faces.data())); }
 
     /// IntTools_EdgeFace::IsCoincident as PerformEF / ForceInterfEF / PutSEInOtherFaces evaluate a block between two face vertices
-    bool coincident_on_face(const PaveBlock& block, const Curve& c, double btol, bool bspline_criterion, const Face& f, bool flat, bool strict_interior) const {
+    bool coincident_on_face(const PaveBlock& block, const Curve& c, double btol, const Face& f, bool flat, bool strict_interior) const {
         const Surface& s = ds.surface_of(f);
         const auto gap = [&](double t, Point& uv) {
             const Point p = c.point_at(t);
@@ -2252,7 +2252,7 @@ struct Filler {
                         add = std::max(add, d - (btol + f.tolerance));
         }
         const double fuzz = 0.5 * (ds.fuzzy + add), te = btol + fuzz, tf = f.tolerance + fuzz;
-        const double criterion = bspline_criterion ? (te > 100.0 * tf || tf > 100.0 * te ? std::max(te, tf) : 1.5 * te + tf) : te + tf;
+        const double criterion = c.kind() == Curve::Kind::Nurbs ? (te > 100.0 * tf || tf > 100.0 * te ? std::max(te, tf) : 1.5 * te + tf) : te + tf;
         const int n = flat && straight(c) ? 2 : 23, lo = (n + 1) / 4, hi = 3 * (n + 1) / 4;
         int on = 0;
         bool out = false, classified = false;
@@ -2298,7 +2298,7 @@ struct Filler {
                         const PaveBlock& block = ds.blocks[b];
                         if (!std::binary_search(known.begin(), known.end(), block.first.vertex) || !std::binary_search(known.begin(), known.end(), block.last.vertex) || face_has(f, b))
                             continue;
-                        if (!coincident_on_face(block, c, edge.tolerance, form(e).kind() == Curve::Kind::Nurbs, f, flat, false))
+                        if (!coincident_on_face(block, c, edge.tolerance, f, flat, false))
                             continue;
                         f.in_blocks.push_back(b);
                         ds.pcurves[{b, fid}] = owned(project(c, block.first.t, block.last.t, s));
@@ -4011,7 +4011,7 @@ struct Filler {
                         continue;
                     const Curve& c = ds.block_curve(block);
                     const double btol = ds.block_tolerance(block), check = 2.0 * std::max(tol(v0), tol(v1)), mid = 0.5 * (block.first.t + block.last.t);
-                    if (!coincident_on_face(block, c, btol, c.kind() == Curve::Kind::Nurbs, f, flat, true))
+                    if (!coincident_on_face(block, c, btol, f, flat, true))
                         continue;
                     const Point p_mid = c.point_at(mid);
                     const std::vector<int> existing = face_blocks(f);
