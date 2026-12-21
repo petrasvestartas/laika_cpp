@@ -2811,3 +2811,24 @@ MINI_TEST("BRep BOP", "Edge Crossings Of Lines And Planes Fuse Across Their Reac
         MINI_CHECK(report.solid && report.failure.empty() && r.face_count() == exp[0] && r.edge_count() == exp[1] && r.vertex_count() == exp[2]);
     }
 }
+
+MINI_TEST("BRep BOP", "Fillet Bowing Within Its Edge Tolerance Past A Coplanar Wall") {
+    // A cylindrical fillet of radius hypot(25, 0.008) centered 0.008 above its tangent corner (10, y, 45) bows 1.28e-6 past the x = 10 wall at z = 45.008,
+    // covered by the 1.3e-6 tolerance FixIntersectingEdges gives its circular end arcs. A box sharing the x = 10 wall cuts the cylinder along z = 45.016
+    // where PerformEF already merged each circular arc's crossing into its corner vertex, so PutBoundPaveOnCurve must not add bound vertices on those arcs.
+    const double r = std::hypot(25.0, 0.008), zc = 45.008, zt = zc + r, t1 = 0.5 * std::acos(-1.0) + std::atan2(0.008, 25.0);
+    const Point p0(10, 0, 0), p1(40, 0, 0), p2(40, 0, zt), p3(35, 0, zt), p4(10, 0, 45);
+    const Curve arc = Curve::circle(Point(35, 0, zc), Vector(0, 0, 1), Vector(-1, 0, 0), r, 0.0, t1);
+    BRep body = brep_sweep::extrude(brep_sweep::face({Curve::line(p0, p1), Curve::line(p1, p2), Curve::line(p2, p3), arc, Curve::line(p4, p0)}), Vector(0, 20, 0));
+    for (size_t i = 0; i < body.m_edges.size(); ++i)
+        if (body.edge_curve(static_cast<int>(i)).kind() == Curve::Kind::Circle)
+            body.m_edges[i].tolerance = 1.3e-6;
+    body.update_tolerances();
+    MINI_CHECK(body.is_valid());
+    const BRep box = moved(BRep::create_box(30, 40, 50), 25, 10, 25);
+    for (bop::Operation op : {bop::Operation::Intersection, bop::Operation::Union, bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor}) {
+        bop::Report report;
+        const BRep res = bop::apply(body, box, op, 1e-7, &report);
+        MINI_CHECK(report.solid && report.failure.empty() && report.log.empty() && res.is_valid());
+    }
+}

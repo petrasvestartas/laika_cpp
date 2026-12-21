@@ -3137,6 +3137,35 @@ struct Filler {
         }
     }
 
+    bool bound_covered_to_pave(const Section& c, double t) const {
+        const int ia = c.face_a, ib = c.face_b;
+        const Point q = c.world->point_at(t);
+        for (int side : {0, 1}) {
+            if (!section_left_bound(c, t, side))
+                continue;
+            const Face& other = ds.faces[side ? ia : ib];
+            const Surface& so = ds.surface_of(other);
+            for (int b : ds.face_blocks(side ? ib : ia)) {
+                const PaveBlock& old = ds.blocks[b];
+                if (old.edge < 0 || !on_block(old, q, ds.block_tolerance(old) + c.tolerance + ds.fuzzy))
+                    continue;
+                const Curve& oc = ds.block_curve(old);
+                const double etol = ds.block_tolerance(old) + other.tolerance + ds.fuzzy;
+                const double tq = parameter(oc, q, std::min(old.first.t, old.last.t), std::max(old.first.t, old.last.t));
+                for (const Pave& end : {old.first, old.last}) {
+                    if (ds.vertices[ds.real(end.vertex)].operand < 0)
+                        continue;
+                    bool stays = true;
+                    for (int k = 1; k <= 8 && stays; ++k)
+                        stays = so.distance(oc.point_at(tq + (end.t - tq) * k / 8.0)) <= etol;
+                    if (stays)
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /// PutBoundPaveOnCurve: emit bound vertices at valid open ends and at the closed-loop origin
     void put_bound_paves(PendingSection& ps, bool closed, std::vector<std::pair<int, Pave>>& bounds) {
         const int curve = static_cast<int>(ps.curve);
@@ -3152,7 +3181,8 @@ struct Filler {
             for (const Pave& p : c.paves)
                 next = (p.t - t) * (next - t) > 0.0 && std::abs(p.t - t) < std::abs(next - t) ? p.t : next;
             const double mid = 0.5 * (t + next);
-            return ds.faces[ia].region.state(c.pcurve_a->point_at(mid)) > 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(mid)) > 0 && !(cross && section_crease(c, t) && section_crease(c, mid));
+            return ds.faces[ia].region.state(c.pcurve_a->point_at(mid)) > 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(mid)) > 0
+                && !(cross && ((section_crease(c, t) && section_crease(c, mid)) || bound_covered_to_pave(c, t)));
         };
         const auto ends = [&](double t) {
             if (section_near_pave(c, t) || !section_inside(c, ia, ib, t, t0 + t1 - t) || !valid(t))
