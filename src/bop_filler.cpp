@@ -1120,8 +1120,9 @@ double Filler::ee_box_reach(const Edge& a, const Curve& ca, double ta, const Edg
             break;
         b1 = build_box(c1, t1[0], t1[1], tol1);
     }
-    const std::array<double, 2>& ra = swap ? t2 : t1;
-    return std::min(std::max(p0.distance(ca.point_at(ra[0])), p0.distance(ca.point_at(ra[1]))), extent(ca, a));
+    // ExtendedTolerance: the vertex stands for the crossing on both edges, as far as its common part runs along either.
+    const auto along = [&](const Curve& c, const Edge& e, const std::array<double, 2>& r) { return std::min(std::max(p0.distance(c.point_at(r[0])), p0.distance(c.point_at(r[1]))), extent(c, e)); };
+    return std::max(along(ca, a, swap ? t2 : t1), along(cb, b, swap ? t1 : t2));
 }
 
 void Filler::ee_point(int ea, int eb, double ta, double tb) {
@@ -1168,7 +1169,7 @@ void Filler::ee_point(int ea, int eb, double ta, double tb) {
             reach = std::min(tolerance / std::max(sine, 0.05), extent(ca, a));
         }
         if (sine <= 0.05)
-            reach = reach_of(ca, ta, part);
+            reach = std::max(reach_of(ca, ta, part), reach_of(cb, tb, common_part(cb, b, tb, tolerance, [&](const Point& q) { return nearest(a, q).distance(q); })));
     }
     const Point pa = ca.point_at(ta), pb = cb.point_at(tb);
     const Point p((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2);

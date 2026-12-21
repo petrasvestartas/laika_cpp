@@ -3038,3 +3038,21 @@ MINI_TEST("BRep BOP", "Bulb Moved Within Its Upper Rim Tolerance") {
     MINI_CHECK(honest(a, d, 0, 0, bop::Operation::ReverseDifference, swept, 1e-2));
     MINI_CHECK(honest(a, d, 0, 0, bop::Operation::Xor, 2 * swept, 1e-2));
 }
+
+MINI_TEST("BRep BOP", "EE Vertex Reach Is The Same In Either Operand Order") {
+    // The vertical edges of a box cross the top rim of a cylinder at an angle. A crossing vertex stands for its common part as far as it
+    // runs along either edge (ExtendedTolerance), so its reach is the same whichever operand comes first.
+    const BRep a = BRep::create_cylinder(1, 1), b = moved(BRep::create_box(3, 0.4, 0.6), -1.5, 0.6, 0.7);
+    const bop::DS ab = bop::fill(a, b, 0.0), ba = bop::fill(b, a, 0.0);
+    int crossings = 0;
+    for (const bop::Vertex& v : ab.vertices) {
+        if (v.operand >= 0 || v.sd >= 0)
+            continue;
+        for (const bop::Vertex& w : ba.vertices)
+            if (w.operand < 0 && w.sd < 0 && v.point.distance(w.point) < 1e-9) {
+                ++crossings;
+                MINI_CHECK(std::abs(v.reach - w.reach) < 1e-9);
+            }
+    }
+    MINI_CHECK(crossings == 4);
+}
