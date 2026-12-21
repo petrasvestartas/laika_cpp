@@ -1326,10 +1326,13 @@ struct Filler {
         if (ca.point_at(ta).distance(cb.point_at(tb)) > tolerance || held(ea, eb, ta) || held(eb, ea, tb))
             return;
         // The common part of a crossing runs where the edges stay within the tolerance of each other: by their angle where it is steep, else measured, and the vertex is where they come nearest in it (IntTools_EdgeEdge::FindBestSolution), not where they were first found within the tolerance.
-        Vector da = ca.tangent_at(ta), db = cb.tangent_at(tb);
-        da.normalize_self();
-        db.normalize_self();
-        const double sine = da.cross(db).magnitude();
+        const auto crossing_sine = [&](double sa, double sb) {
+            Vector da = ca.tangent_at(sa), db = cb.tangent_at(sb);
+            da.normalize_self();
+            db.normalize_self();
+            return da.cross(db).magnitude();
+        };
+        double sine = crossing_sine(ta, tb);
         double reach = std::min(tolerance / std::max(sine, 0.05), extent(ca, a));
         // A hit inside a common part is no vertex: the edges stay together on both sides of it. Edges that cross at an angle are within a wide tolerance for longer than the probe: they are looked at past that reach.
         const bool skew_lines = form(ea).kind() == Curve::Kind::Line && form(eb).kind() == Curve::Kind::Line
@@ -1337,10 +1340,16 @@ struct Filler {
         const double step = std::max(probe(ca, a, tolerance), sine > 0.05 ? 1.5 * reach * (a.t1 - a.t0) / extent(ca, a) : 0.0);
         if (!skew_lines && ta - step > a.t0 && ta + step < a.t1 && gap(ca.point_at(ta - step)) <= tolerance && gap(ca.point_at(ta + step)) <= tolerance)
             return;
-        if (sine <= 0.05) {
+        if (!skew_lines && (sine <= 0.05 || gap(ca.point_at(ta)) > 1e-2 * tolerance)) {
             const std::array<double, 2> part = common_part(ca, a, ta, tolerance, gap);
             if (gap(ca.point_at(ta)) > 1e-2 * tolerance) {
-                double lo = part[0], hi = part[1];
+                int best_i = 0;
+                double best_g = 1e300;
+                for (int i = 0; i <= 8; ++i)
+                    if (const double g = gap(ca.point_at(part[0] + (part[1] - part[0]) * i / 8)); g < best_g)
+                        best_g = g, best_i = i;
+                double lo = part[0] + (part[1] - part[0]) * std::max(0, best_i - 1) / 8;
+                double hi = part[0] + (part[1] - part[0]) * std::min(8, best_i + 1) / 8;
                 for (int k = 0; k < 60; ++k) {
                     const double m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
                     const bool left = gap(ca.point_at(m1)) < gap(ca.point_at(m2));
@@ -1348,8 +1357,11 @@ struct Filler {
                 }
                 ta = 0.5 * (lo + hi);
                 tb = parameter(cb, ca.point_at(ta), b.t0, b.t1);
+                sine = crossing_sine(ta, tb);
+                reach = std::min(tolerance / std::max(sine, 0.05), extent(ca, a));
             }
-            reach = reach_of(ca, ta, part);
+            if (sine <= 0.05)
+                reach = reach_of(ca, ta, part);
         }
         const Point pa = ca.point_at(ta), pb = cb.point_at(tb);
         const Point p((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2);

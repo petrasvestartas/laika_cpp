@@ -2866,3 +2866,29 @@ MINI_TEST("BRep BOP", "Micro Section Within A Vertex's Reach Is Not Closed Into 
     const bop::DS ds = bop::fill(f1, f2, 1e-7);
     MINI_CHECK(std::none_of(ds.blocks.begin(), ds.blocks.end(), [&](const bop::PaveBlock& pb) { return pb.curve >= 0 && ds.real(pb.first.vertex) == ds.real(pb.last.vertex); }));
 }
+
+MINI_TEST("BRep BOP", "Loose Curved Edges Crossing At An Angle") {
+    // IntTools_EdgeEdge::FindBestSolution: two loose multi-span B-spline edges crossing at 5 degrees (sine > 0.05) share one common part; hits near span boundaries slide to the nearest point instead of splitting the crossing into several paves.
+    std::vector<Point> pts;
+    for (int k = 0; k <= 15; ++k) {
+        const double y = -0.25 + 0.50 * k / 15.0;
+        pts.push_back(Point(-2.0 + 0.24 * y * y, y, 0.31 * y * y));
+    }
+    const NurbsCurve nc = NurbsCurve::create_from_parameters(pts, std::vector<double>(16, 1.0), {0, 1, 2, 3, 4, 5}, {4, 3, 3, 3, 3, 4}, 3);
+    const double z_back = 0.5 * 0.31 / 0.24;
+    BRep a = brep_sweep::extrude(brep_sweep::face({Curve(nc), Curve::line(pts.back(), Point(-1.5, 0.25, z_back)), Curve::line(Point(-1.5, 0.25, z_back), Point(-1.5, -0.25, z_back)), Curve::line(Point(-1.5, -0.25, z_back), pts.front())}), Vector(0.31, 0, -0.24));
+    int loose_e = -1;
+    for (size_t i = 0; i < a.m_edges.size(); ++i)
+        if (a.m_curves_3d[a.m_edges[i].curve_3d_index].kind() == Curve::Kind::Nurbs && a.m_vertices[a.m_edges[i].start_vertex].point[0] < -1.8) {
+            a.m_edges[i].tolerance = a.m_vertices[a.m_edges[i].start_vertex].tolerance = a.m_vertices[a.m_edges[i].end_vertex].tolerance = 0.006;
+            loose_e = static_cast<int>(i);
+            break;
+        }
+    const BRep b = a.transformed(Xform::rotation_z(5, true));
+    const bop::DS ds = bop::fill(a, b, 1e-7);
+    double max_vt = 0.0;
+    for (const bop::Vertex& v : ds.vertices)
+        if (v.sd < 0)
+            max_vt = std::max(max_vt, v.tolerance);
+    MINI_CHECK(loose_e >= 0 && ds.edges[ds.edge_offset[0] + loose_e].paves.size() == 3 && max_vt < 0.01);
+}
