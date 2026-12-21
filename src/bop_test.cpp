@@ -3125,3 +3125,27 @@ MINI_TEST("BRep BOP", "Wall Ending Under A Fillet Within Its Edge Tolerance") {
         MINI_CHECK(report.solid && report.failure.empty());
     }
 }
+
+MINI_TEST("BRep BOP", "Winding Classification Uses Unwelded Coarse Face Meshes") {
+    const auto centered_box = [](double size) {
+        BRep b = BRep::create_box(size, size, size);
+        Point c(0, 0, 0);
+        for (const BRepVertex& v : b.m_vertices)
+            c = c + Vector(v.point[0], v.point[1], v.point[2]) * (1.0 / b.m_vertices.size());
+        b.transform(Xform::translation(-c[0], -c[1], -c[2]));
+        return b;
+    };
+    BRep outer = bop::apply(centered_box(10.0), centered_box(9.6), bop::Operation::Difference, 1e-7);
+    outer = bop::apply(outer, centered_box(9.4), bop::Operation::Union, 1e-7);
+    MINI_CHECK(outer.is_valid() && !outer.has_mesh());
+
+    BRep inner = centered_box(2.0);
+    for (BRepFace& f : inner.m_faces)
+        f.tolerance = 0.25;
+
+    bop::Report report;
+    const BRep result = bop::apply(outer, inner, bop::Operation::Intersection, 1e-7, &report);
+    const bool by_winding = std::any_of(report.log.begin(), report.log.end(), [](const std::string& l) { return l == "classified by winding number"; });
+    MINI_CHECK(by_winding && report.solid && report.failure.empty());
+    MINI_CHECK(!outer.has_mesh() && std::abs(brep_measure::volume(result, 1e-5) - 8.0) < 1e-3);
+}

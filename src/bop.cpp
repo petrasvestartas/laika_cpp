@@ -614,7 +614,7 @@ struct Builder {
             }
         std::array<std::unique_ptr<brep_classify::Solid>, 2> solids;
         std::array<bool, 2> tried_solid{};
-        std::array<std::unique_ptr<Mesh>, 2> meshes;
+        std::array<std::vector<std::array<Point, 3>>, 2> triangles;
         std::array<bool, 2> meshed{};
         const double solid_tol = operand_tolerance(ds);
         const auto get_solid = [&](int o) -> const brep_classify::Solid* {
@@ -683,13 +683,13 @@ struct Builder {
                 try {
                     if (!meshed[other]) {
                         meshed[other] = true;
-                        meshes[other] = std::make_unique<Mesh>(ds.brep(other).mesh());
+                        triangles[other] = winding_triangles(ds.brep(other));
                     }
                 } catch (const std::exception& error) {
                     report.log.push_back(std::string("winding number: ") + error.what());
                 }
-                if (meshes[other]) {
-                    const double turns = std::abs(winding(*meshes[other], pieces[first].point));
+                if (!triangles[other].empty()) {
+                    const double turns = std::abs(winding(triangles[other], pieces[first].point));
                     state = turns > 0.5 ? 1 : -1;
                     report.log.push_back(on || std::abs(turns - 0.5) < 0.25 ? "classification undecided: a piece lies on the other operand where it was sampled" : "classified by winding number");
                 } else

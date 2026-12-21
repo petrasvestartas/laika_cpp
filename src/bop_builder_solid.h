@@ -21,7 +21,11 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces, const std::ve
 /// A copy holding only the given oriented faces as one closed shell of one solid
 BRep subset(const BRep& brep, const std::vector<BRepRef>& faces);
 
+/// Unwelded boundary triangles of a solid or shell for generalized winding queries
+std::vector<std::array<Point, 3>> winding_triangles(const BRep& brep);
+
 /// The generalized winding number of a closed triangulated boundary around a point
+double winding(const std::vector<std::array<Point, 3>>& triangles, const Point& p);
 double winding(const Mesh& mesh, const Point& p);
 
 }

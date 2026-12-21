@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numbers>
 #include <numeric>
 #include <optional>
 #include <tuple>
@@ -83,21 +84,41 @@ BRep subset(const BRep& brep, const std::vector<BRepRef>& faces) {
     return part;
 }
 
+std::vector<std::array<Point, 3>> winding_triangles(const BRep& brep) {
+    std::vector<std::array<Point, 3>> out;
+    const auto add = [&](const Mesh& fm) {
+        const auto [points, faces] = fm.to_vertices_and_faces();
+        for (const auto& face : faces)
+            for (size_t k = 1; k + 1 < face.size(); ++k)
+                out.push_back({points[face[0]], points[face[k]], points[face[k + 1]]});
+    };
+    if (brep.has_mesh())
+        add(brep.mesh());
+    else
+        for (const Mesh& fm : brep.face_meshes_q(true, 35.0, 0.05))
+            add(fm);
+    return out;
+}
+
+double winding(const std::vector<std::array<Point, 3>>& triangles, const Point& p) {
+    double sum = 0.0;
+    for (const auto& [a, b, c] : triangles) {
+        const Vector x(a[0] - p[0], a[1] - p[1], a[2] - p[2]), y(b[0] - p[0], b[1] - p[1], b[2] - p[2]), z(c[0] - p[0], c[1] - p[1], c[2] - p[2]);
+        const double lx = x.magnitude(), ly = y.magnitude(), lz = z.magnitude();
+        const double numerator = x.dot(y.cross(z));
+        const double denominator = lx * ly * lz + x.dot(y) * lz + y.dot(z) * lx + z.dot(x) * ly;
+        sum += 2.0 * std::atan2(numerator, denominator);
+    }
+    return sum / (4.0 * std::numbers::pi);
+}
+
 double winding(const Mesh& mesh, const Point& p) {
     const auto [points, faces] = mesh.to_vertices_and_faces();
-    double sum = 0.0;
+    std::vector<std::array<Point, 3>> triangles;
     for (const auto& face : faces)
-        for (size_t k = 1; k + 1 < face.size(); ++k) {
-            const Point& a = points[face[0]];
-            const Point& b = points[face[k]];
-            const Point& c = points[face[k + 1]];
-            const Vector x(a[0] - p[0], a[1] - p[1], a[2] - p[2]), y(b[0] - p[0], b[1] - p[1], b[2] - p[2]), z(c[0] - p[0], c[1] - p[1], c[2] - p[2]);
-            const double lx = x.magnitude(), ly = y.magnitude(), lz = z.magnitude();
-            const double numerator = x.dot(y.cross(z));
-            const double denominator = lx * ly * lz + x.dot(y) * lz + y.dot(z) * lx + z.dot(x) * ly;
-            sum += 2.0 * std::atan2(numerator, denominator);
-        }
-    return sum / (4.0 * Tolerance::PI);
+        for (size_t k = 1; k + 1 < face.size(); ++k)
+            triangles.push_back({points[face[0]], points[face[k]], points[face[k + 1]]});
+    return winding(triangles, p);
 }
 
 std::vector<std::array<int, 2>> face_pairs(const BRep& brep, int edge, const std::vector<FaceUse>& uses) {
@@ -264,7 +285,7 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces, const std::ve
             measure(a, true), measure(b, true);
     };
     std::vector<int> around(list.size(), -1);
-    std::vector<std::optional<Mesh>> meshes(list.size());
+    std::vector<std::optional<std::vector<std::array<Point, 3>>>> meshes(list.size());
     std::vector<std::optional<brep_classify::Solid>> solids(list.size());
     for (size_t h = 0; h < list.size() && list.size() > 1; ++h) {
         if (!closed[h])
@@ -315,7 +336,7 @@ void build_solids(BRep& result, const std::vector<BRepRef>& faces, const std::ve
             if (state == brep_classify::State::Unknown)
                 try {
                     if (!meshes[o])
-                        meshes[o] = part.tessellate(1e-2 * std::cbrt(size(boxes[o])), 0.8);
+                        meshes[o] = winding_triangles(part);
                     state = std::abs(winding(*meshes[o], samples[0])) > 0.5 ? brep_classify::State::Inside : brep_classify::State::Outside;
                 } catch (const std::exception&) {
                 }
