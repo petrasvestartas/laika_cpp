@@ -3218,6 +3218,61 @@ struct Filler {
         return false;
     }
 
+    /// A section leaves both its faces where it crosses a common block of bounding edges they share: a vertex stands there, and the block is cut at it
+    void cut_shared_bounds(Section& c, std::set<int>& shared_crossings) {
+        const int ia = c.face_a, ib = c.face_b;
+        const Curve& w = *c.world;
+        const auto [t0, t1] = w.domain();
+        const auto common_edge_blocks = [&](int f) {
+            std::vector<int> blocks;
+            for (int e : ds.faces[f].edges)
+                for (int b : ds.edges[e].blocks)
+                    if (ds.blocks[b].common >= 0)
+                        blocks.push_back(b);
+            return blocks;
+        };
+        std::set<int> theirs, seen;
+        for (int b : common_edge_blocks(ib))
+            theirs.insert(ds.image(b));
+        Curve section = w;
+        const NurbsCurve* sn = !theirs.empty() && section.set_domain(t0, t1) ? &section.nurbs() : nullptr;
+        if (!sn)
+            return;
+        for (int b : common_edge_blocks(ia)) {
+            const PaveBlock old = ds.blocks[b];
+            const int id = ds.image(b);
+            if (old.edge < 0 || !theirs.count(id) || !seen.insert(id).second)
+                continue;
+            Curve along = ds.block_curve(old);
+            const double reach = c.tolerance + ds.block_tolerance(old) + ds.fuzzy;
+            std::vector<std::pair<double, double>> hits;
+            try {
+                if (!along.set_domain(std::min(old.first.t, old.last.t), std::max(old.first.t, old.last.t)))
+                    continue;
+                const NurbsCurve& an = along.nurbs();
+                if (!nurbs_spans_overlap(*sn, an, reach))
+                    continue;
+                const curve_intersection::Result found = curve_intersection::intersect(*sn, an, reach);
+                for (const curve_intersection::Hit& hit : found.points)
+                    if (!hit.tangent && std::none_of(found.overlaps.begin(), found.overlaps.end(), [&](const curve_intersection::Overlap& o) { return (hit.a - o.a0) * (hit.a - o.a1) <= 0.0; }))
+                        hits.push_back({true_parameter(section, hit.a), true_parameter(along, hit.b)});
+            } catch (const std::exception&) {
+                continue;
+            }
+            const Curve& oc = ds.block_curve(old);
+            for (const auto& [t, s] : hits) {
+                const Point q = w.point_at(t), r = oc.point_at(s);
+                Vector u = w.tangent_at(t), z = oc.tangent_at(s);
+                if (q.distance(r) > reach || !u.normalize_self() || !z.normalize_self() || u.cross(z).magnitude() <= 0.05 || section_near_pave(c, t)
+                    || r.distance(at(old.first.vertex)) <= tol(old.first.vertex) + reach || r.distance(at(old.last.vertex)) <= tol(old.last.vertex) + reach)
+                    continue;
+                const int v = ds.add_vertex(q, c.tolerance);
+                shared_crossings.insert(v);
+                c.paves.push_back({v, t});
+            }
+        }
+    }
+
     /// PutBoundPaveOnCurve: emit bound vertices at valid open ends and at the closed-loop origin
     void put_bound_paves(PendingSection& ps, bool closed, std::vector<SectionBound>& bounds) {
         const int curve = static_cast<int>(ps.curve);
@@ -3274,9 +3329,11 @@ struct Filler {
             if (!found)
                 c.paves.push_back({ds.add_vertex(w.point_at(bound), c.tolerance), bound});
         }
+        std::set<int> shared_crossings;
+        cut_shared_bounds(c, shared_crossings);
         for (const Pave& p : c.paves)
             if (p.vertex >= static_cast<int>(made))
-                bounds.push_back({curve, p});
+                bounds.push_back({curve, p, shared_crossings.count(p.vertex) > 0});
     }
 
     /// The paves at the ends of a section: PutStickPavesOnCurve, PutEFPavesOnCurve, PutClosingPaveOnCurve and PutBoundPaveOnCurve, whose own vertices go to `bounds`
@@ -3449,7 +3506,7 @@ struct Filler {
         for (const SectionBound& bnd : bounds) {
             const Section& c = ds.curves[bnd.curve];
             const int v = ds.real(bnd.pave.vertex);
-            if (!ends.count(v) || ds.faces[ia].region.state(c.pcurve_a->point_at(bnd.pave.t)) < 0 || ds.faces[ib].region.state(c.pcurve_b->point_at(bnd.pave.t)) < 0)
+            if (!ends.count(v) || (!bnd.shared_crossing && (ds.faces[ia].region.state(c.pcurve_a->point_at(bnd.pave.t)) < 0 || ds.faces[ib].region.state(c.pcurve_b->point_at(bnd.pave.t)) < 0)))
                 continue;
             for (int f : {ia, ib})
                 for (int b : face_blocks(ds.faces[f])) {

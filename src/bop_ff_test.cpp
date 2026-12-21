@@ -965,3 +965,52 @@ MINI_TEST("Bop FF", "A Section Along A Crest Keeps Its Piece To The Corner Which
         MINI_CHECK(ds.faces[1].sc_blocks.size() + ds.faces[1].in_blocks.size() == 2 && corner == 1);
     }
 }
+
+MINI_TEST("Bop FF", "A Section That Crosses A Bound Both Sheets Share Is Cut There") {
+    // Two sheets z = +-(x - 5)(0.002 + y^2) / 2 over x in [4, 6], y in [-1, 1], each without its part right of x = 4.5 below y = 0, so that their edge along y = 0 lies inside their uv boxes; both lay it on the line z = 0, 0.001 loose. They cross along x = 5 only, and their section runs across the uv box through the middle of that edge, where no pave stands: OCCT walks on through, and the sheets keep no piece of it. The section leaves both sheets there, so it is cut at a vertex, and so is the common block of the edges.
+    const auto sheet = [](double sign) {
+        std::vector<Point> pts;
+        for (int i = 0; i < 2; ++i)
+            for (int j = 0; j < 3; ++j)
+                pts.push_back(Point(4.0 + 2.0 * i, -1.0 + j, sign * (i ? 0.5 : -0.5) * (0.002 + (j == 1 ? -1.0 : 1.0))));
+        const NurbsSurface s = NurbsSurface::create(false, false, 1, 2, 2, 3, pts);
+        const std::array<std::array<double, 2>, 6> corners = {{{0, 0}, {0.25, 0}, {0.25, 0.5}, {1, 0.5}, {1, 1}, {0, 1}}};
+        BRep b;
+        const int surface = b.add_surface(s);
+        std::vector<int> vertices;
+        for (int i = 0; i < 6; ++i) {
+            const Point p = s.point_at(corners[i][0], corners[i][1]);
+            vertices.push_back(i == 2 || i == 3 ? b.add_vertex(Point(p[0], p[1], 0.0), 0.0011) : b.add_vertex(p));
+        }
+        std::vector<BRepRef> edges;
+        for (int i = 0; i < 6; ++i) {
+            const auto &p = corners[i], &q = corners[(i + 1) % 6];
+            NurbsCurve world = NurbsCurve::create(false, 1, {b.m_vertices[vertices[i]].point, b.m_vertices[vertices[(i + 1) % 6]].point});
+            if (i != 2) {
+                const int dir = p[1] == q[1] ? 0 : 1;
+                world = s.iso_curve(dir, dir ? p[0] : p[1]);
+                world.trim(std::min(p[dir], q[dir]), std::max(p[dir], q[dir]));
+                if (q[dir] < p[dir])
+                    world.reverse();
+            }
+            const int edge = b.add_edge(b.add_curve_3d(world), vertices[i], vertices[(i + 1) % 6], i == 2 ? 0.0011 : 0.0);
+            NurbsCurve line = NurbsCurve::create(false, 1, {Point(p[0], p[1], 0), Point(q[0], q[1], 0)});
+            line.set_domain(world.domain_start(), world.domain_end());
+            b.add_pcurve(edge, surface, b.add_curve_2d(line));
+            edges.push_back({edge, BRepOrientation::Forward});
+        }
+        b.add_face(surface, {{b.add_wire(edges), BRepOrientation::Forward}});
+        b.add_solid({{b.add_shell({{0, BRepOrientation::Forward}}), BRepOrientation::Forward}});
+        return b;
+    };
+    const BRep a = sheet(1.0), b = sheet(-1.0);
+    const bop::DS ds = bop::fill(a, b, 0.0);
+    const std::vector<int>&shared_a = ds.edges[2].blocks, &shared_b = ds.edges[8].blocks, &piece = ds.faces[0].sc_blocks;
+    MINI_CHECK(shared_a.size() == 2 && shared_b.size() == 2 && ds.blocks[shared_a[0]].common >= 0 && ds.blocks[shared_a[1]].common >= 0);
+    MINI_CHECK(piece.size() == 1 && ds.faces[1].sc_blocks == piece);
+    const auto at = [&](const bop::Pave& p) { return ds.vertices[ds.real(p.vertex)].point; };
+    for (int k : piece) {
+        const bop::PaveBlock& block = ds.blocks[k];
+        MINI_CHECK(std::min(at(block.first).distance(Point(5, 0, 0)) + at(block.last).distance(Point(5, 1, 0)), at(block.last).distance(Point(5, 0, 0)) + at(block.first).distance(Point(5, 1, 0))) < 1e-6);
+    }
+}
