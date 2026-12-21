@@ -2892,3 +2892,31 @@ MINI_TEST("BRep BOP", "Loose Curved Edges Crossing At An Angle") {
             max_vt = std::max(max_vt, v.tolerance);
     MINI_CHECK(loose_e >= 0 && ds.edges[ds.edge_offset[0] + loose_e].paves.size() == 3 && max_vt < 0.01);
 }
+
+MINI_TEST("BRep BOP", "Edge Face Growth Keeps Pre-EF Vertex Limit") {
+    // PerformEF checks existing paves against their pre-EF tolerances so an operand-0 crossing that grows a tight (< 0.01) vertex past 0.01 does not unlock the >= 0.01 limit for operand 1 and break symmetry between fill(a, b) and fill(b, a).
+    const auto make_box = [](double z_shift, double dz) {
+        BRep s = BRep::create_box(1.0, 0.5, 0.5).transformed(Xform::translation(0.0, -0.25, z_shift));
+        for (BRepEdge& e : s.m_edges) {
+            const Point &p = s.m_vertices[e.start_vertex].point, &q = s.m_vertices[e.end_vertex].point;
+            if (std::abs(p[1]) < 1e-9 && std::abs(q[1]) < 1e-9 && std::abs(p[2]) < 1e-9 && std::abs(q[2]) < 1e-9) {
+                const Curve ln = Curve::line(Point(p[0], 0, dz), Point(q[0], 0, dz));
+                e.curve_3d_index = s.add_curve_3d(ln);
+                e.range = {ln.domain().first, ln.domain().second};
+                e.tolerance = s.m_vertices[e.start_vertex].tolerance = s.m_vertices[e.end_vertex].tolerance = 0.004;
+            }
+        }
+        return s;
+    };
+    const BRep a = make_box(-0.25, 0.0033);
+    const BRep b = make_box(0.25, 0.0015).transformed(Xform::translation(0, 0, 0.0018) * Xform::rotation_y(-1.43, true) * Xform::rotation_z(2.0, true));
+    const bop::DS ds_ab = bop::fill(a, b, 1e-7), ds_ba = bop::fill(b, a, 1e-7);
+    double max_ab = 0.0, max_ba = 0.0;
+    for (const bop::Vertex& v : ds_ab.vertices)
+        if (v.sd < 0)
+            max_ab = std::max(max_ab, v.tolerance);
+    for (const bop::Vertex& v : ds_ba.vertices)
+        if (v.sd < 0)
+            max_ba = std::max(max_ba, v.tolerance);
+    MINI_CHECK(max_ab < 0.1 && std::abs(max_ab - max_ba) < 1e-12);
+}

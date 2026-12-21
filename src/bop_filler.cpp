@@ -214,10 +214,30 @@ struct Filler {
     };
     std::vector<Extent> extents{};
     std::vector<std::pair<int, bool>> avoid_extension{}; // a vertex, and whether it grew to hold the crossing
+    std::vector<double> ef_held{};
     std::vector<double> ff_held{};
     std::vector<std::pair<int, int>> micro{};
     int ef_start = 0;
     std::vector<std::pair<int, double>> ef_spans{};
+
+    std::vector<double> snapshot_tolerances() const {
+        std::vector<double> out(ds.vertices.size());
+        for (size_t i = 0; i < ds.vertices.size(); ++i)
+            out[i] = ds.vertices[i].tolerance;
+        return out;
+    }
+
+    double held_tol(const std::vector<double>& held, int v, double fallback) const {
+        const int rv = ds.real(v);
+        return static_cast<size_t>(rv) < held.size() ? held[rv] : fallback;
+    }
+
+    double held_tol(const std::vector<double>& held, int v) const { return held_tol(held, v, tol(v)); }
+
+    double held_tol(const std::map<int, double>& before, int v) const {
+        const auto it = before.find(ds.real(v));
+        return it != before.end() ? it->second : tol(v);
+    }
 
     bool extent_matches(const Extent& r, int rv, int ia, int ib, int mode) const {
         if (ds.real(r.vertex) != rv || (mode != 0 && r.kind != mode))
@@ -233,7 +253,7 @@ struct Filler {
 
     bool extent_covers(int v, int ia, int ib, int mode, const Point& q, double ctol, double current_tol) const {
         const int rv = ds.real(v);
-        const double base_tol = !ff_held.empty() && static_cast<size_t>(rv) < ff_held.size() ? ff_held[rv] : current_tol;
+        const double base_tol = held_tol(ff_held, rv, current_tol);
         const double d = at(rv).distance(q);
         if (d <= 2.0 * (current_tol + ctol + ds.fuzzy))
             return true;
@@ -1609,6 +1629,7 @@ struct Filler {
     void perform_ef() {
         ef_start = static_cast<int>(ds.vertices.size());
         ef_spans.clear();
+        ef_held = snapshot_tolerances();
         std::vector<int> hits;
         for (int o = 0; o < 2; ++o)
             for (int e : act_e[o]) {
@@ -1908,10 +1929,10 @@ struct Filler {
         const auto in_known = [&](int v) { return std::find(known.begin(), known.end(), v) != known.end(); };
         int v0 = ds.real(paves[block].vertex), v1 = ds.real(paves[block + 1].vertex);
         const auto reaches = [&](int v) {
-            const double d = at(v).distance(p), limit = tol(v) < 0.01 ? std::min(1e4 * tol(v), 0.1) : 1e4 * tol(v);
+            const double tv = held_tol(ef_held, v), d = at(v).distance(p), limit = tv < 0.01 ? std::min(1e4 * tv, 0.1) : 1e4 * tv;
             const double off = sine > 0.05 || v0 == v1 ? d - reach : c.point_at(part[v == ds.real(paves[block + 1].vertex)]).distance(at(v));
             // ReduceIntersectionRange: a pave stands for the common part of the edge/edge crossing that made it, not for that of another crossing of this edge with a face.
-            return (off <= tol(v) || (off <= ds.vertices[v].reach && std::none_of(ds.ef_vertices.begin(), ds.ef_vertices.end(), [&](const std::array<int, 3>& made) { return made[0] == e && ds.real(made[2]) == v; }))) && (!through || d < limit);
+            return (off <= tv || (off <= ds.vertices[v].reach && std::none_of(ds.ef_vertices.begin(), ds.ef_vertices.end(), [&](const std::array<int, 3>& made) { return made[0] == e && ds.real(made[2]) == v; }))) && (!through || d < limit);
         };
         const bool flat = s.kind() == Surface::Kind::Plane || (s.kind() == Surface::Kind::Nurbs && s.nurbs().degree(0) == 1 && s.nurbs().degree(1) == 1);
         if (v0 != v1 && ((reaches(v0) && reaches(v1)) || (straight(c) && flat && (reaches(v0) || reaches(v1)))) && in_known(v0) && in_known(v1))
@@ -1921,11 +1942,11 @@ struct Filler {
         for (int v : v0 == v1 ? std::vector<int>{v0} : std::vector<int>{v0, v1}) {
             if (!reaches(v))
                 continue;
-            const double d = at(v).distance(p), limit = tol(v) < 0.01 ? std::min(1e4 * tol(v), 0.1) : 1e4 * tol(v);
+            const double tv = held_tol(ef_held, v), d = at(v).distance(p), limit = tv < 0.01 ? std::min(1e4 * tv, 0.1) : 1e4 * tv;
             bool in_face = in_known(v);
             if (!in_face) {
                 for (int ge : f.edges)
-                    in_face = in_face || (!ds.edges[ge].degenerated && nearest(ds.edges[ge], at(v)).distance(at(v)) <= tol(v) + ds.edges[ge].tolerance + ds.fuzzy);
+                    in_face = in_face || (!ds.edges[ge].degenerated && nearest(ds.edges[ge], at(v)).distance(at(v)) <= tv + ds.edges[ge].tolerance + ds.fuzzy);
                 const auto [u, w] = s.closest_parameters(at(v));
                 const int sv = f.region.state(Point(u, w, 0));
                 const double dv = s.point_at(u, w).distance(at(v));
@@ -1939,12 +1960,12 @@ struct Filler {
             if (!in_face)
                 continue;
             // The sections of the edge's faces with this one leave them within the common part: one that ends there takes the vertex, unless an operand has it (ExtendedTolerance, IsNewShape).
-            if (d <= tol(v) && ds.vertices[ds.real(v)].operand < 0)
+            if (d <= tv && ds.vertices[ds.real(v)].operand < 0)
                 extents.push_back({e, fid, v, reach, 3});
             if (d < limit && s.point_at(uv[0], uv[1]).distance(p) < std::max(1e-9, 1e-11 * extent(c, pb))) {
                 // PerformEF meets the paves as it found them: a vertex of its own making is fused there instead (TreatNewVertices) and extends still.
                 if (std::any_of(extents.begin(), extents.end(), [&](const Extent& r) { return r.kind == 1 && ds.real(r.vertex) == ds.real(v); }))
-                    avoid_extension.push_back({ds.real(v), d > tol(v)});
+                    avoid_extension.push_back({ds.real(v), d > tv});
                 grow(v, d);
             }
             // Where the edge runs on the face from its crossing to that pave over a quarter of the block or more and comes back to it at the other, the block would pass for one on the face, and what is off it in between be lost: it ends at the crossing.
@@ -2864,7 +2885,7 @@ struct Filler {
                 continue;
             const bool in_both = std::binary_search(both[0].begin(), both[0].end(), v) && std::binary_search(both[1].begin(), both[1].end(), v);
             const bool in_ef = ef && std::find(ef->begin(), ef->end(), rv) != ef->end();
-            const double held_v = before.count(rv) ? before.at(rv) : tol(v);
+            const double held_v = held_tol(before, v);
             // PutPavesOnCurve: a vertex of the operands that only one of the faces holds is no pave of their section; a new vertex of one face alone must overlap the curve's box at its own tolerance.
             if (v < sources && !in_both)
                 continue;
@@ -2884,7 +2905,7 @@ struct Filler {
             const double t = parameter(w, at(v), t0, t1);
             const Point q_on = w.point_at(t);
             const double d = q_on.distance(at(v));
-            const double base_tol = !ff_held.empty() && static_cast<size_t>(rv) < ff_held.size() ? ff_held[rv] : held_v;
+            const double base_tol = held_tol(ff_held, rv, held_v);
             if (d > limit || !extent_covers(v, ia, ib, mode, q_on, c.tolerance, held_v))
                 continue;
             const double tv = d > 2.0 * (base_tol + c.tolerance + ds.fuzzy) ? d : held_v;
@@ -4091,9 +4112,7 @@ DS fill(const BRep& a, const BRep& b, double fuzzy) {
     filler.make_commons();
     filler.make_in_blocks();
     filler.common_tolerances();
-    std::vector<double> held;
-    for (const Vertex& v : ds.vertices)
-        held.push_back(v.tolerance);
+    const std::vector<double> held = filler.snapshot_tolerances();
     filler.ff_held = held;
     filler.perform_ff();
     filler.fuse_section_ends();
