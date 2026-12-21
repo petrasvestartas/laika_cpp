@@ -219,6 +219,18 @@ struct Filler {
     int ef_start = 0;
     std::vector<std::pair<int, double>> ef_spans{};
 
+    bool extent_matches(const Extent& r, int rv, int ia, int ib, int mode) const {
+        if (ds.real(r.vertex) != rv || (mode != 0 && r.kind != mode))
+            return false;
+        const auto has_edge = [&](int f, int e) {
+            const std::vector<int>& edges = ds.faces[f].edges;
+            return std::find(edges.begin(), edges.end(), e) != edges.end();
+        };
+        return r.kind > 1
+            ? ((r.s2 == ia && has_edge(ib, r.s1)) || (r.s2 == ib && has_edge(ia, r.s1)))
+            : ((has_edge(ia, r.s1) && has_edge(ib, r.s2)) || (has_edge(ib, r.s1) && has_edge(ia, r.s2)));
+    }
+
     bool extent_covers(int v, int ia, int ib, int mode, const Point& q, double ctol, double current_tol) const {
         const int rv = ds.real(v);
         const double base_tol = !ff_held.empty() && static_cast<size_t>(rv) < ff_held.size() ? ff_held[rv] : current_tol;
@@ -227,18 +239,11 @@ struct Filler {
             return true;
         if (mode != 0 && std::any_of(avoid_extension.begin(), avoid_extension.end(), [&](const auto& x) { return ds.real(x.first) == rv; }))
             return false;
-        const auto has_edge = [&](int f, int e) {
-            const std::vector<int>& edges = ds.faces[f].edges;
-            return std::find(edges.begin(), edges.end(), e) != edges.end();
-        };
         for (const Extent& r : extents)
-            if (ds.real(r.vertex) == rv && (mode == 0 ? r.kind < 3 : r.kind == mode)) {
-                const bool match = r.kind > 1
-                    ? ((r.s2 == ia && has_edge(ib, r.s1)) || (r.s2 == ib && has_edge(ia, r.s1)))
-                    : ((has_edge(ia, r.s1) && has_edge(ib, r.s2)) || (has_edge(ib, r.s1) && has_edge(ia, r.s2)));
+            if (extent_matches(r, rv, ia, ib, mode)) {
                 const Vector to = q - at(rv);
                 const double reach = r.ends.empty() ? r.reach : at(rv).distance(r.ends[to.dot(r.ends[1] - at(rv)) > to.dot(r.ends[0] - at(rv))]);
-                if (match && d <= 2.0 * (std::max(base_tol, reach) + ctol + ds.fuzzy))
+                if (d <= 2.0 * (std::max(base_tol, reach) + ctol + ds.fuzzy))
                     return true;
             }
         return false;
@@ -248,19 +253,10 @@ struct Filler {
         const int rv = ds.real(v);
         if (mode != 0 && std::any_of(avoid_extension.begin(), avoid_extension.end(), [&](const auto& x) { return ds.real(x.first) == rv && (mode != 3 || x.second); }))
             return 0.0;
-        const auto has_edge = [&](int f, int e) {
-            const std::vector<int>& edges = ds.faces[f].edges;
-            return std::find(edges.begin(), edges.end(), e) != edges.end();
-        };
         double out = 0.0;
         for (const Extent& r : extents)
-            if (ds.real(r.vertex) == rv && (mode == 0 ? r.kind < 3 : r.kind == mode)) {
-                const bool match = r.kind > 1
-                    ? ((r.s2 == ia && has_edge(ib, r.s1)) || (r.s2 == ib && has_edge(ia, r.s1)))
-                    : ((has_edge(ia, r.s1) && has_edge(ib, r.s2)) || (has_edge(ib, r.s1) && has_edge(ia, r.s2)));
-                if (match)
-                    out = std::max(out, r.reach);
-            }
+            if (extent_matches(r, rv, ia, ib, mode))
+                out = std::max(out, r.reach);
         return out;
     }
 
@@ -2889,8 +2885,9 @@ struct Filler {
             }
             before.emplace(rv, tol(v));
             grow(v, d);
-            // A vertex over the bound of a closed curve is the pave of both its ends.
-            if (closed && at(v).distance(w.point_at(t0)) <= std::max(held_v, d) + c.tolerance)
+            // A vertex over the bound of a closed curve that leaves it is the pave of both its ends.
+            const double held = std::max({held_v, d, extended_reach(v, ia, ib, 0)}) + c.tolerance + ds.fuzzy;
+            if (closed && section_leaves_vertex(w, v, held) && at(v).distance(w.point_at(t0)) <= std::max(held_v, d) + c.tolerance)
                 c.paves.insert(c.paves.end(), {{v, t0}, {v, t1}});
             else
                 c.paves.push_back({v, t});
@@ -2981,6 +2978,14 @@ struct Filler {
     void save_and_grow(std::map<int, double>& before, int v, double d) {
         before.emplace(ds.real(v), tol(v));
         grow(v, d);
+    }
+
+    bool section_leaves_vertex(const Curve& w, int v, double held) const {
+        const auto [t0, t1] = w.domain();
+        for (double k : {0.25, 0.5, 0.75})
+            if (at(v).distance(w.point_at(t0 + k * (t1 - t0))) > held)
+                return true;
+        return false;
     }
 
     bool section_near_pave(const Section& c, double t) const {
@@ -3119,10 +3124,7 @@ struct Filler {
         for (const Pave& p : std::vector<Pave>(c.paves)) {
             const int v = ds.real(p.vertex);
             const double d0 = at(v).distance(w.point_at(t0)), d1 = at(v).distance(w.point_at(t1)), held = std::max(tol(v), within ? extended_reach(v, ia, ib, 0) : 0.0) + c.tolerance + ds.fuzzy;
-            bool leaves = false;
-            for (double k : {0.25, 0.5, 0.75})
-                leaves = leaves || at(v).distance(w.point_at(t0 + k * (t1 - t0))) > held;
-            if (!leaves || std::max(d0, d1) > held)
+            if (!section_leaves_vertex(w, v, held) || std::max(d0, d1) > held)
                 continue;
             if (!closed) {
                 save_and_grow(before, v, std::max(d0, d1));

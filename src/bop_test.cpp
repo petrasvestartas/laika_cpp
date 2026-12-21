@@ -2832,3 +2832,37 @@ MINI_TEST("BRep BOP", "Fillet Bowing Within Its Edge Tolerance Past A Coplanar W
         MINI_CHECK(report.solid && report.failure.empty() && report.log.empty() && res.is_valid());
     }
 }
+
+MINI_TEST("BRep BOP", "Micro Section Within A Vertex's Reach Is Not Closed Into A Loop") {
+    // Two unequal cylinders tangent to z = -19 along their u = 0 rulings emit a 4.6e-8 section fragment beside the crossing vertex of their rulings.
+    // Its ends lie within the section's 1e-7 tolerance, so put_curve_paves must require the curve to leave the vertex's reach before closing both ends on it.
+    const auto patch = [](const Surface& s, double u0, double u1, double v0, double v1) {
+        BRep b;
+        const int si = b.add_surface(s);
+        const int i0 = b.add_vertex(s.point_at(u0, v0)), i1 = b.add_vertex(s.point_at(u1, v0));
+        const int i2 = b.add_vertex(s.point_at(u1, v1)), i3 = b.add_vertex(s.point_at(u0, v1));
+        const auto arc = [&](int from, int to, double ua, double va, double ub, double vb) {
+            const Curve c = ua == ub ? Curve::line(s.point_at(ua, va), s.point_at(ub, vb))
+                : Curve::circle(s.origin() + s.z() * va, s.x(), s.z().cross(s.x()), s.radius(), ua, ub);
+            const int e = b.add_edge(b.add_curve_3d(c), from, to);
+            Curve2d on = Curve2d::line(ua, va, ub, vb);
+            on.set_domain(c.domain().first, c.domain().second);
+            b.add_pcurve(e, si, b.add_curve_2d(on));
+            return e;
+        };
+        const std::vector<BRepRef> loop = {{arc(i0, i1, u0, v0, u1, v0), BRepOrientation::Forward},
+            {arc(i1, i2, u1, v0, u1, v1), BRepOrientation::Forward},
+            {arc(i3, i2, u0, v1, u1, v1), BRepOrientation::Reversed},
+            {arc(i0, i3, u0, v0, u0, v1), BRepOrientation::Reversed}};
+        const int fi = b.add_face(si, {{b.add_wire(loop), BRepOrientation::Forward}});
+        b.m_faces[fi].tolerance = 1e-7;
+        b.add_solid({{b.add_shell({{fi, BRepOrientation::Forward}}), BRepOrientation::Forward}});
+        return b;
+    };
+    const double pi = std::acos(-1.0), half = 0.5 * pi;
+    const BRep f1 = patch(Surface::cylinder(Point(26.280714827488, -15.0, -18.6), Vector(0, 1, 0), Vector(0, 0, -1), 0.4, {-pi, 0.0, 0.0, 30.0}), -2.12655204790686, 0.0, 0.0, 30.0)
+        .transformed(Xform::translation(13.3403573, 0, -8.50000005) * Xform::rotation(Vector(0, 0, 1), 5, true) * Xform::translation(-13.3403573, 0, 8.50000005));
+    const BRep f2 = patch(Surface::cylinder(Point(20.284372293928, 14.5, -18.5), Vector(1, 0, 0), Vector(0, 0, -1), 0.5, {-half, 0.0, -0.4591388, 5.5384674}), -half, 0.0, -0.4591388, 5.5384674);
+    const bop::DS ds = bop::fill(f1, f2, 1e-7);
+    MINI_CHECK(std::none_of(ds.blocks.begin(), ds.blocks.end(), [&](const bop::PaveBlock& pb) { return pb.curve >= 0 && ds.real(pb.first.vertex) == ds.real(pb.last.vertex); }));
+}
