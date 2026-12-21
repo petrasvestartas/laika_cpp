@@ -3017,3 +3017,24 @@ MINI_TEST("BRep BOP", "ForceInterfEF Coincident BSpline Arc On Face") {
     const BRep cut = bop::apply(base, wedge, bop::Operation::Difference, 0.0, &report);
     MINI_CHECK(report.solid && report.failure.empty() && cut.is_valid());
 }
+
+MINI_TEST("BRep BOP", "Bulb Moved Within Its Upper Rim Tolerance") {
+    // A prism over a quartic bulb whose vertices and upper and vertical edges hold 0.015 while its lower curved rim is tight, moved 0.012 along x:
+    // the two bulb walls cross along both silhouettes (sweeping 128/9 * 0.012 = 0.17067), where FF walks two sections that each get only the lower
+    // rim crossing as a pave while the upper rim fuses into one edge. Uncut, each bulb wall lies on both sides of the other body, and every
+    // operation gives no solid or one of the swept volume.
+    const Point p0(0, -2, 0), p1(0, 2, 0);
+    const Curve bulb(NurbsCurve::create(false, 4, {p0, Point(4, -7, 0), Point(8, 0, 0), Point(4, 7, 0), p1}));
+    BRep a = brep_sweep::extrude(brep_sweep::face({bulb, Curve::line(p1, p0)}), Vector(0, 0, 2));
+    for (BRepVertex& v : a.m_vertices)
+        v.tolerance = 0.015;
+    for (BRepEdge& e : a.m_edges)
+        if (!(a.m_curves_3d[e.curve_3d_index].kind() == Curve::Kind::Nurbs && a.m_vertices[e.start_vertex].point[2] < 1.0))
+            e.tolerance = 0.015;
+    const double d = 0.012, whole = a.volume_exact(1e-5), swept = d * 128.0 / 9.0;
+    MINI_CHECK(honest(a, d, 0, 0, bop::Operation::Intersection, whole - swept, 1e-2));
+    MINI_CHECK(honest(a, d, 0, 0, bop::Operation::Union, whole + swept, 1e-2));
+    MINI_CHECK(honest(a, d, 0, 0, bop::Operation::Difference, swept, 1e-2));
+    MINI_CHECK(honest(a, d, 0, 0, bop::Operation::ReverseDifference, swept, 1e-2));
+    MINI_CHECK(honest(a, d, 0, 0, bop::Operation::Xor, 2 * swept, 1e-2));
+}

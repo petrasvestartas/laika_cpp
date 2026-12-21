@@ -469,6 +469,23 @@ std::vector<std::vector<int>> DS::unsectioned_faces() const {
             out[fp.face_a].push_back(fp.face_b);
             out[fp.face_b].push_back(fp.face_a);
         }
+    for (const Section& c : curves) {
+        if (c.paves.size() >= 2)
+            continue;
+        const auto [t0, t1] = c.world->domain();
+        for (int i = 1; i < 8; ++i) {
+            const double t = t0 + (t1 - t0) * i / 8.0;
+            if (faces[c.face_a].region.state(c.pcurve_a->point_at(t)) == 1 && faces[c.face_b].region.state(c.pcurve_b->point_at(t)) == 1) {
+                out[c.face_a].push_back(c.face_b);
+                out[c.face_b].push_back(c.face_a);
+                break;
+            }
+        }
+    }
+    for (std::vector<int>& list : out) {
+        std::sort(list.begin(), list.end());
+        list.erase(std::unique(list.begin(), list.end()), list.end());
+    }
     return out;
 }
 
