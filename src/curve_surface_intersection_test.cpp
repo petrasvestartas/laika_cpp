@@ -1145,4 +1145,22 @@ MINI_TEST("Curve Surface Native", "A Witness On A Knot Line Is Bounded By Both C
     }
 }
 
+MINI_TEST("Curve Surface Native", "Transverse Crossing On Graph Surface Past Zero Knot Line") {
+    std::vector<Point> grid;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 2; ++j) {
+            const double u = 40.0 * i, v = 80.0 * j;
+            grid.push_back({0.005 * u * u, u, v});
+        }
+    NurbsSurface surface = NurbsSurface::create(false, false, 2, 1, 3, 2, grid);
+    MINI_CHECK(surface.set_domain(0, 0.0, 80.0) && surface.set_domain(1, 0.0, 80.0));
+    const NurbsCurve curve = NurbsCurve::create(false, 6, {
+        {-4.0, -390.13, 40.0}, {-1.5, -390.13, 40.0}, {1.0, -390.13, 40.0}, {3.5, -390.13, 40.0},
+        {6.0, -390.13, 40.0}, {8.5, -390.13, 40.0}, {11.0, 70.37, 40.0}});
+    const auto result = curve_surface_intersection::intersect(curve, surface, 1e-7);
+    MINI_CHECK(result.complete && result.overlaps.empty() && result.points.size() == 1);
+    const auto& hit = result.points[0];
+    MINI_CHECK(curve.point_at(hit.t).distance(surface.point_at(hit.u, hit.v)) < 1e-10);
+}
+
 } // namespace laika_cpp

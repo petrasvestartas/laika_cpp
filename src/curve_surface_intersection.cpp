@@ -732,8 +732,9 @@ std::vector<double> graph_cuts(const NurbsCurve& curve, const NurbsSurface& surf
     std::vector<double> cuts = curve.get_span_vector();
     const size_t margin = internal_only ? 1 : 0;
     // Controls all on one side of a knot line by more than the rounding of a root search put the curve there: it has no root on the line.
-    const auto beside = [&curve](int d, double parameter) {
-        double size = 0.0, nearest = std::numeric_limits<double>::infinity();
+    const auto beside = [&curve](int d, double parameter, double& size) {
+        size = 0.0;
+        double nearest = std::numeric_limits<double>::infinity();
         bool above = false, below = false;
         for (int i = 0; i < curve.cv_count(); ++i) {
             const double* cv = curve.cv(i);
@@ -752,14 +753,15 @@ std::vector<double> graph_cuts(const NurbsCurve& curve, const NurbsSurface& surf
         const std::vector<double> spans = nurbsknot::span_vector(surface.order(d), surface.cv_count(d), surface.m_nurbsknot[d]);
         for (size_t i = margin; i + margin < spans.size(); ++i) {
             const double parameter = spans[i];
-            if (beside(d, parameter))
+            double size = 0.0;
+            if (beside(d, parameter, size))
                 continue;
             Point origin;
             Vector normal;
             origin[d] = parameter;
             normal[d] = 1.0;
             const Plane plane = Plane::from_point_normal(origin, normal);
-            const double error = 64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(parameter));
+            const double error = 64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, size);
             const std::vector<double> roots = Intersection::curve_plane(curve, plane, error);
             cuts.insert(cuts.end(), roots.begin(), roots.end());
         }
@@ -1231,6 +1233,8 @@ bool graph_overlap(
             continue;
         candidate.points.push_back({curve.point_at(t), t, uv[0], uv[1], true});
     }
+    if (candidate.overlaps.empty())
+        return false;
     result = std::move(candidate);
     return true;
 }
