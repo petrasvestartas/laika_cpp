@@ -1776,7 +1776,7 @@ bool mirrored_tori(const Surface& a, const Surface& b, double tolerance) {
         return false;
     const Vector z = a.z().normalized(), d = b.origin() - a.origin(), across = d - z * d.dot(z);
     return z.cross(b.z().normalized()).magnitude() <= angular && std::abs(a.radius() - b.radius()) <= tolerance && std::abs(a.minor() - b.minor()) <= tolerance
-        && std::abs(d.dot(z)) <= tolerance && across.magnitude() > 0.5 * tolerance && across.dot(across) <= 2 * a.minor() * tolerance;
+        && std::abs(d.dot(z)) <= tolerance && across.magnitude() > 0.5 * tolerance && across.dot(across) <= 8 * a.minor() * tolerance;
 }
 
 Result surface_surface(const Surface& a, const Surface& b, double tolerance, double slack, const std::function<bool(const Curve&)>& wanted) {
