@@ -510,6 +510,23 @@ MINI_TEST("Closest", "Closed Curve Near Seam End") {
     MINI_CHECK(std::abs(t - target) < 1e-6 * (t1 - t0));
 }
 
+MINI_TEST("Closest", "Closed Curve Shifted Domain Near Seam Start") {
+    const double pi = 3.14159265358979323846;
+    std::vector<Point> pts;
+    for (int i = 0; i < 22; ++i) {
+        const double a = 2.0 * pi * i / 21.0;
+        pts.push_back(Point(160.0 * std::cos(a), 160.0 * std::sin(a), 0.0));
+    }
+    pts.back() = pts.front();
+    NurbsCurve c = NurbsCurve::create(false, 3, pts);
+    MINI_CHECK(c.set_domain(2.848630236469e-14, 1005.309649149));
+    const double target = 0.617;
+    const Point p = c.point_at(target);
+    const auto [t, d] = Closest::curve_point(c, p);
+    MINI_CHECK(d < 1e-8);
+    MINI_CHECK(std::abs(t - target) < 1e-6);
+}
+
 MINI_TEST("Closest", "Scaled Surface And Curve Curve") {
     NurbsSurface cyl = Primitives::cylinder_surface(0.0, 0.0, 0.0, 1.0, 2.0);
     cyl.set_domain(0, 0.0, 80.0);

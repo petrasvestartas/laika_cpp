@@ -66,13 +66,13 @@ static double curve_seed(const NurbsCurve& curve, const Point& test_point, doubl
     static const std::vector<double> no_kv;
     const std::vector<xyz>& points = seed_grid<256>(key, curve.m_nurbsknot, no_kv, curve.m_cv, [&](std::vector<xyz>& grid) {
         for (int i = 0; i <= num_samples; i++)
-            grid.push_back(curve.point(t0 + i * dt));
+            grid.push_back(curve.point(i == num_samples ? t1 : t0 + i * dt));
     });
     double best_t = t0;
     double best_dist = points[0].distance(test_point);
 
     for (int i = 0; i <= num_samples; i++) {
-        const double t = t0 + i * dt;
+        const double t = i == num_samples ? t1 : t0 + i * dt;
         const double dist = points[i].distance(test_point);
 
         if (dist < best_dist) {
@@ -1100,8 +1100,8 @@ std::pair<double, double> Closest::curve_point(const NurbsCurve& curve, const Po
     if (!segment_foot(curve, test_point, t0, t1, t)) {
         const double seed = curve_seed(curve, test_point, t0, t1);
         t = curve_newton(curve, test_point, t0, t1, seed);
-        if ((t == t0 || t == t1) && (seed == t0 || seed == t1)) {
-            const double alt = curve_newton(curve, test_point, t0, t1, seed == t0 ? t1 : t0);
+        if (t == t0 || t == t1) {
+            const double alt = curve_newton(curve, test_point, t0, t1, t == t0 ? t1 : t0);
             if (curve.point(alt).distance(test_point) < curve.point(t).distance(test_point))
                 t = alt;
         }
