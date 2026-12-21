@@ -3279,15 +3279,33 @@ struct Filler {
         return {-1, static_cast<int>(curve), {ds.real(paves[i].vertex), paves[i].t}, {ds.real(paves[i + 1].vertex), paves[i + 1].t}};
     }
 
-    /// BRepLib::FindValidRange: whether a piece lies inside the tolerance spheres of its vertices and is no edge
+    /// BRepLib::FindValidRange: whether a curve span lies inside the tolerance spheres of its end vertices and is no edge
+    bool span_covered(const Curve& w, double held, double t1, int v1, double t2, int v2) const {
+        if (std::abs(t2 - t1) < 1e-9)
+            return true;
+        const Point p1 = at(v1), p2 = at(v2);
+        const double r1 = std::max(tol(v1), held), r2 = std::max(tol(v2), held);
+        const auto exit_at = [&](double from, double to, const Point& pv, double r) {
+            for (int i = 1; i <= 16; ++i) {
+                const double t = from + (to - from) * i / 16;
+                if (w.point_at(t).distance(pv) > r) {
+                    double in = from + (to - from) * (i - 1) / 16, out = t;
+                    for (int k = 0; k < 28; ++k) {
+                        const double mid = 0.5 * (in + out);
+                        (w.point_at(mid).distance(pv) > r ? out : in) = mid;
+                    }
+                    return 0.5 * (in + out);
+                }
+            }
+            return to;
+        };
+        const double f = exit_at(t1, t2, p1, r1), l = exit_at(t2, t1, p2, r2);
+        const double eps = std::max(0.1 * resolution(w, held), 1e-9);
+        return t2 > t1 ? (t2 - f < eps || l - t1 < eps || f > l) : (f - t2 < eps || t1 - l < eps || f < l);
+    }
+
     bool covered(const PaveBlock& piece) const {
-        const double held = ds.curves[piece.curve].tolerance;
-        bool within = true;
-        for (double k : {0.25, 0.5, 0.75}) {
-            const Point p = ds.block_point(piece, k);
-            within = within && (p.distance(at(piece.first.vertex)) <= std::max(tol(piece.first.vertex), held) || p.distance(at(piece.last.vertex)) <= std::max(tol(piece.last.vertex), held));
-        }
-        return within;
+        return span_covered(ds.block_curve(piece), ds.curves[piece.curve].tolerance, piece.first.t, piece.first.vertex, piece.last.t, piece.last.vertex);
     }
 
     /// Whether the faces of a section are one between two places, as far as it can tell: there it may run anywhere
@@ -3542,17 +3560,9 @@ struct Filler {
         const Section& cc = ds.curves[b.curve];
         const Curve& w = *cc.world;
         const double bt = ds.block_tolerance(b);
-        for (int half = 0; half < 2; ++half) {
-            const double a = half ? t : b.first.t, z = half ? b.last.t : t;
-            const int va = half ? v : v0, vz = half ? v1 : v;
-            bool covered = true;
-            for (double k : {0.25, 0.5, 0.75}) {
-                const Point p = w.point_at(a + k * (z - a));
-                covered = covered && (p.distance(at(va)) <= std::max(tol(va), bt) || p.distance(at(vz)) <= std::max(tol(vz), bt));
-            }
-            if (covered)
+        for (int half = 0; half < 2; ++half)
+            if (span_covered(w, bt, half ? t : b.first.t, half ? v : v0, half ? b.last.t : t, half ? v1 : v))
                 return -1;
-        }
         ds.blocks[s].last = {v, t};
         const int tail = static_cast<int>(ds.blocks.size());
         ds.blocks.push_back({-1, b.curve, {v, t}, b.last, -1, b.tolerance});

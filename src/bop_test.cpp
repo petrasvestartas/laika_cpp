@@ -2920,3 +2920,22 @@ MINI_TEST("BRep BOP", "Edge Face Growth Keeps Pre-EF Vertex Limit") {
             max_ba = std::max(max_ba, v.tolerance);
     MINI_CHECK(max_ab < 0.1 && std::abs(max_ab - max_ba) < 1e-12);
 }
+
+MINI_TEST("BRep BOP", "Section Valid Range Between Asymmetric Vertex Spheres") {
+    // BRepLib::FindValidRange: a section piece of length 0.1 between vertex spheres of 0.005 and 0.076 has an uncovered valid range on (0.005, 0.024) even though 0.25, 0.5 and 0.75 all fall inside the larger sphere.
+    BRep a = BRep::create_box(1.0, 1.0, 0.1).transformed(Xform::translation(0.5, 0.0, 0.05));
+    BRep b = BRep::create_box(1.0, 1.0, 0.1).transformed(Xform::translation(0.0, 0.5, 0.05));
+    for (BRepEdge& e : b.m_edges) {
+        const Point &p = b.m_vertices[e.start_vertex].point, &q = b.m_vertices[e.end_vertex].point;
+        if (std::max(p[1], q[1]) < 1e-9 && std::abs(p[2] - q[2]) < 1e-9) {
+            const double t = p[2] < 0.05 ? 0.005 : 0.076;
+            e.tolerance = b.m_vertices[e.start_vertex].tolerance = b.m_vertices[e.end_vertex].tolerance = t;
+        }
+    }
+    const bop::DS ds = bop::fill(a, b, 1e-7);
+    int sec_blocks = 0;
+    for (const bop::PaveBlock& blk : ds.blocks)
+        if (blk.curve >= 0)
+            ++sec_blocks;
+    MINI_CHECK(sec_blocks == 2);
+}
