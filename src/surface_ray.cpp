@@ -38,6 +38,7 @@ struct Krawczyk {
     bool valid = false;
     bool empty = false;
     bool unique = false;
+    double contraction = std::numeric_limits<double>::infinity();
     Rectangle enclosure{};
     int crossing = 0;
 };
@@ -128,20 +129,23 @@ bool bounds(const NurbsSurface& surface, const Frame& frame, const Rectangle& re
     bool first = true;
     const int p = surface.degree(0);
     const int q = surface.degree(1);
+    const int count = (p + 1) * (q + 1);
+    nurbsknot::Scratch<nurbs_interval::Homogeneous, 36> controls(count);
+    nurbsknot::Scratch<Pair, 36> values(count);
+    result.controls.reserve((cuts[0].size() - 1) * (cuts[1].size() - 1) * count);
     for (std::size_t a = 1; a < cuts[0].size(); ++a)
         for (std::size_t b = 1; b < cuts[1].size(); ++b) {
             const Rectangle part = {cuts[0][a - 1], cuts[0][a], cuts[1][b - 1], cuts[1][b]};
-            const auto controls = nurbs_interval::surface_controls(surface, part, frame.origin_coordinates);
-            if (controls.empty())
+            if (!nurbs_interval::surface_controls(surface, part, frame.origin_coordinates, false, controls.data))
                 return false;
-            std::vector<Pair> values;
-            for (const auto& cv : controls) {
+            for (int k = 0; k < count; ++k) {
+                const auto& cv = controls.data[k];
                 const Pair value = transverse(cv, frame);
                 const I forward = I(frame.sign) * cv[frame.dominant] / cv[3];
                 if (!nurbs_interval::finite(value[0]) || !nurbs_interval::finite(value[1]) ||
                     !nurbs_interval::finite(forward))
                     return false;
-                values.push_back(value);
+                values.data[k] = value;
                 result.controls.push_back(value);
                 for (int d = 0; d < 2; ++d)
                     result.value[d] = first ? value[d] : nurbs_interval::interval_hull(result.value[d], value[d]);
@@ -158,8 +162,8 @@ bool bounds(const NurbsSurface& surface, const Frame& frame, const Rectangle& re
                 bool initial = a == 1 && b == 1;
                 for (int i = 0; i <= p - (direction == 0); ++i)
                     for (int j = 0; j <= q - (direction == 1); ++j) {
-                        const Pair& low = values[i * (q + 1) + j];
-                        const Pair& high = values[(i + (direction == 0)) * (q + 1) + j + (direction == 1)];
+                        const Pair& low = values.data[i * (q + 1) + j];
+                        const Pair& high = values.data[(i + (direction == 0)) * (q + 1) + j + (direction == 1)];
                         for (int d = 0; d < 2; ++d) {
                             const I value = factor * (high[d] - low[d]);
                             if (!nurbs_interval::finite(value))
@@ -175,11 +179,13 @@ bool bounds(const NurbsSurface& surface, const Frame& frame, const Rectangle& re
 }
 
 /// Whether the controls alone clear the ray, as the search clears a cell: all behind the origin, or all a tolerance to one side of the ray.
-bool cleared(const NurbsSurface& surface, const Frame& frame, double tolerance) {
+bool cleared(const NurbsSurface& surface, const Frame& frame, double tolerance,
+    int i0, int i1, int j0, int j1) {
     bool behind = true;
     std::array<bool, 4> side = {true, true, true, true};
-    for (int i = 0; i < surface.cv_count(0); ++i)
-        for (int j = 0; j < surface.cv_count(1); ++j) {
+    double mid0 = 0.0, mid1 = 0.0;
+    for (int i = i0; i < i1; ++i)
+        for (int j = j0; j < j1; ++j) {
             const double* cv = surface.cv(i, j);
             const double weight = surface.is_rational() ? cv[3] : 1.0;
             nurbs_interval::Homogeneous h;
@@ -190,8 +196,28 @@ bool cleared(const NurbsSurface& surface, const Frame& frame, double tolerance) 
             const double margin = tolerance * weight;
             behind = behind && (I(frame.sign) * h[frame.dominant]).hi < -margin;
             side = {side[0] && value[0].lo > margin, side[1] && value[0].hi < -margin, side[2] && value[1].lo > margin, side[3] && value[1].hi < -margin};
+            mid0 += std::midpoint(value[0].lo, value[0].hi);
+            mid1 += std::midpoint(value[1].lo, value[1].hi);
         }
-    return behind || side[0] || side[1] || side[2] || side[3];
+    if (behind || side[0] || side[1] || side[2] || side[3])
+        return true;
+    const double len = std::hypot(mid0, mid1);
+    if (!(len > 0.0) || !std::isfinite(len))
+        return false;
+    const double ax = mid0 / len, ay = mid1 / len;
+    for (int i = i0; i < i1; ++i)
+        for (int j = j0; j < j1; ++j) {
+            const double* cv = surface.cv(i, j);
+            const double weight = surface.is_rational() ? cv[3] : 1.0;
+            nurbs_interval::Homogeneous h;
+            for (int d = 0; d < 3; ++d)
+                h[d] = I(cv[d]) - I(frame.origin_coordinates[d]) * I(weight);
+            h[3] = I(weight);
+            const Pair value = transverse(h, frame);
+            if (!((I(ax) * value[0] + I(ay) * value[1]).lo > 2.0 * tolerance * weight))
+                return false;
+        }
+    return true;
 }
 
 bool separated(const Bounds& value) {
@@ -249,8 +275,12 @@ Krawczyk krawczyk(const NurbsSurface& surface, const Frame& frame, const Rectang
         normalized[d] = {lower[d].lo, upper[d].hi};
         at_center[2 * d] = at_center[2 * d + 1] = center[d];
     }
-    Bounds point;
-    if (!bounds(surface, frame, at_center, point, false))
+    nurbsknot::Scratch<nurbs_interval::Homogeneous, 36> center_controls(surface.order(0) * surface.order(1));
+    if (!nurbs_interval::surface_controls(surface, at_center, frame.origin_coordinates, false, center_controls.data))
+        return result;
+    const Pair point_value = transverse(center_controls.data[0], frame);
+    if (!nurbs_interval::finite(point_value[0]) || !nurbs_interval::finite(point_value[1]) ||
+        !nurbs_interval::finite(I(frame.sign) * center_controls.data[0][frame.dominant] / center_controls.data[0][3]))
         return result;
     Matrix jacobian;
     std::array<std::array<double, 2>, 2> middle;
@@ -273,7 +303,7 @@ Krawczyk krawczyk(const NurbsSurface& surface, const Frame& frame, const Rectang
         for (int j = 0; j < 2; ++j) {
             if (!std::isfinite(inverse[i][j]))
                 return result;
-            image = image - I(inverse[i][j]) * point.value[j];
+            image = image - I(inverse[i][j]) * point_value[j];
             I coefficient(i == j ? 1.0 : 0.0);
             for (int k = 0; k < 2; ++k)
                 coefficient = coefficient - I(inverse[i][k]) * jacobian[k][j];
@@ -291,6 +321,7 @@ Krawczyk krawczyk(const NurbsSurface& surface, const Frame& frame, const Rectang
             result.empty = true;
     }
     result.valid = true;
+    result.contraction = contraction;
     result.unique = !result.empty && inclusion && contraction < 1.0;
     if (result.unique) {
         // ||I-RJ|| < 1 implies det(RJ)>0 along I-t(I-RJ), so sign(det J)=sign(det R).
@@ -907,6 +938,40 @@ Form::Form(const NurbsSurface& surface, const nurbs_implicit::Implicit& recognis
     }
 }
 
+static bool try_seed_root(const NurbsSurface& surface, const Frame& frame, const Rectangle& domain,
+    const Rectangle& rect, double tolerance, bool include_origin, std::vector<Chart>& charts, Result& result) {
+    double u = std::midpoint(rect[0], rect[1]), v = std::midpoint(rect[2], rect[3]);
+    if (!polish(surface, frame, rect, tolerance, u, v) ||
+        std::any_of(charts.begin(), charts.end(), [u, v](const Chart& c) { return contains(c.root.chart, {u, u, v, v}); }))
+        return false;
+    Rectangle seed_chart;
+    for (int d = 0; d < 2; ++d) {
+        const double center = d == 0 ? u : v;
+        const double half = (rect[2 * d + 1] - rect[2 * d]) * 0.125;
+        seed_chart[2 * d] = std::max(domain[2 * d], center - half);
+        seed_chart[2 * d + 1] = std::min(domain[2 * d + 1], center + half);
+    }
+    Krawczyk seeded;
+    for (int attempt = 0; attempt < 5 && !seeded.unique; ++attempt) {
+        if (attempt > 0)
+            for (int d = 0; d < 2; ++d) {
+                const double center = d == 0 ? u : v;
+                const double half = (seed_chart[2 * d + 1] - seed_chart[2 * d]) * 0.25;
+                seed_chart[2 * d] = std::max(domain[2 * d], center - half);
+                seed_chart[2 * d + 1] = std::min(domain[2 * d + 1], center + half);
+            }
+        seeded = krawczyk(surface, frame, seed_chart);
+    }
+    Root root;
+    if (!seeded.unique || !root_value(surface, frame, seed_chart, seeded.enclosure, seeded.crossing, tolerance, include_origin, root))
+        return false;
+    if (!append(result, charts, std::move(root), include_origin)) {
+        fail(result, "Surface ray root identity remains unresolved");
+        return false;
+    }
+    return contains(charts.back().root.chart, rect);
+}
+
 Result intersect(const NurbsSurface& surface, const Point& origin, const Vector& direction,
     double tolerance, const Options& options) {
     if (!surface.is_valid() || surface.dimension() != 3 || !finite(origin) || !finite(direction) ||
@@ -939,7 +1004,7 @@ Result intersect(const NurbsSurface& surface, const Point& origin, const Vector&
             }
     const Rectangle domain = {spans[0].front(), spans[0].back(), spans[1].front(), spans[1].back()};
     const Frame frame = make_frame(origin, direction, spans);
-    if (cleared(surface, frame, tolerance))
+    if (cleared(surface, frame, tolerance, 0, surface.cv_count(0), 0, surface.cv_count(1)))
         return result;
     if (options.form) {
         Result found;
@@ -947,9 +1012,16 @@ Result intersect(const NurbsSurface& surface, const Point& origin, const Vector&
             return found;
     }
     std::vector<Cell> work;
-    for (std::size_t i = 1; i < spans[0].size(); ++i)
-        for (std::size_t j = 1; j < spans[1].size(); ++j)
-            work.push_back({{spans[0][i - 1], spans[0][i], spans[1][j - 1], spans[1][j]}, 0});
+    for (std::size_t i = 1; i < spans[0].size(); ++i) {
+        const int u0 = nurbsknot::find_span(surface.order(0), surface.cv_count(0), surface.m_nurbsknot[0],
+            std::midpoint(spans[0][i - 1], spans[0][i]));
+        for (std::size_t j = 1; j < spans[1].size(); ++j) {
+            const int v0 = nurbsknot::find_span(surface.order(1), surface.cv_count(1), surface.m_nurbsknot[1],
+                std::midpoint(spans[1][j - 1], spans[1][j]));
+            if (!cleared(surface, frame, tolerance, u0, u0 + surface.order(0), v0, v0 + surface.order(1)))
+                work.push_back({{spans[0][i - 1], spans[0][i], spans[1][j - 1], spans[1][j]}, 0});
+        }
+    }
     std::vector<Chart> charts;
     while (!work.empty()) {
         if (result.cells >= options.max_cells) {
@@ -968,11 +1040,17 @@ Result intersect(const NurbsSurface& surface, const Point& origin, const Vector&
         }
         if (separated(value))
             continue;
+        if (cell.depth == 0) {
+            if (try_seed_root(surface, frame, domain, cell.rectangle, tolerance, options.include_origin, charts, result))
+                continue;
+            if (!result.complete)
+                break;
+        }
         Krawczyk proof = krawczyk(surface, frame, cell.rectangle, &value);
         if (proof.valid && proof.empty)
             continue;
         Rectangle chart = cell.rectangle;
-        if (!proof.unique) {
+        if (!proof.unique && (!proof.valid || proof.contraction < 2.0)) {
             chart = expand(cell.rectangle, domain);
             proof = krawczyk(surface, frame, chart);
             if (proof.valid && proof.empty)

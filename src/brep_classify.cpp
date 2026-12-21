@@ -513,9 +513,10 @@ void intersect_face(RayResult& result, const Solid& solid, int face, const RayFr
     const Vector* grazed = nullptr) {
     const BRep& brep = solid.brep;
     const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face].surface_index].nurbs();
+    const int key = solid.canonical_support[brep.m_faces[face].surface_index];
     surface_ray::Options options;
     options.include_origin = true;
-    options.form = &solid.forms[brep.m_faces[face].surface_index];
+    options.form = &solid.forms[key];
     // The origin lies on this face's surface outside its trim: that root is no hit, and at distance zero it can not be isolated. The ray starts where it has left the surface, unless it runs too flat along it to say where that is.
     double advance = 0.0;
     if (grazed) {
@@ -529,7 +530,7 @@ void intersect_face(RayResult& result, const Solid& solid, int face, const RayFr
         }
         advance = 64.0 * frame.tolerance / across;
     }
-    const auto [found, fresh] = met.try_emplace({brep.m_faces[face].surface_index, advance});
+    const auto [found, fresh] = met.try_emplace({key, advance});
     surface_ray::Result& intersections = found->second;
     if (fresh) {
         // Inside a Boolean a curved surface's form is laid out once for every model holding the same bytes; four flat corners are settled without one.
@@ -673,10 +674,11 @@ void intersect_face_native(RayResult& result, const Solid& solid, int face, cons
         }
         return;
     }
+    const int key = solid.canonical_support[support];
     const NurbsSurface& surface = s.nurbs();
     surface_ray::Options options;
     options.include_origin = true;
-    options.form = &solid.forms[support];
+    options.form = &solid.forms[key];
     double advance = 0.0;
     if (grazed) {
         const double across = std::abs(unit_dir.dot(*grazed));
@@ -688,7 +690,7 @@ void intersect_face_native(RayResult& result, const Solid& solid, int face, cons
         }
         advance = 64.0 * frame.tolerance / across;
     }
-    const auto [found, fresh] = met.try_emplace({support, advance});
+    const auto [found, fresh] = met.try_emplace({key, advance});
     surface_ray::Result& intersections = found->second;
     if (fresh) {
         if (surface.m_is_rat || surface.m_order[0] != 2 || surface.m_order[1] != 2)
@@ -925,8 +927,19 @@ Solid::Solid(const BRep& model, double tolerance, bool trusted_solid)
             oriented[face.index] = true;
         }
     boxes.resize(brep.m_surfaces.size());
+    canonical_support.resize(boxes.size());
+    std::iota(canonical_support.begin(), canonical_support.end(), 0);
     forms.resize(boxes.size());
     std::vector<bool> has_box(boxes.size(), false);
+    std::vector<int> nurbs_supports;
+    const auto same_nurbs = [](const NurbsSurface& a, const NurbsSurface& b) {
+        return a.m_dim == b.m_dim && a.m_is_rat == b.m_is_rat &&
+            a.m_order[0] == b.m_order[0] && a.m_order[1] == b.m_order[1] &&
+            a.m_cv_count[0] == b.m_cv_count[0] && a.m_cv_count[1] == b.m_cv_count[1] &&
+            a.m_cv_stride[0] == b.m_cv_stride[0] && a.m_cv_stride[1] == b.m_cv_stride[1] &&
+            a.m_nurbsknot[0] == b.m_nurbsknot[0] && a.m_nurbsknot[1] == b.m_nurbsknot[1] &&
+            a.m_cv == b.m_cv;
+    };
     std::vector<FlatBvh::Item> items;
     items.reserve(brep.face_count());
     for (int i = 0; i < brep.face_count(); ++i) {
@@ -941,16 +954,26 @@ Solid::Solid(const BRep& model, double tolerance, bool trusted_solid)
             if (!has_box[support]) {
                 has_box[support] = true;
                 const NurbsSurface& ns = s.nurbs();
-                xyz lo = ns.control(0, 0), hi = lo;
-                for (int u = 0; u < ns.cv_count(0); ++u)
-                    for (int v = 0; v < ns.cv_count(1); ++v) {
-                        const xyz p = ns.control(u, v);
-                        for (int d = 0; d < 3; ++d) {
-                            lo[d] = std::min(lo[d], p[d]);
-                            hi[d] = std::max(hi[d], p[d]);
-                        }
+                for (int prev : nurbs_supports)
+                    if (same_nurbs(ns, brep.m_surfaces[prev].nurbs())) {
+                        canonical_support[support] = prev;
+                        break;
                     }
-                boxes[support] = {lo, hi};
+                if (canonical_support[support] == support) {
+                    nurbs_supports.push_back(support);
+                    xyz lo = ns.control(0, 0), hi = lo;
+                    for (int u = 0; u < ns.cv_count(0); ++u)
+                        for (int v = 0; v < ns.cv_count(1); ++v) {
+                            const xyz p = ns.control(u, v);
+                            for (int d = 0; d < 3; ++d) {
+                                lo[d] = std::min(lo[d], p[d]);
+                                hi[d] = std::max(hi[d], p[d]);
+                            }
+                        }
+                    boxes[support] = {lo, hi};
+                } else {
+                    boxes[support] = boxes[canonical_support[support]];
+                }
             }
             b = boxes[support];
         }

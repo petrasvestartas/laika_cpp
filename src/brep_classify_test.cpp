@@ -678,3 +678,24 @@ MINI_TEST("BRep Native Classification", "Knot Inserted In Place As With Fresh Ar
                 MINI_CHECK(inserted.insert_nurbsknot(value, times) && inserted.m_cv == expected.m_cv);
             }
 }
+
+MINI_TEST("BRep Native Classification", "Duplicate NURBS Supports Share One Canonical Slot") {
+    BRep cut = BRep::create_sphere(2.0).boolean_intersection(BRep::create_box(2.4, 2.4, 2.4)).as_nurbs();
+    const int base_srf = cut.m_faces[0].surface_index;
+    int duplicated = 0;
+    for (int i = 1; i < cut.face_count(); ++i)
+        if (cut.m_faces[i].surface_index == base_srf) {
+            const int dup = cut.add_surface(cut.m_surfaces[base_srf]);
+            for (BRepEdge& e : cut.m_edges)
+                for (size_t k = 0, n = e.pcurves.size(); k < n; ++k)
+                    if (e.pcurves[k].surface_index == base_srf)
+                        e.pcurves.push_back({dup, e.pcurves[k].curve_2d_index, e.pcurves[k].curve_2d_index_2, e.pcurves[k].range, e.pcurves[k].range_2});
+            cut.m_faces[i].surface_index = dup;
+            MINI_CHECK(brep_classify::Solid(cut, 1e-7, true).canonical_support[dup] == base_srf);
+            ++duplicated;
+        }
+    MINI_CHECK(duplicated > 0);
+    const brep_classify::Solid solid(cut, 1e-7, true);
+    MINI_CHECK(brep_classify::point(solid, {0.1, -0.1, 0.2}, 1e-7) == brep_classify::State::Inside);
+    MINI_CHECK(brep_classify::point(solid, {3.0, 0.0, 0.0}, 1e-7) == brep_classify::State::Outside);
+}

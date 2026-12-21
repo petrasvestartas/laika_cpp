@@ -55,6 +55,7 @@ struct Solid {
     double tol = 1e-7;
     mutable std::vector<Face> faces;
     std::vector<std::array<xyz, 2>> boxes; // Lowest and highest control point of each surface.
+    std::vector<int> canonical_support; // First surface index sharing identical NURBS geometry.
     FlatBvh bvh;
     mutable std::vector<std::optional<surface_ray::Form>> forms; // Each surface's recognised form, made when a ray first needs it.
     explicit Solid(const BRep& model, bool boundaries = true);
