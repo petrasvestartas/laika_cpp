@@ -2,6 +2,7 @@
 #include "mini_test.h"
 #include "primitives.h"
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -867,5 +868,40 @@ MINI_TEST("CurveIntersection", "Arcs Of One Circle With Ends A Rounding Apart Ov
     const auto shared = curve_intersection::intersect(edge, arc, 1e-7);
     MINI_CHECK(shared.complete && shared.points.empty() && shared.overlaps.size() == 1);
     MINI_CHECK(shared.overlaps[0].a1 == edge.domain_end() && std::abs(shared.overlaps[0].b0 - arc.domain_end()) < 1e-12);
+}
+
+MINI_TEST("CurveIntersection", "Curved Partial Overlap Within Tolerance And High Degree Crossing") {
+    const NurbsCurve wave = curve_from_points({{0, 0, 0}, {1, 0.6, 0.2}, {2, -0.5, 0.1}, {3, 0.4, -0.2}, {4, 0, 0}}, 3);
+    for (const bool reversed : {false, true}) {
+        NurbsCurve piece = wave;
+        MINI_CHECK(piece.trim(0.2, 0.75) && (!reversed || piece.reverse()));
+        for (int i = 0; i < piece.cv_count(); ++i)
+            MINI_CHECK(piece.set_cv(i, piece.get_cv(i) + Vector(0, 0, 1e-8)));
+        const auto shared = curve_intersection::intersect(wave, piece, 1e-6);
+        MINI_CHECK(shared.complete);
+        MINI_CHECK(shared.overlaps.size() == 1);
+        if (shared.overlaps.size() == 1) {
+            MINI_CHECK(std::abs(shared.overlaps[0].a0 - 0.2) < 1e-7 && std::abs(shared.overlaps[0].a1 - 0.75) < 1e-7);
+            MINI_CHECK(std::abs(shared.overlaps[0].b0 - (reversed ? piece.domain_end() : piece.domain_start())) < 1e-9);
+            MINI_CHECK(std::abs(shared.overlaps[0].b1 - (reversed ? piece.domain_start() : piece.domain_end())) < 1e-9);
+        }
+    }
+
+    std::vector<Point> pa, pb;
+    const double ang = 0.07;
+    for (int i = 0; i <= 14; ++i) {
+        const double s = -5.0 + 10.0 * i / 14.0;
+        const double bend = 0.15 * std::sin(0.5 * s);
+        const Point q(s - bend, s + bend, 0.05 * s * s);
+        pa.push_back(q);
+        pb.push_back(Point(q[0] * std::cos(ang) - q[1] * std::sin(ang), q[0] * std::sin(ang) + q[1] * std::cos(ang), q[2]));
+    }
+    const NurbsCurve high_a = NurbsCurve::create(false, 14, pa);
+    const NurbsCurve high_b = NurbsCurve::create(false, 14, pb);
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto crossed = curve_intersection::intersect(high_a, high_b, 1e-4);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    MINI_CHECK(crossed.complete && crossed.overlaps.empty() && crossed.points.size() == 1);
+    MINI_CHECK(ms < 50.0);
 }
 }
