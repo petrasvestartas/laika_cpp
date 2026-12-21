@@ -842,6 +842,8 @@ void Filler::cut_shared_bounds(Section& c, std::set<int>& shared_crossings) {
     const int ia = c.face_a, ib = c.face_b;
     const Curve& w = *c.world;
     const auto [t0, t1] = w.domain();
+    if (section_crease(c, t0 + 0.25 * (t1 - t0)) && section_crease(c, 0.5 * (t0 + t1)) && section_crease(c, t0 + 0.75 * (t1 - t0)))
+        return;
     const auto common_edge_blocks = [&](int f) {
         std::vector<int> blocks;
         for (int e : ds.faces[f].edges)
@@ -879,10 +881,12 @@ void Filler::cut_shared_bounds(Section& c, std::set<int>& shared_crossings) {
             continue;
         }
         const Curve& oc = ds.block_curve(old);
+        const double step = std::min(0.05 * (t1 - t0), std::max(20.0 * resolution(w, reach), 2.0 * (t1 - t0) / std::max(1, sn->cv_count())));
         for (const auto& [t, s] : hits) {
             const Point q = w.point_at(t), r = oc.point_at(s);
-            Vector u = w.tangent_at(t), z = oc.tangent_at(s);
-            if (q.distance(r) > reach || !u.normalize_self() || !z.normalize_self() || u.cross(z).magnitude() <= 0.05 || section_near_pave(c, t)
+            Vector u = w.tangent_at(t), sec = w.point_at(std::min(t1, t + step)) - w.point_at(std::max(t0, t - step)), z = oc.tangent_at(s);
+            if (q.distance(r) > reach || !u.normalize_self() || !sec.normalize_self() || !z.normalize_self()
+                || u.cross(z).magnitude() <= 0.05 || sec.cross(z).magnitude() <= 0.05 || section_near_pave(c, t)
                 || q.distance(w.point_at(t0)) <= reach || q.distance(w.point_at(t1)) <= reach
                 || r.distance(at(old.first.vertex)) <= tol(old.first.vertex) + reach || r.distance(at(old.last.vertex)) <= tol(old.last.vertex) + reach)
                 continue;

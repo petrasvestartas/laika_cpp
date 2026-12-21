@@ -1,5 +1,7 @@
+#include "bop.h"
 #include "bop_ds.h"
 #include "bop_ff.h"
+#include "brep_sweep.h"
 #include "closest.h"
 #include "intersection_analytic.h"
 #include "mini_test.h"
@@ -1079,4 +1081,19 @@ MINI_TEST("Bop FF", "Recognized Nurbs Cylinders Keep Unbroken Ellipse Arc") {
     const BRep b = a.transformed(Xform::rotation_z(5.0, true));
     const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 1e-7);
     MINI_CHECK(r.curves.size() == 1);
+}
+
+MINI_TEST("Bop FF", "A Crease Section Along A Shared Circular Bound Does Not Cut It") {
+    // A cone about the x-axis united with a z-pole sphere tangent to it along x = 12.93934, r = 1.06066 shares that circular bound with its copy turned 30 degrees about an x-axis shifted 5e-8 off-center: FF walks crease curves with local sawtooth jitter along the shared circle, which cut_shared_bounds leaves uncut without spurious crossing paves.
+    const double cx = 11.8786796564404, s = 1.5 / std::sqrt(2.0), x0 = 14.0 - s;
+    const Point p0(cx, 0, -1.5), p1(cx, 0, 1.5), q0(x0, 0, 0), q1(x0, s, 0), q2(cx, 2.0 * s, 0), q3(cx, 0, 0);
+    const BRep ball = brep_sweep::revolve(brep_sweep::face({Curve::circle(Point(cx, 0, 0), Vector(0, 0, -1), Vector(1, 0, 0), 1.5, 0.0, Tolerance::PI), Curve::line(p1, p0)}), Point(cx, 0, 0), Vector(0, 0, 1), 2.0 * Tolerance::PI);
+    const BRep cone = brep_sweep::revolve(brep_sweep::face({Curve::line(q0, q1), Curve::line(q1, q2), Curve::line(q2, q3), Curve::line(q3, q0)}), Point(13, 0, 0), Vector(-1, 0, 0), 2.0 * Tolerance::PI);
+    const BRep nose = bop::apply(ball, cone, bop::Operation::Union, 1e-7);
+    const Xform turn = Xform::translation(0, -5e-8, 5e-8) * Xform::rotation_x(30, true) * Xform::translation(0, 5e-8, -5e-8);
+    const bop::DS ds = bop::fill(nose, nose.transformed(turn), 1e-7);
+    int spurious = 0;
+    for (const bop::Section& c : ds.curves)
+        spurious += c.paves.size() > 3;
+    MINI_CHECK(!ds.curves.empty() && spurious == 0);
 }
