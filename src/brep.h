@@ -92,6 +92,10 @@ struct BRepCurveOnSurface {
     int curve_2d_index_2 = -1; // Reversed use on a seam, else -1.
     std::array<double, 2> range = {0.0, 0.0}; // Part of the pcurve in use, the whole pcurve when empty; it maps linearly onto the edge's range.
     std::array<double, 2> range_2 = {0.0, 0.0}; // The same for the reversed use.
+
+    bool use_second(BRepOrientation o) const { return o == BRepOrientation::Reversed && curve_2d_index_2 >= 0; }
+    int index_for(BRepOrientation o) const { return use_second(o) ? curve_2d_index_2 : curve_2d_index; }
+    int& slot_for(BRepOrientation o) { return use_second(o) ? curve_2d_index_2 : curve_2d_index; }
 };
 
 /// BRep_TEdge: curve_3d_index is -1 for a degenerated edge (sphere pole, cone apex)
@@ -276,6 +280,10 @@ public:
 
     /// Compose the first solid-shell-face orientation; Forward for a free face.
     BRepOrientation face_orientation(int face_index) const;
+
+    /// BRep_CurveOnSurface record of an edge on a surface, or nullptr if none
+    const BRepCurveOnSurface* find_pcurve(int edge_index, int surface_index) const;
+    BRepCurveOnSurface* find_pcurve(int edge_index, int surface_index);
 
     /// BRep_Tool::CurveOnSurface(E, F): the pcurve index of an edge on a face's surface for the given use orientation (the REVERSED pcurve on a seam); -1 if none
     int pcurve_index(int edge_index, int face_index, BRepOrientation orientation) const;

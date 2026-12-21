@@ -425,13 +425,13 @@ int DS::merge(const std::vector<int>& group) {
 }
 
 Point DS::block_point(const PaveBlock& b, double s) const {
-    if (b.edge >= 0 && edges[b.edge].degenerated)
+    if (degenerated(b))
         return vertices[real(b.first.vertex)].point;
     return block_curve(b).point_at(b.first.t + s * (b.last.t - b.first.t));
 }
 
 double DS::off_block(const PaveBlock& b, const Point& p) const {
-    if (b.edge >= 0 && edges[b.edge].degenerated)
+    if (degenerated(b))
         return 1e300;
     const Curve& c = block_curve(b);
     const double lo = std::min(b.first.t, b.last.t), hi = std::max(b.first.t, b.last.t);
@@ -447,6 +447,69 @@ double DS::off_block(const PaveBlock& b, const Point& p) const {
         return piece.point_at(t).distance(p);
     }
     return c.point_at(t).distance(p);
+}
+
+void DS::record_face_pair(int face_a, int face_b, bool same_domain, bool alike, bool unwalked) {
+    if (same_domain || alike || unwalked)
+        face_pairs.push_back({face_a, face_b, same_domain, alike, unwalked});
+}
+
+std::vector<std::array<int, 2>> DS::same_domain_pairs() const {
+    std::vector<std::array<int, 2>> out;
+    for (const FacePair& fp : face_pairs)
+        if (fp.same_domain)
+            out.push_back({fp.face_a, fp.face_b});
+    return out;
+}
+
+std::vector<std::vector<int>> DS::unsectioned_faces() const {
+    std::vector<std::vector<int>> out(faces.size());
+    for (const FacePair& fp : face_pairs)
+        if (fp.same_domain || fp.alike || fp.unwalked) {
+            out[fp.face_a].push_back(fp.face_b);
+            out[fp.face_b].push_back(fp.face_a);
+        }
+    return out;
+}
+
+std::vector<int> DS::face_blocks(int f) const {
+    const Face& face = faces[f];
+    std::vector<int> result = face.in_blocks;
+    result.insert(result.end(), face.sc_blocks.begin(), face.sc_blocks.end());
+    for (int e : face.edges)
+        result.insert(result.end(), edges[e].blocks.begin(), edges[e].blocks.end());
+    return result;
+}
+
+std::vector<int> DS::face_vertices(int f) const {
+    const Face& face = faces[f];
+    std::vector<int> result;
+    for (int v : face.in_vertices)
+        result.push_back(real(v));
+    for (int e : face.edges)
+        for (const Pave& p : edges[e].paves)
+            result.push_back(real(p.vertex));
+    return result;
+}
+
+bool DS::face_bounded(int f, int b) const {
+    const std::vector<int>& fe = faces[f].edges;
+    const auto on_edge = [&](int k) { return blocks[k].edge >= 0 && std::find(fe.begin(), fe.end(), blocks[k].edge) != fe.end(); };
+    if (blocks[b].common < 0)
+        return on_edge(b);
+    const std::vector<int>& cb = commons[blocks[b].common].blocks;
+    return std::any_of(cb.begin(), cb.end(), on_edge);
+}
+
+bool DS::face_has(int f, int b) const {
+    if (face_bounded(f, b))
+        return true;
+    const int img = image(b);
+    for (const std::vector<int>* list : {&faces[f].in_blocks, &faces[f].sc_blocks})
+        for (int y : *list)
+            if (image(y) == img)
+                return true;
+    return false;
 }
 
 namespace {
@@ -645,13 +708,11 @@ Span borrowed(const Curve& curve, double t0, double t1) {
 }
 
 Span pcurve_span(const BRep& brep, int edge, int face, BRepOrientation orientation) {
-    for (const BRepCurveOnSurface& use : brep.m_edges[edge].pcurves)
-        if (use.surface_index == brep.m_faces[face].surface_index) {
-            const bool second = orientation == BRepOrientation::Reversed && use.curve_2d_index_2 >= 0;
-            const auto [t0, t1] = brep.pcurve_range(use, second);
-            return borrowed(brep.m_curves_2d[second ? use.curve_2d_index_2 : use.curve_2d_index], t0, t1);
-        }
-    return {};
+    const BRepCurveOnSurface* use = brep.find_pcurve(edge, brep.m_faces[face].surface_index);
+    if (!use)
+        return {};
+    const auto [t0, t1] = brep.pcurve_range(*use, use->use_second(orientation));
+    return borrowed(brep.m_curves_2d[use->index_for(orientation)], t0, t1);
 }
 
 Span edge_span(const BRep& brep, int edge) {
@@ -713,6 +774,99 @@ Span DS::edge_pcurve(const Edge& e, int local_face, BRepOrientation orientation,
     const Span whole = pcurve_span(brep(e.operand), e.local, local_face, orientation);
     const auto map = [&](double t) { return whole.t0 + (t - e.t0) / (e.t1 - e.t0) * (whole.t1 - whole.t0); };
     return {whole.curve, map(t0), map(t1), {}};
+}
+
+bool nurbs_spans_overlap(const NurbsCurve& na, const NurbsCurve& nb, double gap) {
+    const int oa = na.order(), ca = na.cv_count(), ob = nb.order(), cb = nb.cv_count();
+    if (oa < 2 || ca < oa || ob < 2 || cb < ob)
+        return true;
+    for (int i = 0; i < ca; ++i)
+        if (!(na.weight(i) > 0.0))
+            return true;
+    for (int i = 0; i < cb; ++i)
+        if (!(nb.weight(i) > 0.0))
+            return true;
+    const auto make_boxes = [](const NurbsCurve& nc, double pad, Box& total, std::vector<Box>& spans) {
+        const int ord = nc.order(), n = nc.cv_count(), ns = n - ord + 1;
+        spans.resize(ns);
+        for (int i = 0; i < n; ++i) {
+            const Point p = nc.get_cv(i);
+            total.add(p, pad);
+            const int s0 = std::max(0, i - ord + 1), s1 = std::min(ns - 1, i);
+            for (int s = s0; s <= s1; ++s)
+                spans[s].add(p, pad);
+        }
+    };
+    Box ta, tb;
+    std::vector<Box> sa, sb;
+    make_boxes(na, gap, ta, sa);
+    make_boxes(nb, 0.0, tb, sb);
+    if (!ta.overlaps(tb))
+        return false;
+    for (const Box& xa : sa)
+        for (const Box& xb : sb)
+            if (xa.overlaps(xb))
+                return true;
+    return false;
+}
+
+bool analytic_surface_box(const Surface& s, const std::array<double, 4>& uv_box, double grow, Box& out) {
+    const auto kind = s.kind();
+    if (kind != Surface::Kind::Plane && kind != Surface::Kind::Cylinder && kind != Surface::Kind::Cone && kind != Surface::Kind::Sphere && kind != Surface::Kind::Torus)
+        return false;
+    constexpr double two_pi = 6.28318530717958647692;
+    const std::array<double, 2> lo{uv_box[0], uv_box[2]}, hi{uv_box[1], uv_box[3]};
+    if (kind == Surface::Kind::Plane) {
+        for (double u : {lo[0], hi[0]})
+            for (double v : {lo[1], hi[1]})
+                out.add(s.point_at(u, v), grow);
+        return true;
+    }
+    std::vector<double> us = {lo[0], hi[0]};
+    const Vector sx = s.x(), sy = s.y(), sz = s.z();
+    const auto add_angle = [&](std::vector<double>& list, double a, double b, double ang) {
+        const double shifted = a + std::fmod(std::fmod(ang - a, two_pi) + two_pi, two_pi);
+        if (shifted <= b)
+            list.push_back(shifted);
+    };
+    for (int d = 0; d < 3; ++d)
+        if (std::hypot(sx[d], sy[d]) > 1e-15) {
+            const double ang = std::atan2(sy[d], sx[d]);
+            add_angle(us, lo[0], hi[0], ang);
+            add_angle(us, lo[0], hi[0], ang + 0.5 * two_pi);
+        }
+    if (kind == Surface::Kind::Cylinder || kind == Surface::Kind::Cone) {
+        for (double u : us)
+            for (double v : {lo[1], hi[1]})
+                out.add(s.point_at(u, v), grow);
+        return true;
+    }
+    std::array<double, 3> w_lo{1e300, 1e300, 1e300}, w_hi{-1e300, -1e300, -1e300};
+    for (double u : us) {
+        const Vector w = sx * std::cos(u) + sy * std::sin(u);
+        for (int d = 0; d < 3; ++d)
+            w_lo[d] = std::min(w_lo[d], w[d]), w_hi[d] = std::max(w_hi[d], w[d]);
+    }
+    const Point o = s.origin();
+    const double major = kind == Surface::Kind::Torus ? s.radius() : 0.0;
+    const double minor = kind == Surface::Kind::Torus ? s.minor() : s.radius();
+    Point p_lo(1e300, 1e300, 1e300), p_hi(-1e300, -1e300, -1e300);
+    for (int d = 0; d < 3; ++d)
+        for (double c : {w_lo[d], w_hi[d]}) {
+            std::vector<double> vs = {lo[1], hi[1]};
+            if (std::hypot(c, sz[d]) > 1e-15) {
+                const double ang = std::atan2(sz[d], c);
+                add_angle(vs, lo[1], hi[1], ang);
+                add_angle(vs, lo[1], hi[1], ang + 0.5 * two_pi);
+            }
+            for (double v : vs) {
+                const double val = o[d] + major * c + minor * (c * std::cos(v) + sz[d] * std::sin(v));
+                p_lo[d] = std::min(p_lo[d], val), p_hi[d] = std::max(p_hi[d], val);
+            }
+        }
+    out.add(p_lo, grow);
+    out.add(p_hi, grow);
+    return true;
 }
 
 }

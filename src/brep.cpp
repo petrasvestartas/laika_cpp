@@ -4003,21 +4003,29 @@ BRepOrientation BRep::face_orientation(int face_index) const {
     return BRepOrientation::Forward;
 }
 
-int BRep::pcurve_index(int edge_index, int face_index, BRepOrientation orientation) const {
-
+const BRepCurveOnSurface* BRep::find_pcurve(int edge_index, int surface_index) const {
     if (edge_index < 0 || edge_index >= (int)m_edges.size())
-        return -1;
+        return nullptr;
+    for (const BRepCurveOnSurface& pc : m_edges[edge_index].pcurves)
+        if (pc.surface_index == surface_index)
+            return &pc;
+    return nullptr;
+}
 
+BRepCurveOnSurface* BRep::find_pcurve(int edge_index, int surface_index) {
+    if (edge_index < 0 || edge_index >= (int)m_edges.size())
+        return nullptr;
+    for (BRepCurveOnSurface& pc : m_edges[edge_index].pcurves)
+        if (pc.surface_index == surface_index)
+            return &pc;
+    return nullptr;
+}
+
+int BRep::pcurve_index(int edge_index, int face_index, BRepOrientation orientation) const {
     if (face_index < 0 || face_index >= (int)m_faces.size())
         return -1;
-
-    const int si = m_faces[face_index].surface_index;
-
-    for (const BRepCurveOnSurface& pc : m_edges[edge_index].pcurves)
-        if (pc.surface_index == si)
-            return (orientation == BRepOrientation::Reversed && pc.curve_2d_index_2 >= 0) ? pc.curve_2d_index_2 : pc.curve_2d_index;
-
-    return -1;
+    const BRepCurveOnSurface* pc = find_pcurve(edge_index, m_faces[face_index].surface_index);
+    return pc ? pc->index_for(orientation) : -1;
 }
 
 std::vector<BRepRef> BRep::wire_edges(const BRepRef& wire) const {
@@ -4179,14 +4187,10 @@ int BRep::add_edge(int curve_3d_index, int start_vertex, int end_vertex, double 
 }
 
 void BRep::add_pcurve(int edge_index, int surface_index, int curve_2d_index, int curve_2d_index_2, const std::array<double, 2>& range, const std::array<double, 2>& range_2) {
-
-    for (BRepCurveOnSurface& pc : m_edges[edge_index].pcurves)
-        if (pc.surface_index == surface_index) {
-            pc = {surface_index, curve_2d_index, curve_2d_index_2, range, range_2};
-            return;
-        }
-
-    m_edges[edge_index].pcurves.push_back({surface_index, curve_2d_index, curve_2d_index_2, range, range_2});
+    if (BRepCurveOnSurface* pc = find_pcurve(edge_index, surface_index))
+        *pc = {surface_index, curve_2d_index, curve_2d_index_2, range, range_2};
+    else
+        m_edges[edge_index].pcurves.push_back({surface_index, curve_2d_index, curve_2d_index_2, range, range_2});
 }
 
 std::pair<double, double> BRep::edge_range(int edge_index) const {

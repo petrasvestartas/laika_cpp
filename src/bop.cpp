@@ -71,10 +71,7 @@ struct Builder {
 
     Builder(const DS& source, Report& out) : ds(source), report(out) {}
 
-    int image(int b) const {
-        const std::vector<int> family = ds.family(b);
-        return *std::min_element(family.begin(), family.end());
-    }
+    int image(int b) const { return ds.image(b); }
 
     /// Whether block b runs the same way as block r of its family
     bool along(int b, int r) const {
@@ -189,11 +186,11 @@ struct Builder {
                         continue;
                     const Edge& e = ds.edges[b.edge];
                     const int v0 = ds.vertex_offset[e.operand] + brep.m_edges[e.local].start_vertex, v1 = ds.vertex_offset[e.operand] + brep.m_edges[e.local].end_vertex;
-                    changed = e.blocks.size() > 1 || b.common >= 0 || ds.real(v0) != v0 || ds.real(v1) != v1 || std::minmax(b.first.vertex, b.last.vertex) != std::minmax(v0, v1);
+                    changed = e.blocks.size() > 1 || b.common >= 0 || ds.real(v0) != v0 || ds.real(v1) != v1 || ds.block_key(b) != std::minmax(v0, v1);
                 }
                 std::map<int, std::vector<int>> incident;
                 for (size_t i = 0; i < boundary && changed && !multi; ++i) {
-                    if (const PaveBlock& b = ds.blocks[list[i].image]; b.edge >= 0 && ds.edges[b.edge].degenerated)
+                    if (ds.degenerated(ds.blocks[list[i].image]))
                         continue;
                     for (int v : {list[i].start, list[i].end}) {
                         std::vector<int>& edges = incident[ds.real(v)];
@@ -221,7 +218,7 @@ struct Builder {
                 // The edges that tell a piece from another (BOPTools_Set): not the degenerated ones, which each face has of its own.
                 for (const auto& loop : piece.loops)
                     for (int k : loop)
-                        if (const PaveBlock& block = ds.blocks[list[k].image]; block.edge < 0 || !ds.edges[block.edge].degenerated)
+                        if (!ds.degenerated(ds.blocks[list[k].image]))
                             piece.images.push_back(list[k].image);
                 std::sort(piece.images.begin(), piece.images.end());
                 piece.images.erase(std::unique(piece.images.begin(), piece.images.end()), piece.images.end());
@@ -355,7 +352,7 @@ struct Builder {
 
     /// FillSameDomainFaces: pieces of faces on one surface bounded by the same edge images; of any two faces, where both are planes or a point inside one lies on the other (AreFacesSameDomain)
     void same_domain() {
-        for (const auto& [fa, fb] : ds.same_domain_faces)
+        for (const auto& [fa, fb] : ds.same_domain_pairs())
             for (Piece& a : pieces)
                 if (a.face == fa && a.twin < 0)
                     for (size_t k = 0; k < pieces.size(); ++k)
@@ -458,7 +455,7 @@ struct Builder {
                 for (int i : loop) {
                     const EdgeUse& use = uses[piece.face][i];
                     const PaveBlock& block = ds.blocks[use.image];
-                    if (operands[use.image] != 3 || (block.edge >= 0 && ds.edges[block.edge].degenerated))
+                    if (operands[use.image] != 3 || ds.degenerated(block))
                         continue;
                     const Curve& c = ds.block_curve(block);
                     const double t = 0.5 * (block.first.t + block.last.t);
@@ -509,9 +506,7 @@ struct Builder {
         return votes;
     }
 
-    /// BOPTools_AlgoTools::ComputeState for blocks of pieces joined across edges the other operand does not touch
-    void classify() {
-        // An edge lying on a face of the other operand bounds a block of pieces, whether or not that face was split along it.
+    std::map<int, int> block_operands() const {
         std::map<int, int> operands;
         for (const Face& f : ds.faces) {
             for (int e : f.edges)
@@ -521,6 +516,10 @@ struct Builder {
                 for (int b : *blocks)
                     operands[image(b)] |= 1 << f.operand;
         }
+        return operands;
+    }
+
+    std::map<int, std::vector<int>> group_unshared_pieces(std::map<int, int>& operands) const {
         std::vector<int> parent(pieces.size());
         std::iota(parent.begin(), parent.end(), 0);
         const auto root = [&](int k) {
@@ -541,6 +540,41 @@ struct Builder {
         for (size_t k = 0; k < pieces.size(); ++k)
             if (pieces[k].twin < 0)
                 groups[root(static_cast<int>(k))].push_back(static_cast<int>(k));
+        return groups;
+    }
+
+    bool benign_lone_slit(int img, const std::vector<int>& lp) const {
+        if (lp.size() != 2 || lp[0] == lp[1] || std::abs(pieces[lp[0]].state) != 1 || pieces[lp[0]].state != pieces[lp[1]].state || ds.blocks[img].curve < 0)
+            return false;
+        const PaveBlock& pb = ds.blocks[img];
+        const Vertex &va = ds.vertices[ds.real(pb.first.vertex)], &vb = ds.vertices[ds.real(pb.last.vertex)];
+        const auto covered = [&](int pk) {
+            for (const auto& loop : pieces[pk].loops)
+                for (int u : loop) {
+                    const PaveBlock& eb = ds.blocks[uses[pieces[pk].face][u].image];
+                    for (double s : {0.0, 0.5, 1.0}) {
+                        const Point q = ds.block_point(eb, s);
+                        if (q.distance(va.point) > va.tolerance + ds.fuzzy && q.distance(vb.point) > vb.tolerance + ds.fuzzy)
+                            return false;
+                    }
+                }
+            return true;
+        };
+        const Section& sc = ds.curves[pb.curve];
+        const Point mid = ds.block_point(pb, 0.5);
+        const Surface &sa = ds.surface_of(ds.faces[sc.face_a]), &sb = ds.surface_of(ds.faces[sc.face_b]);
+        const auto [ua, va_uv] = sa.closest_parameters(mid);
+        const auto [ub, vb_uv] = sb.closest_parameters(mid);
+        Vector na = sa.normal_at(ua, va_uv), nb = sb.normal_at(ub, vb_uv);
+        na.normalize_self();
+        nb.normalize_self();
+        return std::abs(na.dot(nb)) > 1.0 - 1e-4 || covered(lp[0]) || covered(lp[1]);
+    }
+
+    /// BOPTools_AlgoTools::ComputeState for blocks of pieces joined across edges the other operand does not touch
+    void classify() {
+        std::map<int, int> operands = block_operands();
+        const std::map<int, std::vector<int>> groups = group_unshared_pieces(operands);
         std::vector<std::pair<int, std::vector<int>>> lone_sections;
         const std::vector<std::array<int, 2>> votes = edge_states(operands, lone_sections);
         std::array<Box, 2> op_box;
@@ -581,10 +615,8 @@ struct Builder {
                 in += votes[k][0];
                 out += votes[k][1];
             }
-            // Shared edges that all say the same decide, as they would against the point classifier: it is asked only where they are silent or split.
             if ((in > 0) != (out > 0))
                 state = in > 0 ? 1 : -1;
-            // A piece off one with the same bounds on one side only is where it lies off that one's face.
             for (int k : group)
                 if (state == 2 && pieces[k].side != 0)
                     state = pieces[k].side;
@@ -605,7 +637,6 @@ struct Builder {
                 if (!classifier)
                     break;
                 try {
-                    // A point on the other operand tells nothing: a piece that touches it where it was sampled, as a ball does a face, is asked at other places.
                     std::vector<Point> points{piece.point};
                     for (size_t k = 0; k < points.size() && state == 2; ++k) {
                         const brep_classify::State s = state_at(*classifier, other, points[k], tolerance);
@@ -631,7 +662,6 @@ struct Builder {
                 if (meshes[other]) {
                     const double turns = std::abs(winding(*meshes[other], pieces[first].point));
                     state = turns > 0.5 ? 1 : -1;
-                    // A point on the other operand, to the classifier or at half a turn of its mesh, is a guess.
                     report.log.push_back(on || std::abs(turns - 0.5) < 0.25 ? "classification undecided: a piece lies on the other operand where it was sampled" : "classified by winding number");
                 } else
                     report.log.push_back("classification undecided: the other operand has no mesh to count turns in");
@@ -660,19 +690,10 @@ struct Builder {
             for (int k : group)
                 pieces[k].state = in > 0 && out > 0 && votes[k][0] != votes[k][1] ? (votes[k][0] > votes[k][1] ? 1 : -1) : state == 1 ? 1 : -1;
         }
-        // Where an edge crosses a face and no section passes, a section ends inside a piece, or faces part between their bounds, pieces may reach across the other operand uncut: each is asked again, at several places and on every edge the other operand does not touch.
-        // So may a piece of a face FF drew no section with, taking the two to lie on each other, or of one it found the other meeting at a point on none of
-        // its sections, that lies off the other face on both sides: that one is asked again.
-        std::map<int, std::vector<int>> unsectioned;
-        for (const auto& [x, y] : ds.same_domain_faces)
-            unsectioned[x].push_back(y), unsectioned[y].push_back(x);
-        for (const auto& [x, y] : ds.alike_faces)
-            unsectioned[x].push_back(y), unsectioned[y].push_back(x);
-        for (const auto& [x, y] : ds.unwalked_faces)
-            unsectioned[x].push_back(y), unsectioned[y].push_back(x);
+        const std::vector<std::vector<int>> unsectioned = ds.unsectioned_faces();
         const auto uncut_across = [&](const Piece& piece) {
-            const auto paired = unsectioned.find(piece.face);
-            return paired != unsectioned.end() && std::any_of(paired->second.begin(), paired->second.end(), [&](int other) { return crosses(piece, other); });
+            const std::vector<int>& paired = unsectioned[piece.face];
+            return std::any_of(paired.begin(), paired.end(), [&](int other) { return crosses(piece, other); });
         };
         bool crossed = false;
         const auto torn = [&](const Piece& piece) { return std::any_of(piece.internals.begin(), piece.internals.end(), [&](int i) { return ds.blocks[uses[piece.face][i].image].curve >= 0; }); };
@@ -696,40 +717,7 @@ struct Builder {
         }
         if (crossed)
             report.log.push_back("classification conflict: a piece lies on both sides of the other operand");
-        bool lone = false;
-        for (const auto& [img, lp] : lone_sections) {
-            bool benign_slit = lp.size() == 2 && lp[0] != lp[1]
-                && std::abs(pieces[lp[0]].state) == 1 && pieces[lp[0]].state == pieces[lp[1]].state
-                && ds.blocks[img].curve >= 0;
-            if (benign_slit) {
-                const PaveBlock& pb = ds.blocks[img];
-                const Vertex &va = ds.vertices[ds.real(pb.first.vertex)], &vb = ds.vertices[ds.real(pb.last.vertex)];
-                const auto covered = [&](int pk) {
-                    for (const auto& loop : pieces[pk].loops)
-                        for (int u : loop) {
-                            const PaveBlock& eb = ds.blocks[uses[pieces[pk].face][u].image];
-                            for (double s : {0.0, 0.5, 1.0}) {
-                                const Point q = ds.block_point(eb, s);
-                                if (q.distance(va.point) > va.tolerance + ds.fuzzy && q.distance(vb.point) > vb.tolerance + ds.fuzzy)
-                                    return false;
-                            }
-                        }
-                    return true;
-                };
-                const Section& sc = ds.curves[pb.curve];
-                const Point mid = ds.block_point(pb, 0.5);
-                const Surface &sa = ds.surface_of(ds.faces[sc.face_a]), &sb = ds.surface_of(ds.faces[sc.face_b]);
-                const auto [ua, va_uv] = sa.closest_parameters(mid);
-                const auto [ub, vb_uv] = sb.closest_parameters(mid);
-                Vector na = sa.normal_at(ua, va_uv), nb = sb.normal_at(ub, vb_uv);
-                na.normalize_self();
-                nb.normalize_self();
-                benign_slit = std::abs(na.dot(nb)) > 1.0 - 1e-4 || covered(lp[0]) || covered(lp[1]);
-            }
-            if (!benign_slit)
-                lone = true;
-        }
-        if (lone)
+        if (std::any_of(lone_sections.begin(), lone_sections.end(), [&](const auto& ls) { return !benign_lone_slit(ls.first, ls.second); }))
             report.log.push_back("classification undecided: a section splits the faces of one operand only");
     }
 
@@ -803,7 +791,7 @@ struct Builder {
         for (int b : ds.family(r))
             tolerance = std::max(tolerance, ds.block_tolerance(ds.blocks[b]));
         const int v0 = emit_vertex(block.first.vertex), v1 = emit_vertex(block.last.vertex);
-        if (block.edge >= 0 && ds.edges[block.edge].degenerated)
+        if (ds.degenerated(block))
             return edge_image[r] = result.add_edge(-1, v0, v1, tolerance);
         // A split edge is its curve with a new range: the curve goes into the result once.
         const Span span = ds.block_span(block);
@@ -1149,47 +1137,42 @@ void cover_crossings(BRep& b) {
         const Surface& s = b.m_surfaces[f.surface_index];
         std::map<int, int> degree;
         bool any_curved = false;
+        std::vector<std::pair<BRepRef, const BRepCurveOnSurface*>> valid_uses;
         for (const BRepRef& wire : f.wires)
             for (const BRepRef& use : b.m_wires[wire.index].edges) {
                 const BRepEdge& e = b.m_edges[use.index];
-                const auto pc = std::find_if(e.pcurves.begin(), e.pcurves.end(), [&](const BRepCurveOnSurface& c) { return c.surface_index == f.surface_index; });
-                if (use.orientation == BRepOrientation::Internal || use.orientation == BRepOrientation::External || e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex || pc == e.pcurves.end())
+                const BRepCurveOnSurface* pc = b.find_pcurve(use.index, f.surface_index);
+                if (use.orientation == BRepOrientation::Internal || use.orientation == BRepOrientation::External || e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex || !pc)
                     continue;
                 ++degree[e.start_vertex];
                 ++degree[e.end_vertex];
-                const bool second = use.orientation == BRepOrientation::Reversed && pc->curve_2d_index_2 >= 0;
-                any_curved = any_curved || b.m_curves_2d[second ? pc->curve_2d_index_2 : pc->curve_2d_index].kind() != Curve::Kind::Line;
+                any_curved = any_curved || b.m_curves_2d[pc->index_for(use.orientation)].kind() != Curve::Kind::Line;
+                valid_uses.push_back({use, pc});
             }
         if (!any_curved)
             continue;
         std::vector<End> ends;
-        for (const BRepRef& wire : f.wires)
-            for (const BRepRef& use : b.m_wires[wire.index].edges) {
-                const BRepEdge& e = b.m_edges[use.index];
-                const auto pc = std::find_if(e.pcurves.begin(), e.pcurves.end(), [&](const BRepCurveOnSurface& c) { return c.surface_index == f.surface_index; });
-                if (use.orientation == BRepOrientation::Internal || use.orientation == BRepOrientation::External || e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex || pc == e.pcurves.end())
+        for (const auto& [use, pc] : valid_uses) {
+            const BRepEdge& e = b.m_edges[use.index];
+            if (degree[e.start_vertex] < 2 && degree[e.end_vertex] < 2)
+                continue;
+            const auto [t0, t1] = b.pcurve_range(*pc, pc->use_second(use.orientation));
+            const Curve2d& p = b.m_curves_2d[pc->index_for(use.orientation)];
+            const Span c = edge_span(b, use.index);
+            double length = 0.0;
+            for (int k = 0; k < 8; ++k)
+                length += c.at(k / 8.0).distance(c.at((k + 1) / 8.0));
+            for (bool last : {false, true}) {
+                const int vtx = last ? e.end_vertex : e.start_vertex;
+                if (degree[vtx] < 2)
                     continue;
-                if (degree[e.start_vertex] < 2 && degree[e.end_vertex] < 2)
-                    continue;
-                const bool second = use.orientation == BRepOrientation::Reversed && pc->curve_2d_index_2 >= 0;
-                const auto [t0, t1] = b.pcurve_range(*pc, second);
-                const Curve2d& p = b.m_curves_2d[second ? pc->curve_2d_index_2 : pc->curve_2d_index];
-                const Span c = edge_span(b, use.index);
-                double length = 0.0;
-                for (int k = 0; k < 8; ++k)
-                    length += c.at(k / 8.0).distance(c.at((k + 1) / 8.0));
-                // Half of the pcurve from each end, sampled closer towards the vertex.
-                for (bool last : {false, true}) {
-                    const int vtx = last ? e.end_vertex : e.start_vertex;
-                    if (degree[vtx] < 2)
-                        continue;
-                    ends.push_back({vtx, use.index, length, &p, {}, {}});
-                    for (int k = 0; k <= 32; ++k) {
-                        ends.back().t[k] = last ? t1 - (t1 - t0) * k * k / 2048.0 : t0 + (t1 - t0) * k * k / 2048.0;
-                        ends.back().uv[k] = p.point(ends.back().t[k]);
-                    }
+                ends.push_back({vtx, use.index, length, &p, {}, {}});
+                for (int k = 0; k <= 32; ++k) {
+                    ends.back().t[k] = last ? t1 - (t1 - t0) * k * k / 2048.0 : t0 + (t1 - t0) * k * k / 2048.0;
+                    ends.back().uv[k] = p.point(ends.back().t[k]);
                 }
             }
+        }
         const auto side = [](const xyz& a, const xyz& b, const xyz& c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); };
         for (size_t i = 0; i < ends.size(); ++i)
             for (size_t j = i + 1; j < ends.size(); ++j) {
@@ -1333,11 +1316,162 @@ bool solids_only(const BRep& b) {
     return std::all_of(uses.begin(), uses.end(), [](int n) { return n == 1; });
 }
 
+void check_empty_result(const BRep& a, const BRep& b, Operation operation, const DS& ds, const Builder& builder, Report& out) {
+    bool crossed = operation == Operation::Union;
+    for (const std::string& line : out.log)
+        crossed = crossed || line.rfind("face split:", 0) == 0 || line.rfind("FF incomplete:", 0) == 0;
+    if (!crossed && !a.m_solids.empty() && !b.m_solids.empty())
+        for (const Face& f : ds.faces)
+            for (int blk : f.sc_blocks) {
+                const PaveBlock& pb = ds.blocks[blk];
+                if (crossed || pb.curve < 0 || ds.micro(pb))
+                    continue;
+                const Section& sc = ds.curves[pb.curve];
+                const Point mid = ds.block_point(pb, 0.5);
+                const Surface &sa = ds.surface_of(ds.faces[sc.face_a]), &sb = ds.surface_of(ds.faces[sc.face_b]);
+                const auto [ua, va] = sa.closest_parameters(mid);
+                const auto [ub, vb] = sb.closest_parameters(mid);
+                Vector na = sa.normal_at(ua, va), nb = sb.normal_at(ub, vb);
+                na.normalize_self();
+                nb.normalize_self();
+                crossed = std::abs(na.dot(nb)) <= 1.0 - 1e-4;
+            }
+    if (crossed) {
+        out.failure = "result is not a closed solid";
+        return;
+    }
+    if (a.m_solids.empty() || b.m_solids.empty())
+        return;
+    const double tolerance = 1.2 * (2.0 * operand_tolerance(ds) + ds.fuzzy);
+    const std::array<brep_classify::Solid, 2> solids{brep_classify::Solid(a, tolerance, true), brep_classify::Solid(b, tolerance, true)};
+    const auto state = [&](int o, const Point& p) {
+        try {
+            return solids[o].valid ? brep_classify::point(solids[o], p, tolerance) : brep_classify::State::Unknown;
+        } catch (const std::exception&) {
+            return brep_classify::State::Unknown;
+        }
+    };
+    for (const Piece& piece : builder.pieces) {
+        const Face& f = ds.faces[piece.face];
+        const Region& region = builder.region_of(piece);
+        for (double s : {1.0 / 6.0, 0.5, 5.0 / 6.0})
+            for (double t : {1.0 / 6.0, 0.5, 5.0 / 6.0}) {
+                const Point uv(region.lo[0] + s * (region.hi[0] - region.lo[0]), region.lo[1] + t * (region.hi[1] - region.lo[1]), 0);
+                if (!out.failure.empty() || piece.twin >= 0 || !builder.inside_piece(piece, uv))
+                    continue;
+                const Point p = ds.surface_of(f).point_at(uv[0], uv[1]);
+                const brep_classify::State other = state(1 - f.operand, p);
+                const bool in = other == brep_classify::State::Inside;
+                if ((in || other == brep_classify::State::Outside) && (f.operand == 0 ? occupied(true, in, operation) || occupied(false, in, operation) : occupied(in, true, operation) || occupied(in, false, operation)) && state(f.operand, p) == brep_classify::State::Boundary)
+                    out.failure = "result is empty, but part of an operand is kept";
+            }
+    }
+}
+
+void check_volume_and_closure(const BRep& a, const BRep& b, Operation operation, double volume_a, double volume_b, const BRep& result, const Builder& builder, Report& out) {
+    double gross = 0.0;
+    const double vol = brep_check::solid_volume(result, &gross);
+    if (!std::isfinite(vol))
+        out.failure = "result solid has non-finite volume";
+    else if (vol < 0.0 && std::abs(vol) > 1e-3 * gross)
+        out.failure = "result solid has negative volume";
+    else if (vol > 0.0 && operation != Operation::Xor) {
+        if (operation == Operation::Intersection || operation == Operation::Difference || operation == Operation::ReverseDifference) {
+            const double bound = operation == Operation::ReverseDifference ? volume_b : volume_a;
+            if (std::isfinite(bound) && bound > 0.0 && vol > bound * 1.01 + 1e-3 * gross)
+                out.failure = "result volume exceeds operand";
+        }
+        if (out.failure.empty() && operation == Operation::Union && std::isfinite(volume_a) && std::isfinite(volume_b) && volume_a > 0.0 && volume_b > 0.0 && vol > (volume_a + volume_b) * 1.01 + 1e-3 * gross)
+            out.failure = "union volume exceeds sum of operands";
+    }
+    const double size = std::cbrt(gross);
+    double loosest_edge = 0.0, loosest_vertex = 0.0;
+    std::vector<bool> given(result.edge_count(), false);
+    for (int e = 0; e < result.edge_count(); ++e) {
+        const std::vector<BRepCurveOnSurface>& sides = result.m_edges[e].pcurves;
+        given[e] = std::all_of(sides.begin(), sides.end(), [&](const BRepCurveOnSurface& side) { return builder.surface_operand[side.surface_index] == builder.surface_operand[sides[0].surface_index]; });
+        loosest_edge = given[e] || result.m_edges[e].degenerated ? loosest_edge : std::max(loosest_edge, result.m_edges[e].tolerance);
+    }
+    for (const BRepVertex& vertex : result.m_vertices)
+        loosest_vertex = std::max(loosest_vertex, vertex.tolerance);
+    if (out.failure.empty() && (std::abs(vol) < 1e-4 * gross || loosest_vertex > 1e-3 * size)) {
+        const auto open = [](const BRep& body, const std::vector<bool>& edges, bool weigh) {
+            try {
+                return weigh ? brep_measure::volume_closure(body, 1e-3, edges).closure_error : brep_measure::closure(body, edges);
+            } catch (const std::exception&) {
+                return std::numeric_limits<double>::quiet_NaN();
+            }
+        };
+        const double left = open(result, given, std::abs(vol) < 1e-4 * gross);
+        double allowed = (1e-5 * size + 6.0 * loosest_edge) * size * size;
+        if (left > allowed)
+            for (const BRep* body : {&a, &b}) {
+                allowed += open(*body, std::vector<bool>(body->edge_count(), true), true);
+                for (const BRepVertex& vertex : result.m_vertices) {
+                    double loose = 0.0;
+                    for (int e = 0; e < body->edge_count(); ++e)
+                        if (const BRepEdge& edge = body->m_edges[e]; !edge.degenerated && edge.tolerance > loose && vertex.tolerance > 1e-3 * size) {
+                            const Curve curve = body->edge_curve(e);
+                            const auto [lo, hi] = curve.domain();
+                            loose = curve.point_at(parameter(curve, vertex.point, lo, hi)).distance(vertex.point) <= edge.tolerance ? edge.tolerance : loose;
+                        }
+                    allowed += 6.0 * vertex.tolerance * loose * size;
+                }
+            }
+        if (!(left <= allowed))
+            out.failure = "the faces of the result do not meet";
+    }
+    const std::vector<double> gaps = out.failure.empty() ? brep_measure::vertex_gaps(result) : std::vector<double>();
+    for (size_t v = 0; v < gaps.size(); ++v)
+        if (!(gaps[v] <= 1e-5 * size * size)) {
+            const BRepVertex& vertex = result.m_vertices[v];
+            double reach = 0.0;
+            for (const BRep* body : {&a, &b}) {
+                for (const BRepVertex& near : body->m_vertices)
+                    if (near.tolerance > reach && near.point.distance(vertex.point) <= near.tolerance + vertex.tolerance)
+                        reach = near.tolerance;
+                for (const BRepEdge& near : body->m_edges)
+                    if (near.tolerance > reach && near.curve_3d_index >= 0 && body->m_curves_3d[near.curve_3d_index].closest_point(vertex.point).distance(vertex.point) <= near.tolerance + vertex.tolerance)
+                        reach = near.tolerance;
+            }
+            if (!(gaps[v] <= std::numbers::pi * reach * std::max(reach, vertex.tolerance)))
+                out.failure = "a vertex of the result covers a hole";
+        }
+}
+
+bool should_retry_nurbs(const BRep& a, const BRep& b, const DS& ds, const Report& out) {
+    const auto has_nurbs_face = [](const BRep& m) {
+        return std::any_of(m.m_faces.begin(), m.m_faces.end(), [&](const BRepFace& f) {
+            return m.m_surfaces[f.surface_index].kind() == Surface::Kind::Nurbs;
+        });
+    };
+    if (!has_nurbs_face(a) && !has_nurbs_face(b))
+        return true;
+    bool incomplete = false, analytic_split = false;
+    for (const std::string& line : out.log) {
+        incomplete = incomplete || line.rfind("FF incomplete:", 0) == 0 || line.rfind("EF incomplete:", 0) == 0;
+        if (line.rfind("face split:", 0) == 0)
+            if (const size_t at = line.rfind("(face "); at != std::string::npos && at + 7 < line.size()) {
+                const BRep& src = line[at + 6] == 'B' ? b : a;
+                const int loc = std::atoi(line.c_str() + at + 7);
+                if (loc >= 0 && loc < src.face_count() && src.m_surfaces[src.m_faces[loc].surface_index].kind() != Surface::Kind::Nurbs)
+                    analytic_split = true;
+            }
+    }
+    size_t nurbs_sc = 0, nurbs_nn = 0;
+    for (const Section& sc : ds.curves) {
+        const bool na = ds.surface_of(ds.faces[sc.face_a]).kind() == Surface::Kind::Nurbs;
+        const bool nb = ds.surface_of(ds.faces[sc.face_b]).kind() == Surface::Kind::Nurbs;
+        nurbs_sc += na || nb;
+        nurbs_nn += na && nb;
+    }
+    return !incomplete && ((nurbs_nn <= 1 && 8 * nurbs_sc <= ds.curves.size()) || (nurbs_nn == 0 && analytic_split));
+}
+
 }
 
 BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Report* report) {
     const nurbs_memo::Scope memo_scope;
-    // A solid inside out is the body it bounds: classified as it is, what lies in it would lie out of it.
     double volume_a = 0.0, volume_b = 0.0;
     if (const std::optional<BRep> ta = brep_measure::outward(a, &volume_a), tb = brep_measure::outward(b, &volume_b); ta || tb)
         return apply(ta ? *ta : a, tb ? *tb : b, operation, fuzzy, report);
@@ -1353,7 +1487,6 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
         out.log.push_back("an operand is taken as it runs, not as loosely as it is held");
         return apply(ta ? *ta : a, tb ? *tb : b, operation, fuzzy, report);
     }
-    // BOPDS_DS::Init: a shape given as both arguments is taken once, and nothing of it interferes. What is left of it is none of it or, where it is sound, all of it.
     if (identical(a, b)) {
         if (operation != Operation::Union && operation != Operation::Intersection)
             return BRep();
@@ -1382,7 +1515,6 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
     }
     settle_ends(result, sections, operand_tolerance(ds));
     try {
-        // Joining refits curves, so it runs only where pieces of one section met: any other result keeps its shared curves and ranges.
         std::vector<bool> keep(result.vertex_count(), false);
         std::vector<int> ends(result.vertex_count(), 0);
         for (const BRepEdge& e : result.m_edges) {
@@ -1424,175 +1556,26 @@ BRep apply(const BRep& a, const BRep& b, Operation operation, double fuzzy, Repo
     for (const std::string& line : out.log)
         if (out.failure.empty() && line.rfind("classification", 0) == 0)
             out.failure = line.rfind("classification conflict", 0) == 0 ? "pieces of one block are inside and outside the other operand" : "a piece could not be told inside from outside the other operand";
-    if (out.failure.empty() && result.face_count() == 0) {
-        bool crossed = operation == Operation::Union;
-        for (const std::string& line : out.log)
-            crossed = crossed || line.rfind("face split:", 0) == 0 || line.rfind("FF incomplete:", 0) == 0;
-        if (!crossed && !a.m_solids.empty() && !b.m_solids.empty())
-            for (const Face& f : ds.faces)
-                for (int blk : f.sc_blocks) {
-                    const PaveBlock& pb = ds.blocks[blk];
-                    if (crossed || pb.curve < 0 || ds.micro(pb))
-                        continue;
-                    const Section& sc = ds.curves[pb.curve];
-                    const Point mid = ds.block_point(pb, 0.5);
-                    const Surface &sa = ds.surface_of(ds.faces[sc.face_a]), &sb = ds.surface_of(ds.faces[sc.face_b]);
-                    const auto [ua, va] = sa.closest_parameters(mid);
-                    const auto [ub, vb] = sb.closest_parameters(mid);
-                    Vector na = sa.normal_at(ua, va), nb = sb.normal_at(ub, vb);
-                    na.normalize_self();
-                    nb.normalize_self();
-                    crossed = std::abs(na.dot(nb)) <= 1.0 - 1e-4;
-                }
-        if (crossed)
-            out.failure = "result is not a closed solid";
-    }
-    // An empty result says where each piece the builder did not pair with one of the other operand lies: a point of it inside the other or outside, past the tolerances of both, the fuzzy value and a fifth more, on a side the operation keeps, says otherwise. Only a point the classifier finds on its own operand counts.
-    if (out.failure.empty() && result.face_count() == 0 && !a.m_solids.empty() && !b.m_solids.empty()) {
-        const double tolerance = 1.2 * (2.0 * operand_tolerance(ds) + ds.fuzzy);
-        const std::array<brep_classify::Solid, 2> solids{brep_classify::Solid(a, tolerance, true), brep_classify::Solid(b, tolerance, true)};
-        const auto state = [&](int o, const Point& p) {
-            try {
-                return solids[o].valid ? brep_classify::point(solids[o], p, tolerance) : brep_classify::State::Unknown;
-            } catch (const std::exception&) {
-                return brep_classify::State::Unknown;
-            }
-        };
-        for (const Piece& piece : builder.pieces) {
-            const Face& f = ds.faces[piece.face];
-            const Region& region = builder.region_of(piece);
-            for (double s : {1.0 / 6.0, 0.5, 5.0 / 6.0})
-                for (double t : {1.0 / 6.0, 0.5, 5.0 / 6.0}) {
-                    const Point uv(region.lo[0] + s * (region.hi[0] - region.lo[0]), region.lo[1] + t * (region.hi[1] - region.lo[1]), 0);
-                    if (!out.failure.empty() || piece.twin >= 0 || !builder.inside_piece(piece, uv))
-                        continue;
-                    const Point p = ds.surface_of(f).point_at(uv[0], uv[1]);
-                    const brep_classify::State other = state(1 - f.operand, p);
-                    const bool in = other == brep_classify::State::Inside;
-                    if ((in || other == brep_classify::State::Outside) && (f.operand == 0 ? occupied(true, in, operation) || occupied(false, in, operation) : occupied(in, true, operation) || occupied(in, false, operation)) && state(f.operand, p) == brep_classify::State::Boundary)
-                        out.failure = "result is empty, but part of an operand is kept";
-                }
-        }
-    }
+    if (out.failure.empty() && result.face_count() == 0)
+        check_empty_result(a, b, operation, ds, builder, out);
     if (out.failure.empty())
         out.failure = check().valid() ? "" : "result fails the check: " + check().summary();
-    if (out.failure.empty() && !result.m_solids.empty()) {
-        double gross = 0.0;
-        const double vol = brep_check::solid_volume(result, &gross);
-        if (!std::isfinite(vol))
-            out.failure = "result solid has non-finite volume";
-        else if (vol < 0.0 && std::abs(vol) > 1e-3 * gross)
-            out.failure = "result solid has negative volume";
-        else if (vol > 0.0 && operation != Operation::Xor) {
-            if (operation == Operation::Intersection || operation == Operation::Difference || operation == Operation::ReverseDifference) {
-                const double bound = operation == Operation::ReverseDifference ? volume_b : volume_a;
-                if (std::isfinite(bound) && bound > 0.0 && vol > bound * 1.01 + 1e-3 * gross)
-                    out.failure = "result volume exceeds operand";
-            }
-            if (out.failure.empty() && operation == Operation::Union && std::isfinite(volume_a) && std::isfinite(volume_b) && volume_a > 0.0 && volume_b > 0.0 && vol > (volume_a + volume_b) * 1.01 + 1e-3 * gross)
-                out.failure = "union volume exceeds sum of operands";
-        }
-        // Weighed exactly where samples cannot tell: a body thin against its size, or one that a vertex reaching over a thousandth of it may hold together. Its faces meet but for what the tolerances of the new edges leave open; what an operand leaves open along an edge between two faces of its own is none of the result's. A thin result and the operands are weighed whole: what cannot be weighed is no result, and no operand to go by. Of any other result only what its faces leave open is measured.
-        const double size = std::cbrt(gross);
-        double loosest_edge = 0.0, loosest_vertex = 0.0;
-        std::vector<bool> given(result.edge_count(), false);
-        for (int e = 0; e < result.edge_count(); ++e) {
-            const std::vector<BRepCurveOnSurface>& sides = result.m_edges[e].pcurves;
-            given[e] = std::all_of(sides.begin(), sides.end(), [&](const BRepCurveOnSurface& side) { return builder.surface_operand[side.surface_index] == builder.surface_operand[sides[0].surface_index]; });
-            loosest_edge = given[e] || result.m_edges[e].degenerated ? loosest_edge : std::max(loosest_edge, result.m_edges[e].tolerance);
-        }
-        for (const BRepVertex& vertex : result.m_vertices)
-            loosest_vertex = std::max(loosest_vertex, vertex.tolerance);
-        if (out.failure.empty() && (std::abs(vol) < 1e-4 * gross || loosest_vertex > 1e-3 * size)) {
-            const auto open = [](const BRep& body, const std::vector<bool>& edges, bool weigh) {
-                try {
-                    return weigh ? brep_measure::volume_closure(body, 1e-3, edges).closure_error : brep_measure::closure(body, edges);
-                } catch (const std::exception&) {
-                    return std::numeric_limits<double>::quiet_NaN();
-                }
-            };
-            const double left = open(result, given, std::abs(vol) < 1e-4 * gross);
-            double allowed = (1e-5 * size + 6.0 * loosest_edge) * size * size;
-            if (left > allowed)
-                for (const BRep* body : {&a, &b}) {
-                    // What an operand leaves open at its vertices, and the stretch of a loose edge of its own that a vertex on it covers.
-                    allowed += open(*body, std::vector<bool>(body->edge_count(), true), true);
-                    for (const BRepVertex& vertex : result.m_vertices) {
-                        double loose = 0.0;
-                        for (int e = 0; e < body->edge_count(); ++e)
-                            if (const BRepEdge& edge = body->m_edges[e]; !edge.degenerated && edge.tolerance > loose && vertex.tolerance > 1e-3 * size) {
-                                const Curve curve = body->edge_curve(e);
-                                const auto [lo, hi] = curve.domain();
-                                loose = curve.point_at(parameter(curve, vertex.point, lo, hi)).distance(vertex.point) <= edge.tolerance ? edge.tolerance : loose;
-                            }
-                        allowed += 6.0 * vertex.tolerance * loose * size;
-                    }
-                }
-            if (!(left <= allowed))
-                out.failure = "the faces of the result do not meet";
-        }
-        // A face gone into a vertex leaves its outline there, which loose edges may hide from the weighing: a vertex covers no more than a strip as wide as the vertices and edges of the operands it touches reach, and as long as it reaches itself, which is where a loose edge that crosses a face at a shallow angle ends.
-        const std::vector<double> gaps = out.failure.empty() ? brep_measure::vertex_gaps(result) : std::vector<double>();
-        for (size_t v = 0; v < gaps.size(); ++v)
-            if (!(gaps[v] <= 1e-5 * size * size)) {
-                const BRepVertex& vertex = result.m_vertices[v];
-                double reach = 0.0;
-                for (const BRep* body : {&a, &b}) {
-                    for (const BRepVertex& near : body->m_vertices)
-                        if (near.tolerance > reach && near.point.distance(vertex.point) <= near.tolerance + vertex.tolerance)
-                            reach = near.tolerance;
-                    for (const BRepEdge& near : body->m_edges)
-                        if (near.tolerance > reach && near.curve_3d_index >= 0 && body->m_curves_3d[near.curve_3d_index].closest_point(vertex.point).distance(vertex.point) <= near.tolerance + vertex.tolerance)
-                            reach = near.tolerance;
-                }
-                if (!(gaps[v] <= std::numbers::pi * reach * std::max(reach, vertex.tolerance)))
-                    out.failure = "a vertex of the result covers a hole";
-            }
-    }
+    if (out.failure.empty() && !result.m_solids.empty())
+        check_volume_and_closure(a, b, operation, volume_a, volume_b, result, builder, out);
     if (out.failure.empty())
         for (const std::string& line : out.log)
             if (line.rfind("EE incomplete:", 0) == 0 || line.rfind("EF incomplete:", 0) == 0) {
                 out.failure = line[1] == 'E' ? "edge-edge intersection incomplete" : "edge-face intersection incomplete";
                 break;
             }
-    // A vertex that holds what is only loosely held reaches over a corner of the other operand, and the edge between them is gone.
     if (const double lost = out.failure.empty() ? builder.vanished() : 0.0; lost > 0.25 * std::cbrt(std::fmin(std::abs(volume_a), std::abs(volume_b))))
         out.failure = "an edge became a vertex";
-    // A loose edge or vertex passes for a section within its tolerance: where that is far, against the size of the smaller operand, a cut is missing.
     if (const double uncut = out.failure.empty() ? builder.uncut() : 0.0; uncut > 1e-14) {
-        const double size = std::cbrt(std::fmin(std::abs(volume_a), std::abs(volume_b)));
-        if (uncut > 1.5e-3 * size * size)
+        const double s = std::cbrt(std::fmin(std::abs(volume_a), std::abs(volume_b)));
+        if (uncut > 1.5e-3 * s * s)
             out.failure = "two faces cross where neither is cut";
     }
-    // Where the analytic operands do not give a solid, their NURBS may: the result is then NURBS.
-    const auto has_nurbs_face = [](const BRep& m) {
-        return std::any_of(m.m_faces.begin(), m.m_faces.end(), [&](const BRepFace& f) {
-            return m.m_surfaces[f.surface_index].kind() == Surface::Kind::Nurbs;
-        });
-    };
-    bool retry_nurbs = !has_nurbs_face(a) && !has_nurbs_face(b);
-    if (!retry_nurbs) {
-        bool incomplete = false, analytic_split = false;
-        for (const std::string& line : out.log) {
-            incomplete = incomplete || line.rfind("FF incomplete:", 0) == 0 || line.rfind("EF incomplete:", 0) == 0;
-            if (line.rfind("face split:", 0) == 0)
-                if (const size_t at = line.rfind("(face "); at != std::string::npos && at + 7 < line.size()) {
-                    const BRep& src = line[at + 6] == 'B' ? b : a;
-                    const int loc = std::atoi(line.c_str() + at + 7);
-                    if (loc >= 0 && loc < src.face_count() && src.m_surfaces[src.m_faces[loc].surface_index].kind() != Surface::Kind::Nurbs)
-                        analytic_split = true;
-                }
-        }
-        size_t nurbs_sc = 0, nurbs_nn = 0;
-        for (const Section& sc : ds.curves) {
-            const bool na = ds.surface_of(ds.faces[sc.face_a]).kind() == Surface::Kind::Nurbs;
-            const bool nb = ds.surface_of(ds.faces[sc.face_b]).kind() == Surface::Kind::Nurbs;
-            nurbs_sc += na || nb;
-            nurbs_nn += na && nb;
-        }
-        retry_nurbs = !incomplete && ((nurbs_nn <= 1 && 8 * nurbs_sc <= ds.curves.size()) || (nurbs_nn == 0 && analytic_split));
-    }
-    if (!out.failure.empty() && retry_nurbs && (!a.is_freeform() || !b.is_freeform()) && a.face_count() + b.face_count() <= 256) {
+    if (!out.failure.empty() && should_retry_nurbs(a, b, ds, out) && (!a.is_freeform() || !b.is_freeform()) && a.face_count() + b.face_count() <= 256) {
         Report plain;
         const BRep through = apply(a.as_nurbs(false), b.as_nurbs(false), operation, fuzzy, &plain);
         if (plain.failure.empty()) {

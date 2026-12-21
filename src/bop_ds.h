@@ -1,10 +1,10 @@
 #pragma once
 
 #include "brep.h"
+#include <algorithm>
 #include <array>
 #include <map>
 #include <memory>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -158,6 +158,12 @@ struct Section {
     double reduced = 0.0; // its tolerance without the tangential one the filler works with: what its edges keep (CorrectToleranceOfSE)
 };
 
+/// BOPDS_InterfFF: non-sectioned or partially walked face-pair relation
+struct FacePair {
+    int face_a = -1, face_b = -1;
+    bool same_domain = false, alike = false, unwalked = false;
+};
+
 /// BOPDS_DS over two operands: shapes with their own growing tolerance, paves, pave blocks, common blocks, face info, section curves and the interference log
 struct DS {
     std::array<const BRep*, 2> operands{};
@@ -169,9 +175,7 @@ struct DS {
     std::vector<CommonBlock> commons;
     std::vector<Section> curves;
     std::array<int, 2> vertex_offset{}, edge_offset{}, face_offset{};
-    std::vector<std::array<int, 2>> same_domain_faces; // DS faces of FF pairs on one surface
-    std::set<std::array<int, 2>> alike_faces; // those of freeform pairs that run along each other, of which FF draws no section
-    std::set<std::array<int, 2>> unwalked_faces; // those of pairs where the surfaces meet at a point on none of the sections FF drew
+    std::vector<FacePair> face_pairs;
     std::vector<std::array<int, 3>> ef_vertices; // DS edge, DS face and the vertex made where the edge crosses the face (BOPDS_InterfEF::IndexNew)
     std::map<std::pair<int, int>, Span> pcurves; // (block, DS face) -> pcurve of an In or Sc block, along the block
     std::vector<std::string> log; // interferences that were found but not used, and refused geometry
@@ -190,6 +194,22 @@ struct DS {
     /// The vertices merged into one new vertex whose ball holds all of theirs (BOPTools_AlgoTools::MakeVertex)
     int merge(const std::vector<int>& group);
     int add_vertex(const Point& p, double tolerance);
+    void record_face_pair(int face_a, int face_b, bool same_domain, bool alike, bool unwalked);
+    std::vector<std::array<int, 2>> same_domain_pairs() const;
+    std::vector<std::vector<int>> unsectioned_faces() const;
+    bool degenerated(const PaveBlock& b) const { return b.edge >= 0 && edges[b.edge].degenerated; }
+    std::pair<int, int> block_key(const PaveBlock& b) const { return std::minmax(real(b.first.vertex), real(b.last.vertex)); }
+    /// Canonical representative block of b's common-block family
+    int image(int b) const {
+        if (blocks[b].common < 0)
+            return b;
+        const std::vector<int>& cb = commons[blocks[b].common].blocks;
+        return *std::min_element(cb.begin(), cb.end());
+    }
+    std::vector<int> face_blocks(int f) const;
+    std::vector<int> face_vertices(int f) const;
+    bool face_bounded(int f, int b) const;
+    bool face_has(int f, int b) const;
     /// The block's own geometry: the edge or section curve and its parameter range
     const Curve& block_curve(const PaveBlock& b) const { return b.edge >= 0 ? curve_of(edges[b.edge]) : *curves[b.curve].world; }
     /// The block as its curve and range
@@ -233,5 +253,11 @@ bool straight(const Curve& curve);
 
 /// The range of a pcurve under [t0, t1] of a curve whose parameter maps affinely from `domain` onto the pcurve's domain
 Span ranged(const std::shared_ptr<const Curve>& pcurve, std::pair<double, double> domain, double t0, double t1);
+
+/// Whether any Bezier span control-hull box of na (grown by gap) overlaps one of nb
+bool nurbs_spans_overlap(const NurbsCurve& na, const NurbsCurve& nb, double gap);
+
+/// Exact 3D bounding box of an elementary analytic surface (Plane, Cylinder, Cone, Sphere, Torus) over [u0, u1] x [v0, v1]
+bool analytic_surface_box(const Surface& s, const std::array<double, 4>& uv_box, double grow, Box& out);
 
 }

@@ -4026,21 +4026,15 @@ public:
 
     /// The second use of an edge on the same surface is a seam: the forward use keeps curve_2d_index, the reversed one curve_2d_index_2.
     void attach_pcurve(int edge, int si, int c2, bool reversed_use) {
-
-        for (BRepCurveOnSurface& pc : brep.m_edges[edge].pcurves) {
-            if (pc.surface_index != si)
-                continue;
-
-            if (reversed_use) {
-                pc.curve_2d_index_2 = c2;
-            } else {
-                pc.curve_2d_index_2 = pc.curve_2d_index;
-                pc.curve_2d_index = c2;
+        if (BRepCurveOnSurface* pc = brep.find_pcurve(edge, si)) {
+            if (reversed_use)
+                pc->curve_2d_index_2 = c2;
+            else {
+                pc->curve_2d_index_2 = pc->curve_2d_index;
+                pc->curve_2d_index = c2;
             }
-
             return;
         }
-
         brep.add_pcurve(edge, si, c2);
     }
 
@@ -4153,18 +4147,18 @@ public:
         const bool r1 = er1.orientation == BRepOrientation::Reversed, r2 = er2.orientation == BRepOrientation::Reversed;
         BRepEdge& e1 = brep.m_edges[er1.index];
         BRepEdge& e2 = brep.m_edges[er2.index];
-        const auto pcurve = [&](const BRepEdge& e, bool rev, std::pair<double, double>& range) -> std::optional<Curve2d> {
-            for (const BRepCurveOnSurface& use : e.pcurves)
-                if (const int index = rev && use.curve_2d_index_2 >= 0 ? use.curve_2d_index_2 : use.curve_2d_index; use.surface_index == si && index >= 0) {
-                    range = brep.pcurve_range(use, index == use.curve_2d_index_2);
-                    Curve2d c = brep.m_curves_2d[index];
-                    c.set_domain(range.first, range.second);
-                    return c;
-                }
-            return std::nullopt;
+        const auto pcurve = [&](int edge_idx, BRepOrientation o, std::pair<double, double>& range) -> std::optional<Curve2d> {
+            const BRepCurveOnSurface* use = brep.find_pcurve(edge_idx, si);
+            const int index = use ? use->index_for(o) : -1;
+            if (index < 0)
+                return std::nullopt;
+            range = brep.pcurve_range(*use, use->use_second(o));
+            Curve2d c = brep.m_curves_2d[index];
+            c.set_domain(range.first, range.second);
+            return c;
         };
         std::pair<double, double> d1, d2;
-        const std::optional<Curve2d> c1 = pcurve(e1, r1, d1), c2 = pcurve(e2, r2, d2);
+        const std::optional<Curve2d> c1 = pcurve(er1.index, er1.orientation, d1), c2 = pcurve(er2.index, er2.orientation, d2);
         const int v = r1 ? e1.start_vertex : e1.end_vertex;
         if (!c1 || !c2 || v != (r2 ? e2.end_vertex : e2.start_vertex) || e1.curve_3d_index < 0 || e2.curve_3d_index < 0 || !(d1.second - d1.first > 1e-9) || !(d2.second - d2.first > 1e-9))
             return;
@@ -6742,11 +6736,9 @@ public:
             }
         }
 
-        const auto pcurve_ref = [&](int edge_idx, int si, bool rev) -> int* {
-            for (BRepCurveOnSurface& use : brep.m_edges[edge_idx].pcurves)
-                if (use.surface_index == si)
-                    return rev && use.curve_2d_index_2 >= 0 ? &use.curve_2d_index_2 : &use.curve_2d_index;
-            return nullptr;
+        const auto pcurve_ref = [&](int edge_idx, int si, BRepOrientation o) -> int* {
+            BRepCurveOnSurface* use = brep.find_pcurve(edge_idx, si);
+            return use ? &use->slot_for(o) : nullptr;
         };
 
         std::vector<std::array<int, 3>> exact;
@@ -6763,8 +6755,8 @@ public:
                     const BRepRef& er2 = edges[(i + 1) % edges.size()];
                     const bool r1 = er1.orientation == BRepOrientation::Reversed;
                     const bool r2 = er2.orientation == BRepOrientation::Reversed;
-                    int* idx1 = pcurve_ref(er1.index, f.surface_index, r1);
-                    int* idx2 = pcurve_ref(er2.index, f.surface_index, r2);
+                    int* idx1 = pcurve_ref(er1.index, f.surface_index, er1.orientation);
+                    int* idx2 = pcurve_ref(er2.index, f.surface_index, er2.orientation);
 
                     if (!idx1 || !idx2 || *idx1 < 0 || *idx2 < 0)
                         continue;

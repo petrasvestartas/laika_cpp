@@ -33,7 +33,8 @@ int main(int argc, char** argv) {
     const double fuzzy = argc > 3 ? atof(argv[3]) : 1e-7;
     const bop::DS ds = bop::fill(a, b, fuzzy);
     D = &ds;
-    std::cout << "vertices " << ds.vertices.size() << " edges " << ds.edges.size() << " faces " << ds.faces.size() << " blocks " << ds.blocks.size() << " commons " << ds.commons.size() << " curves " << ds.curves.size() << " sd " << ds.same_domain_faces.size() << "\n";
+    const auto sd = ds.same_domain_pairs();
+    std::cout << "vertices " << ds.vertices.size() << " edges " << ds.edges.size() << " faces " << ds.faces.size() << " blocks " << ds.blocks.size() << " commons " << ds.commons.size() << " curves " << ds.curves.size() << " sd " << sd.size() << "\n";
     for (size_t i = 0; i < ds.faces.size(); ++i) {
         const bop::Face& f = ds.faces[i];
         const Surface& s = ds.face_surface(f);
@@ -43,7 +44,7 @@ int main(int argc, char** argv) {
     }
     std::map<std::pair<int, int>, std::vector<int>> by;
     for (size_t i = 0; i < ds.curves.size(); ++i) by[{ds.curves[i].face_a, ds.curves[i].face_b}].push_back(i);
-    for (const auto& [x, y] : ds.same_domain_faces) std::cout << "FF AF" << ds.faces[x].local << " BF" << ds.faces[y].local << " tangent\n";
+    for (const auto& [x, y] : sd) std::cout << "FF AF" << ds.faces[x].local << " BF" << ds.faces[y].local << " tangent\n";
     for (const auto& [k, list] : by) {
         std::cout << "FF AF" << ds.faces[k.first].local << " BF" << ds.faces[k.second].local << " curves " << list.size() << "\n";
         for (int i : list) {

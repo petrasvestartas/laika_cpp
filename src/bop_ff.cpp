@@ -282,15 +282,14 @@ std::array<double, 4> uv_box(const BRep& brep, int face) {
     std::array<double, 4> found = {infinity, -infinity, infinity, -infinity};
     for (const BRepRef& w : f.wires)
         for (const BRepRef& e : brep.m_wires[w.index].edges)
-            for (const BRepCurveOnSurface& on : brep.m_edges[e.index].pcurves)
-                if (on.surface_index == f.surface_index)
-                    for (int index : {on.curve_2d_index, on.curve_2d_index_2})
-                        if (index >= 0)
-                            for (int d = 0; d < 2; ++d) {
-                                const std::pair<double, double> range = extent(brep.m_curves_2d[index].nurbs(), d);
-                                found[2 * d] = std::min(found[2 * d], range.first);
-                                found[2 * d + 1] = std::max(found[2 * d + 1], range.second);
-                            }
+            if (const BRepCurveOnSurface* on = brep.find_pcurve(e.index, f.surface_index))
+                for (int index : {on->curve_2d_index, on->curve_2d_index_2})
+                    if (index >= 0)
+                        for (int d = 0; d < 2; ++d) {
+                            const std::pair<double, double> range = extent(brep.m_curves_2d[index].nurbs(), d);
+                            found[2 * d] = std::min(found[2 * d], range.first);
+                            found[2 * d + 1] = std::max(found[2 * d + 1], range.second);
+                        }
     for (int d = 0; d < 2; ++d) {
         const double span = box[2 * d + 1] - box[2 * d], lo = found[2 * d], hi = found[2 * d + 1];
         if (!(hi - lo > 1e-9 * span) || lo < box[2 * d] - 0.01 * span || hi > box[2 * d + 1] + 0.01 * span)
@@ -302,61 +301,9 @@ std::array<double, 4> uv_box(const BRep& brep, int face) {
 }
 
 double analytic_diagonal(const Surface& s, const std::array<double, 4>& box) {
-    constexpr double two_pi = 6.28318530717958647692;
-    const auto kind = s.kind();
-    P3 lo(infinity, infinity, infinity), hi(-infinity, -infinity, -infinity);
-    const auto add_pt = [&](const P3& p) {
-        for (int d = 0; d < 3; ++d)
-            lo[d] = std::min(lo[d], p[d]), hi[d] = std::max(hi[d], p[d]);
-    };
-    if (kind == Surface::Kind::Plane) {
-        for (double u : {box[0], box[1]})
-            for (double v : {box[2], box[3]})
-                add_pt(s.point_at(u, v));
-        return lo.distance(hi);
-    }
-    std::vector<double> us = {box[0], box[1]};
-    const Vector sx = s.x(), sy = s.y(), sz = s.z();
-    const auto add_angle = [&](std::vector<double>& list, double a, double b, double ang) {
-        const double shifted = a + std::fmod(std::fmod(ang - a, two_pi) + two_pi, two_pi);
-        if (shifted <= b)
-            list.push_back(shifted);
-    };
-    for (int d = 0; d < 3; ++d)
-        if (std::hypot(sx[d], sy[d]) > 1e-15) {
-            const double ang = std::atan2(sy[d], sx[d]);
-            add_angle(us, box[0], box[1], ang);
-            add_angle(us, box[0], box[1], ang + 0.5 * two_pi);
-        }
-    if (kind == Surface::Kind::Cylinder || kind == Surface::Kind::Cone) {
-        for (double u : us)
-            for (double v : {box[2], box[3]})
-                add_pt(s.point_at(u, v));
-        return lo.distance(hi);
-    }
-    std::array<double, 3> w_lo{infinity, infinity, infinity}, w_hi{-infinity, -infinity, -infinity};
-    for (double u : us) {
-        const Vector w = sx * std::cos(u) + sy * std::sin(u);
-        for (int d = 0; d < 3; ++d)
-            w_lo[d] = std::min(w_lo[d], w[d]), w_hi[d] = std::max(w_hi[d], w[d]);
-    }
-    const P3 o = s.origin();
-    const double major = kind == Surface::Kind::Torus ? s.radius() : 0.0;
-    const double minor = kind == Surface::Kind::Torus ? s.minor() : s.radius();
-    for (int d = 0; d < 3; ++d)
-        for (double c : {w_lo[d], w_hi[d]}) {
-            std::vector<double> vs = {box[2], box[3]};
-            if (std::hypot(c, sz[d]) > 1e-15) {
-                const double ang = std::atan2(sz[d], c);
-                add_angle(vs, box[2], box[3], ang);
-                add_angle(vs, box[2], box[3], ang + 0.5 * two_pi);
-            }
-            for (double v : vs) {
-                const double val = o[d] + major * c + minor * (c * std::cos(v) + sz[d] * std::sin(v));
-                lo[d] = std::min(lo[d], val), hi[d] = std::max(hi[d], val);
-            }
-        }
-    return lo.distance(hi);
+    bop::Box out;
+    bop::analytic_surface_box(s, box, 0.0, out);
+    return P3(out.lo[0], out.lo[1], out.lo[2]).distance(P3(out.hi[0], out.hi[1], out.hi[2]));
 }
 
 Side make_side_from_box(const BRep& brep, int face, const std::array<double, 4>& box, double tol, bool recognize = true) {
@@ -2090,54 +2037,7 @@ std::vector<P3> conic_hits(const laika_cpp::Curve& a, const laika_cpp::Curve& b,
         }
     }
     const NurbsCurve &na = a.nurbs(), &nb = b.nurbs();
-    const auto spans_overlap = [&]() {
-        const int oa = na.order(), ca = na.cv_count(), ob = nb.order(), cb = nb.cv_count();
-        if (oa < 2 || ca < oa || ob < 2 || cb < ob)
-            return true;
-        for (int i = 0; i < ca; ++i)
-            if (!(na.weight(i) > 0.0))
-                return true;
-        for (int i = 0; i < cb; ++i)
-            if (!(nb.weight(i) > 0.0))
-                return true;
-        struct Box3 {
-            std::array<double, 3> lo{infinity, infinity, infinity}, hi{-infinity, -infinity, -infinity};
-        };
-        const auto make_boxes = [](const NurbsCurve& nc, double pad, Box3& total, std::vector<Box3>& spans) {
-            const int ord = nc.order(), n = nc.cv_count(), ns = n - ord + 1;
-            spans.resize(ns);
-            for (int i = 0; i < n; ++i) {
-                const P3 p = nc.get_cv(i);
-                for (int d = 0; d < 3; ++d) {
-                    total.lo[d] = std::min(total.lo[d], p[d] - pad);
-                    total.hi[d] = std::max(total.hi[d], p[d] + pad);
-                }
-                const int s0 = std::max(0, i - ord + 1), s1 = std::min(ns - 1, i);
-                for (int s = s0; s <= s1; ++s)
-                    for (int d = 0; d < 3; ++d) {
-                        spans[s].lo[d] = std::min(spans[s].lo[d], p[d] - pad);
-                        spans[s].hi[d] = std::max(spans[s].hi[d], p[d] + pad);
-                    }
-            }
-        };
-        const auto hit = [](const Box3& x, const Box3& y) {
-            return x.lo[0] <= y.hi[0] && y.lo[0] <= x.hi[0]
-                && x.lo[1] <= y.hi[1] && y.lo[1] <= x.hi[1]
-                && x.lo[2] <= y.hi[2] && y.lo[2] <= x.hi[2];
-        };
-        Box3 ta, tb;
-        std::vector<Box3> sa, sb;
-        make_boxes(na, tol, ta, sa);
-        make_boxes(nb, 0.0, tb, sb);
-        if (!hit(ta, tb))
-            return false;
-        for (const Box3& xa : sa)
-            for (const Box3& xb : sb)
-                if (hit(xa, xb))
-                    return true;
-        return false;
-    };
-    if (!spans_overlap())
+    if (!bop::nurbs_spans_overlap(na, nb, tol))
         return out;
     for (const curve_intersection::Hit& hit : curve_intersection::intersect(na, nb, tol).points)
         out.push_back(hit.point);

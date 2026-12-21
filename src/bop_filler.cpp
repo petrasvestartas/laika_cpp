@@ -24,40 +24,6 @@ Box curve_box(const NurbsCurve& c, double grow) {
     return box;
 }
 
-bool nurbs_spans_overlap(const NurbsCurve& na, const NurbsCurve& nb, double gap) {
-    const int oa = na.order(), ca = na.cv_count(), ob = nb.order(), cb = nb.cv_count();
-    if (oa < 2 || ca < oa || ob < 2 || cb < ob)
-        return true;
-    for (int i = 0; i < ca; ++i)
-        if (!(na.weight(i) > 0.0))
-            return true;
-    for (int i = 0; i < cb; ++i)
-        if (!(nb.weight(i) > 0.0))
-            return true;
-    const auto make_boxes = [](const NurbsCurve& nc, double pad, Box& total, std::vector<Box>& spans) {
-        const int ord = nc.order(), n = nc.cv_count(), ns = n - ord + 1;
-        spans.resize(ns);
-        for (int i = 0; i < n; ++i) {
-            const Point p = nc.get_cv(i);
-            total.add(p, pad);
-            const int s0 = std::max(0, i - ord + 1), s1 = std::min(ns - 1, i);
-            for (int s = s0; s <= s1; ++s)
-                spans[s].add(p, pad);
-        }
-    };
-    Box ta, tb;
-    std::vector<Box> sa, sb;
-    make_boxes(na, gap, ta, sa);
-    make_boxes(nb, 0.0, tb, sb);
-    if (!ta.overlaps(tb))
-        return false;
-    for (const Box& xa : sa)
-        for (const Box& xb : sb)
-            if (xa.overlaps(xb))
-                return true;
-    return false;
-}
-
 Box curve_box(const Curve& c, double t0, double t1, double grow) {
     const double lo = std::min(t0, t1), hi = std::max(t0, t1);
     const auto kind = c.kind();
@@ -177,71 +143,18 @@ bool nurbs_face_box(const Surface& form, const Region& region, double grow, Box&
 bool analytic_face_box(const Surface& s, const Region& r, double grow, Box& out) {
     if (r.loops.empty())
         return false;
-    const auto kind = s.kind();
-    if (kind != Surface::Kind::Plane && kind != Surface::Kind::Cylinder && kind != Surface::Kind::Cone && kind != Surface::Kind::Sphere && kind != Surface::Kind::Torus)
-        return false;
-    constexpr double two_pi = 6.28318530717958647692, half_pi = 1.57079632679489661923;
-    std::array<double, 2> lo, hi;
+    constexpr double half_pi = 1.57079632679489661923;
+    std::array<double, 4> uv_box{};
     for (int d = 0; d < 2; ++d) {
         const double pad = 0.02 * (r.hi[d] - r.lo[d]), period = s.period(d);
         double a = r.lo[d] - pad, b = r.hi[d] + pad;
         if (period > 0.0 && b - a >= period)
             a = r.lo[d], b = a + period;
-        if (kind == Surface::Kind::Sphere && d == 1)
+        if (s.kind() == Surface::Kind::Sphere && d == 1)
             a = std::max(a, -half_pi), b = std::min(b, half_pi);
-        lo[d] = a, hi[d] = b;
+        uv_box[2 * d] = a, uv_box[2 * d + 1] = b;
     }
-    if (kind == Surface::Kind::Plane) {
-        for (double u : {lo[0], hi[0]})
-            for (double v : {lo[1], hi[1]})
-                out.add(s.point_at(u, v), grow);
-        return true;
-    }
-    std::vector<double> us = {lo[0], hi[0]};
-    const Vector sx = s.x(), sy = s.y(), sz = s.z();
-    const auto add_angle = [&](std::vector<double>& list, double a, double b, double ang) {
-        const double shifted = a + std::fmod(std::fmod(ang - a, two_pi) + two_pi, two_pi);
-        if (shifted <= b)
-            list.push_back(shifted);
-    };
-    for (int d = 0; d < 3; ++d)
-        if (std::hypot(sx[d], sy[d]) > 1e-15) {
-            const double ang = std::atan2(sy[d], sx[d]);
-            add_angle(us, lo[0], hi[0], ang);
-            add_angle(us, lo[0], hi[0], ang + 0.5 * two_pi);
-        }
-    if (kind == Surface::Kind::Cylinder || kind == Surface::Kind::Cone) {
-        for (double u : us)
-            for (double v : {lo[1], hi[1]})
-                out.add(s.point_at(u, v), grow);
-        return true;
-    }
-    std::array<double, 3> w_lo{1e300, 1e300, 1e300}, w_hi{-1e300, -1e300, -1e300};
-    for (double u : us) {
-        const Vector w = sx * std::cos(u) + sy * std::sin(u);
-        for (int d = 0; d < 3; ++d)
-            w_lo[d] = std::min(w_lo[d], w[d]), w_hi[d] = std::max(w_hi[d], w[d]);
-    }
-    const Point o = s.origin();
-    const double major = kind == Surface::Kind::Torus ? s.radius() : 0.0;
-    const double minor = kind == Surface::Kind::Torus ? s.minor() : s.radius();
-    Point p_lo(1e300, 1e300, 1e300), p_hi(-1e300, -1e300, -1e300);
-    for (int d = 0; d < 3; ++d)
-        for (double c : {w_lo[d], w_hi[d]}) {
-            std::vector<double> vs = {lo[1], hi[1]};
-            if (std::hypot(c, sz[d]) > 1e-15) {
-                const double ang = std::atan2(sz[d], c);
-                add_angle(vs, lo[1], hi[1], ang);
-                add_angle(vs, lo[1], hi[1], ang + 0.5 * two_pi);
-            }
-            for (double v : vs) {
-                const double val = o[d] + major * c + minor * (c * std::cos(v) + sz[d] * std::sin(v));
-                p_lo[d] = std::min(p_lo[d], val), p_hi[d] = std::max(p_hi[d], val);
-            }
-        }
-    out.add(p_lo, grow);
-    out.add(p_hi, grow);
-    return true;
+    return analytic_surface_box(s, uv_box, grow, out);
 }
 
 /// The surface cut down to the uv box of a face, a little wider; whole where the face wraps a period
@@ -480,17 +393,12 @@ struct Filler {
         if (e.degenerated || e.curve_3d_index < 0)
             return 0.0;
         const int s_idx = brep.m_faces[face].surface_index;
-        const BRepCurveOnSurface* pc = nullptr;
-        for (const BRepCurveOnSurface& cand : e.pcurves)
-            if (cand.surface_index == s_idx) {
-                pc = &cand;
-                break;
-            }
+        const BRepCurveOnSurface* pc = brep.find_pcurve(use.index, s_idx);
         if (!pc || pc->curve_2d_index < 0)
             return 0.0;
-        const bool second = pc->curve_2d_index_2 >= 0 && use.orientation == BRepOrientation::Reversed;
+        const bool second = pc->use_second(use.orientation);
         const Curve& c = brep.m_curves_3d[e.curve_3d_index];
-        const Curve2d& p = brep.m_curves_2d[second ? pc->curve_2d_index_2 : pc->curve_2d_index];
+        const Curve2d& p = brep.m_curves_2d[pc->index_for(use.orientation)];
         const Surface& s = brep.m_surfaces[s_idx];
         const auto [c0, c1] = brep.edge_range(use.index);
         const auto [p0, p1] = brep.pcurve_range(*pc, second);
@@ -638,15 +546,7 @@ struct Filler {
         return best;
     }
 
-    std::vector<int> face_vertices(const Face& f) const {
-        std::vector<int> result;
-        for (int v : f.in_vertices)
-            result.push_back(ds.real(v));
-        for (int e : f.edges)
-            for (const Pave& p : ds.edges[e].paves)
-                result.push_back(ds.real(p.vertex));
-        return result;
-    }
+    std::vector<int> face_vertices(const Face& f) const { return ds.face_vertices(static_cast<int>(&f - ds.faces.data())); }
 
     std::vector<int> edge_vertices(int e) const {
         std::vector<int> result;
@@ -2226,10 +2126,7 @@ struct Filler {
         }
     }
 
-    std::pair<int, int> key(const PaveBlock& b) const {
-        const int v = ds.real(b.first.vertex), w = ds.real(b.last.vertex);
-        return {std::min(v, w), std::max(v, w)};
-    }
+    std::pair<int, int> key(const PaveBlock& b) const { return ds.block_key(b); }
 
     double off_block(const PaveBlock& b, const Point& p) const { return ds.off_block(b, p); }
 
@@ -2301,24 +2198,50 @@ struct Filler {
                 }
     }
 
-    /// Whether the image of a block is a boundary edge of the face
-    bool face_bounded(const Face& f, int b) const {
-        const std::vector<int> family = ds.family(b);
-        return std::any_of(family.begin(), family.end(), [&](int k) { return ds.blocks[k].edge >= 0 && std::find(f.edges.begin(), f.edges.end(), ds.blocks[k].edge) != f.edges.end(); });
-    }
+    bool face_bounded(const Face& f, int b) const { return ds.face_bounded(static_cast<int>(&f - ds.faces.data()), b); }
+    bool face_has(const Face& f, int b) const { return ds.face_has(static_cast<int>(&f - ds.faces.data()), b); }
+    std::vector<int> face_blocks(const Face& f) const { return ds.face_blocks(static_cast<int>(&f - ds.faces.data())); }
 
-    /// Whether the image of a block is already a boundary, In or Sc edge of the face
-    bool face_has(const Face& f, int b) const {
-        if (face_bounded(f, b))
-            return true;
-        for (int k : ds.family(b)) {
-            const PaveBlock& x = ds.blocks[k];
-            for (const std::vector<int>* list : {&f.in_blocks, &f.sc_blocks})
-                for (int y : *list)
-                    if (ds.blocks[y].common >= 0 ? ds.blocks[y].common == x.common : y == k)
-                        return true;
+    /// IntTools_EdgeFace::IsCoincident as PerformEF / ForceInterfEF / PutSEInOtherFaces evaluate a block between two face vertices
+    bool coincident_on_face(const PaveBlock& block, const Curve& c, double btol, bool bspline_criterion, const Face& f, bool flat, bool strict_interior) const {
+        const Surface& s = ds.surface_of(f);
+        const auto gap = [&](double t, Point& uv) {
+            const Point p = c.point_at(t);
+            const auto [u, v] = s.closest_parameters(p);
+            uv = Point(u, v, 0);
+            return s.point_at(u, v).distance(p);
+        };
+        const double check = 2.0 * std::max(tol(block.first.vertex), tol(block.last.vertex)), span = block.last.t - block.first.t, mid = 0.5 * (block.first.t + block.last.t);
+        Point uv;
+        const double dm = gap(mid, uv);
+        double add = 0.0;
+        if (dm <= check + ds.fuzzy && f.region.state(uv) == 1) {
+            const Vector across = c.point_at(mid) - s.point_at(uv[0], uv[1]), along = c.tangent_at(mid);
+            if ((flat && straight(c)) || across.magnitude() <= 1e-15 || along.magnitude() <= 1e-15 || std::abs(across.normalized().dot(along.normalized())) <= 0.4226)
+                for (double t : {block.first.t + 0.01 * span, block.last.t - 0.01 * span})
+                    if (const double d = gap(t, uv); d < check)
+                        add = std::max(add, d - (btol + f.tolerance));
         }
-        return false;
+        const double fuzz = 0.5 * (ds.fuzzy + add), te = btol + fuzz, tf = f.tolerance + fuzz;
+        const double criterion = bspline_criterion ? (te > 100.0 * tf || tf > 100.0 * te ? std::max(te, tf) : 1.5 * te + tf) : te + tf;
+        const int n = flat && straight(c) ? 2 : 23, lo = (n + 1) / 4, hi = 3 * (n + 1) / 4;
+        int on = 0;
+        bool out = false, classified = false;
+        for (int i = 0; i <= n && !out; ++i) {
+            const double d = gap(block.first.t + (0.01 + 0.98 * i / n) * span, uv);
+            out = d > 100.0 * criterion;
+            if (d > criterion)
+                continue;
+            ++on;
+            if (i == 0 || i == n)
+                out = f.region.state(uv) < 0, classified = classified || (!strict_interior && i > 0);
+            else if (i >= lo && i <= hi && !classified) {
+                const int st = f.region.state(uv);
+                out = strict_interior ? st != 1 : st < 0;
+                classified = strict_interior ? st == 1 : true;
+            }
+        }
+        return !out && classified && 2 * on > n + 1;
     }
 
     /// In blocks (IntTools_EdgeFace::IsCoincident as ForceInterfEF calls it): a block between two vertices of a face of the other operand that runs on it
@@ -2346,41 +2269,7 @@ struct Filler {
                         const PaveBlock& block = ds.blocks[b];
                         if (!std::binary_search(known.begin(), known.end(), block.first.vertex) || !std::binary_search(known.begin(), known.end(), block.last.vertex) || face_has(f, b))
                             continue;
-                        const auto gap = [&](double t, Point& uv) {
-                            const Point p = c.point_at(t);
-                            const auto [u, v] = s.closest_parameters(p);
-                            uv = Point(u, v, 0);
-                            return s.point_at(u, v).distance(p);
-                        };
-                        // PerformEF and ForceInterfEF (IntTools_EdgeFace::IsCoincident): within the edge and face's own criterion any sample not outside the face counts; where the middle is strictly inside the face within twice the larger vertex tolerance and the offset is square enough to the edge, the ends' offset adds to the fuzzy tolerance.
-                        const double check = 2.0 * std::max(tol(block.first.vertex), tol(block.last.vertex)), span = block.last.t - block.first.t, mid = 0.5 * (block.first.t + block.last.t);
-                        Point uv;
-                        const double dm = gap(mid, uv);
-                        double add = 0.0;
-                        if (dm <= check + ds.fuzzy && f.region.state(uv) == 1) {
-                            const Vector across = c.point_at(mid) - s.point_at(uv[0], uv[1]), along = c.tangent_at(mid);
-                            if ((flat && straight(c)) || across.magnitude() <= 1e-15 || along.magnitude() <= 1e-15 || std::abs(across.normalized().dot(along.normalized())) <= 0.4226)
-                                for (double t : {block.first.t + 0.01 * span, block.last.t - 0.01 * span})
-                                    if (const double d = gap(t, uv); d < check)
-                                        add = std::max(add, d - (edge.tolerance + f.tolerance));
-                        }
-                        const double fuzz = 0.5 * (ds.fuzzy + add), te = edge.tolerance + fuzz, tf = f.tolerance + fuzz;
-                        const double criterion = form(e).kind() == Curve::Kind::Nurbs
-                            ? (te > 100.0 * tf || tf > 100.0 * te ? std::max(te, tf) : 1.5 * te + tf)
-                            : te + tf;
-                        const int n = flat && straight(c) ? 2 : 23, lo = (n + 1) / 4, hi = 3 * (n + 1) / 4;
-                        int on = 0;
-                        bool out = false, classified = false;
-                        for (int i = 0; i <= n && !out; ++i) {
-                            const double d = gap(block.first.t + (0.01 + 0.98 * i / n) * span, uv);
-                            out = d > 100.0 * criterion;
-                            if (d > criterion)
-                                continue;
-                            ++on;
-                            if (i == 0 || i == n || (i >= lo && i <= hi && !classified))
-                                out = f.region.state(uv) < 0, classified = classified || i > 0;
-                        }
-                        if (out || !classified || 2 * on <= n + 1)
+                        if (!coincident_on_face(block, c, edge.tolerance, form(e).kind() == Curve::Kind::Nurbs, f, flat, false))
                             continue;
                         f.in_blocks.push_back(b);
                         ds.pcurves[{b, fid}] = owned(project(c, block.first.t, block.last.t, s));
@@ -2396,9 +2285,9 @@ struct Filler {
             for (int b : ds.faces[fid].in_blocks)
                 in[b].push_back(fid);
         for (int r = 0; r < static_cast<int>(ds.blocks.size()); ++r) {
-            const std::vector<int> family = ds.family(r);
-            if (r != *std::min_element(family.begin(), family.end()))
+            if (ds.image(r) != r)
                 continue;
+            const std::vector<int> family = ds.family(r);
             std::vector<int> faces;
             for (int k : family)
                 if (const auto found = in.find(k); found != in.end())
@@ -2460,14 +2349,6 @@ struct Filler {
             ds.blocks[k].common = static_cast<int>(ds.commons.size()) - 1;
     }
 
-    std::vector<int> face_blocks(const Face& f) const {
-        std::vector<int> result = f.in_blocks;
-        result.insert(result.end(), f.sc_blocks.begin(), f.sc_blocks.end());
-        for (int e : f.edges)
-            result.insert(result.end(), ds.edges[e].blocks.begin(), ds.edges[e].blocks.end());
-        return result;
-    }
-
     void perform_ff() {
         const std::shared_ptr<bop_ff::FaceCache> ff_cache = bop_ff::make_cache(ds.brep(0), ds.brep(1));
         std::vector<int> hits, ff_points;
@@ -2487,15 +2368,11 @@ struct Filler {
                     ds.log.push_back(std::string("FF ") + error.what());
                     continue;
                 }
+                ds.record_face_pair(ia, ib, r.same_domain, r.alike, r.unwalked);
                 if (r.same_domain) {
-                    ds.same_domain_faces.push_back({ia, ib});
                     same_domain_in_blocks(ia, ib);
                     same_domain_in_blocks(ib, ia);
                 }
-                if (r.alike)
-                    ds.alike_faces.insert({ia, ib});
-                if (r.unwalked)
-                    ds.unwalked_faces.insert({ia, ib});
                 const std::vector<int> loop = loops(r.curves);
                 std::map<int, Point> origins;
                 // PutBoundPaveOnCurve: the start of a section walked over a freeform face is a vertex where it lies in both faces, whatever else meets the section.
@@ -3101,84 +2978,79 @@ struct Filler {
             });
     }
 
-    /// The paves at the ends of a section: PutStickPavesOnCurve, PutEFPavesOnCurve, PutClosingPaveOnCurve and PutBoundPaveOnCurve, whose own vertices go to `bounds`
-    void end_section(PendingSection& ps, const std::vector<int>& candidates, const std::vector<int>* ef, bool put_ef, std::map<int, double>& before, std::vector<std::pair<int, Pave>>& bounds) {
-        const int curve = static_cast<int>(ps.curve);
-        Section& c = ds.curves[ps.curve];
+    void save_and_grow(std::map<int, double>& before, int v, double d) {
+        before.emplace(ds.real(v), tol(v));
+        grow(v, d);
+    }
+
+    bool section_near_pave(const Section& c, double t) const {
+        const Point p_at = c.world->point_at(t);
+        for (const Pave& p : c.paves)
+            if (at(p.vertex).distance(p_at) <= std::max(tol(p.vertex), extended_reach(p.vertex, c.face_a, c.face_b, 0)) + c.tolerance)
+                return true;
+        return false;
+    }
+
+    bool section_left_bound(const Section& c, double t, int side) const {
+        const Region& region = ds.faces[side ? c.face_b : c.face_a].region;
+        const Point uv = (side ? c.pcurve_b : c.pcurve_a)->point_at(t);
+        for (int d = 0; d < 2; ++d) {
+            const double period = region.period[d], lo = region.lo[d], hi = region.hi[d];
+            if (period > 0.0 && hi - lo >= period - region.eps)
+                continue;
+            const double x = period > 0.0 ? lo + std::remainder(uv[d] - lo, period) : uv[d];
+            if (std::abs(x - lo) <= region.eps || std::abs(x - hi) <= region.eps || (period > 0.0 && std::abs(x + period - hi) <= region.eps))
+                return true;
+        }
+        return false;
+    }
+
+    bool section_crease(const Section& c, double s) const {
+        const Point ua = c.pcurve_a->point_at(s), ub = c.pcurve_b->point_at(s);
+        Vector na = ds.surface_of(ds.faces[c.face_a]).normal_at(ua[0], ua[1]), nb = ds.surface_of(ds.faces[c.face_b]).normal_at(ub[0], ub[1]);
+        na.normalize_self();
+        nb.normalize_self();
+        return 1.0 - std::abs(na.dot(nb)) <= 5e-9;
+    }
+
+    bool section_inside(const Section& s, int ia, int ib, double t, double next) const {
+        for (const Pave& p : s.paves)
+            next = (p.t - t) * (next - t) > 0.0 && std::abs(p.t - t) < std::abs(next - t) ? p.t : next;
+        const double mid = 0.5 * (t + next);
+        return ds.faces[ia].region.state(s.pcurve_a->point_at(mid)) >= 0 && ds.faces[ib].region.state(s.pcurve_b->point_at(mid)) >= 0;
+    }
+
+    /// PutStickPavesOnCurve: an end no vertex took, where the surfaces touch and the section vanishes in a crease, takes a vertex of both faces within 4.5e-4 that no section of the pair holds
+    void put_stick_paves(Section& c, const std::vector<int>& candidates, std::map<int, double>& before) {
         const int ia = c.face_a, ib = c.face_b;
         const Curve& w = *c.world;
         const auto [t0, t1] = w.domain();
-        const bool closed = w.point_at(t0).distance(w.point_at(t1)) <= c.tolerance;
-        std::vector<std::pair<int, int>>& twins = ps.twins;
-        const Point* origin = ps.origin;
-        const auto put = [&](int v, double d) {
-            before.emplace(ds.real(v), tol(v));
-            grow(v, d);
-        };
-        const auto near = [&](double t) {
-            for (const Pave& p : c.paves)
-                if (at(p.vertex).distance(w.point_at(t)) <= std::max(tol(p.vertex), extended_reach(p.vertex, ia, ib, 0)) + c.tolerance)
-                    return true;
-            return false;
-        };
-        // PutBoundPaveOnCurve makes a vertex at an end only where it lies in both faces, and IntPatch walks on past their bounds: an end on a bound is where the section has left a face, and only a vertex met there ends it.
-        const auto left = [&](double t, int side) {
-            const Region& region = ds.faces[side ? ib : ia].region;
-            const Point uv = (side ? c.pcurve_b : c.pcurve_a)->point_at(t);
-            for (int d = 0; d < 2; ++d) {
-                const double period = region.period[d], lo = region.lo[d], hi = region.hi[d];
-                if (period > 0.0 && hi - lo >= period - region.eps)
-                    continue;
-                const double x = period > 0.0 ? lo + std::remainder(uv[d] - lo, period) : uv[d];
-                if (std::abs(x - lo) <= region.eps || std::abs(x - hi) <= region.eps || (period > 0.0 && std::abs(x + period - hi) <= region.eps))
-                    return true;
-            }
-            return false;
-        };
-        // PutStickPavesOnCurve: an end no vertex took, where the surfaces touch and the section vanishes in a crease, takes a vertex of both faces within 4.5e-4 that no section of the pair holds.
-        const auto crease = [&](double s) {
-            const Point ua = c.pcurve_a->point_at(s), ub = c.pcurve_b->point_at(s);
-            Vector na = ds.surface_of(ds.faces[ia]).normal_at(ua[0], ua[1]), nb = ds.surface_of(ds.faces[ib]).normal_at(ub[0], ub[1]);
-            na.normalize_self();
-            nb.normalize_self();
-            return 1.0 - std::abs(na.dot(nb)) <= 5e-9;
-        };
-        // Whether a section of the pair lies in both faces from a place on it to its next pave, towards one of its ends.
-        const auto inside = [&](const Section& s, double t, double next) {
-            for (const Pave& p : s.paves)
-                next = (p.t - t) * (next - t) > 0.0 && std::abs(p.t - t) < std::abs(next - t) ? p.t : next;
-            const double mid = 0.5 * (t + next);
-            return ds.faces[ia].region.state(s.pcurve_a->point_at(mid)) >= 0 && ds.faces[ib].region.state(s.pcurve_b->point_at(mid)) >= 0;
-        };
-        const auto runs = [&](double t) { return inside(c, t, t0 + t1 - t); };
         const std::array<std::vector<int>, 2> held = {face_vertices(ds.faces[ia]), face_vertices(ds.faces[ib])};
         const auto shared = [&](int v) {
             return std::none_of(c.paves.begin(), c.paves.end(), [&](const Pave& p) { return ds.real(p.vertex) == v; })
                 && std::all_of(held.begin(), held.end(), [&](const std::vector<int>& list) { return std::find(list.begin(), list.end(), v) != list.end(); });
         };
-        // RemoveUsedVertices: a section holds a vertex where it goes on from there in both faces, not where it only passes it outside them.
         const auto loose = [&](int v) {
             for (size_t k = ds.curves.size(); k-- > 0 && ds.curves[k].face_a == ia && ds.curves[k].face_b == ib;)
                 for (const Pave& p : ds.curves[k].paves)
-                    if (const auto [from, to] = ds.curves[k].world->domain(); ds.real(p.vertex) == v && (inside(ds.curves[k], p.t, from) || inside(ds.curves[k], p.t, to)))
+                    if (const auto [from, to] = ds.curves[k].world->domain(); ds.real(p.vertex) == v && (section_inside(ds.curves[k], ia, ib, p.t, from) || section_inside(ds.curves[k], ia, ib, p.t, to)))
                         return false;
             return true;
         };
         for (double t : {t0, t1}) {
-            if (near(t) || !runs(t))
+            if (section_near_pave(c, t) || !section_inside(c, ia, ib, t, t0 + t1 - t))
                 continue;
-            // IsVertexOnLine: a vertex within 1e-5 of a freeform section, 1e-6 of any other, is on it; one that no section of the pair holds, where an edge of one face crosses the other, as far as they run together.
             int closest = -1;
             double off = 1e300;
             for (int v : candidates)
                 if (const double d = at(v).distance(w.point_at(t)); d < off && shared(v) && (d < (w.kind() == Curve::Kind::Nurbs ? 1e-5 : 1e-6) || (d <= extended_reach(v, ia, ib, 3) && loose(v))))
                     closest = v, off = d;
             if (closest >= 0) {
-                put(closest, off);
+                save_and_grow(before, closest, off);
                 c.paves.push_back({closest, t});
                 continue;
             }
-            const bool on_end = crease(t);
+            const bool on_end = section_crease(c, t);
             const bool overrun = !on_end && (ds.faces[ia].region.state(c.pcurve_a->point_at(t)) < 0 || ds.faces[ib].region.state(c.pcurve_b->point_at(t)) < 0);
             if (!on_end && !overrun)
                 continue;
@@ -3188,18 +3060,26 @@ struct Filler {
                 if (!shared(v) || !loose(v))
                     continue;
                 const double far = at(v).distance(w.point_at(t)), tp = on_end ? t : parameter(w, at(v), t0, t1), d = w.point_at(tp).distance(at(v));
-                // Where the faces are one from the section to the vertex it may as well pass through it.
-                if (d < off && ((far * far <= 2e-7 && (on_end || crease(tp))) || one(c, w.point_at(tp), at(v))))
+                if (d < off && ((far * far <= 2e-7 && (on_end || section_crease(c, tp))) || one(c, w.point_at(tp), at(v))))
                     closest = v, place = tp, off = d;
             }
             if (closest >= 0) {
-                put(closest, off);
+                save_and_grow(before, closest, off);
                 c.paves.push_back({closest, place});
             }
         }
-        // PutEFPavesOnCurve: the only section of a pair, a freeform curve, takes each vertex an edge of one face made crossing the other that is no pave of it yet, where it is nearest and however far: the vertex grows to reach it. Only where the curve turns towards the vertex or away somewhere (GeomAPI_ProjectPointOnCurve has a point).
-        for (int v : put_ef && ef && w.kind() == Curve::Kind::Nurbs ? *ef : std::vector<int>{}) {
-            if (std::any_of(c.paves.begin(), c.paves.end(), [&](const Pave& p) { return ds.real(p.vertex) == ds.real(v); }) || std::any_of(twins.begin(), twins.end(), [&](const auto& twin) { return twin.second == ds.real(v); }))
+    }
+
+    /// PutEFPavesOnCurve: the only section of a pair, a freeform curve, takes each EF vertex of the pair not yet on it where the curve turns toward or away from it
+    void put_ef_paves(PendingSection& ps, const std::vector<int>* ef, bool put_ef, std::map<int, double>& before) {
+        Section& c = ds.curves[ps.curve];
+        const Curve& w = *c.world;
+        if (!put_ef || !ef || w.kind() != Curve::Kind::Nurbs)
+            return;
+        const auto [t0, t1] = w.domain();
+        for (int v : *ef) {
+            if (std::any_of(c.paves.begin(), c.paves.end(), [&](const Pave& p) { return ds.real(p.vertex) == ds.real(v); })
+                || std::any_of(ps.twins.begin(), ps.twins.end(), [&](const auto& twin) { return twin.second == ds.real(v); }))
                 continue;
             const double t = parameter(w, at(v), t0, t1);
             const auto slope = [&](double s) {
@@ -3213,24 +3093,29 @@ struct Filler {
                 continue;
             const Point foot = w.point_at(t);
             const double d = foot.distance(at(v)), step = resolution(w, std::max(d, tol(v)));
-            // Farther off than the section goes on for, the vertex is one of a section that was not found.
             if (d > std::min(foot.distance(w.point_at(t0)), foot.distance(w.point_at(t1))))
                 continue;
             const auto taken = std::find_if(c.paves.begin(), c.paves.end(), [&](const Pave& p) { return std::abs(p.t - t) <= step; });
             before.emplace(ds.real(v), tol(v));
             if (taken != c.paves.end()) {
-                twins.push_back({ds.real(taken->vertex), ds.real(v)});
+                ps.twins.push_back({ds.real(taken->vertex), ds.real(v)});
                 continue;
             }
-            put(v, d);
+            save_and_grow(before, v, d);
             c.paves.push_back({v, t});
         }
-        // PutClosingPaveOnCurve: a curve that leaves a vertex and comes back to it, or a closed curve with a pave on one end only, has that vertex at both its ends.
+    }
+
+    /// PutClosingPaveOnCurve: a curve that leaves a vertex and comes back to it, or a closed curve with a pave on one end only, has that vertex at both its ends
+    void put_closing_pave(Section& c, bool closed, std::map<int, double>& before) {
+        const int ia = c.face_a, ib = c.face_b;
+        const Curve& w = *c.world;
+        const auto [t0, t1] = w.domain();
         const double span_p = std::max(1e-300, t1 - t0);
         const bool has_t0 = std::any_of(c.paves.begin(), c.paves.end(), [&](const Pave& q) { return q.t <= t0 + 1e-9 * span_p; });
         const bool has_t1 = std::any_of(c.paves.begin(), c.paves.end(), [&](const Pave& q) { return q.t >= t1 - 1e-9 * span_p; });
         const auto valid = [&](double t) { return ds.faces[ia].region.state(c.pcurve_a->point_at(t)) >= 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(t)) >= 0; };
-        const bool within = valid(t0) && valid(t1); // a section that runs on past its faces ends where it leaves them, not where a vertex reaches to
+        const bool within = valid(t0) && valid(t1);
         for (const Pave& p : std::vector<Pave>(c.paves)) {
             const int v = ds.real(p.vertex);
             const double d0 = at(v).distance(w.point_at(t0)), d1 = at(v).distance(w.point_at(t1)), held = std::max(tol(v), within ? extended_reach(v, ia, ib, 0) : 0.0) + c.tolerance + ds.fuzzy;
@@ -3240,30 +3125,42 @@ struct Filler {
             if (!leaves || std::max(d0, d1) > held)
                 continue;
             if (!closed) {
-                put(v, std::max(d0, d1));
+                save_and_grow(before, v, std::max(d0, d1));
                 c.paves.insert(c.paves.end(), {{v, t0}, {v, t1}});
                 break;
             }
             if ((p.t <= t0 + 1e-9 * span_p && !has_t1) || (p.t >= t1 - 1e-9 * span_p && !has_t0)) {
-                put(v, std::max(d0, d1));
+                save_and_grow(before, v, std::max(d0, d1));
                 c.paves.push_back({v, p.t <= t0 + 1e-9 * span_p ? t1 : t0});
                 break;
             }
         }
+    }
+
+    /// PutBoundPaveOnCurve: emit bound vertices at valid open ends and at the closed-loop origin
+    void put_bound_paves(PendingSection& ps, bool closed, std::vector<std::pair<int, Pave>>& bounds) {
+        const int curve = static_cast<int>(ps.curve);
+        Section& c = ds.curves[ps.curve];
+        const int ia = c.face_a, ib = c.face_b;
+        const Curve& w = *c.world;
+        const auto [t0, t1] = w.domain();
         const size_t made = ds.vertices.size();
-        // PutBoundPaveOnCurve: PerformPlanes clips the line at the faces' own uv boxes, so its end is a vertex wherever it is valid for both.
-        // A curve of the closed form is cut where it crosses the bound of a face (IntPatch_RstInt): an end on the bound of one face only is a vertex too, where the piece runs inside both and the faces cross; on the bounds of both it is where their edges meet, and theirs is the vertex, a piece along the bound of one is where the faces only graze, and where they touch at its end and its middle (a crease) the section wanders as far as they are one.
         const bool planes = form(ds.faces[ia], ia).kind() == Surface::Kind::Plane && form(ds.faces[ib], ib).kind() == Surface::Kind::Plane;
+        const auto valid = [&](double t) { return ds.faces[ia].region.state(c.pcurve_a->point_at(t)) >= 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(t)) >= 0; };
         const auto deep = [&](double t, bool cross) {
             double next = t0 + t1 - t;
             for (const Pave& p : c.paves)
                 next = (p.t - t) * (next - t) > 0.0 && std::abs(p.t - t) < std::abs(next - t) ? p.t : next;
             const double mid = 0.5 * (t + next);
-            return ds.faces[ia].region.state(c.pcurve_a->point_at(mid)) > 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(mid)) > 0 && !(cross && crease(t) && crease(mid));
+            return ds.faces[ia].region.state(c.pcurve_a->point_at(mid)) > 0 && ds.faces[ib].region.state(c.pcurve_b->point_at(mid)) > 0 && !(cross && section_crease(c, t) && section_crease(c, mid));
         };
         const auto ends = [&](double t) {
-            const bool off = !left(t, 0) && !left(t, 1);
-            return !near(t) && runs(t) && valid(t) && (planes || (w.kind() == Curve::Kind::Nurbs ? off : (!left(t, 0) || !left(t, 1)) && deep(t, !off)));
+            if (section_near_pave(c, t) || !section_inside(c, ia, ib, t, t0 + t1 - t) || !valid(t))
+                return false;
+            if (planes)
+                return true;
+            const bool off = !section_left_bound(c, t, 0) && !section_left_bound(c, t, 1);
+            return w.kind() == Curve::Kind::Nurbs ? off : (!section_left_bound(c, t, 0) || !section_left_bound(c, t, 1)) && deep(t, !off);
         };
         if (ends(t0)) {
             const int v = ds.add_vertex(w.point_at(t0), c.tolerance);
@@ -3276,9 +3173,8 @@ struct Filler {
             c.paves.push_back({ds.add_vertex(w.point_at(t1), c.tolerance), t1});
             ds.vertices.back().joint = !ps.bound[1];
         }
-        // PutBoundPaveOnCurve: a closed curve keeps a vertex at its bound unless one sits there already.
-        const double bound = origin ? parameter(w, *origin, t0, t1) : t0;
-        if (origin && w.point_at(bound).distance(*origin) <= c.tolerance + confusion + ds.fuzzy) {
+        const double bound = ps.origin ? parameter(w, *ps.origin, t0, t1) : t0;
+        if (ps.origin && w.point_at(bound).distance(*ps.origin) <= c.tolerance + confusion + ds.fuzzy) {
             bool found = false;
             for (const Pave& p : c.paves)
                 if (at(p.vertex).distance(w.point_at(bound)) <= tol(p.vertex) + c.tolerance) {
@@ -3291,6 +3187,17 @@ struct Filler {
         for (const Pave& p : c.paves)
             if (p.vertex >= static_cast<int>(made))
                 bounds.push_back({curve, p});
+    }
+
+    /// The paves at the ends of a section: PutStickPavesOnCurve, PutEFPavesOnCurve, PutClosingPaveOnCurve and PutBoundPaveOnCurve, whose own vertices go to `bounds`
+    void end_section(PendingSection& ps, const std::vector<int>& candidates, const std::vector<int>* ef, bool put_ef, std::map<int, double>& before, std::vector<std::pair<int, Pave>>& bounds) {
+        Section& c = ds.curves[ps.curve];
+        const auto [t0, t1] = c.world->domain();
+        const bool closed = c.world->point_at(t0).distance(c.world->point_at(t1)) <= c.tolerance;
+        put_stick_paves(c, candidates, before);
+        put_ef_paves(ps, ef, put_ef, before);
+        put_closing_pave(c, closed, before);
+        put_bound_paves(ps, closed, bounds);
         std::sort(c.paves.begin(), c.paves.end(), [](const Pave& x, const Pave& y) { return x.t < y.t; });
         std::vector<Pave> paves;
         for (const Pave& p : c.paves) {
@@ -3298,7 +3205,7 @@ struct Filler {
                 continue;
             paves.push_back({ds.real(p.vertex), p.t});
         }
-        c.paves = paves;
+        c.paves = std::move(paves);
     }
 
     /// The piece of a section between its paves i and i + 1
@@ -3613,11 +3520,18 @@ struct Filler {
         fuse(ends, ends, std::max(ds.fuzzy, confusion), [&](int v, int w) { return arguments[v].size() > 1 || arguments[v] != arguments[w]; });
     }
 
-    /// PostTreatFF: intersect crossing section blocks from different FF pairs, split sections at section vertices lying along them, and unify coincident section blocks between the same vertices
-    void post_treat_ff() {
-        std::vector<int> secs = active_sections();
-        if (secs.size() < 2)
-            return;
+    void apply_section_cuts(std::map<int, std::vector<std::pair<double, int>>>& cuts) {
+        for (auto& [s, list] : cuts) {
+            std::sort(list.begin(), list.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+            int cur = s;
+            for (const auto& [t, v] : list)
+                if (const int next = split_section_block(cur, v, t); next >= 0)
+                    cur = next;
+        }
+    }
+
+    void intersect_section_blocks() {
+        const std::vector<int> secs = active_sections();
         std::vector<Box> boxes(secs.size());
         std::vector<FlatBvh::Item> items;
         items.reserve(secs.size());
@@ -3692,7 +3606,6 @@ struct Filler {
                     const bool near_b = mid.distance(at(bb.first.vertex)) <= tol(bb.first.vertex) + tol_ab || mid.distance(at(bb.last.vertex)) <= tol(bb.last.vertex) + tol_ab;
                     if (near_a && near_b)
                         continue;
-                    // ComputeLineLine: two lines that end at one vertex cross nowhere else. PerformEE: any other crossing within ten times the tolerances of a vertex both blocks end at is that vertex.
                     const bool lines = straight(pa) && straight(pb);
                     bool shared = false;
                     for (int va : {ds.real(ba.first.vertex), ds.real(ba.last.vertex)})
@@ -3731,31 +3644,26 @@ struct Filler {
                 }
             }
         }
-        for (auto& [s, list] : cuts) {
-            std::sort(list.begin(), list.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
-            int cur = s;
-            for (const auto& [t, v] : list) {
-                const int next = split_section_block(cur, v, t);
-                if (next >= 0)
-                    cur = next;
-            }
-        }
+        apply_section_cuts(cuts);
+    }
 
-        // T-junctions: endpoints of section blocks lying along the interior of another section block.
-        secs = active_sections();
-        boxes.resize(secs.size());
-        items.clear();
+    void split_section_t_junctions() {
+        const std::vector<int> secs = active_sections();
+        std::vector<FlatBvh::Item> items;
+        items.reserve(secs.size());
         std::vector<int> sec_verts;
         for (size_t i = 0; i < secs.size(); ++i) {
-            boxes[i] = section_box(secs[i]);
-            items.push_back({boxes[i].lo, boxes[i].hi, static_cast<int>(i)});
+            const Box bx = section_box(secs[i]);
+            items.push_back({bx.lo, bx.hi, static_cast<int>(i)});
             sec_verts.push_back(ds.real(ds.blocks[secs[i]].first.vertex));
             sec_verts.push_back(ds.real(ds.blocks[secs[i]].last.vertex));
         }
         std::sort(sec_verts.begin(), sec_verts.end());
         sec_verts.erase(std::unique(sec_verts.begin(), sec_verts.end()), sec_verts.end());
+        FlatBvh bvh;
         bvh.build(std::move(items));
-        cuts.clear();
+        std::map<int, std::vector<std::pair<double, int>>> cuts;
+        std::vector<int> hits;
         for (int v : sec_verts) {
             Box vb;
             vb.add(at(v), tol(v));
@@ -3781,20 +3689,12 @@ struct Filler {
                 }
             }
         }
-        for (auto& [s, list] : cuts) {
-            std::sort(list.begin(), list.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
-            int cur = s;
-            for (const auto& [t, v] : list) {
-                const int next = split_section_block(cur, v, t);
-                if (next >= 0)
-                    cur = next;
-            }
-        }
+        apply_section_cuts(cuts);
+    }
 
-        // Unify coincident section blocks between the same pair of distinct vertices.
-        secs = active_sections();
+    void unify_coincident_sections() {
         std::map<std::pair<int, int>, std::vector<int>> by_key;
-        for (int s : secs)
+        for (int s : active_sections())
             if (ds.real(ds.blocks[s].first.vertex) != ds.real(ds.blocks[s].last.vertex))
                 by_key[key(ds.blocks[s])].push_back(s);
         std::vector<bool> gone(ds.blocks.size(), false);
@@ -3808,7 +3708,6 @@ struct Filler {
                     if (gone[sb])
                         continue;
                     const PaveBlock &a = ds.blocks[sa], &b = ds.blocks[sb];
-                    // Two pieces of one closed section have the same ends however far they run from each other.
                     const double lim = ds.block_tolerance(a) + ds.block_tolerance(b) + ds.fuzzy + (a.curve != b.curve && alike(a, b) ? 2.0 * std::max(tol(ends.first), tol(ends.second)) : 0.0);
                     if (!coincide(a, b, lim))
                         continue;
@@ -3835,6 +3734,15 @@ struct Filler {
                     }
                 }
             }
+    }
+
+    /// PostTreatFF: intersect crossing section blocks from different FF pairs, split sections at section vertices lying along them, and unify coincident section blocks between the same vertices
+    void post_treat_ff() {
+        if (active_sections().size() < 2)
+            return;
+        intersect_section_blocks();
+        split_section_t_junctions();
+        unify_coincident_sections();
     }
 
     /// ForceInterfEE as PostTreatFF runs it on the section edges: a section piece and a block of one of its faces between the same two vertices that run alike in the middle are one edge when they lie within their tolerances and their slack; the block stands for the piece and takes the distance as its tolerance
@@ -3921,52 +3829,12 @@ struct Filler {
                     if (v0 == v1 || !std::binary_search(known.begin(), known.end(), v0) || !std::binary_search(known.begin(), known.end(), v1) || face_has(f, sb))
                         continue;
                     const Curve& c = ds.block_curve(block);
-                    const auto gap = [&](double t, Point& uv) {
-                        const Point p = c.point_at(t);
-                        const auto [u, v] = s.closest_parameters(p);
-                        uv = Point(u, v, 0);
-                        return s.point_at(u, v).distance(p);
-                    };
-                    const double btol = ds.block_tolerance(block), check = 2.0 * std::max(tol(v0), tol(v1)), span = block.last.t - block.first.t, mid = 0.5 * (block.first.t + block.last.t);
-                    Point uv;
-                    const double dm = gap(mid, uv);
-                    double add = 0.0;
-                    if (dm <= check + ds.fuzzy && f.region.state(uv) == 1) {
-                        const Vector across = c.point_at(mid) - s.point_at(uv[0], uv[1]), along = c.tangent_at(mid);
-                        if ((flat && straight(c)) || across.magnitude() <= 1e-15 || along.magnitude() <= 1e-15 || std::abs(across.normalized().dot(along.normalized())) <= 0.4226)
-                            for (double t : {block.first.t + 0.01 * span, block.last.t - 0.01 * span})
-                                if (const double d = gap(t, uv); d < check)
-                                    add = std::max(add, d - (btol + f.tolerance));
-                    }
-                    const double fuzz = 0.5 * (ds.fuzzy + add), te = btol + fuzz, tf = f.tolerance + fuzz;
-                    const double criterion = c.kind() == Curve::Kind::Nurbs ? (te > 100.0 * tf || tf > 100.0 * te ? std::max(te, tf) : 1.5 * te + tf) : te + tf;
-                    const int n = flat && straight(c) ? 2 : 23, lo = (n + 1) / 4, hi = 3 * (n + 1) / 4;
-                    int on = 0;
-                    bool out = false, classified = false;
-                    for (int i = 0; i <= n && !out; ++i) {
-                        const double d = gap(block.first.t + (0.01 + 0.98 * i / n) * span, uv);
-                        out = d > 100.0 * criterion;
-                        if (d > criterion)
-                            continue;
-                        ++on;
-                        const int st = f.region.state(uv);
-                        if (i == 0 || i == n)
-                            out = st < 0;
-                        else if (i >= lo && i <= hi && !classified)
-                            out = st != 1, classified = st == 1;
-                    }
-                    if (out || !classified || 2 * on <= n + 1)
+                    const double btol = ds.block_tolerance(block), check = 2.0 * std::max(tol(v0), tol(v1)), mid = 0.5 * (block.first.t + block.last.t);
+                    if (!coincident_on_face(block, c, btol, c.kind() == Curve::Kind::Nurbs, f, flat, true))
                         continue;
                     const Point p_mid = c.point_at(mid);
-                    bool on_existing = false;
-                    for (int eb : face_blocks(f))
-                        if (off_block(ds.blocks[eb], p_mid) <= btol + ds.block_tolerance(ds.blocks[eb]) + ds.fuzzy + check)
-                            on_existing = true;
-                    for (const std::vector<int>* list : {&f.in_blocks, &f.sc_blocks})
-                        for (int eb : *list)
-                            if (off_block(ds.blocks[eb], p_mid) <= btol + ds.block_tolerance(ds.blocks[eb]) + ds.fuzzy + check)
-                                on_existing = true;
-                    if (on_existing)
+                    const std::vector<int> existing = face_blocks(f);
+                    if (std::any_of(existing.begin(), existing.end(), [&](int eb) { return off_block(ds.blocks[eb], p_mid) <= btol + ds.block_tolerance(ds.blocks[eb]) + ds.fuzzy + check; }))
                         continue;
                     f.in_blocks.push_back(sb);
                     ds.pcurves[{sb, fid}] = owned(project(c, block.first.t, block.last.t, s));
@@ -4085,6 +3953,82 @@ struct Filler {
             }
         }
     }
+
+    void refine_block_ranges() {
+        for (size_t bi = 0; bi < ds.blocks.size(); ++bi) {
+            PaveBlock& b = ds.blocks[bi];
+            b.first.vertex = ds.real(b.first.vertex);
+            b.last.vertex = ds.real(b.last.vertex);
+            if (ds.degenerated(b) || b.first.vertex == b.last.vertex)
+                continue;
+            const Curve& full_c = b.edge >= 0 ? ds.edge_curve(ds.edges[b.edge]) : *ds.curves[b.curve].world;
+            const auto [dom0, dom1] = full_c.domain();
+            const Point pf = ds.vertices[b.first.vertex].point, pl = ds.vertices[b.last.vertex].point;
+            const double df0 = full_c.point_at(std::clamp(b.first.t, dom0, dom1)).distance(pf);
+            const double dl0 = full_c.point_at(std::clamp(b.last.t, dom0, dom1)).distance(pl);
+            if (std::max(df0, dl0) <= 1e-5)
+                continue;
+            double tf = b.first.t, tl = b.last.t;
+            const double lo = b.edge >= 0 ? dom0 : std::min(b.first.t, b.last.t);
+            const double hi = b.edge >= 0 ? dom1 : std::max(b.first.t, b.last.t);
+            if (df0 > 1e-5) {
+                const double cand = parameter(full_c, pf, lo, hi);
+                if (full_c.point_at(cand).distance(pf) < 0.5 * df0)
+                    tf = cand;
+            }
+            if (dl0 > 1e-5) {
+                const double cand = parameter(full_c, pl, lo, hi);
+                if (full_c.point_at(cand).distance(pl) < 0.5 * dl0)
+                    tl = cand;
+            }
+            if (b.edge >= 0) {
+                const Edge& ed = ds.edges[b.edge];
+                for (const auto& ef : ds.ef_vertices) {
+                    if (ef[0] != b.edge)
+                        continue;
+                    const Face& fc = ds.faces[ef[1]];
+                    const Surface& sf = ds.surface_of(fc);
+                    const double lim = ed.tolerance + fc.tolerance + ds.fuzzy + 1e-6;
+                    if (tf != b.first.t && ds.vertices[b.first.vertex].operand < 0 && ds.real(ef[2]) == b.first.vertex && sf.distance(full_c.point_at(b.first.t)) <= lim && sf.distance(full_c.point_at(tf)) > lim)
+                        tf = b.first.t;
+                    if (tl != b.last.t && ds.vertices[b.last.vertex].operand < 0 && ds.real(ef[2]) == b.last.vertex && sf.distance(full_c.point_at(b.last.t)) <= lim && sf.distance(full_c.point_at(tl)) > lim)
+                        tl = b.last.t;
+                }
+            }
+            if ((b.last.t > b.first.t) ? !(tl > tf + 1e-12) : !(tf > tl + 1e-12))
+                continue;
+            if (tf == b.first.t && tl == b.last.t)
+                continue;
+            bool faces_ok = true;
+            if (b.edge >= 0) {
+                const Edge& ed = ds.edges[b.edge];
+                for (const Face& fc : ds.faces) {
+                    if (fc.operand != ed.operand || std::find(fc.edges.begin(), fc.edges.end(), b.edge) == fc.edges.end())
+                        continue;
+                    const Span sp = ds.edge_pcurve(ed, fc.local, BRepOrientation::Forward, tf, tl);
+                    if (!sp.curve)
+                        continue;
+                    const auto [pd0, pd1] = sp.curve->domain();
+                    if (std::min(sp.t0, sp.t1) < pd0 - 1e-9 || std::max(sp.t0, sp.t1) > pd1 + 1e-9)
+                        faces_ok = false;
+                }
+            }
+            const double allow = std::max({ds.vertices[b.first.vertex].tolerance, ds.vertices[b.last.vertex].tolerance, ds.block_tolerance(b)}) + ds.fuzzy;
+            for (const auto& [k_pc, s_pc] : ds.pcurves)
+                if (k_pc.first == static_cast<int>(bi)) {
+                    const Surface& sf = ds.surface_of(ds.faces[k_pc.second]);
+                    if (sf.distance(full_c.point_at(tf)) > allow || sf.distance(full_c.point_at(tl)) > allow || sf.distance(full_c.point_at(0.5 * (tf + tl))) > allow)
+                        faces_ok = false;
+                }
+            if (!faces_ok)
+                continue;
+            b.first.t = tf;
+            b.last.t = tl;
+            for (auto& [k_pc, s_pc] : ds.pcurves)
+                if (k_pc.first == static_cast<int>(bi))
+                    s_pc = owned(project(full_c, tf, tl, ds.surface_of(ds.faces[k_pc.second])));
+        }
+    }
 };
 
 }
@@ -4116,79 +4060,7 @@ DS fill(const BRep& a, const BRep& b, double fuzzy) {
     filler.put_se_in_other_faces();
     filler.correct_tolerances(held);
     filler.process_de();
-    for (size_t bi = 0; bi < ds.blocks.size(); ++bi) {
-        PaveBlock& b = ds.blocks[bi];
-        b.first.vertex = ds.real(b.first.vertex);
-        b.last.vertex = ds.real(b.last.vertex);
-        if ((b.edge >= 0 && ds.edges[b.edge].degenerated) || b.first.vertex == b.last.vertex)
-            continue;
-        const Curve& full_c = b.edge >= 0 ? ds.edge_curve(ds.edges[b.edge]) : *ds.curves[b.curve].world;
-        const auto [dom0, dom1] = full_c.domain();
-        const Point pf = ds.vertices[b.first.vertex].point, pl = ds.vertices[b.last.vertex].point;
-        const double df0 = full_c.point_at(std::clamp(b.first.t, dom0, dom1)).distance(pf);
-        const double dl0 = full_c.point_at(std::clamp(b.last.t, dom0, dom1)).distance(pl);
-        if (std::max(df0, dl0) <= 1e-5)
-            continue;
-        double tf = b.first.t, tl = b.last.t;
-        const double lo = b.edge >= 0 ? dom0 : std::min(b.first.t, b.last.t);
-        const double hi = b.edge >= 0 ? dom1 : std::max(b.first.t, b.last.t);
-        if (df0 > 1e-5) {
-            const double cand = parameter(full_c, pf, lo, hi);
-            if (full_c.point_at(cand).distance(pf) < 0.5 * df0)
-                tf = cand;
-        }
-        if (dl0 > 1e-5) {
-            const double cand = parameter(full_c, pl, lo, hi);
-            if (full_c.point_at(cand).distance(pl) < 0.5 * dl0)
-                tl = cand;
-        }
-        if (b.edge >= 0) {
-            const Edge& ed = ds.edges[b.edge];
-            for (const auto& ef : ds.ef_vertices) {
-                if (ef[0] != b.edge)
-                    continue;
-                const Face& fc = ds.faces[ef[1]];
-                const Surface& sf = ds.surface_of(fc);
-                const double lim = ed.tolerance + fc.tolerance + ds.fuzzy + 1e-6;
-                if (tf != b.first.t && ds.vertices[b.first.vertex].operand < 0 && ds.real(ef[2]) == b.first.vertex && sf.distance(full_c.point_at(b.first.t)) <= lim && sf.distance(full_c.point_at(tf)) > lim)
-                    tf = b.first.t;
-                if (tl != b.last.t && ds.vertices[b.last.vertex].operand < 0 && ds.real(ef[2]) == b.last.vertex && sf.distance(full_c.point_at(b.last.t)) <= lim && sf.distance(full_c.point_at(tl)) > lim)
-                    tl = b.last.t;
-            }
-        }
-        if ((b.last.t > b.first.t) ? !(tl > tf + 1e-12) : !(tf > tl + 1e-12))
-            continue;
-        if (tf == b.first.t && tl == b.last.t)
-            continue;
-        bool faces_ok = true;
-        if (b.edge >= 0) {
-            const Edge& ed = ds.edges[b.edge];
-            for (const Face& fc : ds.faces) {
-                if (fc.operand != ed.operand || std::find(fc.edges.begin(), fc.edges.end(), b.edge) == fc.edges.end())
-                    continue;
-                const Span sp = ds.edge_pcurve(ed, fc.local, BRepOrientation::Forward, tf, tl);
-                if (!sp.curve)
-                    continue;
-                const auto [pd0, pd1] = sp.curve->domain();
-                if (std::min(sp.t0, sp.t1) < pd0 - 1e-9 || std::max(sp.t0, sp.t1) > pd1 + 1e-9)
-                    faces_ok = false;
-            }
-        }
-        const double allow = std::max({ds.vertices[b.first.vertex].tolerance, ds.vertices[b.last.vertex].tolerance, ds.block_tolerance(b)}) + ds.fuzzy;
-        for (const auto& [k_pc, s_pc] : ds.pcurves)
-            if (k_pc.first == static_cast<int>(bi)) {
-                const Surface& sf = ds.surface_of(ds.faces[k_pc.second]);
-                if (sf.distance(full_c.point_at(tf)) > allow || sf.distance(full_c.point_at(tl)) > allow || sf.distance(full_c.point_at(0.5 * (tf + tl))) > allow)
-                    faces_ok = false;
-            }
-        if (!faces_ok)
-            continue;
-        b.first.t = tf;
-        b.last.t = tl;
-        for (auto& [k_pc, s_pc] : ds.pcurves)
-            if (k_pc.first == static_cast<int>(bi))
-                s_pc = owned(project(full_c, tf, tl, ds.surface_of(ds.faces[k_pc.second])));
-    }
+    filler.refine_block_ranges();
     return ds;
 }
 
