@@ -4163,7 +4163,7 @@ public:
         if (!c1 || !c2 || v != (r2 ? e2.end_vertex : e2.start_vertex) || e1.curve_3d_index < 0 || e2.curve_3d_index < 0 || !(d1.second - d1.first > 1e-9) || !(d2.second - d2.first > 1e-9))
             return;
         const double end1 = r1 ? d1.first : d1.second, end2 = r2 ? d2.second : d2.first;
-        if (const Point a = c1->point_at(end1), b = c2->point_at(end2); a.distance(b) <= 1e-9 * (1.0 + std::abs(a[0]) + std::abs(a[1])))
+        if (const Point a = c1->point_at(end1), b = c2->point_at(end2); c1->kind() == Curve::Kind::Line && c2->kind() == Curve::Kind::Line && a.distance(b) <= 1e-9 * (1.0 + std::abs(a[0]) + std::abs(a[1])))
             return;
         if (!current) {
             brep.update_tolerances();

@@ -2387,4 +2387,24 @@ MINI_TEST("FileStep", "BRep Read Freeform Edge Keeps Its Tolerance On Analytic F
         max_tol = std::max(max_tol, e.tolerance);
     MINI_CHECK(max_tol > 7e-6 && max_tol < 8e-6);
 }
+
+MINI_TEST("FileStep", "BRep Read A Line And A Circle Meeting At Their Vertex And Crossing Beside It Raise The Circle") {
+    // A circle centered at (-0.004, -1) of radius hypot(1, 0.004) meets the top line y = 0 with zero gap at (0, 0) and crosses it again at (-0.008, 0),
+    // bowing 8e-6 above the chord between: OCCT 8.0.2 FixIntersectingEdges raises the circle to 7.999976e-6 while keeping the straight lines tight.
+    const auto shapes = step_read_text(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        "#10=CARTESIAN_POINT('',(0.,0.,0.));#11=DIRECTION('',(0.,0.,1.));#12=DIRECTION('',(1.,0.,0.));#13=AXIS2_PLACEMENT_3D('',#10,#11,#12);#14=PLANE('',#13);\n"
+        "#15=CARTESIAN_POINT('',(-0.004,-1.,0.));#16=AXIS2_PLACEMENT_3D('',#15,#11,#12);#17=CIRCLE('',#16,1.0000079999680002);\n"
+        "#18=CARTESIAN_POINT('',(-2.,0.,0.));#19=CARTESIAN_POINT('',(0.,-2.,0.));#20=CARTESIAN_POINT('',(-2.,-2.,0.));\n"
+        "#21=VERTEX_POINT('',#18);#22=VERTEX_POINT('',#10);#23=VERTEX_POINT('',#19);#24=VERTEX_POINT('',#20);\n"
+        "#25=DIRECTION('',(-1.,0.,0.));#26=DIRECTION('',(0.,1.,0.));#27=VECTOR('',#12,1.);#28=VECTOR('',#25,1.);#29=VECTOR('',#26,1.);\n"
+        "#30=LINE('',#18,#27);#31=LINE('',#19,#28);#32=LINE('',#20,#29);\n"
+        "#33=EDGE_CURVE('',#21,#22,#30,.T.);#34=EDGE_CURVE('',#22,#23,#17,.T.);#35=EDGE_CURVE('',#23,#24,#31,.T.);#36=EDGE_CURVE('',#24,#21,#32,.T.);\n"
+        "#37=ORIENTED_EDGE('',*,*,#33,.T.);#38=ORIENTED_EDGE('',*,*,#34,.T.);#39=ORIENTED_EDGE('',*,*,#35,.T.);#40=ORIENTED_EDGE('',*,*,#36,.T.);\n"
+        "#41=EDGE_LOOP('',(#37,#38,#39,#40));#42=FACE_OUTER_BOUND('',#41,.T.);#43=ADVANCED_FACE('',(#42),#14,.T.);\n"
+        "#44=OPEN_SHELL('',(#43));#45=SHELL_BASED_SURFACE_MODEL('',(#44));\nENDSEC;\nEND-ISO-10303-21;\n",
+        "circle_meeting_vertex_crossing_beside.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].edge_count() == 4);
+    MINI_CHECK(shapes[0].m_edges[0].tolerance < 1e-9 && std::abs(shapes[0].m_edges[1].tolerance - 7.999976e-6) < 1e-9);
+}
 }
