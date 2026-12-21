@@ -1045,3 +1045,15 @@ MINI_TEST("Bop FF", "Helical Thread Flanks And Curved Fillets Crossing At Five D
     const bop_ff::Result cross = bop_ff::intersect(fillet_a, 0, fillet_b, 0, 0.0);
     MINI_CHECK(!cross.alike && !cross.curves.empty() && worst_fit(fillet_a, 0, fillet_b, 0, cross) <= 1.0);
 }
+
+MINI_TEST("Bop FF", "A Crease Section Ending On A Shared Rim Does Not Cut It") {
+    // Two twisted sheets z = +-4e-5 (x - 50) (y / 5) over [0, 100] x [0, 5] share the tight rim y = 0 and meet within 4e-5 rad along x = 50:
+    // PutBoundPaveOnCurve refuses the crease end (50, 0, 0) and cut_shared_bounds must not treat the section's own endpoint as an interior crossing.
+    const auto sheet = [](double sign) {
+        BRep b = patch(NurbsSurface::create(false, false, 1, 1, 2, 2, {{0, 0, 0}, {0, 5, -2e-3 * sign}, {100, 0, 0}, {100, 5, 2e-3 * sign}}));
+        b.add_solid({{b.add_shell({{0, BRepOrientation::Forward}}), BRepOrientation::Forward}});
+        return b;
+    };
+    const bop::DS ds = bop::fill(sheet(1.0), sheet(-1.0), 1e-7);
+    MINI_CHECK(ds.edges[0].blocks.size() == 1 && ds.edges[4].blocks.size() == 1 && ds.faces[0].sc_blocks.empty());
+}

@@ -812,7 +812,7 @@ bool Filler::bound_covered_to_pave(const Section& c, double t) const {
     const int ia = c.face_a, ib = c.face_b;
     const Point q = c.world->point_at(t);
     for (int side : {0, 1}) {
-        if (!section_on_bound(c, t, side, false))
+        if (!section_on_bound(c, t, side, false) || section_on_bound(c, t, 1 - side, false))
             continue;
         const Face& other = ds.faces[side ? ia : ib];
         const Surface& so = ds.surface_of(other);
@@ -883,6 +883,7 @@ void Filler::cut_shared_bounds(Section& c, std::set<int>& shared_crossings) {
             const Point q = w.point_at(t), r = oc.point_at(s);
             Vector u = w.tangent_at(t), z = oc.tangent_at(s);
             if (q.distance(r) > reach || !u.normalize_self() || !z.normalize_self() || u.cross(z).magnitude() <= 0.05 || section_near_pave(c, t)
+                || q.distance(w.point_at(t0)) <= reach || q.distance(w.point_at(t1)) <= reach
                 || r.distance(at(old.first.vertex)) <= tol(old.first.vertex) + reach || r.distance(at(old.last.vertex)) <= tol(old.last.vertex) + reach)
                 continue;
             const int v = ds.add_vertex(q, c.tolerance);
