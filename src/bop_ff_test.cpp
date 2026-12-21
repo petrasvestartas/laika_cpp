@@ -946,3 +946,22 @@ MINI_TEST("Bop FF", "A Section That Ends Inside A Rim Both Sheets Share Cuts It"
         MINI_CHECK(std::min(at(block.first).distance(Point(5, 0, 0)) + at(block.last).distance(Point(5, 5, 5)), at(block.last).distance(Point(5, 0, 0)) + at(block.first).distance(Point(5, 5, 5))) < 1e-6);
     }
 }
+
+MINI_TEST("Bop FF", "A Section Along A Crest Keeps Its Piece To The Corner Whichever Way It Is Turned") {
+    // 00173815_fillet_11 against its copy turned 5 degrees: a cove meets a dome at a crest, and the dome turned either way crosses the crest at its corner. Their section runs along the crest from the corner and leaves it 2e-3 away, where the walk cuts it in two: only the end of the long piece is a vertex of its own, the short one only grazes the crest. PostTreatFF fuses the ends of the sections of a pair, so the short piece takes that vertex whichever of the two comes first, and the dome holds both pieces.
+    const auto sheet = [](BRep b) {
+        b.add_solid({{b.add_shell({{0, BRepOrientation::Forward}}), BRepOrientation::Forward}});
+        return b;
+    };
+    const BRep cove = sheet(patch(Surface::cylinder(Point(-131.3299561565, 0, 137.45012512981), Vector(0, 1, 0), Vector(0.21859165775292608, 0, -0.97581642082967), 137.60797857412, {5.235988279406582, 6.283185307179586, -9.53, 9.53})));
+    for (double turn : {5.0, -5.0}) {
+        const BRep dome = sheet(patch(Surface::cylinder(Point(0.0001916174731917, 0, -5.238346375478), Vector(0, 1, 0), Vector(-1.8860294485824176e-06, 0, 0.9999999999982214), 101.59834637565, {0.0, 1.4879427829132097, -19.05, 19.05})).transformed(Xform::rotation_z(turn, true)));
+        const bop::DS ds = bop::fill(cove, dome, 0.0);
+        int corner = 0;
+        for (const std::vector<int>* blocks : {&ds.faces[1].sc_blocks, &ds.faces[1].in_blocks})
+            for (int k : *blocks)
+                for (const bop::Pave& p : {ds.blocks[k].first, ds.blocks[k].last})
+                    corner += ds.vertices[ds.real(p.vertex)].point.distance(Point(0, 0, 96.36)) < 1e-6;
+        MINI_CHECK(ds.faces[1].sc_blocks.size() + ds.faces[1].in_blocks.size() == 2 && corner == 1);
+    }
+}

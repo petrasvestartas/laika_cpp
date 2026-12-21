@@ -2843,6 +2843,20 @@ struct Filler {
         std::vector<std::pair<int, int>> twins;
     };
 
+    struct SectionBound {
+        int curve = 0;
+        Pave pave{};
+        bool shared_crossing = false;
+    };
+
+    static std::vector<int> bound_vertices(const std::vector<SectionBound>& bounds, size_t from, size_t to) {
+        std::vector<int> out;
+        for (size_t k = from; k < to; ++k)
+            if (out.empty() || out.back() != bounds[k].pave.vertex)
+                out.push_back(bounds[k].pave.vertex);
+        return out;
+    }
+
     std::vector<int> section_candidates(int ia, int ib, const std::vector<int>* ef, std::array<std::vector<int>, 2>& both) const {
         std::vector<int> candidates;
         for (int f : {ia, ib}) {
@@ -3205,7 +3219,7 @@ struct Filler {
     }
 
     /// PutBoundPaveOnCurve: emit bound vertices at valid open ends and at the closed-loop origin
-    void put_bound_paves(PendingSection& ps, bool closed, std::vector<std::pair<int, Pave>>& bounds) {
+    void put_bound_paves(PendingSection& ps, bool closed, std::vector<SectionBound>& bounds) {
         const int curve = static_cast<int>(ps.curve);
         Section& c = ds.curves[ps.curve];
         const int ia = c.face_a, ib = c.face_b;
@@ -3266,7 +3280,7 @@ struct Filler {
     }
 
     /// The paves at the ends of a section: PutStickPavesOnCurve, PutEFPavesOnCurve, PutClosingPaveOnCurve and PutBoundPaveOnCurve, whose own vertices go to `bounds`
-    void end_section(PendingSection& ps, const std::vector<int>& candidates, const std::vector<int>* ef, bool put_ef, std::map<int, double>& before, std::vector<std::pair<int, Pave>>& bounds) {
+    void end_section(PendingSection& ps, const std::vector<int>& candidates, const std::vector<int>* ef, bool put_ef, std::map<int, double>& before, std::vector<SectionBound>& bounds) {
         Section& c = ds.curves[ps.curve];
         const auto [t0, t1] = c.world->domain();
         const bool closed = c.world->point_at(t0).distance(c.world->point_at(t1)) <= c.tolerance;
@@ -3431,11 +3445,11 @@ struct Filler {
     }
 
     /// ProcessExistingPaveBlocks: a vertex made at the end of a section (PutBoundPaveOnCurve) cuts the edge block of either face it lies on where a new edge ends at it, and is no vertex of the result where none does
-    void cut_blocks(int ia, int ib, const std::set<int>& ends, const std::vector<std::pair<int, Pave>>& bounds) {
-        for (const auto& [curve, p] : bounds) {
-            const Section& c = ds.curves[curve];
-            const int v = ds.real(p.vertex);
-            if (!ends.count(v) || ds.faces[ia].region.state(c.pcurve_a->point_at(p.t)) < 0 || ds.faces[ib].region.state(c.pcurve_b->point_at(p.t)) < 0)
+    void cut_blocks(int ia, int ib, const std::set<int>& ends, const std::vector<SectionBound>& bounds) {
+        for (const SectionBound& bnd : bounds) {
+            const Section& c = ds.curves[bnd.curve];
+            const int v = ds.real(bnd.pave.vertex);
+            if (!ends.count(v) || ds.faces[ia].region.state(c.pcurve_a->point_at(bnd.pave.t)) < 0 || ds.faces[ib].region.state(c.pcurve_b->point_at(bnd.pave.t)) < 0)
                 continue;
             for (int f : {ia, ib})
                 for (int b : face_blocks(ds.faces[f])) {
@@ -3451,13 +3465,13 @@ struct Filler {
     }
 
     /// MakeBlocks: the pieces of a section that are edges, each an existing one or a new one
-    void block_section(const PendingSection& ps, std::map<int, double>& before, const std::set<int>& ends, const std::vector<std::pair<int, Pave>>& bounds) {
+    void block_section(const PendingSection& ps, std::map<int, double>& before, const std::set<int>& ends, const std::vector<SectionBound>& bounds) {
         const Section& c = ds.curves[ps.curve];
         const int ia = c.face_a, ib = c.face_b;
         const Curve& w = *c.world;
         const std::pair<double, double> range = w.domain();
         // A vertex made at the end of a section goes with the covered piece it ends. Where a new edge ends at it as well, that piece was its only link to the vertex that covers it.
-        const auto made = [&](int v) { return !ends.count(v) && std::any_of(bounds.begin(), bounds.end(), [&](const auto& bound) { return ds.real(bound.second.vertex) == v; }); };
+        const auto made = [&](int v) { return !ends.count(v) && std::any_of(bounds.begin(), bounds.end(), [&](const SectionBound& bound) { return ds.real(bound.pave.vertex) == v; }); };
         std::vector<std::pair<int, int>> fused;
         for (size_t i = 0; i + 1 < c.paves.size(); ++i) {
             const PaveBlock block = section_piece(ps.curve, i);
@@ -3511,7 +3525,7 @@ struct Filler {
     void make_sections(int ia, int ib, std::vector<bop_ff::Curve>& curves, const std::vector<const Point*>& origins, const std::vector<int>* ef, bool allow_put_ef) {
         if (curves.empty())
             return;
-        std::vector<std::pair<int, Pave>> bounds;
+        std::vector<SectionBound> bounds;
         std::array<std::vector<int>, 2> both;
         const std::vector<int> candidates = section_candidates(ia, ib, ef, both);
         std::map<int, double> before;
@@ -3523,15 +3537,25 @@ struct Filler {
             filter_paves_on_curves(pending, before);
         const bool put_ef = allow_put_ef && pending.size() == 1;
         std::set<int> ends;
+        std::vector<size_t> seen;
         for (PendingSection& ps : pending) {
-            std::vector<int> made;
-            for (const auto& [unused, p] : bounds)
-                if (made.empty() || made.back() != p.vertex)
-                    made.push_back(p.vertex);
+            std::vector<int> made = bound_vertices(bounds, 0, bounds.size());
             put_curve_paves(ps, ia, ib, made, {made, made}, ef, before);
             made.insert(made.begin(), candidates.begin(), candidates.end());
             end_section(ps, made, ef, put_ef, before, bounds);
             new_ends(ps.curve, ends);
+            seen.push_back(bounds.size());
+        }
+        // PostTreatFF fuses the vertices at the ends of the sections of a pair: a section takes those made after it as it took those made before.
+        for (size_t i = 0; i < pending.size(); ++i) {
+            const std::vector<int> later = bound_vertices(bounds, seen[i], bounds.size());
+            Section& c = ds.curves[pending[i].curve];
+            const size_t had = c.paves.size();
+            put_curve_paves(pending[i], ia, ib, later, {later, later}, ef, before);
+            if (c.paves.size() == had)
+                continue;
+            std::sort(c.paves.begin(), c.paves.end(), [](const Pave& x, const Pave& y) { return x.t < y.t; });
+            new_ends(pending[i].curve, ends);
         }
         cut_blocks(ia, ib, ends, bounds);
         for (const PendingSection& ps : pending)
