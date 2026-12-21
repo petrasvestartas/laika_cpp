@@ -321,7 +321,7 @@ endfunction()
 #############################################################################################
 # PROJECT SOURCES
 #############################################################################################
-file(GLOB PROJECT_SOURCES "src/*.cpp")
+file(GLOB PROJECT_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
 list(FILTER PROJECT_SOURCES EXCLUDE REGEX ".*_test\\.cpp$")
 list(FILTER PROJECT_SOURCES EXCLUDE REGEX ".*_minitest\\.cpp$")
 # tiny-yaml lives in src/yaml/ — non-recursive glob misses it.
