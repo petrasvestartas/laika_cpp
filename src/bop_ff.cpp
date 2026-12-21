@@ -1074,7 +1074,8 @@ std::vector<std::pair<Node, double>> seeds(const Context& c) {
         Grid& g = grids[s];
         std::array<double, 2> size{};
         for (int d = 0; d < 2; ++d) {
-            g.n[d] = std::clamp(2 * ns.span_count(d) + 4, 6, 16);
+            const int cap = ns.span_count(1 - d) > 16 ? 32 : 128;
+            g.n[d] = std::max(std::clamp(2 * ns.span_count(d) + 4, 6, 16), std::min(ns.span_count(d), cap));
             X at{0.5 * (side.box[0] + side.box[1]), 0.5 * (side.box[2] + side.box[3]), 0, 0};
             for (int i = 0; i <= 8; ++i) {
                 const xyz before = ns.point(at[0], at[1]);
@@ -1085,7 +1086,7 @@ std::vector<std::pair<Node, double>> seeds(const Context& c) {
         // A strip's cells are kept no longer than four times their width: two thin faces cross in a piece shorter than a long cell, and no start from its middle reaches it.
         for (int d = 0; d < 2; ++d)
             if (size[d] > 4 * size[1 - d] && size[1 - d] > 0)
-                g.n[d] = std::min(64, static_cast<int>(std::ceil(g.n[d] * size[d] / (4 * size[1 - d]))));
+                g.n[d] = std::max(g.n[d], std::min(64, static_cast<int>(std::ceil(g.n[d] * size[d] / (4 * size[1 - d])))));
         for (int i = 0; i < g.n[0]; ++i)
             for (int j = 0; j < g.n[1]; ++j) {
                 const double u0 = line(side, 0, i, g.n[0]), u1 = line(side, 0, i + 1, g.n[0]);

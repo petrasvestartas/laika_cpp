@@ -1057,3 +1057,19 @@ MINI_TEST("Bop FF", "A Crease Section Ending On A Shared Rim Does Not Cut It") {
     const bop::DS ds = bop::fill(sheet(1.0), sheet(-1.0), 1e-7);
     MINI_CHECK(ds.edges[0].blocks.size() == 1 && ds.edges[4].blocks.size() == 1 && ds.faces[0].sc_blocks.empty());
 }
+
+MINI_TEST("Bop FF", "Multi Span Extruded Spline Seeds Narrow Lobe") {
+    std::vector<Point> wall_pts, arch_pts;
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 99; ++j) {
+            const double x = 0.2 * j, y = (j == 32 || j == 33) ? 0.3 : -0.2;
+            wall_pts.push_back(Point(x, y, 4.0 * i));
+        }
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            arch_pts.push_back(Point(10.0 * j, 0.05 * i * (2 - i), 2.0 * i));
+    const BRep wall = patch(NurbsSurface::create(false, false, 1, 3, 2, 99, wall_pts));
+    const BRep arch = patch(NurbsSurface::create(false, false, 2, 2, 3, 3, arch_pts));
+    const bop_ff::Result r = bop_ff::intersect(wall, 0, arch, 0, 1e-7);
+    MINI_CHECK(r.curves.size() == 2 && worst_fit(wall, 0, arch, 0, r) <= 1.0);
+}
