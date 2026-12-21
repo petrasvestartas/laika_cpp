@@ -902,3 +902,28 @@ MINI_TEST("Bop FF", "Interior Pave Is Not Kept At A Split Section End Past Its R
     MINI_CHECK(ds.curves.size() == 2 && ds.curves[0].paves.size() == 3 && ds.curves[1].paves.size() == 2);
     MINI_CHECK(max_vtol < 0.015);
 }
+
+MINI_TEST("Bop FF", "Symmetric Step Over Saddle Retries Off Perpendicular Branch") {
+    const double pi = Tolerance::PI;
+    const BRep t0 = patch(Surface::torus(Point(0, 0, 0), Vector(0, -1, 0), Vector(-1, 0, 0), 6.25, 0.5, {-pi, pi, 0, 0.5 * pi}));
+    const BRep t1 = t0.transformed(Xform::translation(-3e-8, 23.6, 0) * Xform::rotation_z(5.0, true) * Xform::translation(0, -23.6, 0));
+    const bop_ff::Result rt = bop_ff::intersect(t0, 0, t1, 0, 1e-7);
+    int south_neg = 0, south_pos = 0;
+    for (const bop_ff::Curve& c : rt.curves)
+        for (double t : {c.curve.domain().first, c.curve.domain().second}) {
+            south_neg += c.curve.point_at(t).distance(Point(1.05223, -0.5, -6.16079)) < 1e-4;
+            south_pos += c.curve.point_at(t).distance(Point(1.05223, -0.5, 6.16079)) < 1e-4;
+        }
+    MINI_CHECK(rt.curves.size() == 4);
+    MINI_CHECK(south_neg == 1 && south_pos == 1);
+
+    const BRep a = patch(Surface::torus(Point(0, 205.2789, 0), Vector(0, -1, 0), Vector(0, 0, -1), 56.75, 0.5, {0, pi, 0, pi}));
+    const BRep b = patch(Surface::torus(Point(0, 205.2789, 0), Vector(0, -1, 0), Vector(0, 0, -1), 56.75, 0.5, {pi, 2 * pi, 0, 0.5 * pi}))
+        .transformed(Xform::translation(4.9999997e-8, 212.2789, 0) * Xform::rotation_z(5.0, true) * Xform::translation(-4.9999997e-8, -212.2789, 0));
+    const bop_ff::Result r = bop_ff::intersect(a, 0, b, 0, 1e-7);
+    int north = 0;
+    for (const bop_ff::Curve& c : r.curves)
+        for (double t : {c.curve.domain().first, c.curve.domain().second})
+            north += c.curve.point_at(t).distance(Point(0.305627, 205.2789, 57.249184)) < 1e-4;
+    MINI_CHECK(north == 1);
+}

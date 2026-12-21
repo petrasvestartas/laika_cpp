@@ -721,7 +721,7 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
             const auto cut_back = [&](const X& y, const xyz& p) {
                 double s2 = 0.0, sm = 0.0;
                 const xyz t2 = tangent(c, y, s2);
-                if (sine < c.flat || s2 < c.flat || (t2.dot(t) < 0) == against)
+                if (sine < c.flat || (s2 < c.flat ? half_gap(c, y) <= 1e3 * c.eps || half_gap(c, cur.x) > 1e3 * c.eps : (t2.dot(t) < 0) == against))
                     return 0;
                 Node own = cur, other{y, p};
                 bool apart = true;
@@ -739,10 +739,14 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
                 }
                 if (!apart)
                     return 0;
+                if (half_gap(c, other.x) <= 1e3 * c.eps && std::abs(tangent(c, own.x, sm).dot(t)) < 0.05)
+                    return 1;
                 // Between two branches so near the halving stops off its own by its residue over a small sine: straight across the branch it lands on it.
                 X on = own.x;
-                if (double left = 0.0; correct(c, on, {-1, 0.0, own.p, tangent(c, own.x, sm), 0.0}, left))
-                    own = {on, point(c, on)};
+                double left = 0.0, so = 0.0;
+                if (correct(c, on, {-1, 0.0, own.p, tangent(c, own.x, sm), 0.0}, left))
+                    if (const xyz to = tangent(c, on, so); half_gap(c, on) <= 1e3 * c.eps && so >= c.flat && (to.dot(t) < 0) == against)
+                        own = {on, point(c, on)};
                 if ((own.p - cur.p).length() <= c.hmin)
                     return 1;
                 const xyz to = tangent(c, own.x, sm);
