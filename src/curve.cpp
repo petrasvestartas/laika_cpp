@@ -183,9 +183,12 @@ bool Curve::set_domain(double t0, double t1) {
         NurbsCurve trimmed = *m_nurbs;
         if (!trimmed.trim(t0, t1))
             return false;
+        // The trim snaps an end within a hair of a knot onto it: the domain is the knots' own, so a later range to its end trims too.
+        m_domain = {trimmed.domain().first, trimmed.domain().second};
         m_nurbs = std::make_shared<const NurbsCurve>(std::move(trimmed));
-    } else
-        m_nurbs.reset();
+        return true;
+    }
+    m_nurbs.reset();
     m_domain = {t0, t1};
     return true;
 }

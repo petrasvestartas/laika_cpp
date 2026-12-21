@@ -117,6 +117,18 @@ MINI_TEST("Curve", "Period") {
     MINI_CHECK(Curve::wrapped(5.0 - 1e-17, 5.0, 2.0 * PI) >= 5.0 && Curve::wrapped(5.0 + 2.0 * PI, 5.0, 2.0 * PI) < 5.0 + 2.0 * PI);
 }
 
+MINI_TEST("Curve", "Domain Snapped To A Knot Trims Again") {
+    // A section's end lands a few ulps past the knot the trim snaps it onto; a piece cut later up to the curve's own end must trim too.
+    Curve c(NurbsCurve::create(false, 3, {Point(0, 0, 0), Point(1, 2, 0), Point(2, -1, 0), Point(3, 1, 0), Point(4, 0, 0), Point(5, 2, 0)}));
+    const std::vector<double>& knots = c.nurbs().m_nurbsknot;
+    const double knot = knots[knots.size() / 2], past = knot + 3.0 * std::numeric_limits<double>::epsilon() * c.domain().second;
+    MINI_CHECK(past > knot && c.set_domain(c.domain().first, past));
+    MINI_CHECK(c.domain().second == c.nurbs().domain().second);
+    Curve piece = c;
+    const double t = 0.5 * (c.domain().first + c.domain().second);
+    MINI_CHECK(piece.set_domain(t, c.domain().second) && piece.nurbs().point_at_end().distance(c.point_at(c.domain().second)) < 1e-12);
+}
+
 MINI_TEST("Curve", "Transform") {
     const Xform rigid = Xform::translation(1.0, -4.0, 2.0) * Xform::rotation_z(0.8) * Xform::rotation_x(-0.3);
     const Xform mirror = Xform::scale_xyz(1.0, -1.0, 1.0), stretch = Xform::scale_xyz(1.0, 2.0, 1.0);
