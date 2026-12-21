@@ -2372,8 +2372,8 @@ NurbsCurve BRepBuilder::trim_loose_pcurve(const NurbsCurve& pc, const NurbsCurve
     return cut;
 }
 
-/// A clamped B-spline surface closed in a direction where a pcurve of the face runs on past where it closes: OCCT reads it periodic (StepToTopoDS_TranslateFace,
-/// ShapeCustom_Surface::ConvertToPeriodic), so its seam moves to the middle of the widest strip the face's pcurves leave, where it crosses none.
+/// A clamped B-spline surface closed in a direction where a pcurve of the face runs on past where it closes, or a bound touches both ends while leaving an open strip:
+/// OCCT reads it periodic (StepToTopoDS_TranslateFace, ShapeCustom_Surface::ConvertToPeriodic), so its seam moves to the middle of the widest strip the face's pcurves leave, where it crosses none.
 NurbsSurface BRepBuilder::seam_off_pcurves(const std::vector<int>& bound_refs, int surface_ref, bool same_sense, const NurbsSurface& srf) {
     NurbsSurface out = srf;
     const auto [tau_u, tau_v] = surface_periods(srf);
@@ -2384,7 +2384,8 @@ NurbsSurface BRepBuilder::seam_off_pcurves(const std::vector<int>& bound_refs, i
         std::vector<std::pair<double, double>> spans;
         bool past = false;
         for (int bid : bound_refs)
-            if (const std::optional<Bound> b = bound_loop(r, bid))
+            if (const std::optional<Bound> b = bound_loop(r, bid)) {
+                bool at_lo = false, at_hi = false;
                 for (const std::pair<int, bool>& use : bound_uses(r, *b, same_sense))
                     for (const NurbsCurve& pc : r.original_pcurves(edge_geom_id(r, use.first), surface_ref, brep.m_curves_3d[brep.m_edges[get_edge(use.first)].curve_3d_index].nurbs())) {
                         double lo = 1e300;
@@ -2395,9 +2396,13 @@ NurbsSurface BRepBuilder::seam_off_pcurves(const std::vector<int>& bound_refs, i
                         lo -= shift;
                         hi -= shift;
                         past = past || lo < s0 - 1e-9 * tau || hi > s0 + tau + 1e-9 * tau;
+                        at_lo = at_lo || lo <= s0 + 1e-5 * tau;
+                        at_hi = at_hi || hi >= s0 + tau - 1e-5 * tau;
                         for (const double k : {-tau, 0.0, tau})
                             spans.push_back({lo + k, hi + k});
                     }
+                past = past || (at_lo && at_hi);
+            }
         if (!past) continue;
         std::sort(spans.begin(), spans.end());
         double reach = spans[0].second;
@@ -2407,7 +2412,7 @@ NurbsSurface BRepBuilder::seam_off_pcurves(const std::vector<int>& bound_refs, i
             if (lo - reach > widest) widest = lo - reach, mid = 0.5 * (lo + reach);
             reach = std::max(reach, hi);
         }
-        if (widest > 0.0)
+        if (widest > 1e-5 * tau)
             if (const NurbsSurface moved = seam_moved(out, d, mid - tau * std::floor((mid - s0) / tau), tau); moved.is_valid())
                 out = moved;
     }

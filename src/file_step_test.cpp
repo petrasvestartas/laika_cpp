@@ -2407,4 +2407,48 @@ MINI_TEST("FileStep", "BRep Read A Line And A Circle Meeting At Their Vertex And
     MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].edge_count() == 4);
     MINI_CHECK(shapes[0].m_edges[0].tolerance < 1e-9 && std::abs(shapes[0].m_edges[1].tolerance - 7.999976e-6) < 1e-9);
 }
+
+MINI_TEST("FileStep", "BRep Read Closed BSpline Face Split At Seam Without Seam Edge") {
+    // Half an elliptical cylinder (semi-axes 2 and 1, volume pi) whose wall is a clamped closed B-spline over v in [0, 1] with no seam edge, its top and bottom arcs split right at the closing line (2, 0, z) into pcurves on [0.75, 1] and [0, 0.25] while leaving (0.25, 0.75) uncovered: seam_off_pcurves moves the seam into (0.25, 0.75) so the loop closes continuously across v = 1 without inverting the trim.
+    const auto shapes = step_read_text(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+        "#1=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),$,'','');\n"
+        "#2=DIRECTION('',(1.,0.,0.));#3=DIRECTION('',(0.,1.,0.));#4=DIRECTION('',(0.,0.,1.));#5=DIRECTION('',(-1.,0.,0.));#6=DIRECTION('',(0.,0.,-1.));\n"
+        "#7=CARTESIAN_POINT('',(0.,1.,0.));#8=VERTEX_POINT('',#7);#9=CARTESIAN_POINT('',(0.,-1.,0.));#10=VERTEX_POINT('',#9);\n"
+        "#11=CARTESIAN_POINT('',(0.,1.,1.));#12=VERTEX_POINT('',#11);#13=CARTESIAN_POINT('',(0.,-1.,1.));#14=VERTEX_POINT('',#13);\n"
+        "#15=CARTESIAN_POINT('',(2.,0.,0.));#16=CARTESIAN_POINT('',(2.,1.,0.));#17=CARTESIAN_POINT('',(0.,1.,0.));#18=CARTESIAN_POINT('',(-2.,1.,0.));#19=CARTESIAN_POINT('',(-2.,0.,0.));#20=CARTESIAN_POINT('',(-2.,-1.,0.));#21=CARTESIAN_POINT('',(0.,-1.,0.));#22=CARTESIAN_POINT('',(2.,-1.,0.));#23=CARTESIAN_POINT('',(2.,0.,0.));\n"
+        "#24=CARTESIAN_POINT('',(2.,0.,1.));#25=CARTESIAN_POINT('',(2.,1.,1.));#26=CARTESIAN_POINT('',(0.,1.,1.));#27=CARTESIAN_POINT('',(-2.,1.,1.));#28=CARTESIAN_POINT('',(-2.,0.,1.));#29=CARTESIAN_POINT('',(-2.,-1.,1.));#30=CARTESIAN_POINT('',(0.,-1.,1.));#31=CARTESIAN_POINT('',(2.,-1.,1.));#32=CARTESIAN_POINT('',(2.,0.,1.));\n"
+        "#33=(BOUNDED_SURFACE()B_SPLINE_SURFACE(1,2,((#15,#16,#17,#18,#19,#20,#21,#22,#23),(#24,#25,#26,#27,#28,#29,#30,#31,#32)),.UNSPECIFIED.,.F.,.T.,.F.)B_SPLINE_SURFACE_WITH_KNOTS((2,2),(3,2,2,2,3),(0.,1.),(0.,0.25,0.5,0.75,1.),.UNSPECIFIED.)GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_SURFACE(((1.,0.7071067811865476,1.,0.7071067811865476,1.,0.7071067811865476,1.,0.7071067811865476,1.),(1.,0.7071067811865476,1.,0.7071067811865476,1.,0.7071067811865476,1.,0.7071067811865476,1.)))REPRESENTATION_ITEM('')SURFACE());\n"
+        "#34=GEOMETRIC_REPRESENTATION_CONTEXT(2);#35=VERTEX_POINT('',#15);#36=VERTEX_POINT('',#24);\n"
+        "#40=(BOUNDED_CURVE()B_SPLINE_CURVE(2,(#21,#22,#23),.UNSPECIFIED.,.F.,.F.)B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.75,1.),.UNSPECIFIED.)CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE((1.,0.7071067811865476,1.))REPRESENTATION_ITEM(''));\n"
+        "#41=CARTESIAN_POINT('',(0.,0.75));#42=CARTESIAN_POINT('',(0.,1.));#43=B_SPLINE_CURVE_WITH_KNOTS('',1,(#41,#42),.UNSPECIFIED.,.F.,.F.,(2,2),(0.75,1.),.UNSPECIFIED.);\n"
+        "#44=DEFINITIONAL_REPRESENTATION('',(#43),#34);#45=PCURVE('',#33,#44);#46=SURFACE_CURVE('',#40,(#45),.PCURVE_S1.);#47=EDGE_CURVE('',#10,#35,#46,.T.);\n"
+        "#140=(BOUNDED_CURVE()B_SPLINE_CURVE(2,(#15,#16,#17),.UNSPECIFIED.,.F.,.F.)B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.,0.25),.UNSPECIFIED.)CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE((1.,0.7071067811865476,1.))REPRESENTATION_ITEM(''));\n"
+        "#141=CARTESIAN_POINT('',(0.,0.));#142=CARTESIAN_POINT('',(0.,0.25));#143=B_SPLINE_CURVE_WITH_KNOTS('',1,(#141,#142),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,0.25),.UNSPECIFIED.);\n"
+        "#144=DEFINITIONAL_REPRESENTATION('',(#143),#34);#145=PCURVE('',#33,#144);#146=SURFACE_CURVE('',#140,(#145),.PCURVE_S1.);#147=EDGE_CURVE('',#35,#8,#146,.T.);\n"
+        "#48=DIRECTION('',(0.,-1.,0.));#49=VECTOR('',#48,2.);#50=LINE('',#7,#49);#51=EDGE_CURVE('',#8,#10,#50,.T.);\n"
+        "#57=(BOUNDED_CURVE()B_SPLINE_CURVE(2,(#30,#31,#32),.UNSPECIFIED.,.F.,.F.)B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.75,1.),.UNSPECIFIED.)CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE((1.,0.7071067811865476,1.))REPRESENTATION_ITEM(''));\n"
+        "#58=CARTESIAN_POINT('',(1.,0.75));#59=CARTESIAN_POINT('',(1.,1.));#60=B_SPLINE_CURVE_WITH_KNOTS('',1,(#58,#59),.UNSPECIFIED.,.F.,.F.,(2,2),(0.75,1.),.UNSPECIFIED.);\n"
+        "#61=DEFINITIONAL_REPRESENTATION('',(#60),#34);#62=PCURVE('',#33,#61);#63=SURFACE_CURVE('',#57,(#62),.PCURVE_S1.);#64=EDGE_CURVE('',#14,#36,#63,.T.);\n"
+        "#157=(BOUNDED_CURVE()B_SPLINE_CURVE(2,(#24,#25,#26),.UNSPECIFIED.,.F.,.F.)B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.,0.25),.UNSPECIFIED.)CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE((1.,0.7071067811865476,1.))REPRESENTATION_ITEM(''));\n"
+        "#158=CARTESIAN_POINT('',(1.,0.));#159=CARTESIAN_POINT('',(1.,0.25));#160=B_SPLINE_CURVE_WITH_KNOTS('',1,(#158,#159),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,0.25),.UNSPECIFIED.);\n"
+        "#161=DEFINITIONAL_REPRESENTATION('',(#160),#34);#162=PCURVE('',#33,#161);#163=SURFACE_CURVE('',#157,(#162),.PCURVE_S1.);#164=EDGE_CURVE('',#36,#12,#163,.T.);\n"
+        "#65=DIRECTION('',(0.,-1.,0.));#66=VECTOR('',#65,2.);#67=LINE('',#11,#66);#68=EDGE_CURVE('',#12,#14,#67,.T.);\n"
+        "#69=VECTOR('',#4,1.);#70=LINE('',#7,#69);#71=CARTESIAN_POINT('',(0.,0.25));#72=CARTESIAN_POINT('',(1.,0.25));#73=B_SPLINE_CURVE_WITH_KNOTS('',1,(#71,#72),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n"
+        "#74=DEFINITIONAL_REPRESENTATION('',(#73),#34);#75=PCURVE('',#33,#74);#76=SURFACE_CURVE('',#70,(#75),.PCURVE_S1.);#77=EDGE_CURVE('',#8,#12,#76,.T.);\n"
+        "#78=VECTOR('',#4,1.);#79=LINE('',#9,#78);#80=CARTESIAN_POINT('',(0.,0.75));#81=CARTESIAN_POINT('',(1.,0.75));#82=B_SPLINE_CURVE_WITH_KNOTS('',1,(#80,#81),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n"
+        "#83=DEFINITIONAL_REPRESENTATION('',(#82),#34);#84=PCURVE('',#33,#83);#85=SURFACE_CURVE('',#79,(#84),.PCURVE_S1.);#86=EDGE_CURVE('',#10,#14,#85,.T.);\n"
+        "#87=ORIENTED_EDGE('',*,*,#47,.T.);#187=ORIENTED_EDGE('',*,*,#147,.T.);#88=ORIENTED_EDGE('',*,*,#77,.T.);#189=ORIENTED_EDGE('',*,*,#164,.F.);#89=ORIENTED_EDGE('',*,*,#64,.F.);#90=ORIENTED_EDGE('',*,*,#86,.F.);\n"
+        "#91=EDGE_LOOP('',(#87,#187,#88,#189,#89,#90));#92=FACE_OUTER_BOUND('',#91,.T.);#93=ADVANCED_FACE('',(#92),#33,.F.);\n"
+        "#94=AXIS2_PLACEMENT_3D('',#9,#5,#3);#95=PLANE('',#94);#96=ORIENTED_EDGE('',*,*,#86,.T.);#97=ORIENTED_EDGE('',*,*,#68,.F.);#98=ORIENTED_EDGE('',*,*,#77,.F.);#99=ORIENTED_EDGE('',*,*,#51,.T.);\n"
+        "#100=EDGE_LOOP('',(#96,#97,#98,#99));#101=FACE_OUTER_BOUND('',#100,.T.);#102=ADVANCED_FACE('',(#101),#95,.T.);\n"
+        "#103=AXIS2_PLACEMENT_3D('',#9,#6,#2);#104=PLANE('',#103);#105=ORIENTED_EDGE('',*,*,#51,.F.);#106=ORIENTED_EDGE('',*,*,#147,.F.);#206=ORIENTED_EDGE('',*,*,#47,.F.);\n"
+        "#107=EDGE_LOOP('',(#105,#106,#206));#108=FACE_OUTER_BOUND('',#107,.T.);#109=ADVANCED_FACE('',(#108),#104,.T.);\n"
+        "#110=AXIS2_PLACEMENT_3D('',#13,#4,#2);#111=PLANE('',#110);#112=ORIENTED_EDGE('',*,*,#64,.T.);#212=ORIENTED_EDGE('',*,*,#164,.T.);#113=ORIENTED_EDGE('',*,*,#68,.T.);\n"
+        "#114=EDGE_LOOP('',(#112,#212,#113));#115=FACE_OUTER_BOUND('',#114,.T.);#116=ADVANCED_FACE('',(#115),#111,.T.);\n"
+        "#117=CLOSED_SHELL('',(#93,#102,#109,#116));#118=MANIFOLD_SOLID_BREP('',#117);\nENDSEC;\nEND-ISO-10303-21;\n",
+        "closed_bspline_split_at_seam.step");
+    MINI_CHECK(shapes.size() == 1 && shapes[0].is_valid() && shapes[0].is_solid());
+    MINI_CHECK(!shapes[0].mesh().is_empty() && std::abs(shapes[0].volume_exact() - Tolerance::PI) < 1e-7);
+}
 }
