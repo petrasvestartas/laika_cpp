@@ -43,6 +43,16 @@ struct Filler {
     std::vector<std::pair<int, int>> micro{};
     int ef_start = 0;
     std::vector<std::pair<int, double>> ef_spans{};
+
+    /// A stretch of an edge that a section of its face with another face cut.
+    struct CutStretch {
+        int edge; // Edge that was cut.
+        int face; // The other face of the section.
+        double t0; // Start of the stretch on the edge.
+        double t1; // End of the stretch on the edge.
+    };
+
+    std::vector<CutStretch> cut_stretches{};
     std::vector<double> snapshot_tolerances() const;
     double held_tol(const std::vector<double>& held, int v, double fallback) const;
     double held_tol(const std::vector<double>& held, int v) const { return held_tol(held, v, tol(v)); }
@@ -276,6 +286,8 @@ struct Filler {
     void unify_coincident_sections();
     void post_treat_ff();
     void force_sections();
+    bool runs_inside(const PaveBlock& block, const Face& face) const;
+    void put_cut_blocks_in_faces();
     void put_se_in_other_faces();
     void correct_tolerances(const std::vector<double>& held);
     void update_pave_blocks();

@@ -859,6 +859,55 @@ void Filler::make_in_blocks() {
         }
 }
 
+/// Whether a block lies on a face from end to end, and somewhere inside its boundary.
+bool Filler::runs_inside(const PaveBlock& block, const Face& face) const {
+
+    const int samples = 24;
+    const Surface& surface = ds.surface_of(face);
+    const double tolerance = ds.edges[block.edge].tolerance + face.tolerance + ds.fuzzy;
+    bool inside = false;
+
+    for (int i = 0; i < samples; ++i) {
+        const Point p = ds.block_point(block, (i + 0.5) / samples);
+        const std::pair<double, double> uv = surface.closest_parameters(p);
+        const Point foot = surface.point_at(uv.first, uv.second);
+        const int state = face.region.state(Point(uv.first, uv.second, 0));
+
+        if (state < 0 || foot.distance(p) > tolerance)
+            return false;
+
+        inside = inside || state == 1;
+    }
+
+    return inside;
+}
+
+/// UpdateExistingPaveBlocks: a piece a section cut off an edge is an In block of the section's other face where it lies on it.
+void Filler::put_cut_blocks_in_faces() {
+
+    for (const CutStretch& cut : cut_stretches) {
+        const Edge& edge = ds.edges[cut.edge];
+        Face& face = ds.faces[cut.face];
+
+        for (int b : edge.blocks) {
+            const PaveBlock& block = ds.blocks[b];
+            const bool within = block.first.t >= cut.t0 && block.last.t <= cut.t1;
+
+            if (!within || face_has(face, b) || !runs_inside(block, face))
+                continue;
+
+            const Curve pcurve = project(
+                ds.curve_of(edge),
+                block.first.t,
+                block.last.t,
+                ds.surface_of(face)
+            );
+            face.in_blocks.push_back(b);
+            ds.pcurves[{b, cut.face}] = owned(pcurve);
+        }
+    }
+}
+
 /// PutSEInOtherFaces: a section block whose end vertices both lie on a third face and that runs on it becomes an In block of that face (ForceInterfEF with non-splittable blocks)
 void Filler::put_se_in_other_faces() {
     const std::vector<int> secs = active_sections();

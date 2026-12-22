@@ -1603,6 +1603,7 @@ DS fill(const BRep& a, const BRep& b, double fuzzy) {
     filler.post_treat_ff();
     filler.update_pave_blocks();
     filler.force_sections();
+    filler.put_cut_blocks_in_faces();
     filler.put_se_in_other_faces();
     filler.correct_tolerances(held);
     filler.process_de();

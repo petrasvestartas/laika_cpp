@@ -1147,6 +1147,12 @@ void Filler::cut_blocks(int ia, int ib, const std::set<int>& ends, const std::ve
                     continue;
                 if (at(v).distance(at(old.first.vertex)) <= tol(v) + tol(old.first.vertex) || at(v).distance(at(old.last.vertex)) <= tol(v) + tol(old.last.vertex))
                     continue;
+                cut_stretches.push_back({
+                    old.edge,
+                    ia + ib - f,
+                    old.first.t,
+                    old.last.t
+                });
                 split_block(b, v);
                 ds.vertices[v].joint = false;
             }

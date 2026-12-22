@@ -3539,3 +3539,12 @@ MINI_TEST("BRep BOP", "Common Part Of A Grazing Arc Ends At The Arc's Own End") 
             MINI_CHECK(pave.t <= edge.t0 || pave.t >= 1e-3);
     }
 }
+
+/// UpdateExistingPaveBlocks: the piece a section cuts off the edge between top and shoulder lies on the other plate.
+MINI_TEST("BRep BOP", "Edge Cut By A Section Lies In The Other Face") {
+
+    const BRep plate = shouldered(0.0);
+    const BRep other = turned_at(plate, 6, 3);
+
+    MINI_CHECK(results_hold(plate, other, 1010.219874, 113.709518));
+}
