@@ -1067,12 +1067,49 @@ struct Builder {
         return region_of(b).state(uv_point(uv)) < 0;
     }
 
+    /// The edge images of the loops of a piece, without the edges that lie inside it.
+    std::vector<int> boundary(const Piece& piece) const {
+
+        std::vector<int> result;
+
+        for (const std::vector<int>& loop : piece.loops)
+            for (int k : loop) {
+                const int image = uses[piece.face][k].image;
+
+                if (!ds.degenerated(ds.blocks[image]))
+                    result.push_back(image);
+            }
+
+        std::sort(result.begin(), result.end());
+        result.erase(std::unique(result.begin(), result.end()), result.end());
+
+        return result;
+    }
+
+    /// Whether two pieces have the same edges, or in planes the same boundary.
+    bool alike(const Piece& a, const Piece& b) const {
+
+        if (a.images == b.images)
+            return true;
+
+        if (a.internals.empty() && b.internals.empty())
+            return false;
+
+        const Surface& first = ds.surface_of(ds.faces[a.face]);
+        const Surface& second = ds.surface_of(ds.faces[b.face]);
+
+        if (first.kind() != Surface::Kind::Plane || second.kind() != Surface::Kind::Plane)
+            return false;
+
+        return boundary(a) == boundary(b);
+    }
+
     /// Give a piece the first piece of a same-domain face with the same bounds as its twin.
     void twin_on_face(int i, int face) {
         for (size_t k = 0; k < pieces.size(); ++k) {
             const Piece& other = pieces[k];
 
-            if (other.face != face || other.twin >= 0 || other.images != pieces[i].images)
+            if (other.face != face || other.twin >= 0 || !alike(pieces[i], other))
                 continue;
 
             if (sampled_outside(pieces[i], other))

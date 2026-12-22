@@ -9153,3 +9153,41 @@ MINI_TEST("BRep BOP", "Rims That Cross At The Corner Of A Section Miss None") {
 
     MINI_CHECK(ds.log.empty());
 }
+
+/// A bar along x over an outline in the plane of y and z.
+static BRep bar_over(const std::vector<Point>& outline, double length) {
+
+    std::vector<Curve> sides;
+
+    for (size_t i = 0; i < outline.size(); ++i)
+        sides.push_back(Curve::line(outline[i], outline[(i + 1) % outline.size()]));
+
+    return brep_sweep::extrude(brep_sweep::face(sides), Vector(length, 0, 0));
+}
+
+/// FillSameDomainFaces: a tooth of each body touches its own plate, inside the other's face.
+MINI_TEST("BRep BOP", "Coplanar Faces With Edges Inside One Of Them Are One") {
+    const std::vector<Point> outline = {
+        Point(0, 0, 0),
+        Point(0, 9, 0),
+        Point(0, 9, -4),
+        Point(0, 6, -4),
+        Point(0, 4.5, 0),
+        Point(0, 3, -4),
+        Point(0, 0, -4),
+        Point(0, 0, -5),
+        Point(0, 10, -5),
+        Point(0, 10, 1),
+        Point(0, 0, 1)
+    };
+    const BRep block = bar_over(outline, 10);
+    const BRep other = turned_at(block, 5, 5);
+    const bool held = results_hold(
+        block,
+        other,
+        273.985790650,
+        26.014209350
+    );
+
+    MINI_CHECK(held);
+}
