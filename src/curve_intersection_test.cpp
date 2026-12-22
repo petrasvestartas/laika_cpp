@@ -29,6 +29,63 @@ NurbsCurve segment(const Point& start, const Point& end) {
     return curve_from_points({start, end});
 }
 
+/// Quarter circle of the radius about the origin as one rational quadratic span.
+NurbsCurve quarter_arc(double radius) {
+
+    const std::vector<Point> points = {{radius, 0, 0}, {radius, radius, 0}, {0, radius, 0}};
+    const std::vector<double> weights = {1.0, std::sqrt(0.5), 1.0};
+
+    return NurbsCurve::create_from_parameters(
+        points,
+        weights,
+        {0.0, 1.0},
+        {3, 3},
+        2
+    );
+}
+
+/// Cubic Bezier pieces fitted to the quarter circle, each lifted radially by its own offset.
+NurbsCurve quarter_fit(double radius, const std::vector<double>& lifts) {
+
+    const int pieces = static_cast<int>(lifts.size());
+    const double sweep = 0.5 * std::acos(-1.0) / pieces;
+    const double handle = 4.0 / 3.0 * std::tan(0.25 * sweep);
+    std::vector<Point> points;
+    std::vector<double> knots;
+    std::vector<int> mults;
+
+    for (int i = 0; i < pieces; ++i) {
+        const double r = radius + lifts[i];
+        const double start = i * sweep;
+        const double end = start + sweep;
+        const Point p0(r * std::cos(start), r * std::sin(start), 0);
+        const Point p3(r * std::cos(end), r * std::sin(end), 0);
+        const Vector t0(-std::sin(start), std::cos(start), 0);
+        const Vector t3(-std::sin(end), std::cos(end), 0);
+
+        if (i == 0)
+            points.push_back(p0);
+
+        points.push_back(p0 + t0 * (handle * r));
+        points.push_back(p3 - t3 * (handle * r));
+        points.push_back(p3);
+        knots.push_back(i);
+        mults.push_back(3);
+    }
+
+    knots.push_back(pieces);
+    mults.push_back(4);
+    mults[0] = 4;
+
+    return NurbsCurve::create_from_parameters(
+        points,
+        std::vector<double>(points.size(), 1.0),
+        knots,
+        mults,
+        3
+    );
+}
+
 /// Curve of degree two on five homogeneous control points.
 NurbsCurve five_point_arc(
     const std::vector<std::array<double, 4>>& cvs,
@@ -2039,5 +2096,72 @@ MINI_TEST("CurveIntersection", "A Dense Cubic Along A High Degree Curve Overlaps
         covered += shared.a1 - shared.a0;
 
     MINI_CHECK(std::abs(covered - (section.domain_end() - section.domain_start())) < 1e-6);
+}
+
+MINI_TEST("CurveIntersection", "Cubic Fit Of An Arc Coincides With The Rational Arc") {
+    const NurbsCurve arc = quarter_arc(10.0);
+    const NurbsCurve fit = quarter_fit(10.0, std::vector<double>(8, 0.0));
+    double apart = 0.0;
+
+    for (int i = 0; i <= 64; ++i) {
+        const Point p = fit.point_at(i / 8.0);
+        apart = std::max(apart, std::abs(p.distance({0, 0, 0}) - 10.0));
+    }
+
+    MINI_CHECK(apart > 1e-10 && apart < 5e-8);
+
+    for (bool swapped : {false, true}) {
+        const NurbsCurve* first = &fit;
+        const NurbsCurve* second = &arc;
+
+        if (swapped) {
+            first = &arc;
+            second = &fit;
+        }
+
+        const curve_intersection::Result result = curve_intersection::intersect(
+            *first,
+            *second,
+            1e-7
+        );
+        check_events(
+            *first,
+            *second,
+            result,
+            1e-7
+        );
+        MINI_CHECK(result.overlaps.size() == 1);
+        const curve_intersection::Overlap& shared = result.overlaps[0];
+        MINI_CHECK(shared.a0 == first->domain_start());
+        MINI_CHECK(shared.a1 == first->domain_end());
+        MINI_CHECK(std::min(shared.b0, shared.b1) == second->domain_start());
+        MINI_CHECK(std::max(shared.b0, shared.b1) == second->domain_end());
+
+        for (const curve_intersection::Hit& hit : result.points)
+            MINI_CHECK(hit.tangent);
+    }
+}
+
+MINI_TEST("CurveIntersection", "Cubic Fit Beside Or Weaving About An Arc Is No Overlap") {
+    const NurbsCurve arc = quarter_arc(10.0);
+    const NurbsCurve beside = quarter_fit(10.0, std::vector<double>(8, 5e-7));
+    std::vector<double> lifts(8, 3e-7);
+
+    for (int i = 1; i < 8; i += 2)
+        lifts[i] = -3e-7;
+
+    const NurbsCurve weaving = quarter_fit(10.0, lifts);
+
+    for (const NurbsCurve* fit : {&beside, &weaving}) {
+        const curve_intersection::Result result = curve_intersection::intersect(*fit, arc, 1e-7);
+        check_events(
+            *fit,
+            arc,
+            result,
+            1e-7
+        );
+        MINI_CHECK(result.overlaps.empty());
+        MINI_CHECK((fit == &beside) == result.points.empty());
+    }
 }
 }

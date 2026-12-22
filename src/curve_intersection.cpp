@@ -17,6 +17,8 @@ namespace {
 
 constexpr double epsilon = std::numeric_limits<double>::epsilon();
 constexpr size_t work_limit = 200000;
+constexpr size_t circle_pieces = 2048;
+constexpr double angle_slack = 1e-13;
 
 bool finite(const Vector& value) {
     return std::isfinite(value[0]) && std::isfinite(value[1]) && std::isfinite(value[2]);
@@ -1268,6 +1270,622 @@ bool ends_meet(const Pair& pair, bool reverse, double reach) {
         pair.a.get_cv(pair.a.cv_count() - 1).distance(last) <= reach;
 }
 
+/// A circle fitted through three points of a curve, with the length bounds of its axis.
+struct Circle {
+    xyz center; // Center.
+    xyz axis; // Normal of its plane, about unit length.
+    nurbs_interval::Interval axis_length; // Bounds of the axis length.
+    double radius; // Radius.
+};
+
+/// Bernstein coefficients of a piece's squared radial and axial offsets from a circle.
+struct CirclePiece {
+    std::vector<nurbs_interval::Interval> radial; // |N - c w|^2 - r^2 w^2.
+    std::vector<nurbs_interval::Interval> axial; // (N - c w) . axis.
+    std::vector<nurbs_interval::Interval> weight; // w.
+};
+
+/// Return the bounds of the square root of a nonnegative interval.
+nurbs_interval::Interval root(const nurbs_interval::Interval& value) {
+
+    if (!nurbs_interval::finite(value) || value.lo < 0.0)
+        return nurbs_interval::unbounded();
+
+    const double lo = nurbs_interval::next_down(std::sqrt(value.lo));
+    const double hi = nurbs_interval::next_up(std::sqrt(value.hi));
+
+    return {lo, hi};
+}
+
+/// Return the interval halved exactly.
+nurbs_interval::Interval half(const nurbs_interval::Interval& value) {
+    return {0.5 * value.lo, 0.5 * value.hi};
+}
+
+/// Fit the circle through the ends and the middle of a curve range, false when they are in line.
+bool fit_circle(const NurbsCurve& curve, const std::array<double, 2>& range, Circle& circle) {
+
+    const xyz p0 = curve.point(range[0]);
+    const xyz p1 = curve.point(0.5 * (range[0] + range[1]));
+    const xyz p2 = curve.point(range[1]);
+    const xyz u = p1 - p0;
+    const xyz v = p2 - p0;
+    const xyz w = u.cross(v);
+    const double ww = w.dot(w);
+    const double scale = std::max(u.dot(u), v.dot(v));
+
+    if (!(ww > scale * scale * 1e-20) || !std::isfinite(ww))
+        return false;
+
+    const xyz toward = (v.cross(w) * u.dot(u) + w.cross(u) * v.dot(v)) * (0.5 / ww);
+    circle.center = p0 + toward;
+    circle.axis = w * (1.0 / std::sqrt(ww));
+    circle.radius = std::sqrt(toward.dot(toward));
+    nurbs_interval::Interval squared;
+
+    for (int d = 0; d < 3; ++d) {
+        const nurbs_interval::Interval component(circle.axis[d]);
+        squared = squared + component * component;
+    }
+
+    circle.axis_length = root(squared);
+
+    return std::isfinite(circle.radius) && circle.radius > 0.0 &&
+        nurbs_interval::finite(circle.axis_length) && circle.axis_length.lo > 0.0;
+}
+
+/// Return the Bernstein coefficients of the product of two Bernstein polynomials.
+std::vector<nurbs_interval::Interval> bernstein_product(
+    const std::vector<nurbs_interval::Interval>& p,
+    const std::vector<nurbs_interval::Interval>& q
+) {
+
+    const int n = static_cast<int>(p.size()) - 1;
+    const int m = static_cast<int>(q.size()) - 1;
+    std::vector<nurbs_interval::Interval> result(static_cast<size_t>(n + m + 1));
+
+    for (int k = 0; k <= n + m; ++k)
+        for (int i = std::max(0, k - m); i <= std::min(n, k); ++i) {
+            const nurbs_interval::Interval ways = binomial_bound(n, i) * binomial_bound(m, k - i);
+            const nurbs_interval::Interval factor = ways / binomial_bound(n + m, k);
+            result[k] = result[k] + factor * (p[i] * q[k - i]);
+        }
+
+    return result;
+}
+
+/// Build the offset coefficients of a span from its homogeneous controls centered on the circle.
+bool circle_piece(
+    const std::vector<nurbs_interval::Homogeneous>& controls,
+    const Circle& circle,
+    CirclePiece& piece
+) {
+
+    const size_t count = controls.size();
+    piece.weight.assign(count, {});
+    piece.axial.assign(count, {});
+    piece.radial.assign(2 * count - 1, {});
+    std::vector<nurbs_interval::Interval> coordinate(count);
+
+    for (size_t i = 0; i < count; ++i) {
+        piece.weight[i] = controls[i][3];
+
+        if (!(piece.weight[i].lo > 0.0) || !nurbs_interval::finite(piece.weight[i]))
+            return false;
+
+        for (int d = 0; d < 3; ++d)
+            piece.axial[i] = piece.axial[i] +
+                nurbs_interval::Interval(circle.axis[d]) * controls[i][d];
+    }
+
+    for (int d = 0; d < 3; ++d) {
+        for (size_t i = 0; i < count; ++i)
+            coordinate[i] = controls[i][d];
+
+        const std::vector<nurbs_interval::Interval> squared = bernstein_product(
+            coordinate,
+            coordinate
+        );
+
+        for (size_t k = 0; k < squared.size(); ++k)
+            piece.radial[k] = piece.radial[k] + squared[k];
+    }
+
+    const nurbs_interval::Interval radius(circle.radius);
+    const std::vector<nurbs_interval::Interval> weights = bernstein_product(
+        piece.weight,
+        piece.weight
+    );
+
+    for (size_t k = 0; k < weights.size(); ++k) {
+        piece.radial[k] = piece.radial[k] - radius * radius * weights[k];
+
+        if (!nurbs_interval::finite(piece.radial[k]))
+            return false;
+    }
+
+    return true;
+}
+
+/// Split Bernstein coefficients at the middle of their interval.
+void halve(
+    const std::vector<nurbs_interval::Interval>& coefficients,
+    std::vector<nurbs_interval::Interval>& left,
+    std::vector<nurbs_interval::Interval>& right
+) {
+
+    const size_t n = coefficients.size();
+    std::vector<nurbs_interval::Interval> row = coefficients;
+    left.resize(n);
+    right.resize(n);
+
+    for (size_t level = 0; level < n; ++level) {
+        left[level] = row[0];
+        right[n - 1 - level] = row[n - 1 - level];
+
+        for (size_t i = 0; i + 1 < n - level; ++i)
+            row[i] = half(row[i] + row[i + 1]);
+    }
+}
+
+/// The extreme coefficient bounds of a piece.
+struct PieceBounds {
+    double radial_lo; // Least lower bound of the radial coefficients.
+    double radial_hi; // Greatest upper bound of the radial coefficients.
+    double axial_lo; // Least lower bound of the axial coefficients.
+    double axial_hi; // Greatest upper bound of the axial coefficients.
+    double weight_lo; // Least weight.
+    double weight_hi; // Greatest weight.
+};
+
+PieceBounds piece_bounds(const CirclePiece& piece) {
+
+    const double infinity = std::numeric_limits<double>::infinity();
+    PieceBounds bounds{infinity, -infinity, infinity, -infinity, infinity, -infinity};
+
+    for (const nurbs_interval::Interval& c : piece.radial) {
+        bounds.radial_lo = std::min(bounds.radial_lo, c.lo);
+        bounds.radial_hi = std::max(bounds.radial_hi, c.hi);
+    }
+
+    for (const nurbs_interval::Interval& c : piece.axial) {
+        bounds.axial_lo = std::min(bounds.axial_lo, c.lo);
+        bounds.axial_hi = std::max(bounds.axial_hi, c.hi);
+    }
+
+    for (const nurbs_interval::Interval& c : piece.weight) {
+        bounds.weight_lo = std::min(bounds.weight_lo, c.lo);
+        bounds.weight_hi = std::max(bounds.weight_hi, c.hi);
+    }
+
+    return bounds;
+}
+
+/// Return a certified upper bound of the distance of every point of the piece from the circle.
+double offset_bound(const PieceBounds& bounds, const Circle& circle) {
+
+    const double radial = std::max(std::abs(bounds.radial_lo), std::abs(bounds.radial_hi));
+    const double axial = std::max(std::abs(bounds.axial_lo), std::abs(bounds.axial_hi));
+    const nurbs_interval::Interval weight(bounds.weight_lo);
+    const nurbs_interval::Interval height = nurbs_interval::Interval(axial) /
+        (weight * nurbs_interval::Interval(circle.axis_length.lo));
+    const nurbs_interval::Interval squares = nurbs_interval::Interval(radial) / (weight * weight) +
+        height * height;
+    const nurbs_interval::Interval radius(circle.radius);
+    const nurbs_interval::Interval offset = squares / radius + height;
+
+    if (!nurbs_interval::finite(offset))
+        return std::numeric_limits<double>::infinity();
+
+    return offset.hi;
+}
+
+/// Return whether the piece certainly keeps farther from the circle than the limit somewhere.
+bool piece_off(const PieceBounds& bounds, const Circle& circle, double limit) {
+
+    const double axial = std::max(std::abs(bounds.axial_lo), std::abs(bounds.axial_hi));
+    const double height = axial / (bounds.weight_lo * circle.axis_length.lo);
+    const double squared_weight = bounds.weight_hi * bounds.weight_hi;
+    const double r = circle.radius;
+
+    if (bounds.radial_lo > 0.0) {
+        const double q = bounds.radial_lo / squared_weight - height * height;
+
+        if (q > 0.0 && q / (2.0 * std::sqrt(r * r + q)) > limit)
+            return true;
+    }
+
+    if (bounds.radial_hi < 0.0 && -bounds.radial_hi / squared_weight / (2.0 * r) > limit)
+        return true;
+
+    if (bounds.axial_lo > 0.0 || bounds.axial_hi < 0.0) {
+        const double least = std::min(std::abs(bounds.axial_lo), std::abs(bounds.axial_hi));
+
+        return least / (bounds.weight_hi * circle.axis_length.hi) > limit;
+    }
+
+    return false;
+}
+
+/// Certify by halving that the span stays within the limit of the circle, with the bound reached.
+bool on_circle(
+    const std::vector<nurbs_interval::Homogeneous>& controls,
+    const Circle& circle,
+    double limit,
+    double& offset
+) {
+
+    CirclePiece whole;
+
+    if (!circle_piece(controls, circle, whole))
+        return false;
+
+    std::vector<CirclePiece> work;
+    work.push_back(std::move(whole));
+    offset = 0.0;
+
+    for (size_t pieces = 0; !work.empty(); ++pieces) {
+        if (pieces >= circle_pieces)
+            return false;
+
+        const CirclePiece piece = std::move(work.back());
+        work.pop_back();
+        const PieceBounds bounds = piece_bounds(piece);
+        const double bound = offset_bound(bounds, circle);
+
+        if (bound <= limit) {
+            offset = std::max(offset, bound);
+            continue;
+        }
+
+        if (piece_off(bounds, circle, limit))
+            return false;
+
+        CirclePiece left;
+        CirclePiece right;
+        halve(piece.radial, left.radial, right.radial);
+        halve(piece.axial, left.axial, right.axial);
+        halve(piece.weight, left.weight, right.weight);
+        work.push_back(std::move(left));
+        work.push_back(std::move(right));
+    }
+
+    return true;
+}
+
+/// Return the bounds of the angle of a centered control about the axis, false near it or the seam.
+bool control_angle(
+    const nurbs_interval::Homogeneous& control,
+    const xyz& first,
+    const xyz& second,
+    nurbs_interval::Interval& angle
+) {
+
+    nurbs_interval::Interval u;
+    nurbs_interval::Interval v;
+
+    for (int d = 0; d < 3; ++d) {
+        u = u + nurbs_interval::Interval(first[d]) * control[d];
+        v = v + nurbs_interval::Interval(second[d]) * control[d];
+    }
+
+    u = u / control[3];
+    v = v / control[3];
+
+    if (!nurbs_interval::finite(u) || !nurbs_interval::finite(v))
+        return false;
+
+    if (u.lo <= 0.0 && u.hi >= 0.0 && v.lo <= 0.0 && v.hi >= 0.0)
+        return false;
+
+    angle = {std::atan2(v.lo, u.lo), std::atan2(v.lo, u.lo)};
+
+    for (const double y : {v.lo, v.hi})
+        for (const double x : {u.lo, u.hi})
+            angle = nurbs_interval::interval_hull(angle, std::atan2(y, x));
+
+    angle = {angle.lo - angle_slack, angle.hi + angle_slack};
+
+    return angle.lo > -2.5 && angle.hi < 2.5;
+}
+
+/// The angles a span surely sweeps and may at most sweep about the circle's axis.
+struct Sweep {
+    nurbs_interval::Interval sure; // Angles between the ends, surely swept.
+    nurbs_interval::Interval most; // Angles of every control, the most swept.
+};
+
+/// Bound the sweep of a span from its centered controls, false when they reach around the axis.
+bool sweep(
+    const std::vector<nurbs_interval::Homogeneous>& controls,
+    const xyz& first,
+    const xyz& second,
+    Sweep& result
+) {
+
+    nurbs_interval::Interval start;
+    nurbs_interval::Interval end;
+
+    for (size_t i = 0; i < controls.size(); ++i) {
+        nurbs_interval::Interval angle;
+
+        if (!control_angle(
+            controls[i],
+            first,
+            second,
+            angle
+        ))
+            return false;
+
+        if (i == 0) {
+            start = angle;
+            result.most = angle;
+        }
+
+        end = angle;
+        result.most = nurbs_interval::interval_hull(result.most, angle);
+    }
+
+    result.sure = {std::min(start.hi, end.hi), std::max(start.lo, end.lo)};
+
+    return result.most.hi - result.most.lo < 3.1;
+}
+
+/// Return the frame of the circle's plane whose first axis points at a curve point.
+bool circle_frame(
+    const NurbsCurve& curve,
+    const std::array<double, 2>& range,
+    const Circle& circle,
+    xyz& first,
+    xyz& second
+) {
+
+    const xyz middle = curve.point(0.5 * (range[0] + range[1])) - circle.center;
+    first = middle - circle.axis * (middle.dot(circle.axis) / circle.axis.dot(circle.axis));
+    const double length = std::sqrt(first.dot(first));
+
+    if (!(length > 0.5 * circle.radius))
+        return false;
+
+    first = first * (1.0 / length);
+    second = circle.axis.cross(first) * (1.0 / circle.axis_length.lo);
+
+    return true;
+}
+
+/// Return the angle one span may sweep beyond the other's surely swept angles.
+double excursion(const Sweep& a, const Sweep& b) {
+
+    const double beyond = std::max(
+        std::max(b.sure.lo - a.most.lo, a.most.hi - b.sure.hi),
+        std::max(a.sure.lo - b.most.lo, b.most.hi - a.sure.hi)
+    );
+
+    return std::max(0.0, beyond) + 2.0 * angle_slack;
+}
+
+/// Bound the chord of the angles either span sweeps beyond the other, false near the axis or seam.
+bool sweep_chord(
+    const std::vector<nurbs_interval::Homogeneous>& ca,
+    const std::vector<nurbs_interval::Homogeneous>& cb,
+    const NurbsCurve& b,
+    const std::array<double, 2>& on_b,
+    const Circle& circle,
+    nurbs_interval::Interval& chord
+) {
+
+    xyz first;
+    xyz second;
+    Sweep sweep_a;
+    Sweep sweep_b;
+
+    if (!circle_frame(
+        b,
+        on_b,
+        circle,
+        first,
+        second
+    ))
+        return false;
+
+    if (!sweep(
+        ca,
+        first,
+        second,
+        sweep_a
+    ) ||
+        !sweep(
+            cb,
+            first,
+            second,
+            sweep_b
+        ))
+        return false;
+
+    const nurbs_interval::Interval beyond(excursion(sweep_a, sweep_b));
+    chord = nurbs_interval::Interval(circle.radius) * beyond * nurbs_interval::Interval(1.0 + 1e-9);
+
+    return nurbs_interval::finite(chord);
+}
+
+/// Certify that both spans keep so close to the circle that with the chord they stay in tolerance.
+bool offsets_fit(
+    const std::vector<nurbs_interval::Homogeneous>& ca,
+    const std::vector<nurbs_interval::Homogeneous>& cb,
+    const Circle& circle,
+    const nurbs_interval::Interval& chord,
+    double tolerance
+) {
+
+    const double room = tolerance - chord.hi;
+    double offset_b = 0.0;
+
+    if (!on_circle(
+        cb,
+        circle,
+        0.5 * room,
+        offset_b
+    ))
+        return false;
+
+    double offset_a = 0.0;
+
+    if (!on_circle(
+        ca,
+        circle,
+        room - offset_b,
+        offset_a
+    ))
+        return false;
+
+    const nurbs_interval::Interval gap = nurbs_interval::Interval(offset_a) +
+        nurbs_interval::Interval(offset_b) + chord;
+
+    return nurbs_interval::finite(gap) && gap.hi <= tolerance;
+}
+
+/// Certify that both ranges lie on the circle and sweep the same angles within the tolerance.
+bool coincide(
+    const NurbsCurve& a,
+    const std::array<double, 2>& on_a,
+    const NurbsCurve& b,
+    const std::array<double, 2>& on_b,
+    const Circle& circle,
+    double tolerance
+) {
+
+    const std::array<double, 3> origin = {circle.center[0], circle.center[1], circle.center[2]};
+    const std::vector<nurbs_interval::Homogeneous> ca = nurbs_interval::curve_controls(
+        a,
+        on_a,
+        origin
+    );
+    const std::vector<nurbs_interval::Homogeneous> cb = nurbs_interval::curve_controls(
+        b,
+        on_b,
+        origin
+    );
+    nurbs_interval::Interval chord;
+
+    if (ca.empty() || cb.empty())
+        return false;
+
+    if (!sweep_chord(
+        ca,
+        cb,
+        b,
+        on_b,
+        circle,
+        chord
+    ))
+        return false;
+
+    if (chord.hi >= tolerance)
+        return false;
+
+    return offsets_fit(
+        ca,
+        cb,
+        circle,
+        chord,
+        tolerance
+    );
+}
+
+/// Return whether nine points of the range all lie within the tolerance of the circle.
+bool samples_on_circle(
+    const NurbsCurve& curve,
+    const std::array<double, 2>& range,
+    const Circle& circle,
+    double tolerance
+) {
+
+    const xyz axis = circle.axis * (1.0 / circle.axis_length.lo);
+
+    for (int i = 0; i <= 8; ++i) {
+        const xyz p = curve.point(range[0] + (range[1] - range[0]) * i / 8.0) - circle.center;
+        const double height = p.dot(axis);
+        const double radial = std::sqrt(std::max(0.0, p.dot(p) - height * height));
+        const double slack = epsilon * 64.0 * (p.length() + circle.radius);
+
+        if (!(std::hypot(radial - circle.radius, height) <= tolerance + slack))
+            return false;
+    }
+
+    return true;
+}
+
+/// Certify that a candidate range coincides along a circle fitted to either curve.
+bool circle_range(const Pair& pair, const Overlap& range, double tolerance) {
+
+    const std::array<double, 2> on_a = {range.a0, range.a1};
+    const std::array<double, 2> on_b = {
+        std::min(range.b0, range.b1),
+        std::max(range.b0, range.b1)
+    };
+    Circle circle;
+
+    if (fit_circle(pair.b, on_b, circle) &&
+        samples_on_circle(
+            pair.a,
+            on_a,
+            circle,
+            tolerance
+        ) &&
+        coincide(
+            pair.a,
+            on_a,
+            pair.b,
+            on_b,
+            circle,
+            tolerance
+        ))
+        return true;
+
+    return fit_circle(pair.a, on_a, circle) &&
+        samples_on_circle(
+            pair.b,
+            on_b,
+            circle,
+            tolerance
+        ) &&
+        coincide(
+            pair.a,
+            on_a,
+            pair.b,
+            on_b,
+            circle,
+            tolerance
+        );
+}
+
+/// Find a range between endpoint matches that is certified to coincide along a circle.
+bool circle_overlap(const Pair& pair, double tolerance, Overlap& shared) {
+
+    const std::vector<std::pair<double, double>> matches = endpoint_matches(pair, tolerance);
+
+    for (size_t i = 0; i < matches.size(); ++i)
+        for (size_t j = matches.size(); j-- > i + 1;) {
+            const Overlap range{
+                matches[i].first,
+                matches[j].first,
+                matches[i].second,
+                matches[j].second
+            };
+
+            if (!range_inside(pair, range))
+                continue;
+
+            if (circle_range(pair, range, tolerance)) {
+                shared = range;
+
+                return true;
+            }
+        }
+
+    return false;
+}
+
 bool process(
     const Pair& pair,
     double tolerance,
@@ -1298,7 +1916,8 @@ bool process(
                 return true;
             }
 
-        if (!certified_clipped_range(pair, tolerance, shared) && !overlap(pair, tolerance, shared))
+        if (!certified_clipped_range(pair, tolerance, shared) &&
+            !overlap(pair, tolerance, shared) && !circle_overlap(pair, tolerance, shared))
             return isolated(
                 pair,
                 tolerance,
