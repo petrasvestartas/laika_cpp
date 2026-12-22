@@ -1658,3 +1658,26 @@ MINI_TEST("Intersection Analytic", "Shifted Quadric And Far Origin") {
     );
     MINI_CHECK(ruling.done && ruling.coincident == 1);
 }
+
+MINI_TEST("Intersection Analytic", "Section Starting Off The Surfaces") {
+    const Surface cylinder = Surface::cylinder(
+        Point(1.8104298603195801, -83.362577624347793, 12.7552824160811),
+        Vector(1, 0, 0),
+        Vector(0, 1, 0),
+        6.0,
+        {-0.080162218203702729, 1.6509585449985993, -27.129198042142882, -0.56352273229097982}
+    );
+    const double tilt = Tolerance::PI / 36 + 1e-13;
+    const Surface cone = Surface::cone(
+        Point(3.0421886230338906, -43.852623916521395, 50.000000000000099),
+        Vector(std::cos(tilt), std::sin(tilt), 0),
+        Vector(-std::sin(tilt), std::cos(tilt), 0),
+        49.003805301908301,
+        0.087266462599999831,
+        {1.5707963267948823, 5.4260638166535147, -48.358329529132547, -0.087488663525924618}
+    );
+    const Result r = surface_surface(cylinder, cone, 3e-7);
+    MINI_CHECK(!r.done);
+    MINI_CHECK(!r.curves.empty());
+    MINI_CHECK(heaviest(r) < 1000);
+}

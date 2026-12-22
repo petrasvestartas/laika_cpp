@@ -2481,39 +2481,59 @@ struct SectionRun {
         return (surface.point(uv.x, uv.y) - p).length();
     }
 
-    /// The light curves through true points of the section, next to the guide measured last.
-    Fit fit(double& end) const {
+    /// Knots of the guide through the nodes measured last: the running sum of their spans.
+    std::vector<double> knots() const {
+
+        std::vector<double> t = {0.0};
+
+        for (size_t i = 1; i < nodes.size(); ++i)
+            t.push_back(t.back() + nodes[i - 1].span);
+
+        return t;
+    }
+
+    /// The guide through the nodes measured last with its pcurves on the curved surfaces.
+    Fit guide(double& end) const {
 
         const std::array<const Surface*, 2> surfaces = {&out.sa, &out.sb};
         const std::array<const Form*, 2> forms = {&out.a, &out.b};
-        std::vector<double> t = {0.0};
-        std::vector<Few<xyz>> jets = {nodes[0].jet};
+        const std::vector<double> t = knots();
+        std::vector<Few<xyz>> jets;
 
-        for (size_t i = 1; i < nodes.size(); ++i) {
-            jets.push_back(nodes[i].jet);
-            t.push_back(t.back() + nodes[i - 1].span);
-        }
+        for (const Node& n : nodes)
+            jets.push_back(n.jet);
 
         end = t.back();
-        const NurbsCurve guide = spline(t, jets);
-        std::array<NurbsCurve, 2> guides;
-        std::array<bool, 2> curved;
+        Fit made;
+        made.curve = spline(t, jets);
 
-        for (int k = 0; k < 2; ++k) {
-            curved[k] = forms[k]->kind != FormKind::Plane;
-
-            if (curved[k])
-                guides[k] = laid(
+        for (int k = 0; k < 2; ++k)
+            if (forms[k]->kind != FormKind::Plane)
+                made.on[k] = laid(
                     nodes,
                     t,
                     *surfaces[k],
                     *forms[k],
                     out.tol
                 );
-        }
+
+        return made;
+    }
+
+    /// The light curves through true points of the section, next to the guide measured last.
+    Fit fit(double& end) const {
+
+        const std::array<const Surface*, 2> surfaces = {&out.sa, &out.sb};
+        const std::array<const Form*, 2> forms = {&out.a, &out.b};
+        const std::vector<double> t = knots();
+        const Fit guides = guide(end);
+        std::array<bool, 2> curved;
+
+        for (int k = 0; k < 2; ++k)
+            curved[k] = forms[k]->kind != FormKind::Plane;
 
         const std::function<std::array<double, 7>(double)> row = [&](double v) {
-            const xyz near = guide.point(v);
+            const xyz near = guides.curve.point(v);
             const xyz p = v <= 0 || v >= t.back() ? near : polished(out.a, out.b, near);
             std::array<double, 7> made{p.x, p.y, p.z};
 
@@ -2523,7 +2543,7 @@ struct SectionRun {
                         *surfaces[k],
                         *forms[k],
                         p,
-                        guides[k].point(v),
+                        guides.on[k].point(v),
                         out.tol
                     );
                     made[3 + 2 * k] = uv.x;
@@ -2577,14 +2597,27 @@ void Builder::stretch(
         [&run](const std::vector<double>& chosen) {
             return run.errors(chosen);
         };
-    refine(
-        keys,
-        errors,
-        0.07 * tol,
-        2 * contact
-    );
+
+    const bool hopeless = off(from.second) > 2 * tol;
+
+    if (hopeless)
+        run.errors(keys);
+    else
+        refine(
+            keys,
+            errors,
+            0.07 * tol,
+            2 * contact
+        );
+
     double end = 0.0;
-    const Fit fit = run.fit(end);
+    Fit fit;
+
+    if (hopeless)
+        fit = run.guide(end);
+    else
+        fit = run.fit(end);
+
     Section made{Curve(fit.curve), {}, {}, false, 0.0, 0.0, 0.0};
     const int count = 16 * fit.curve.cv_count();
 
