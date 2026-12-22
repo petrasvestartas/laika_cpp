@@ -3,6 +3,7 @@
 #include "bop_ds.h"
 #include "bop_ff.h"
 #include "bop_filler_internal.h"
+#include "bop_gaps.h"
 #include "brep_area.h"
 #include "brep_check.h"
 #include "brep_fillet.h"
@@ -17,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <exception>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -9368,4 +9370,107 @@ MINI_TEST("BRep BOP", "Twins Each Holding A Slit Of The Other Body") {
     MINI_CHECK(std::abs(volumes[0] + volumes[2] - whole) < 1e-9);
     MINI_CHECK(std::abs(volumes[1] - volumes[2] - whole) < 1e-9);
     MINI_CHECK(std::abs(volumes[4] - volumes[2] - volumes[3]) < 1e-9);
+}
+
+/// A square ring along x turned about it, whose two ends lie on each other but for an opening.
+static BRep closed_ring(double opening) {
+
+    const std::vector<Point> outline = {
+        Point(0, 0, 3),
+        Point(0, -3, 3),
+        Point(0, -3, -3),
+        Point(0, 3, -3),
+        Point(0, 3, 3),
+        Point(0, opening, 3),
+        Point(0, opening, 1),
+        Point(0, 1, 1),
+        Point(0, 1, -1),
+        Point(0, -1, -1),
+        Point(0, -1, 1),
+        Point(0, 0, 1)
+    };
+
+    return bar_over(outline, 3).transformed(Xform::rotation_x(30, true));
+}
+
+/// Whether a body is a sound solid of a volume and none of its caps runs along a slit.
+static bool sound_without_slit(const BRep& body, double volume) {
+
+    for (const BRepWire& wire : body.m_wires) {
+        std::vector<int> edges;
+
+        for (const BRepRef& use : wire.edges) {
+            edges.push_back(use.index);
+        }
+
+        std::sort(edges.begin(), edges.end());
+
+        if (std::adjacent_find(edges.begin(), edges.end()) != edges.end()) {
+            return false;
+        }
+    }
+
+    if (!body.is_valid() || !body.is_solid() || !brep_check::check(body).valid()) {
+        return false;
+    }
+
+    return std::abs(body.volume_exact(1e-9) - volume) < 1e-5;
+}
+
+/// The walls of a gap without width go, whether the file welds their edges or not.
+MINI_TEST("BRep BOP", "Walls Back To Back Are Taken Out Of A Body") {
+    for (const double opening : {0.0, 1.5e-7}) {
+        const BRep ring = closed_ring(opening);
+        const std::optional<BRep> closed = bop::without_gaps(ring);
+
+        MINI_CHECK(ring.face_count() == 14);
+        MINI_CHECK(closed.has_value());
+        MINI_CHECK(closed && closed->face_count() == 12);
+        MINI_CHECK(closed && closed->edge_count() == 30);
+        MINI_CHECK(closed && closed->vertex_count() == 20);
+        MINI_CHECK(closed && closed->wire_count() == 14);
+        MINI_CHECK(closed && sound_without_slit(*closed, 96));
+        MINI_CHECK(closed && !bop::without_gaps(*closed));
+    }
+
+    MINI_CHECK(!bop::without_gaps(closed_ring(1e-3)));
+    MINI_CHECK(!bop::without_gaps(BRep::create_box(1, 2, 3)));
+}
+
+/// A gap without width in an operand leaves neither a slit nor a wall without thickness.
+MINI_TEST("BRep BOP", "Ring Closed On Itself Leaves No Slit") {
+    const Xform place = Xform::translation(1.5, 0, -3.1);
+    const BRep block = BRep::create_box(3, 16, 9.8).transformed(place);
+    const double common = 77.705544952458;
+    const std::array<bop::Operation, 5> operations = {
+        bop::Operation::Intersection,
+        bop::Operation::Union,
+        bop::Operation::Difference,
+        bop::Operation::ReverseDifference,
+        bop::Operation::Xor
+    };
+    const std::array<double, 5> volumes = {
+        common,
+        566.4 - common,
+        470.4 - common,
+        96 - common,
+        566.4 - 2 * common
+    };
+
+    for (const double opening : {0.0, 1.5e-7}) {
+        for (size_t i = 0; i < operations.size(); ++i) {
+            bop::Report report;
+            const BRep result = bop::apply(
+                block,
+                closed_ring(opening),
+                operations[i],
+                1e-7,
+                &report
+            );
+
+            MINI_CHECK(report.solid);
+            MINI_CHECK(report.failure.empty());
+            MINI_CHECK(sound_without_slit(result, volumes[i]));
+        }
+    }
 }

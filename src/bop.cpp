@@ -2,6 +2,7 @@
 #include "bop_builder_face.h"
 #include "bop_builder_solid.h"
 #include "bop_ds.h"
+#include "bop_gaps.h"
 #include "brep_check.h"
 #include "brep_boolean.h"
 #include "brep_classify.h"
@@ -4403,6 +4404,19 @@ BRep retried(
     return through;
 }
 
+/// Remove back-to-back zero-width walls from either operand before filling.
+bool close_gaps(
+    const BRep& a,
+    const BRep& b,
+    std::array<std::optional<BRep>, 2>& closed
+) {
+
+    closed[0] = without_gaps(a);
+    closed[1] = without_gaps(b);
+
+    return closed[0].has_value() || closed[1].has_value();
+}
+
 /// The boolean of two outward solids of given volumes, judged and tried again as NURBS.
 BRep combined(
     const Origins& origins,
@@ -4415,15 +4429,27 @@ BRep combined(
     Report& out
 ) {
 
-    const std::optional<BRep> whole = of_identical(
-        a,
-        same,
-        operation,
-        out
-    );
-
-    if (whole) {
+    if (const std::optional<BRep> whole = of_identical(
+            a,
+            same,
+            operation,
+            out
+        )) {
         return *whole;
+    }
+
+    std::array<std::optional<BRep>, 2> closed;
+
+    if (close_gaps(a, b, closed)) {
+        out.log.push_back("walls of an operand that lie back to back are taken out");
+        return apply_from(
+            origins,
+            either(closed[0], a),
+            either(closed[1], b),
+            operation,
+            fuzzy,
+            &out
+        );
     }
 
     const DS ds = fill(a, b, fuzzy);
@@ -4434,20 +4460,16 @@ BRep combined(
     builder.classify();
     builder.build(operation);
     const BRep result = finished(builder, fuzzy, out);
-    Judge judge{a, b, operation, volumes, builder, result, out, std::nullopt};
-    judge.judge();
+    Judge{a, b, operation, volumes, builder, result, out, std::nullopt}.judge();
 
-    if (out.failure.empty() ||
+    const bool freeform = a.is_freeform() && b.is_freeform();
+    if (out.failure.empty() || freeform || a.face_count() + b.face_count() > 256 ||
         !should_retry_nurbs(
             a,
             b,
             ds,
             out
         )) {
-        return result;
-    }
-
-    if ((a.is_freeform() && b.is_freeform()) || a.face_count() + b.face_count() > 256) {
         return result;
     }
 
@@ -4480,6 +4502,29 @@ bool orient_outward(
     }
 
     return oriented[0].has_value() || oriented[1].has_value();
+}
+
+/// Tighten either operand whose stated tolerances far exceed its actual deviation.
+bool tighten_operands(
+    const BRep& a,
+    const BRep& b,
+    std::array<std::optional<BRep>, 2>& tight
+) {
+
+    const double size = std::min(extent(a), extent(b));
+    tight[0] = as_it_runs(a, size);
+    tight[1] = as_it_runs(b, size);
+
+    return tight[0].has_value() || tight[1].has_value();
+}
+
+/// Return report when non-null, otherwise fallback.
+Report& active_report(Report* report, Report& fallback) {
+    if (report) {
+        return *report;
+    }
+
+    return fallback;
 }
 
 /// The boolean of two operands or of the NURBS copies of their origins.
@@ -4515,28 +4560,21 @@ BRep apply_from(
     }
 
     Report local;
-
-    if (!report) {
-        report = &local;
-    }
-
-    Report& out = *report;
+    Report& out = active_report(report, local);
 
     if (a.m_faces.empty() || b.m_faces.empty()) {
         return lone_operand(a, b, operation);
     }
 
-    const double size = std::min(extent(a), extent(b));
-    const std::optional<BRep> tight_a = as_it_runs(a, size);
-    const std::optional<BRep> tight_b = as_it_runs(b, size);
+    std::array<std::optional<BRep>, 2> tight;
 
-    if (tight_a || tight_b) {
+    if (tighten_operands(a, b, tight)) {
         out.log.push_back("an operand is taken as it runs, not as loosely as it is held");
 
         return apply_from(
             origins,
-            either(tight_a, a),
-            either(tight_b, b),
+            either(tight[0], a),
+            either(tight[1], b),
             operation,
             fuzzy,
             report
