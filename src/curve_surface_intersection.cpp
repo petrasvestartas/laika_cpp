@@ -2652,7 +2652,7 @@ std::shared_ptr<const Cells> cells_of(
         made->cells
     );
 
-    if (scope && scope->cell_count + made->cells.size() <= size_t(1) << 15) {
+    if (scope && scope->cell_count + made->cells.size() <= size_t(1) << 16) {
         scope->cell_count += made->cells.size();
         scope->cells.emplace(std::move(key), made);
     }
