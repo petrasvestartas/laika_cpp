@@ -285,6 +285,7 @@ struct Filler {
     void split_section_t_junctions();
     void unify_coincident_sections();
     void post_treat_ff();
+    bool lies_on_all(int b, const std::vector<int>& faces, double tolerance) const;
     void force_sections();
     bool runs_inside(const PaveBlock& block, const Face& face) const;
     void put_cut_blocks_in_faces();

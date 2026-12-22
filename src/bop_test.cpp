@@ -3590,3 +3590,45 @@ MINI_TEST("BRep BOP", "Vertex Covering A Shallow Crossing Of Its Pcurves") {
         MINI_CHECK(std::abs(crossed.m_vertices[vertex].tolerance - expected) < 1e-6);
     }
 }
+
+/// ProcessExistingPaveBlocks: turned, the crease of two equal arches and a section share both end vertices but fan apart between them.
+MINI_TEST("BRep BOP", "Section Beside An Edge Of One Of Its Faces Is Not That Edge") {
+
+    const double radius = 6;
+    const double half = 0.005;
+    const double crease = std::asin(half / radius);
+    const double sweep = 0.9;
+    const double x = half + radius * std::sin(sweep);
+    const double z = -radius * std::cos(sweep);
+    const Curve left = Curve::circle(
+        Point(-half, 0, 0),
+        Vector(0, 0, -1),
+        Vector(1, 0, 0),
+        radius,
+        -sweep,
+        crease
+    );
+    const Curve right = Curve::circle(
+        Point(half, 0, 0),
+        Vector(0, 0, -1),
+        Vector(1, 0, 0),
+        radius,
+        -crease,
+        sweep
+    );
+    const Point a(-x, 0, z);
+    const Point b(x, 0, z);
+    const Point c(x, 0, -8);
+    const Point d(-x, 0, -8);
+    const std::vector<Curve> outline = {
+        left,
+        right,
+        Curve::line(b, c),
+        Curve::line(c, d),
+        Curve::line(d, a)
+    };
+    const BRep block = brep_sweep::extrude(brep_sweep::face(outline), Vector(0, 5, 0));
+    const BRep other = turned_at(block, 15, 3);
+
+    MINI_CHECK(results_hold(block, other, 91.441110, 35.009520));
+}

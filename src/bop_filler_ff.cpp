@@ -1574,6 +1574,29 @@ void Filler::post_treat_ff() {
     unify_coincident_sections();
 }
 
+/// ProcessExistingPaveBlocks: whether an edge block belongs to each face, or lies on it within a section's tolerance and its own.
+bool Filler::lies_on_all(int b, const std::vector<int>& faces, double tolerance) const {
+
+    const PaveBlock& block = ds.blocks[b];
+    const double reach = tolerance + ds.block_tolerance(block) + ds.fuzzy;
+
+    for (int f : faces) {
+        const Face& face = ds.faces[f];
+
+        if (face_has(face, b))
+            continue;
+
+        for (double k : {0.25, 0.5, 0.75}) {
+            const Point p = ds.block_point(block, k);
+
+            if (ds.surface_of(face).distance(p) > reach)
+                return false;
+        }
+    }
+
+    return true;
+}
+
 /// ForceInterfEE as PostTreatFF runs it on the section edges: a section piece and a block of one of its faces between the same two vertices that run alike in the middle are one edge when they lie within their tolerances and their slack; the block stands for the piece and takes the distance as its tolerance
 void Filler::force_sections() {
     for (size_t s = 0; s < ds.blocks.size(); ++s) {
@@ -1590,7 +1613,7 @@ void Filler::force_sections() {
         for (int f : holders)
             for (int b : face_blocks(ds.faces[f])) {
                 const PaveBlock& old = ds.blocks[b];
-                if (found >= 0 || old.edge < 0 || ds.edges[old.edge].degenerated || key(old) != key(piece))
+                if (found >= 0 || old.edge < 0 || ds.edges[old.edge].degenerated || key(old) != key(piece) || !lies_on_all(b, holders, c.tolerance))
                     continue;
                 if (!(straight(w) && straight(ds.block_curve(old))) && alike(piece, old) && coincide(piece, old, c.tolerance + ds.block_tolerance(old) + ds.fuzzy + slack(piece, old)))
                     found = b;
