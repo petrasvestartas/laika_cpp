@@ -171,6 +171,13 @@ struct LocateGrid {
     std::vector<int> order; // Point indices grouped by lattice cell.
 };
 
+/// A grid of cells over a side.
+struct Grid {
+    std::array<int, 2> n{}; // Cells per direction.
+    std::vector<std::array<double, 6>> boxes{}; // Box of each cell in space.
+    std::vector<std::array<double, 2>> centres{}; // Parameters of each cell's middle.
+};
+
 /// One face of a pair, its surface over the box of its pcurves.
 struct Side {
     const Surface* raw = nullptr; // Surface of the face.
@@ -183,6 +190,8 @@ struct Side {
     mutable std::vector<xyz> facets; // Cached parallel-check sample grid, once asked for.
     mutable std::vector<std::array<double, 6>> hulls; // Control-hull boxes over span blocks.
     mutable bool hulls_made = false; // Whether hulls have been built.
+    mutable Grid cells; // Cached ungrown seed-search cells, once asked for.
+    mutable bool cells_made = false; // Whether cells have been built.
     Surface form; // Analytic surface over the box.
     bool analytic = false; // Whether the surface is analytic.
     std::array<double, 4> box{}; // Box of the face in u and v.
@@ -2940,13 +2949,6 @@ bool steeper(const Seed& l, const Seed& r) {
     return l.sine > r.sine;
 }
 
-/// A grid of cells over a side.
-struct Grid {
-    std::array<int, 2> n{}; // Cells per direction.
-    std::vector<std::array<double, 6>> boxes{}; // Box of each cell in space, grown.
-    std::vector<std::array<double, 2>> centres{}; // Parameters of each cell's middle.
-};
-
 /// The i-th of n + 1 even parameters of a side in one direction.
 double grid_line(
     const Side& side,
@@ -3006,12 +3008,8 @@ std::array<int, 2> cell_counts(const Side& side) {
     return n;
 }
 
-/// The box of nine points of a cell, grown by a quarter of its size and by tol.
-std::array<double, 6> cell_box(
-    const NurbsSurface& s,
-    const std::array<double, 4>& cell,
-    double tol
-) {
+/// The ungrown bounding box of nine sampled points of a cell.
+std::array<double, 6> raw_cell_box(const NurbsSurface& s, const std::array<double, 4>& cell) {
 
     std::array<double, 6> box = {infinity, -infinity, infinity, -infinity, infinity, -infinity};
 
@@ -3028,20 +3026,18 @@ std::array<double, 6> cell_box(
             }
         }
 
-    const double grow = 0.25 * box_diagonal(box) + tol;
-
-    for (int k = 0; k < 3; ++k) {
-        box[2 * k] -= grow;
-        box[2 * k + 1] += grow;
-    }
-
     return box;
 }
 
-/// The grid of a side.
-Grid make_grid(const Side& side, double tol) {
+/// Build or reuse the ungrown seed cells and centres of a side.
+const Grid& seed_cells(const Side& side) {
 
-    Grid g{cell_counts(side)};
+    if (side.cells_made)
+        return side.cells;
+
+    side.cells_made = true;
+    Grid& g = side.cells;
+    g.n = cell_counts(side);
 
     for (int i = 0; i < g.n[0]; ++i)
         for (int j = 0; j < g.n[1]; ++j) {
@@ -3071,9 +3067,26 @@ Grid make_grid(const Side& side, double tol) {
                     g.n[1]
                 )
             };
-            g.boxes.push_back(cell_box(side.nurbs(), cell, tol));
+            g.boxes.push_back(raw_cell_box(side.nurbs(), cell));
             g.centres.push_back({0.5 * (cell[0] + cell[1]), 0.5 * (cell[2] + cell[3])});
         }
+
+    return g;
+}
+
+/// The grid of a side with each cell box grown by a quarter of its diagonal and tol.
+Grid make_grid(const Side& side, double tol) {
+
+    Grid g = seed_cells(side);
+
+    for (std::array<double, 6>& box : g.boxes) {
+        const double grow = 0.25 * box_diagonal(box) + tol;
+
+        for (int k = 0; k < 3; ++k) {
+            box[2 * k] -= grow;
+            box[2 * k + 1] += grow;
+        }
+    }
 
     return g;
 }
