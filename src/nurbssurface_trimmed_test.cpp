@@ -975,6 +975,59 @@ MINI_TEST("NurbsSurfaceTrimmed", "Protobuf Roundtrip") {
     MINI_CHECK(converted.is_trimmed());
 }
 
+MINI_TEST("NurbsSurfaceTrimmed", "Comb Of Many Teeth With Holes") {
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::NurbsSurfaceTrimmed;
+    // using laika_cpp::Point;
+    // using laika_cpp::TrimLoops;
+    // using laika_cpp::Mesh;
+
+    const int teeth = 60;
+    NurbsSurfaceTrimmed comb;
+    comb.m_surface = NurbsSurface::create(
+        false,
+        false,
+        1,
+        1,
+        2,
+        2,
+        {{0, 0, 0}, {0, 1, 0}, {1, 0, 0}, {1, 1, 0}}
+    );
+    TrimLoops loops;
+    std::vector<Point> outline = {{0, 0, 0}, {1, 0, 0}};
+    const double w = 1.0 / teeth;
+
+    for (int k = teeth - 1; k >= 0; --k) {
+        outline.push_back({(k + 0.9) * w, 1, 0});
+        outline.push_back({(k + 0.1) * w, 1, 0});
+
+        if (k > 0)
+            outline.push_back({k * w, 0.2, 0});
+    }
+
+    loops.uv = {outline};
+
+    for (int k = 0; k < teeth; ++k)
+        loops.uv.push_back({
+            {(k + 0.4) * w, 0.5, 0},
+            {(k + 0.4) * w, 0.7, 0},
+            {(k + 0.6) * w, 0.7, 0},
+            {(k + 0.6) * w, 0.5, 0}
+        });
+
+    double exact = 0.0;
+
+    for (size_t i = 0; i < outline.size(); ++i) {
+        const Point& a = outline[i];
+        const Point& b = outline[(i + 1) % outline.size()];
+        exact += 0.5 * (a[0] * b[1] - b[0] * a[1]);
+    }
+
+    const Mesh mesh = comb.mesh_loops(loops, 20.0, 0.005);
+
+    MINI_CHECK(std::abs(mesh.area() - (exact - teeth * 0.2 * w * 0.2)) < 1e-12);
+}
+
 MINI_TEST("NurbsSurfaceTrimmed", "Anisotropic Torus Strip") {
     const double pi = std::acos(-1.0);
     const double R = 4927.6;

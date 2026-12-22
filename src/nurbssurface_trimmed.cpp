@@ -39,53 +39,117 @@ Vector crease_side_normal(
     return surface.normal_at(uv[0], uv[1]);
 }
 
-/// Winding-number test of (u, v) against a closed UV polygon.
-bool point_in_polygon_2d(double u, double v, const std::vector<Point>& poly) {
+/// The edges of the trim loops by rows of v, so a point asks only the edges beside it.
+struct LoopRows {
 
-    int winding = 0;
-    const size_t n = poly.size();
+    /// An edge of a loop.
+    struct Edge {
+        double u0; // Start u.
+        double v0; // Start v.
+        double u1; // End u.
+        double v1; // End v.
+        int loop; // Loop it belongs to.
+    };
 
-    for (size_t i = 0; i < n; ++i) {
-        const size_t j = (i + 1) % n;
-        const double x0 = poly[i][0];
-        const double y0 = poly[i][1];
-        const double x1 = poly[j][0];
-        const double y1 = poly[j][1];
-        const double cross = exact_orientation::orient2d(
-            x0,
-            y0,
-            x1,
-            y1,
-            u,
-            v
-        );
+    std::array<double, 4> bounds; // UV box of the outer loop.
+    size_t loop_count; // Number of loops.
+    double low = std::numeric_limits<double>::infinity(); // Least v of any edge.
+    double high = -std::numeric_limits<double>::infinity(); // Largest v of any edge.
+    std::vector<std::vector<Edge>> rows; // Edges reaching into each row.
 
-        if (y0 <= v && y1 > v && cross > 0.0)
-            ++winding;
+    /// Sort the edges of the loops into rows, given the UV box of the outer loop.
+    LoopRows(
+        const std::vector<std::vector<Point>>& loops_uv,
+        const std::array<double, 4>& outer_bounds
+    );
 
-        if (y0 > v && y1 <= v && cross < 0.0)
-            --winding;
+    /// Row of a v, monotone in v.
+    size_t row(double v) const {
+
+        const double last = static_cast<double>(rows.size() - 1);
+        const double share = (v - low) / (high - low);
+
+        if (!(share > 0.0))
+            return 0;
+
+        return static_cast<size_t>(std::min(share * last, last));
     }
 
-    return winding != 0;
+    /// True when (u, v) lies inside the outer loop and outside every inner one.
+    bool inside(double u, double v) const;
+};
+
+LoopRows::LoopRows(
+    const std::vector<std::vector<Point>>& loops_uv,
+    const std::array<double, 4>& outer_bounds
+)
+    : bounds(outer_bounds),
+    loop_count(loops_uv.size()) {
+
+    double count = 0.0;
+    double climb = 0.0;
+
+    for (const std::vector<Point>& loop : loops_uv)
+        for (size_t i = 0; i < loop.size(); ++i) {
+            low = std::min(low, loop[i][1]);
+            high = std::max(high, loop[i][1]);
+            climb += std::abs(loop[(i + 1) % loop.size()][1] - loop[i][1]);
+            count += 1.0;
+        }
+
+    if (climb > 0.0)
+        rows.resize(static_cast<size_t>(std::min(0.5 * count, 4.0 * count * (high - low) / climb)));
+
+    rows.resize(std::max<size_t>(1, rows.size()));
+
+    for (size_t li = 0; li < loops_uv.size(); ++li)
+        for (size_t i = 0; i < loops_uv[li].size(); ++i) {
+            const Point& a = loops_uv[li][i];
+            const Point& b = loops_uv[li][(i + 1) % loops_uv[li].size()];
+
+            if (a[1] == b[1])
+                continue;
+
+            const Edge edge{a[0], a[1], b[0], b[1], static_cast<int>(li)};
+            const size_t last = row(std::max(a[1], b[1]));
+
+            for (size_t k = row(std::min(a[1], b[1])); k <= last; ++k)
+                rows[k].push_back(edge);
+        }
 }
 
-/// True when (u, v) lies inside the outer loop, whose UV box is given, and outside every hole.
-bool inside_loops(
-    double u,
-    double v,
-    const std::vector<std::vector<Point>>& loops_uv,
-    const std::array<double, 4>& bounds
-) {
+bool LoopRows::inside(double u, double v) const {
 
     if (u < bounds[0] || v < bounds[1] || u > bounds[2] || v > bounds[3])
         return false;
 
-    if (!point_in_polygon_2d(u, v, loops_uv[0]))
+    std::vector<int> winding(loop_count, 0);
+
+    for (const Edge& edge : rows[row(v)]) {
+        if ((edge.v0 <= v) == (edge.v1 <= v))
+            continue;
+
+        const double cross = exact_orientation::orient2d(
+            edge.u0,
+            edge.v0,
+            edge.u1,
+            edge.v1,
+            u,
+            v
+        );
+
+        if (edge.v0 <= v && cross > 0.0)
+            ++winding[edge.loop];
+
+        if (edge.v0 > v && cross < 0.0)
+            --winding[edge.loop];
+    }
+
+    if (winding[0] == 0)
         return false;
 
-    for (size_t li = 1; li < loops_uv.size(); ++li)
-        if (point_in_polygon_2d(u, v, loops_uv[li]))
+    for (size_t li = 1; li < loop_count; ++li)
+        if (winding[li] != 0)
             return false;
 
     return true;
@@ -3268,24 +3332,14 @@ struct CreaseLine {
 };
 
 /// Insert stations along a crease line, since refinement never splits a constrained edge.
-void insert_stations(
-    Delaunay2D& dt,
-    const CreaseLine& line,
-    const std::vector<std::vector<Point>>& loops_uv,
-    const std::array<double, 4>& bounds
-) {
+void insert_stations(Delaunay2D& dt, const CreaseLine& line, const LoopRows& loops) {
 
     const std::vector<std::pair<double, int>> nodes = line.vertices_on(dt);
 
     for (size_t k = 1; k < nodes.size(); ++k) {
         const std::array<double, 2> middle = line.at((nodes[k - 1].first + nodes[k].first) * 0.5);
 
-        if (!inside_loops(
-            middle[0],
-            middle[1],
-            loops_uv,
-            bounds
-        ))
+        if (!loops.inside(middle[0], middle[1]))
             continue;
 
         for (double station : line.stations(nodes[k - 1].first, nodes[k].first)) {
@@ -3298,24 +3352,14 @@ void insert_stations(
 }
 
 /// Constrain a crease line between consecutive vertices on it inside the loops.
-void constrain_crease(
-    Delaunay2D& dt,
-    const CreaseLine& line,
-    const std::vector<std::vector<Point>>& loops_uv,
-    const std::array<double, 4>& bounds
-) {
+void constrain_crease(Delaunay2D& dt, const CreaseLine& line, const LoopRows& loops) {
 
     const std::vector<std::pair<double, int>> nodes = line.vertices_on(dt);
 
     for (size_t k = 1; k < nodes.size(); ++k) {
         const std::array<double, 2> middle = line.at((nodes[k - 1].first + nodes[k].first) * 0.5);
 
-        if (!inside_loops(
-            middle[0],
-            middle[1],
-            loops_uv,
-            bounds
-        ))
+        if (!loops.inside(middle[0], middle[1]))
             continue;
 
         if (!dt.insert_constraint(nodes[k - 1].second, nodes[k].second))
@@ -3327,8 +3371,7 @@ void constrain_crease(
 void insert_crease_lines(
     Delaunay2D& dt,
     const NurbsSurface& surface,
-    const std::vector<std::vector<Point>>& loops_uv,
-    const std::array<double, 4>& bounds,
+    const LoopRows& loops,
     const std::array<std::vector<double>, 2>& crease_knots,
     double deflection,
     double cos_max_angle
@@ -3336,13 +3379,7 @@ void insert_crease_lines(
 
     for (double u : crease_knots[0])
         for (double v : crease_knots[1])
-            if (inside_loops(
-                u,
-                v,
-                loops_uv,
-                bounds
-            ) &&
-                dt.insert(u, v) < 0)
+            if (loops.inside(u, v) && dt.insert(u, v) < 0)
                 throw std::runtime_error("Trim triangulation could not insert a crease vertex");
 
     std::vector<CreaseLine> lines;
@@ -3352,28 +3389,14 @@ void insert_crease_lines(
             lines.push_back({surface, crease_knots, dir, knot, deflection, cos_max_angle});
 
     for (const CreaseLine& line : lines)
-        insert_stations(
-            dt,
-            line,
-            loops_uv,
-            bounds
-        );
+        insert_stations(dt, line, loops);
 
     for (const CreaseLine& line : lines)
-        constrain_crease(
-            dt,
-            line,
-            loops_uv,
-            bounds
-        );
+        constrain_crease(dt, line, loops);
 }
 
 /// Drop the super triangle and every triangle whose centroid lies outside the loops.
-void trim_outside(
-    Delaunay2D& dt,
-    const std::vector<std::vector<Point>>& loops_uv,
-    const std::array<double, 4>& bounds
-) {
+void trim_outside(Delaunay2D& dt, const LoopRows& loops) {
 
     dt.cleanup();
 
@@ -3388,12 +3411,7 @@ void trim_outside(
             dt.vertices[tri.v[2]].y) /
             3.0;
 
-        if (!inside_loops(
-            cu,
-            cv,
-            loops_uv,
-            bounds
-        ))
+        if (!loops.inside(cu, cv))
             tri.alive = false;
     }
 }
@@ -3890,8 +3908,7 @@ std::array<double, 2> centroid(const std::array<std::array<double, 2>, 3>& uv) {
 struct SurfaceRefiner {
     Delaunay2D& dt; // The triangulation.
     const NurbsSurface& surface; // The surface.
-    const std::vector<std::vector<Point>>& loops_uv; // The trim loops.
-    const std::array<double, 4>& bounds; // UV box of the outer loop.
+    const LoopRows& loops; // The trim loops.
     double deflection; // Greatest distance from the surface.
     double cos_max_angle; // Cosine of the greatest tilt.
     std::vector<Point> points = {}; // Surface point per vertex.
@@ -3928,12 +3945,7 @@ struct SurfaceRefiner {
 
         if (found.second) {
             const std::array<double, 2> center = centroid(corners_uv(tri));
-            found.first->second = inside_loops(
-                center[0],
-                center[1],
-                loops_uv,
-                bounds
-            );
+            found.first->second = loops.inside(center[0], center[1]);
         }
 
         return found.first->second;
@@ -4095,8 +4107,8 @@ void snap_to_creases(
 void insert_seeds(
     Delaunay2D& dt,
     const NurbsSurface& surface,
-    const TrimLoops& loops,
-    const std::array<double, 4>& bounds,
+    const LoopRows& loops,
+    const std::vector<Point>& interior_uv,
     double cos_max_angle
 ) {
 
@@ -4105,13 +4117,8 @@ void insert_seeds(
     const Barriers sides = barriers(dt, surface, points);
     const double slope = tangent_of(cos_max_angle);
 
-    for (const Point& p : loops.interior_uv)
-        if (inside_loops(
-            p[0],
-            p[1],
-            loops.uv,
-            bounds
-        ) &&
+    for (const Point& p : interior_uv)
+        if (loops.inside(p[0], p[1]) &&
             !blocked(
                 sides,
                 surface,
@@ -5185,6 +5192,7 @@ Mesh NurbsSurfaceTrimmed::triangulate(
     const double deflection = bbox_diag * chord_factor;
     const double cos_max_angle = turn_cosine(max_angle_deg);
     const std::array<double, 4> bounds = loop_bounds(loops.uv[0]);
+    const LoopRows rows(loops.uv, bounds);
 
     Delaunay2D dt(bounds, crease_knots);
     std::map<int, std::tuple<size_t, size_t, double>> boundary_intervals;
@@ -5197,8 +5205,7 @@ Mesh NurbsSurfaceTrimmed::triangulate(
     insert_crease_lines(
         dt,
         m_surface,
-        loops.uv,
-        bounds,
+        rows,
         crease_knots,
         deflection,
         cos_max_angle
@@ -5206,12 +5213,12 @@ Mesh NurbsSurfaceTrimmed::triangulate(
     insert_seeds(
         dt,
         m_surface,
-        loops,
-        bounds,
+        rows,
+        loops.interior_uv,
         cos_max_angle
     );
-    SurfaceRefiner{dt, m_surface, loops.uv, bounds, deflection, cos_max_angle}.run();
-    trim_outside(dt, loops.uv, bounds);
+    SurfaceRefiner{dt, m_surface, rows, deflection, cos_max_angle}.run();
+    trim_outside(dt, rows);
     const std::vector<std::array<int, 3>> tris = surface_triangles(dt, m_surface);
 
     if (tris.empty() || crosses_crease(tris, dt, crease_knots))
