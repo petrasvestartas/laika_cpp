@@ -67,7 +67,7 @@ void preflight_outputs(const std::filesystem::path& folder, int argc, char** arg
     for (const std::string& operation : Names) {
         if (argc == 2 && operation != argv[1])
             continue;
-        for (const std::string& suffix : {".acceptance.json", ".brep.json", ".pb", ".parameter_failure.json",
+        for (const char* suffix : {".acceptance.json", ".brep.json", ".pb", ".parameter_failure.json",
                 ".split_parameter_failure.json", ".classification_failure.json", ".topology_failure.json"})
             require(!std::filesystem::exists(folder / ("native_chairs_" + operation + suffix)),
                 "Fresh chair output already exists; choose a new LAIKA_NATIVE_CHAIR_OUTPUT directory");

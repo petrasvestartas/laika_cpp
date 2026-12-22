@@ -56,16 +56,6 @@ struct WithinParts {
     }
 };
 
-/// Collects the ids a box query meets.
-struct Collect {
-    std::vector<int>& ids; // Ids met.
-
-    /// Take an id.
-    void operator()(int id) const {
-        ids.push_back(id);
-    }
-};
-
 /// The ids of a tree whose boxes meet a box, in order.
 std::vector<int> met_ids(const FlatBvh& tree, const Box& box, double fuzzy) {
 
@@ -244,7 +234,7 @@ struct Samples {
 };
 
 /// The number of even samples an edge is looked at with.
-int sample_count(const Curve& c) {
+int ef_sample_count(const Curve& c) {
 
     int points = 9;
 
@@ -260,7 +250,7 @@ int sample_count(const Curve& c) {
 template <class Held>
 Samples sampled(const Meeting& m, const Held& held) {
 
-    const int n = sample_count(m.curve);
+    const int n = ef_sample_count(m.curve);
     Samples samples{
         std::vector<double>(n + 1),
         std::vector<double>(n + 1),
@@ -1070,7 +1060,7 @@ namespace {
 // Following an edge beside a surface
 // ═══════════════════════════════════════════════════════════════════════════
 /// A place of an edge beside a surface.
-struct Place {
+struct EfPlace {
     Point p; // Point of the edge.
     double t = 0.0; // Parameter on the edge.
     double u = 0.0; // First parameter of the nearest point of the surface.
@@ -1088,17 +1078,17 @@ struct Follower {
     std::vector<double> vs{}; // Knots of the surface in its second parameter.
     double none = 0.0; // Distance that counts as none.
     int left = 0; // Steps left.
-    Place last{}; // Last place off the surface.
+    EfPlace last{}; // Last place off the surface.
 
     /// The place of the edge at t.
-    Place place(double t) const {
+    EfPlace place(double t) const {
 
         const Point p = c.point_at(t);
         const std::pair<double, double> uv = s.closest_parameters(p);
         const Vector off = p - s.point_at(uv.first, uv.second);
         const double d = off.magnitude();
         const double up = off.dot(s.normal_at(uv.first, uv.second).normalized());
-        Place at{p, t, uv.first, uv.second, d, 0};
+        EfPlace at{p, t, uv.first, uv.second, d, 0};
 
         if (std::abs(up) > 0.5 * d)
             at.side = static_cast<int>(std::copysign(1.0, up));
@@ -1132,9 +1122,9 @@ struct Follower {
 
     /// Whether the edge keeps to its side of the surface between two places, given their middle.
     bool clear(
-        const Place& a,
-        const Place& m,
-        const Place& b,
+        const EfPlace& a,
+        const EfPlace& m,
+        const EfPlace& b,
         double nearest,
         double bend
     ) const {
@@ -1149,17 +1139,17 @@ struct Follower {
     }
 
     /// Take a place, and the crossing between it and the last one on the other side.
-    void take(const Place& b) {
+    void take(const EfPlace& b) {
 
         if (std::abs(b.off) <= none)
             return;
 
         if (last.side * b.side < 0) {
-            Place from = last;
-            Place to = b;
+            EfPlace from = last;
+            EfPlace to = b;
 
             for (int k = 0; k < 60; ++k) {
-                const Place mid = place(0.5 * (from.t + to.t));
+                const EfPlace mid = place(0.5 * (from.t + to.t));
 
                 if (mid.side == last.side)
                     from = mid;
@@ -1175,15 +1165,15 @@ struct Follower {
     }
 
     /// Look for crossings between two places, halving until each stretch is clear.
-    void search(const Place& first, const Place& end) {
+    void search(const EfPlace& first, const EfPlace& end) {
 
-        std::vector<std::pair<Place, Place>> stretches{{first, end}};
+        std::vector<std::pair<EfPlace, EfPlace>> stretches{{first, end}};
 
         while (!stretches.empty()) {
-            const Place a = stretches.back().first;
-            const Place b = stretches.back().second;
+            const EfPlace a = stretches.back().first;
+            const EfPlace b = stretches.back().second;
             stretches.pop_back();
-            const Place m = place(0.5 * (a.t + b.t));
+            const EfPlace m = place(0.5 * (a.t + b.t));
             const double bend = 2.0 * std::abs(m.off - 0.5 * (a.off + b.off));
             const std::array<double, 3> off{std::abs(a.off), std::abs(m.off), std::abs(b.off)};
             const double nearest = *std::min_element(off.begin(), off.end());
@@ -1222,7 +1212,7 @@ bool Filler::follow(
     const std::vector<double> stops = spans(c, edge);
     Follower follower{c, s, hits};
     follower.take_knots();
-    Place first = follower.place(edge.t0);
+    EfPlace first = follower.place(edge.t0);
     double size = extent(c, edge);
 
     for (int k = 0; k < 3; ++k)
@@ -1242,7 +1232,7 @@ bool Filler::follow(
 
     for (size_t k = 0; k + 1 < stops.size(); ++k)
         for (int i = 1; i <= 16; ++i) {
-            const Place next = follower.place(stops[k] + (stops[k + 1] - stops[k]) * i / 16);
+            const EfPlace next = follower.place(stops[k] + (stops[k + 1] - stops[k]) * i / 16);
             follower.search(first, next);
             first = next;
         }

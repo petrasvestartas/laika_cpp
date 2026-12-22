@@ -98,6 +98,10 @@ struct Metric {
 // ═══════════════════════════════════════════════════════════════════════════
 // Sides
 // ═══════════════════════════════════════════════════════════════════════════
+}
+
+namespace side_detail {
+
 /// The most the derivatives of a NURBS surface reach over each of its spans.
 struct Paces {
     std::array<std::vector<double>, 2> knots; // Knots between the spans, per direction.
@@ -251,6 +255,11 @@ struct Side {
         return full_nurbs().point_at(uv[0], uv[1]);
     }
 };
+
+}
+
+namespace {
+using namespace side_detail;
 
 /// The diagonal of the box of a surface's control points.
 double diagonal(const NurbsSurface& s) {
@@ -7538,7 +7547,7 @@ struct FaceCache {
     struct Entry {
         bool box_ready = false; // Whether raw_box is made.
         std::array<double, 4> raw_box{}; // Box of its pcurves.
-        std::unique_ptr<Side> side{}; // Its side, once asked for.
+        std::unique_ptr<side_detail::Side> side{}; // Its side, once asked for.
         double rec_tol = -1.0; // Tolerance its implicit form was recognised within.
     };
 
