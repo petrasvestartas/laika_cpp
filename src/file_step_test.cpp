@@ -2466,5 +2466,23 @@ MINI_TEST("FileStep", "BRep Round Trip Keeps Surface Of Revolution And Linear Ex
         return std::any_of(b.m_surfaces.begin(), b.m_surfaces.end(), [&](const Surface& s) { return s.kind() == k; });
     };
     MINI_CHECK(has_kind(r_rev[0], Surface::Kind::Revolution) && has_kind(r_ext[0], Surface::Kind::Extrusion));
+
+    // Reversed swept faces (such as a subtracted elliptic extrusion hole) emit forward (.T.) face bounds with reversed head-to-tail edge loops.
+    BRep block = BRep::create_box(30.0, 20.0, 4.0);
+    block.transform(Xform::translation(-15.0, -10.0, 0.0));
+    const BRep tool = brep_sweep::extrude(brep_sweep::face({Curve::ellipse(Point(0, 0, -1), Vector(1, 0, 0), Vector(0, 1, 0), 6.0, 3.0)}), Vector(0, 0, 6));
+    const BRep drilled = bop::apply(block, tool, bop::Operation::Difference, 1e-7);
+    const std::string p_hole = serialization_path("test_rev_bound_ext_hole.step");
+    MINI_CHECK(file_step::write_file_step_brep(drilled, p_hole));
+    std::ifstream in(p_hole);
+    const std::string written((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    MINI_CHECK(written.find("FACE_OUTER_BOUND(") != std::string::npos && written.find(",.F.);\n") != std::string::npos);
+    MINI_CHECK(written.find("FACE_OUTER_BOUND('',#") != std::string::npos);
+    for (size_t pos = 0; (pos = written.find("FACE_OUTER_BOUND(", pos)) != std::string::npos; pos += 17)
+        MINI_CHECK(written.substr(pos, written.find(';', pos) - pos).find(",.T.)") != std::string::npos);
+    for (size_t pos = 0; (pos = written.find("FACE_BOUND(", pos)) != std::string::npos; pos += 11)
+        MINI_CHECK(written.substr(pos, written.find(';', pos) - pos).find(",.T.)") != std::string::npos);
+    const std::vector<BRep> r_hole = file_step::read_file_step_breps(p_hole, 1e-7);
+    MINI_CHECK(r_hole.size() == 1 && r_hole[0].is_valid() && r_hole[0].is_solid() && std::abs(r_hole[0].volume_exact() - drilled.volume_exact()) < 1e-6);
 }
 }

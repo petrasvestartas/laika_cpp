@@ -572,16 +572,20 @@ public:
 
         if (kind == Surface::Kind::Revolution || kind == Surface::Kind::Extrusion) {
             const Curve prof = s.profile();
-            const int pid = prof.is_valid() ? curve_id(prof) : -1;
+            const bool supported = prof.kind() == Curve::Kind::Line || prof.kind() == Curve::Kind::Circle ||
+                prof.kind() == Curve::Kind::Ellipse || prof.kind() == Curve::Kind::Nurbs;
+            const int pid = prof.is_valid() && supported ? curve_id(prof) : -1;
             if (pid < 0)
                 return sid[si] = w.write_nurbs_surface(s.nurbs());
+            const double u = 0.5 * (s.domain(0).first + s.domain(0).second) + 1e-3, v = 0.5 * (s.domain(1).first + s.domain(1).second) + 1e-3;
             if (kind == Surface::Kind::Extrusion) {
+                const Surface written = Surface::extrusion(prof, s.z());
+                flipped[si] = written.normal_at(u, v).dot(s.normal_at(u, v)) < 0.0;
                 const int vec = w.write_raw("VECTOR('',#" + std::to_string(w.write_direction(s.z())) + ",1.)");
                 return sid[si] = w.write_raw("SURFACE_OF_LINEAR_EXTRUSION('',#" + std::to_string(pid) + ",#" + std::to_string(vec) + ")");
             }
             const Vector z = s.right_handed() ? s.z() : s.z() * -1.0;
             const Surface written = Surface::revolution(s.origin(), z, prof);
-            const double u = 0.5 * (s.domain(0).first + s.domain(0).second) + 1e-3, v = 0.5 * (s.domain(1).first + s.domain(1).second) + 1e-3;
             flipped[si] = written.normal_at(u, v).dot(s.normal_at(u, v)) < 0.0;
             const int ax = w.write_raw("AXIS1_PLACEMENT('',#" + std::to_string(w.write_point(s.origin()[0], s.origin()[1], s.origin()[2])) + ",#" + std::to_string(w.write_direction(z)) + ")");
             return sid[si] = w.write_raw("SURFACE_OF_REVOLUTION('',#" + std::to_string(pid) + ",#" + std::to_string(ax) + ")");
@@ -608,29 +612,37 @@ public:
         }
     }
 
-    /// EDGE_LOOP of the non-degenerated edges, a VERTEX_LOOP when there are none, -1 for an empty wire.
-    int wire_id(const BRepRef& wire, int surface) {
+    /// EDGE_LOOP of the non-degenerated edges in the face's traversal order, a VERTEX_LOOP when there are none, -1 for an empty wire.
+    int wire_id(const BRepRef& wire, int surface, bool reverse) {
 
         std::vector<int> oes;
         int any_vertex = -1;
         // The whole of a sphere or torus is bounded by seams and poles alone, each seam there and back: a VERTEX_LOOP, as its natural bounds are written.
         const Surface::Kind kind = brep.m_surfaces[surface].kind();
         std::map<int, int> uses;
+        std::vector<BRepRef> edges = brep.wire_edges(wire);
 
-        for (const BRepRef& er : brep.wire_edges(wire))
+        if (reverse) {
+            std::reverse(edges.begin(), edges.end());
+            for (BRepRef& er : edges)
+                if (er.orientation == BRepOrientation::Forward || er.orientation == BRepOrientation::Reversed)
+                    er.orientation = brep_reverse(er.orientation);
+        }
+
+        for (const BRepRef& er : edges)
             if (!brep.m_edges[er.index].degenerated && er.orientation != BRepOrientation::Internal && er.orientation != BRepOrientation::External)
                 uses[er.index] += er.orientation == BRepOrientation::Forward ? 1 : -1;
 
         const bool whole = (kind == Surface::Kind::Sphere || kind == Surface::Kind::Torus) && std::all_of(uses.begin(), uses.end(), [](const auto& use) { return use.second == 0; });
 
-        for (const BRepRef& er : brep.wire_edges(wire)) {
+        for (const BRepRef& er : edges) {
             if (er.orientation == BRepOrientation::Internal || er.orientation == BRepOrientation::External)
                 continue;
 
             const BRepEdge& e = brep.m_edges[er.index];
 
             if (any_vertex < 0)
-                any_vertex = e.start_vertex;
+                any_vertex = er.orientation == BRepOrientation::Reversed ? e.end_vertex : e.start_vertex;
 
             if (e.degenerated || whole)
                 continue;
@@ -653,7 +665,7 @@ public:
         return -1;
     }
 
-    /// Return the ADVANCED_FACE id of a brep face, emitting it once: the loops run on the surface, so a reversed face's bounds carry .F. as its same_sense does.
+    /// Return the ADVANCED_FACE id of a brep face, emitting its bounds forward (.T.) with reversed faces' edge loops reversed in place.
     int face_id(int fi, BRepOrientation fo) {
 
         const BRepFace& f = brep.m_faces[fi];
@@ -663,16 +675,16 @@ public:
             return -1;
 
         std::vector<int> bounds;
-        const std::string sense = fo == BRepOrientation::Forward ? "T" : "F";
+        const bool forward = fo == BRepOrientation::Forward;
 
         for (size_t wi = 0; wi < f.wires.size(); wi++) {
-            const int loop = wire_id(f.wires[wi], f.surface_index);
+            const int loop = wire_id(f.wires[wi], f.surface_index, !forward);
 
             if (loop < 0)
                 continue;
 
             bounds.push_back(w.write_raw(
-                std::string(wi == 0 ? "FACE_OUTER_BOUND" : "FACE_BOUND") + "('',#" + std::to_string(loop) + ",." + sense + ".)"
+                std::string(wi == 0 ? "FACE_OUTER_BOUND" : "FACE_BOUND") + "('',#" + std::to_string(loop) + ",.T.)"
             ));
         }
 
@@ -680,7 +692,7 @@ public:
             return -1;
 
         return w.write_raw(
-            "ADVANCED_FACE(''," + fmt_ref_list(bounds) + ",#" + std::to_string(srf) + ",." + ((sense == "T") != flipped[f.surface_index] ? "T" : "F") + ".)"
+            "ADVANCED_FACE(''," + fmt_ref_list(bounds) + ",#" + std::to_string(srf) + ",." + (forward != flipped[f.surface_index] ? "T" : "F") + ".)"
         );
     }
 };
