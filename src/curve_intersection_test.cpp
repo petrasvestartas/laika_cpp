@@ -1625,4 +1625,83 @@ MINI_TEST("CurveIntersection", "Curved Partial Overlap Within Tolerance And High
     MINI_CHECK(crossed.complete && crossed.overlaps.empty() && crossed.points.size() == 1);
     MINI_CHECK(ms < 50.0);
 }
+
+MINI_TEST("CurveIntersection", "Two Arcs Of One Circle Written Apart") {
+    NurbsCurve section = curve_from_points({{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}, 2);
+    NurbsCurve edge = curve_from_points({{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}, 2);
+
+    MINI_CHECK(section.to_rational());
+    MINI_CHECK(edge.to_rational());
+    MINI_CHECK(section.set_cv_4d(
+        0,
+        -217.14621981363265,
+        -75.81239490116069,
+        24.99999999993236,
+        1.0
+    ));
+    MINI_CHECK(section.set_cv_4d(
+        1,
+        -186.07390870623772,
+        -135.19060802726912,
+        23.938738017041967,
+        0.9575495206842695
+    ));
+    MINI_CHECK(section.set_cv_4d(
+        2,
+        -139.2037443733802,
+        -183.09100893389225,
+        24.99999999993236,
+        1.0
+    ));
+    MINI_CHECK(edge.set_cv_4d(
+        0,
+        -209.7124273019161,
+        -94.44944592287743,
+        25.0,
+        1.0
+    ));
+    MINI_CHECK(edge.set_cv_4d(
+        1,
+        -179.99987607605496,
+        -143.17836642665281,
+        24.230306381424224,
+        0.969212255256969
+    ));
+    MINI_CHECK(edge.set_cv_4d(
+        2,
+        -139.20374437338023,
+        -183.09100893389225,
+        25.0,
+        1.0
+    ));
+    MINI_CHECK(section.set_domain(0.3359001084398625, 0.9207369529960578));
+    MINI_CHECK(edge.set_domain(0.42316657103957933, 0.9207369529960577));
+
+    for (bool swapped : {false, true}) {
+        const NurbsCurve& first = swapped ? edge : section;
+        const NurbsCurve& second = swapped ? section : edge;
+        const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        const curve_intersection::Result result = curve_intersection::intersect(first, second, 3e-7);
+        const double ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+        MINI_CHECK(result.complete);
+        MINI_CHECK(result.points.empty());
+        MINI_CHECK(result.overlaps.size() == 1);
+        MINI_CHECK(ms < 500.0);
+
+        if (result.overlaps.size() != 1)
+            continue;
+
+        const curve_intersection::Overlap& shared = result.overlaps[0];
+        const double on_edge = swapped ? shared.a0 : shared.b0;
+        const double on_section = swapped ? shared.b0 : shared.a0;
+
+        MINI_CHECK(std::abs(on_edge - edge.domain_start()) < 1e-9);
+        MINI_CHECK(on_section > 0.42);
+        MINI_CHECK(on_section < 0.43);
+        MINI_CHECK(std::abs(shared.a1 - 0.9207369529960578) < 1e-9);
+        MINI_CHECK(std::abs(shared.b1 - 0.9207369529960578) < 1e-9);
+    }
+}
 }

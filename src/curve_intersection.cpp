@@ -408,7 +408,11 @@ bool overlap(const Pair& pair, double tolerance, Overlap& result) {
             if (b1 < b0 && !b.reverse())
                 continue;
 
-            const bool linear = flatness(a) <= tolerance && flatness(b) <= tolerance;
+            const double ends = std::max(
+                a.point_at_start().distance(b.point_at_start()),
+                a.point_at_end().distance(b.point_at_end())
+            );
+            const bool linear = flatness(a) + flatness(b) + ends <= tolerance;
 
             if (linear || same_geometry(a, b, tolerance)) {
                 result = {a0, a1, b0, b1};
@@ -1238,7 +1242,7 @@ bool process(
                 return true;
             }
 
-        if (!certified_clipped_range(pair, tolerance, shared))
+        if (!certified_clipped_range(pair, tolerance, shared) && !overlap(pair, tolerance, shared))
             return isolated(
                 pair,
                 tolerance,
