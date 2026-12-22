@@ -346,49 +346,105 @@ nurbs_interval::Homogeneous shifted_homogeneous_cv(
     return h;
 }
 
-/// Return true when raw surface control subgrid [i0, i1) x [j0, j1) clears the ray by tolerance.
-bool cleared(
+/// A control of a surface as the ray sees it.
+struct SeenControl {
+    std::array<nurbs_interval::Interval, 2> across; // Its homogeneous offsets across the ray.
+    double weight = 1.0; // Its weight.
+    unsigned clear = 0; // Bit 0 when it lies behind the ray, bits 1 to 4 when it lies to one side.
+};
+
+/// The controls of a surface as the ray sees them, each looked at once.
+struct SeenControls {
+    std::vector<SeenControl> controls; // Row after row.
+    int columns = 0; // Controls in a row.
+
+    /// Return control (i, j).
+    const SeenControl& at(int i, int j) const {
+        return controls[static_cast<std::size_t>(i) * columns + j];
+    }
+};
+
+/// Look at control (i, j) along the ray and note the sides it clears by tolerance.
+SeenControl see_control(
     const NurbsSurface& surface,
     const Frame& frame,
+    double tolerance,
+    int i,
+    int j
+) {
+    SeenControl seen;
+    const nurbs_interval::Homogeneous h = shifted_homogeneous_cv(
+        surface,
+        frame,
+        i,
+        j,
+        seen.weight
+    );
+    seen.across = transverse(h, frame);
+    const double margin = tolerance * seen.weight;
+    const nurbs_interval::Interval fwd = nurbs_interval::Interval(frame.sign) * h[frame.dominant];
+    const std::array<bool, 5> clear = {
+        fwd.hi < -margin,
+        seen.across[0].lo > margin,
+        seen.across[0].hi < -margin,
+        seen.across[1].lo > margin,
+        seen.across[1].hi < -margin
+    };
+
+    for (std::size_t k = 0; k < clear.size(); ++k)
+        if (clear[k])
+            seen.clear |= 1u << k;
+
+    return seen;
+}
+
+/// Look at every control of a surface along the ray.
+SeenControls see_controls(const NurbsSurface& surface, const Frame& frame, double tolerance) {
+    SeenControls seen;
+    const int rows = surface.cv_count(0);
+    seen.columns = surface.cv_count(1);
+    seen.controls.reserve(static_cast<std::size_t>(rows) * seen.columns);
+
+    for (int i = 0; i < rows; ++i)
+        for (int j = 0; j < seen.columns; ++j)
+            seen.controls.push_back(see_control(
+                surface,
+                frame,
+                tolerance,
+                i,
+                j
+            ));
+
+    return seen;
+}
+
+/// Return true when the controls [i0, i1) x [j0, j1) clear the ray by tolerance.
+bool cleared(
+    const SeenControls& seen,
     double tolerance,
     int i0,
     int i1,
     int j0,
     int j1
 ) {
-    bool behind = true;
-    std::array<bool, 4> side = {true, true, true, true};
+    unsigned clear = 31u;
     double mid0 = 0.0;
     double mid1 = 0.0;
 
+    for (int i = i0; i < i1; ++i)
+        for (int j = j0; j < j1; ++j)
+            clear &= seen.at(i, j).clear;
+
+    if (clear != 0)
+        return true;
+
     for (int i = i0; i < i1; ++i) {
         for (int j = j0; j < j1; ++j) {
-            double weight = 1.0;
-            const nurbs_interval::Homogeneous h = shifted_homogeneous_cv(
-                surface,
-                frame,
-                i,
-                j,
-                weight
-            );
-            const std::array<nurbs_interval::Interval, 2> val = transverse(h, frame);
-            const double margin = tolerance * weight;
-            const nurbs_interval::Interval fwd =
-                nurbs_interval::Interval(frame.sign) * h[frame.dominant];
-            behind = behind && fwd.hi < -margin;
-            side = {
-                side[0] && val[0].lo > margin,
-                side[1] && val[0].hi < -margin,
-                side[2] && val[1].lo > margin,
-                side[3] && val[1].hi < -margin
-            };
-            mid0 += std::midpoint(val[0].lo, val[0].hi);
-            mid1 += std::midpoint(val[1].lo, val[1].hi);
+            const SeenControl& control = seen.at(i, j);
+            mid0 += std::midpoint(control.across[0].lo, control.across[0].hi);
+            mid1 += std::midpoint(control.across[1].lo, control.across[1].hi);
         }
     }
-
-    if (behind || side[0] || side[1] || side[2] || side[3])
-        return true;
 
     const double len = std::hypot(mid0, mid1);
     if (!(len > 0.0) || !std::isfinite(len))
@@ -398,18 +454,11 @@ bool cleared(
     const double ay = mid1 / len;
     for (int i = i0; i < i1; ++i) {
         for (int j = j0; j < j1; ++j) {
-            double weight = 1.0;
-            const nurbs_interval::Homogeneous h = shifted_homogeneous_cv(
-                surface,
-                frame,
-                i,
-                j,
-                weight
-            );
-            const std::array<nurbs_interval::Interval, 2> val = transverse(h, frame);
+            const SeenControl& control = seen.at(i, j);
             const nurbs_interval::Interval proj =
-                nurbs_interval::Interval(ax) * val[0] + nurbs_interval::Interval(ay) * val[1];
-            if (!(proj.lo > 2.0 * tolerance * weight))
+                nurbs_interval::Interval(ax) * control.across[0] +
+                nurbs_interval::Interval(ay) * control.across[1];
+            if (!(proj.lo > 2.0 * tolerance * control.weight))
                 return false;
         }
     }
@@ -2371,7 +2420,8 @@ std::vector<Cell> collect_initial_cells(
     const Frame& frame,
     double tolerance,
     const std::array<std::vector<double>, 2>& spans,
-    const nurbs_implicit::Patches& patches
+    const nurbs_implicit::Patches& patches,
+    const SeenControls& seen
 ) {
     std::vector<Cell> work;
     for (std::size_t i = 1; i < spans[0].size(); ++i) {
@@ -2389,8 +2439,7 @@ std::vector<Cell> collect_initial_cells(
                 std::midpoint(spans[1][j - 1], spans[1][j])
             );
             if (cleared(
-                    surface,
-                    frame,
+                    seen,
                     tolerance,
                     u0,
                     u0 + surface.order(0),
@@ -2575,9 +2624,9 @@ Result intersect(
         spans[1].back()
     };
     const Frame frame = make_frame(origin, direction, spans);
+    const SeenControls seen = see_controls(surface, frame, tolerance);
     if (cleared(
-            surface,
-            frame,
+            seen,
             tolerance,
             0,
             surface.cv_count(0),
@@ -2613,7 +2662,8 @@ Result intersect(
         frame,
         tolerance,
         spans,
-        patches
+        patches,
+        seen
     );
     std::vector<Chart> charts;
 

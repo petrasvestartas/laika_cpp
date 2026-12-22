@@ -982,6 +982,41 @@ MINI_TEST("Surface Ray", "Disjoint Spans Clear The Ray Without Blossoming") {
     MINI_CHECK(hit.cells < 20);
 }
 
+MINI_TEST("Surface Ray", "Many Spans Seen Once Along Each Ray") {
+    NurbsSurface dome = plane();
+
+    MINI_CHECK(dome.increase_degree(0, 4) && dome.increase_degree(1, 4));
+
+    for (int dir = 0; dir < 2; ++dir) {
+        const std::pair<double, double> domain = dome.domain(dir);
+        const double step = (domain.second - domain.first) / 40.0;
+
+        for (int k = 1; k < 40; ++k)
+            MINI_CHECK(dome.insert_nurbsknot(dir, domain.first + step * k, 1));
+    }
+
+    for (int i = 0; i < dome.cv_count(0); ++i)
+        for (int j = 0; j < dome.cv_count(1); ++j) {
+            const Point p = dome.get_cv(i, j);
+            MINI_CHECK(dome.set_cv(i, j, {p[0], p[1], 0.2 * (p[0] * p[0] + p[1] * p[1])}));
+        }
+
+    for (int k = 0; k < 12; ++k) {
+        const Point low(0.7 * std::sin(k + 0.3), 0.7 * std::cos(2.0 * k), -1.0);
+        const surface_ray::Result up = surface_ray::intersect(dome, low, {0, 0, 1});
+        const surface_ray::Result down = surface_ray::intersect(dome, low, {0, 0, -1});
+        const surface_ray::Result past = surface_ray::intersect(dome, low, {1, 0, 0});
+
+        MINI_CHECK(up.complete && up.roots.size() == 1);
+        MINI_CHECK(down.complete && down.roots.empty() && down.cells == 0);
+        MINI_CHECK(past.complete && past.roots.empty() && past.cells == 0);
+
+        const Point hit = dome.point_at(up.roots[0].u, up.roots[0].v);
+
+        MINI_CHECK(std::hypot(hit[0] - low[0], hit[1] - low[1]) < 1e-9);
+    }
+}
+
 MINI_TEST("Surface Ray", "Thread Flank Of Many High Degree Spans") {
     constexpr int count = 290;
     std::vector<double> knots(10, 0.0);
