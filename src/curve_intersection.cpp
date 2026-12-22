@@ -1085,8 +1085,8 @@ bool difference_bounds(
     return true;
 }
 
-/// Bound the whole normalized correspondence, retaining a common range rather than one point.
-bool certified_parameter_range(const Pair& pair, double tolerance, bool reverse) {
+/// Test whether Bernstein difference bounds certify two end-aligned weighted curves within tolerance.
+bool coefficients_within(const Pair& pair, double tolerance, bool reverse) {
 
     const Point point = pair.a.get_cv(0);
     const std::array<double, 3> origin = {point[0], point[1], point[2]};
@@ -1128,6 +1128,62 @@ bool certified_parameter_range(const Pair& pair, double tolerance, bool reverse)
 
     return nurbs_interval::finite(squared) && nurbs_interval::finite(limit) &&
         squared.hi <= limit.lo;
+}
+
+/// Certify full-domain coincidence directly or by halving up to four levels when bounds overshoot.
+bool certified_parameter_range(const Pair& pair, double tolerance, bool reverse) {
+
+    std::vector<std::pair<Pair, int>> stack;
+    stack.emplace_back(pair, 0);
+
+    for (int step = 0; step < 64 && !stack.empty(); ++step) {
+        const Pair current = std::move(stack.back().first);
+        const int depth = stack.back().second;
+        stack.pop_back();
+
+        if (coefficients_within(current, tolerance, reverse))
+            continue;
+
+        if (depth >= 4)
+            return false;
+
+        const double a0 = current.a.domain_start();
+        const double a1 = current.a.domain_end();
+        const double b0 = current.b.domain_start();
+        const double b1 = current.b.domain_end();
+        const double middle = 0.5 * (a0 + a1);
+        const Point at = current.a.point_at(middle);
+        const double split = closest_parameter(current.b, at);
+
+        if (!(middle > a0 && middle < a1) || !(split > b0 && split < b1))
+            return false;
+
+        if (xyz(at).distance(current.b.point(split)) > tolerance)
+            return false;
+
+        double before_lo = b0;
+        double before_hi = split;
+        double after_lo = split;
+        double after_hi = b1;
+
+        if (reverse) {
+            before_lo = split;
+            before_hi = b1;
+            after_lo = b0;
+            after_hi = split;
+        }
+
+        stack.emplace_back(
+            Pair{interval(current.a, middle, a1), interval(current.b, after_lo, after_hi)},
+            depth + 1
+        );
+        stack.emplace_back(
+            Pair{interval(current.a, a0, middle), interval(current.b, before_lo, before_hi)},
+            depth + 1
+        );
+    }
+
+    return stack.empty();
 }
 
 /// Whether the range is finite, longer than rounding and inside both domains.

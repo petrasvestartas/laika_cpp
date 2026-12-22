@@ -8,6 +8,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 using namespace laika_cpp::mini_test;
 
@@ -1703,5 +1704,44 @@ MINI_TEST("CurveIntersection", "Two Arcs Of One Circle Written Apart") {
         MINI_CHECK(std::abs(shared.a1 - 0.9207369529960578) < 1e-9);
         MINI_CHECK(std::abs(shared.b1 - 0.9207369529960578) < 1e-9);
     }
+}
+
+MINI_TEST("CurveIntersection", "A Dense Cubic Along A High Degree Curve Overlaps It Whole") {
+    std::vector<Point> controls;
+
+    for (int i = 0; i <= 8; ++i) {
+        const double angle = 0.4 * i;
+        controls.push_back(Point(2.0 * std::cos(angle), 2.0 * std::sin(angle), 0.15 * i * i));
+    }
+
+    const NurbsCurve edge = NurbsCurve::create(false, 8, controls);
+    std::vector<Point> samples;
+    const std::pair<double, double> domain = edge.domain();
+
+    for (int i = 0; i <= 400; ++i)
+        samples.push_back(edge.point_at(domain.first + (domain.second - domain.first) * i / 400.0));
+
+    const NurbsCurve section = NurbsCurve::create_interpolated(samples);
+
+    MINI_CHECK(edge.is_valid());
+    MINI_CHECK(section.is_valid());
+    MINI_CHECK(section.cv_count() > 400);
+
+    const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    const curve_intersection::Result result = curve_intersection::intersect(section, edge, 1e-6);
+    const std::chrono::steady_clock::duration taken = std::chrono::steady_clock::now() - t0;
+    const double ms = std::chrono::duration<double, std::milli>(taken).count();
+
+    MINI_CHECK(result.complete);
+    MINI_CHECK(!result.overlaps.empty());
+    MINI_CHECK(result.points.size() <= 2);
+    MINI_CHECK(ms < 1000.0);
+
+    double covered = 0.0;
+
+    for (const curve_intersection::Overlap& shared : result.overlaps)
+        covered += shared.a1 - shared.a0;
+
+    MINI_CHECK(std::abs(covered - (section.domain_end() - section.domain_start())) < 1e-6);
 }
 }
