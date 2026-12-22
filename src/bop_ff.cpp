@@ -2513,7 +2513,7 @@ bool on_step(
     if (gap <= near && !(to.own && close))
         return true;
 
-    if (to.own && close && gap <= 2 * c.tol)
+    if (to.own && close && gap <= std::min(2 * c.tol, 0.25 * to.reach))
         return true;
 
     if (!close)
@@ -2526,7 +2526,7 @@ bool on_step(
     if (!to.own)
         return off <= near;
 
-    if (off <= 2 * c.tol + 1e-3 * length)
+    if (off <= std::min(2 * c.tol + 1e-3 * length, near))
         return true;
 
     if (!(std::min(gap, off) <= near))
@@ -2541,7 +2541,7 @@ bool on_step(
         f,
         at
     ))
-        return (at.p - p).length() <= 2 * c.tol;
+        return (at.p - p).length() <= std::min(2 * c.tol, 0.25 * to.reach);
 
     return gap <= near;
 }
@@ -4379,7 +4379,12 @@ struct Marcher {
     }
 
     /// Whether the point at a share of the length of a walk lies on a line already walked.
-    bool known(const std::vector<Node>& nodes, const std::vector<double>& at, double share) const {
+    bool known(
+        const std::vector<Node>& nodes,
+        const std::vector<double>& at,
+        double share,
+        bool exact
+    ) const {
 
         const double length = share * at.back();
         const size_t i = std::lower_bound(at.begin() + 1, at.end() - 1, length) - at.begin();
@@ -4396,12 +4401,12 @@ struct Marcher {
             c,
             lines,
             mid.p,
-            {at.back(), false}
+            {at.back(), exact}
         );
     }
 
     /// Walk from a place both ways and keep the line unless it is known.
-    void walk_from(const Start& start) {
+    void walk_from(const Start& start, bool exact) {
 
         std::vector<Node> forward = {start.node};
         std::vector<Node> backward = {start.node};
@@ -4433,8 +4438,21 @@ struct Marcher {
         for (size_t i = 1; i < nodes.size(); ++i)
             at.push_back(at.back() + (nodes[i].p - nodes[i - 1].p).length());
 
-        if (!(at.back() > 0.0) || (known(nodes, at, 0.5) && known(nodes, at, 0.25)))
+        if (!(at.back() > 0.0) ||
+            (known(
+                nodes,
+                at,
+                0.5,
+                exact
+            ) &&
+                known(
+                    nodes,
+                    at,
+                    0.25,
+                    exact
+                ))) {
             return;
+        }
 
         const bool bridge = ahead.stop == Stop::Exit && (!start.both || behind.stop == Stop::Exit);
         lines.push_back({std::move(nodes), {}, bridge});
@@ -4537,7 +4555,7 @@ void march(const Context& c, const std::vector<Seed>& found, Result& result) {
         while (!marcher.queue.empty() && marcher.lines.size() < 512) {
             const Start start = marcher.queue.back();
             marcher.queue.pop_back();
-            marcher.walk_from(start);
+            marcher.walk_from(start, seed.sine >= 1e-3);
         }
     }
 

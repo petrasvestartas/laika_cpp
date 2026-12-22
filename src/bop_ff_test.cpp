@@ -3608,3 +3608,57 @@ MINI_TEST("Bop FF", "Walk Along Waves Of High Degree With Refused Steps") {
     MINI_CHECK(missed.curves.empty());
     MINI_CHECK(missed.points.empty());
 }
+
+/// Two lines 0.1 apart across a trough 30 wide are both drawn despite 1/20 walk-step proximity.
+MINI_TEST("Bop FF", "Two Branches Nearer Than The Walk Steps Tell Are Both Drawn") {
+    std::vector<Point> trough_pts;
+    std::vector<Point> sheet_pts;
+
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            double height = 225.0;
+
+            if (j == 1) {
+                height = -225.0;
+            }
+
+            trough_pts.push_back(Point(15.0 * i, 15.0 * (j - 1), 0.1 * (height - 0.0025)));
+            sheet_pts.push_back(Point(15.0 * i, 15.0 * (j - 1), 0.0));
+        }
+    }
+
+    const BRep trough = patch(
+        NurbsSurface::create(
+            false,
+            false,
+            2,
+            2,
+            3,
+            3,
+            trough_pts
+        )
+    );
+    const BRep sheet = patch(
+        NurbsSurface::create(
+            false,
+            false,
+            2,
+            2,
+            3,
+            3,
+            sheet_pts
+        )
+    );
+    const bop_ff::Result r = bop_ff::intersect(
+        trough,
+        0,
+        sheet,
+        0,
+        1e-7
+    );
+
+    MINI_CHECK(r.curves.size() == 2);
+    MINI_CHECK(!r.unwalked);
+    MINI_CHECK(nearest_on_curves(r, Point(15, 0.05, 0)) <= 1e-6);
+    MINI_CHECK(nearest_on_curves(r, Point(15, -0.05, 0)) <= 1e-6);
+}
