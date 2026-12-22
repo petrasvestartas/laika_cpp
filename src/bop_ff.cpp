@@ -1257,6 +1257,32 @@ Residue residue(const Context& c, const std::array<double, 4>& x, const Constrai
     return at;
 }
 
+/// A pair of parameters measured by residue() and what it gave there.
+struct Measured {
+    std::array<double, 4> x{}; // Parameters on both surfaces.
+    Residue at{}; // Residue there.
+    bool valid = false; // Whether x has been measured.
+};
+
+/// Measure a point unless it is the one measured last.
+const Residue& measure(
+    const Context& c,
+    const std::array<double, 4>& x,
+    const Constraint& con,
+    Measured& last
+) {
+
+    if (last.valid && last.x == x) {
+        return last.at;
+    }
+
+    last.x = x;
+    last.at = residue(c, x, con);
+    last.valid = true;
+
+    return last.at;
+}
+
 /// Solve four linear equations by elimination, false where they are singular.
 bool solve(std::array<std::array<double, 5>, 4>& m, std::array<double, 4>& out) {
 
@@ -1316,7 +1342,7 @@ struct NormalEquations {
 };
 
 /// Parameters moved by a step into the boxes.
-std::array<double, 4> stepped(
+std::array<double, 4> stepped_into(
     const Context& c,
     const std::array<double, 4>& x,
     const std::array<double, 4>& dx,
@@ -1339,6 +1365,8 @@ struct Corrector {
     double lambda = 1e-9; // Damping.
     std::array<bool, 4> held{}; // Parameters held at their bounds in this step.
     std::array<double, 4> dx{}; // The step.
+    Measured stepped{}; // Last trial step measured.
+    Measured bent{}; // Last return-to-floor step measured.
 
     /// Whether the residue is rounding.
     bool settled() const {
@@ -1392,7 +1420,7 @@ struct Corrector {
     }
 
     /// Bring a step that bent off a curved tangent valley back to its floor.
-    void return_to_floor(std::array<double, 4>& y, Residue& next) const {
+    void return_to_floor(std::array<double, 4>& y, Residue& next) {
 
         if (!(at.sine() < 0.1))
             return;
@@ -1434,13 +1462,18 @@ struct Corrector {
         if (!solve(n.m, back))
             return;
 
-        const std::array<double, 4> z = stepped(
+        const std::array<double, 4> z = stepped_into(
             c,
             y,
             back,
             wrap
         );
-        const Residue third = residue(c, z, con);
+        const Residue& third = measure(
+            c,
+            z,
+            con,
+            bent
+        );
 
         if (third.norm < at.norm) {
             y = z;
@@ -1475,13 +1508,23 @@ struct Corrector {
             return !settled();
         }
 
-        std::array<double, 4> y = stepped(
+        std::array<double, 4> y = stepped_into(
             c,
             x,
             dx,
             wrap
         );
-        Residue next = residue(c, y, con);
+
+        if (y == x) {
+            stepped = {x, at, true};
+        }
+
+        Residue next = measure(
+            c,
+            y,
+            con,
+            stepped
+        );
 
         if (next.norm >= at.norm && lambda <= 1e-5 && at.gap <= 1e-2 * c.size)
             return_to_floor(y, next);

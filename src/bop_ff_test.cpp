@@ -3547,3 +3547,64 @@ MINI_TEST("Bop FF", "High Degree Multi Turn Thread Flank Runout") {
         ) <= 1.0
     );
 }
+
+MINI_TEST("Bop FF", "Walk Along Waves Of High Degree With Refused Steps") {
+    std::vector<Point> waves;
+
+    for (int i = 0; i < 6; ++i) {
+        for (int j = 0; j < 24; ++j) {
+            waves.push_back(Point(i, 0.5 * j, 0.4 * std::sin(0.9 * j) * std::cos(0.5 * i)));
+        }
+    }
+
+    const NurbsSurface wavy = NurbsSurface::create(
+        false,
+        false,
+        2,
+        10,
+        6,
+        24,
+        waves
+    );
+    const NurbsSurface level = NurbsSurface::create(
+        false,
+        false,
+        1,
+        1,
+        2,
+        2,
+        {{-1, -1, 0.01}, {-1, 13, 0.02}, {6, -1, 0.02}, {6, 13, 0.01}}
+    );
+    const BRep a = patch(wavy);
+    const BRep b = patch(level);
+    const BRep above = patch(level.transformed(Xform::translation(0.0, 0.0, 0.5)));
+    const bop_ff::Result found = bop_ff::intersect(
+        a,
+        0,
+        b,
+        0,
+        1e-7
+    );
+    const bop_ff::Result missed = bop_ff::intersect(
+        a,
+        0,
+        above,
+        0,
+        1e-7
+    );
+    const double fit = worst_fit(
+        a,
+        0,
+        b,
+        0,
+        found
+    );
+
+    MINI_CHECK(!found.same_domain);
+    MINI_CHECK(!found.unwalked);
+    MINI_CHECK(found.curves.size() > 2);
+    MINI_CHECK(fit <= 1.0);
+    MINI_CHECK(!missed.same_domain);
+    MINI_CHECK(missed.curves.empty());
+    MINI_CHECK(missed.points.empty());
+}
