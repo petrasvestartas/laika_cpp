@@ -18,7 +18,7 @@ class NurbsSurfaceTrimmed;
 
 namespace laika_cpp {
 
-/// Trim wires of one face as UV polygons, optional 3D points per loop vertex shared bit for bit with the neighbouring face, and interior UV seeds.
+/// Trim wires of one face as UV polygons, with optional shared 3D points and interior UV seeds.
 struct TrimLoops {
     std::vector<std::vector<Point>> uv; // UV polygon per loop.
     std::vector<std::vector<Point>> xyz; // 3D point per loop vertex, empty when not shared.
@@ -68,14 +68,14 @@ public:
     /// Planar surface fitted to a closed 3D boundary, the boundary projected as the outer loop.
     static NurbsSurfaceTrimmed create_planar(const NurbsCurve& boundary);
 
-    /// One trimmed face per region of the UV domain carved by the pcurves (x=u, y=v, z=0); dangling cutters are discarded.
+    /// One face per region of the UV domain carved by the pcurves; dangling cutters are discarded.
     static std::vector<NurbsSurfaceTrimmed> split_by_uv_curves(
         const NurbsSurface& srf,
         const std::vector<NurbsCurve>& pcurves,
         double tolerance = 0.0
     );
 
-    /// One trimmed face per non-empty region carved by the planes (all 2^K sign combinations).
+    /// One face per non-empty region carved by the planes, over all their sign combinations.
     static std::vector<NurbsSurfaceTrimmed> split_by_planes(
         const NurbsSurface& srf,
         const std::vector<std::pair<Point, Vector>>& planes
@@ -176,19 +176,24 @@ public:
     /// Return mesh_q at 20 degrees and a chord factor of 0.005.
     Mesh mesh() const;
 
-    /// Deflection-refined constrained Delaunay of the trim loops: angular bound in degrees, chord factor as a fraction of the bbox diagonal.
+    /// Mesh within an angle in degrees and a chord factor, a fraction of the box diagonal.
     Mesh mesh_q(double max_angle_deg, double chord_factor) const;
 
-    /// Mesh sampled loops (outer first, then holes) keeping every loop vertex, tagged boundary/{loop}/{sample}; knot crossings add boundary_interval/{loop}/{segment}; empty mesh on invalid input.
+    /// Mesh sampled loops, outer first, every loop vertex kept and tagged; empty when invalid.
     Mesh mesh_loops(const TrimLoops& loops, double max_angle_deg, double chord_factor) const;
 
-    /// Interior knots of full multiplicity across which the surface normal turns, per direction: the lines a mesh must hold.
+    /// Interior knots per direction across which the surface normal turns, which a mesh must hold.
     static std::array<std::vector<double>, 2> crease_knots(const NurbsSurface& surface);
 
-    /// Mesh of the half (S-q0).n <= 0: span-adaptive grid, marching-squares clip with Newton-refined crossings, seams welded.
-    Mesh mesh_by_plane(const Point& q0, const Vector& normal, double max_angle_deg, double chord_factor) const;
+    /// Mesh of the part of the surface behind a plane, its seams welded.
+    Mesh mesh_by_plane(
+        const Point& q0,
+        const Vector& normal,
+        double max_angle_deg,
+        double chord_factor
+    ) const;
 
-    /// Mesh of the region inside every half-space (S-q).n <= 0: triangle soup clipped plane by plane, seams welded.
+    /// Mesh of the part of the surface behind every plane, its seams welded.
     Mesh mesh_by_planes(
         const std::vector<std::pair<Point, Vector>>& planes,
         double max_angle_deg,
@@ -254,14 +259,14 @@ private:
     /// Copy every field but the guid.
     void deep_copy_from(const NurbsSurfaceTrimmed& src);
 
-    /// Return the diagonal of the control-point box, the scale every deflection tolerance is a fraction of.
+    /// Return the diagonal of the control-point box, the scale of every deflection.
     double bbox_diagonal() const;
 
-    /// UV polygon of a trim loop: control points or samples, each edge split until its 3D chord is within deflection.
+    /// UV polygon of a trim loop, split until each 3D chord is within the deflection.
     std::vector<Point> discretize_loop(const NurbsCurve& crv, double deflection) const;
 
-    /// Constrained Delaunay of the loops in UV, refined, trimmed, lifted and welded: the one body mesh_q and mesh_loops share.
+    /// Constrained Delaunay mesh of the loops in UV, refined, trimmed, lifted and welded.
     Mesh triangulate(const TrimLoops& loops, double max_angle_deg, double chord_factor) const;
 };
 
-} // namespace laika_cpp
+}
