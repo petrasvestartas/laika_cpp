@@ -2233,10 +2233,16 @@ bool split_bulging_chords(const BRep& b, int fi, const std::vector<bool>& cdt, E
 
     const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
 
-    for (const Chord& c : chords) {
-        const std::vector<BRepRef> faces = b.edge_faces(c.edge);
+    std::set<int> held;
 
-        if (b.m_edges[c.edge].degenerated || std::any_of(faces.begin(), faces.end(), [&](const BRepRef& use) { return !cdt[use.index]; }))
+    for (int other = 0; other < b.face_count(); ++other)
+        if (!cdt[other])
+            for (const BRepRef& wire : b.m_faces[other].wires)
+                for (const BRepRef& er : b.wire_edges(wire))
+                    held.insert(er.index);
+
+    for (const Chord& c : chords) {
+        if (b.m_edges[c.edge].degenerated || held.count(c.edge))
             continue;
 
         // a straight chord still takes a point lying on it, which the CDT would split it at
@@ -4134,14 +4140,11 @@ std::vector<BRepRef> BRep::edge_faces(int edge_index) const {
 
     std::vector<BRepRef> out;
 
-    for (int fi = 0; fi < (int)m_faces.size(); ++fi) {
-        const BRepOrientation fo = face_orientation(fi);
-
+    for (int fi = 0; fi < static_cast<int>(m_faces.size()); ++fi)
         for (const BRepRef& wr : m_faces[fi].wires)
             for (const BRepRef& er : wire_edges(wr))
                 if (er.index == edge_index)
-                    out.push_back({fi, brep_compose(fo, er.orientation)});
-    }
+                    out.push_back({fi, brep_compose(face_orientation(fi), er.orientation)});
 
     return out;
 }
