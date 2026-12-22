@@ -169,6 +169,7 @@ static double curve_newton(
         if (std::abs(dt_step) > (t1 - t0) * 0.5)
             dt_step = std::copysign((t1 - t0) * 0.5, dt_step);
 
+        const double before = t;
         t += dt_step;
 
         if (t < t0)
@@ -177,7 +178,7 @@ static double curve_newton(
         if (t > t1)
             t = t1;
 
-        if (std::abs(dt_step) < step_tolerance)
+        if (std::abs(dt_step) < step_tolerance || t == before)
             break;
     }
 
@@ -434,10 +435,14 @@ static std::pair<double, double> surface_newton(
         if (std::abs(dv_step) > max_step_v)
             dv_step = std::copysign(max_step_v, dv_step);
 
+        const std::pair<double, double> before{u, v};
         u = std::max(u0, std::min(u1, u - du_step));
         v = std::max(v0, std::min(v1, v - dv_step));
 
         if (std::abs(du_step) < step_tol_u && std::abs(dv_step) < step_tol_v)
+            break;
+
+        if (u == before.first && v == before.second)
             break;
     }
 
@@ -1515,6 +1520,10 @@ std::tuple<double, double, double> Closest::curve_curve(
     double u = 0.0;
     double v = 0.0;
     std::tie(u, v) = curve_curve_seed(curve0, curve1);
+    std::pair<double, double> before{
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::quiet_NaN()
+    };
 
     for (int iter = 0; iter < 64; iter++) {
         std::array<xyz, 3> e0;
@@ -1555,11 +1564,17 @@ std::tuple<double, double, double> Closest::curve_curve(
         if (std::abs(dv) > (v1 - v0) * 0.5)
             dv = std::copysign((v1 - v0) * 0.5, dv);
 
+        const std::pair<double, double> here{u, v};
         u = std::min(std::max(u + du, u0), u1);
         v = std::min(std::max(v + dv, v0), v1);
 
-        if (std::max(std::abs(du), std::abs(dv)) < 1e-13)
+        if (std::max(std::abs(du), std::abs(dv)) < 1e-13 || (u == here.first && v == here.second))
             break;
+
+        if (u == before.first && v == before.second)
+            iter += (63 - iter) / 2 * 2;
+
+        before = here;
     }
 
     const double dist = curve0.point(u).distance(curve1.point(v));

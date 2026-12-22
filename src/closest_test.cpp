@@ -116,6 +116,28 @@ MINI_TEST("Closest", "Curve Curve") {
     MINI_CHECK(TOLERANCE.is_close(p0.distance(p1), dist));
 }
 
+MINI_TEST("Closest", "Curve Curve Held At An End Or Swinging At A Kink") {
+    const NurbsCurve line = NurbsCurve::create(false, 1, {{0, 0, 0}, {1, 0, 0}});
+    const NurbsCurve arc = NurbsCurve::create(false, 2, {{2, 1, 0}, {1.5, 0, 0}, {2, -1, 0}});
+    double u = 0.0;
+    double v = 0.0;
+    double dist = 0.0;
+    std::tie(u, v, dist) = Closest::curve_curve(line, arc);
+
+    MINI_CHECK(u == line.domain_end());
+    MINI_CHECK(TOLERANCE.is_close(dist, 0.75));
+    MINI_CHECK(arc.point_at(v).distance(Point(1.75, 0, 0)) < 1e-9);
+
+    const NurbsCurve kinked = NurbsCurve::create(false, 1, {{-1, 1, 0}, {0, 0, 0}, {1, 1, 0}});
+    const NurbsCurve below = NurbsCurve::create(false, 1, {{-1.5, -1, 0}, {1.5, -1, 0}});
+    std::tie(u, v, dist) = Closest::curve_curve(kinked, below);
+
+    MINI_CHECK(kinked.point_at(u).distance(Point(0, 0, 0)) < 1e-9);
+    MINI_CHECK(dist > 1.0 - 1e-12);
+    MINI_CHECK(dist < 1.2);
+    MINI_CHECK(std::abs(kinked.point_at(u).distance(below.point_at(v)) - dist) < 1e-12);
+}
+
 MINI_TEST("Closest", "Line Point") {
     // using laika_cpp::Closest;
     // using laika_cpp::Line;
