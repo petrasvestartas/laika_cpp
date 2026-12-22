@@ -3632,3 +3632,29 @@ MINI_TEST("BRep BOP", "Section Beside An Edge Of One Of Its Faces Is Not That Ed
 
     MINI_CHECK(results_hold(block, other, 91.441110, 35.009520));
 }
+
+/// PutPavesOnCurve: the rims of a round and a freeform wall pass 1.3e-6 apart at the end of the walls' section, which holds both.
+MINI_TEST("BRep BOP", "Rims That Cross At The Corner Of A Section Miss None") {
+
+    const double gap = 1.3e-6;
+    const double slope = 0.08;
+    const BRep round = BRep::create_cylinder(9, 4).transformed(Xform::translation(0, 0, -4) * Xform::rotation_z(90, true));
+    const std::vector<Point> rim = {
+        Point(9.6, -3, -3 * slope - gap),
+        Point(9.3, -1, -slope - gap),
+        Point(8.7, 1, slope - gap),
+        Point(8.4, 3, 3 * slope - gap)
+    };
+    const Point far(20, 3, 3 * slope - gap);
+    const Point near(20, -3, -3 * slope - gap);
+    const std::vector<Curve> outline = {
+        Curve(NurbsCurve::create(false, 3, rim)),
+        Curve::line(rim.back(), far),
+        Curve::line(far, near),
+        Curve::line(near, rim.front())
+    };
+    const BRep block = brep_sweep::extrude(brep_sweep::face(outline), Vector(0, 0, -3));
+    const bop::DS ds = bop::fill(round, block, 1e-7);
+
+    MINI_CHECK(ds.log.empty());
+}

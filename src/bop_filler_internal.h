@@ -228,6 +228,7 @@ struct Filler {
     void split_block(int b, int v);
     void perform_ff();
     void join_pieces(int ia, int ib, size_t first);
+    bool beside_pave(size_t first, int v) const;
     std::vector<int> missed_sections(int ia, int ib, size_t first);
     void same_domain_in_blocks(int target, int source);
     std::vector<int> loops(const std::vector<bop_ff::Curve>& curves) const;

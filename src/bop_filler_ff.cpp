@@ -204,6 +204,23 @@ void Filler::join_pieces(int ia, int ib, size_t first) {
         }
 }
 
+/// Whether a vertex lies within a section's tolerance of one of its paves, among the sections from `first` on.
+bool Filler::beside_pave(size_t first, int v) const {
+
+    for (size_t k = first; k < ds.curves.size(); ++k) {
+        const Section& section = ds.curves[k];
+
+        for (const Pave& pave : section.paves) {
+            const double apart = at(pave.vertex).distance(at(v));
+
+            if (apart <= tol(v) + section.tolerance)
+                return true;
+        }
+    }
+
+    return false;
+}
+
 /// The vertices both faces hold, where an edge of one crosses the other, that lie on no section of the pair and on no edge they share
 std::vector<int> Filler::missed_sections(int ia, int ib, size_t first) {
     std::vector<int> va = face_vertices(ds.faces[ia]), vb = face_vertices(ds.faces[ib]), both, used;
@@ -225,7 +242,7 @@ std::vector<int> Filler::missed_sections(int ia, int ib, size_t first) {
     };
     std::vector<int> missed;
     for (int v : both)
-        if (ds.vertices[v].reach > 0.0 && std::find(used.begin(), used.end(), v) == used.end() && !(on_boundary(ia, v) && on_boundary(ib, v)))
+        if (ds.vertices[v].reach > 0.0 && std::find(used.begin(), used.end(), v) == used.end() && !(on_boundary(ia, v) && on_boundary(ib, v)) && !beside_pave(first, v))
             missed.push_back(v);
     return missed;
 }
