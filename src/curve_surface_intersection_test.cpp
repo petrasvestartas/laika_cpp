@@ -1200,4 +1200,28 @@ MINI_TEST("Curve Surface Native", "Transverse Crossing On Graph Surface Past Zer
     MINI_CHECK(curve.point_at(hit.t).distance(surface.point_at(hit.u, hit.v)) < 1e-10);
 }
 
+MINI_TEST("Curve Surface Native", "A Line Meets A Twisted Patch Twice") {
+    const NurbsSurface saddle = NurbsSurface::create(
+        false,
+        false,
+        1,
+        1,
+        2,
+        2,
+        {{-1, -1, 1}, {-1, 1, -1}, {1, -1, -1}, {1, 1, 1}}
+    );
+    const NurbsCurve line = NurbsCurve::create(false, 1, {{-1, -1, 0.25}, {1, 1, 0.25}});
+    const curve_surface_intersection::Result result = curve_surface_intersection::intersect(line, saddle, 1e-7);
+
+    MINI_CHECK(result.complete);
+    MINI_CHECK(result.overlaps.empty());
+    MINI_CHECK(result.points.size() == 2);
+
+    for (const curve_surface_intersection::Hit& hit : result.points) {
+        const Point expected(std::copysign(0.5, hit.u - 0.5), std::copysign(0.5, hit.v - 0.5), 0.25);
+
+        MINI_CHECK(saddle.point_at(hit.u, hit.v).distance(expected) < 1e-10);
+    }
+}
+
 } // namespace laika_cpp

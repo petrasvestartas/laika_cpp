@@ -1484,29 +1484,42 @@ bool subdivide(const Part& part, int direction, std::vector<Part>& work) {
     return true;
 }
 
-// Control points within tolerance of the chord, and of the bilinear patch over the corners.
+/// Whether curve and surface controls lie within tolerance of a chord and a planar bilinear patch.
 bool flat_part(const Part& part, double tolerance) {
     const Point a = part.curve.point_at_start();
     const Vector chord = part.curve.point_at_end() - a;
     const double length2 = chord.dot(chord);
+
     for (int i = 0; i < part.curve.cv_count(); ++i) {
         const Point p = part.curve.get_cv(i);
         const double t = length2 > 0.0 ? std::clamp((p - a).dot(chord) / length2, 0.0, 1.0) : 0.0;
+
         if (p.distance(a + chord * t) > tolerance)
             return false;
     }
-    const int nu = part.surface.cv_count(0), nv = part.surface.cv_count(1);
-    const Point p00 = part.surface.get_cv(0, 0), p10 = part.surface.get_cv(nu - 1, 0);
-    const Point p01 = part.surface.get_cv(0, nv - 1), p11 = part.surface.get_cv(nu - 1, nv - 1);
+
+    const int nu = part.surface.cv_count(0);
+    const int nv = part.surface.cv_count(1);
+    const Point p00 = part.surface.get_cv(0, 0);
+    const Point p10 = part.surface.get_cv(nu - 1, 0);
+    const Point p01 = part.surface.get_cv(0, nv - 1);
+    const Point p11 = part.surface.get_cv(nu - 1, nv - 1);
+    const Vector across = (p11 - p00).cross(p01 - p10);
+
+    if (std::abs((p10 - p00).dot(across)) > tolerance * across.magnitude())
+        return false;
+
     for (int i = 0; i < nu; ++i)
         for (int j = 0; j < nv; ++j) {
             const double s = nu > 1 ? static_cast<double>(i) / (nu - 1) : 0.0;
             const double t = nv > 1 ? static_cast<double>(j) / (nv - 1) : 0.0;
             const Point low = p00 + (p10 - p00) * s;
             const Point high = p01 + (p11 - p01) * s;
+
             if (part.surface.get_cv(i, j).distance(low + (high - low) * t) > tolerance)
                 return false;
         }
+
     return true;
 }
 
