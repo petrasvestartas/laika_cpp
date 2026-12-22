@@ -2897,6 +2897,36 @@ MINI_TEST("BRep BOP", "Boxes With A Cap Off Its Rim") {
     }
 }
 
+MINI_TEST("BRep BOP", "Body Running Through Itself Turned In Itself") {
+    const Polyline contour({
+        {0, 0, 0},
+        {5, 0, 0},
+        {5, 0, 5},
+        {2, 0, 5},
+        {6, 0, 3},
+        {6, 0, 8},
+        {0, 0, 8},
+        {0, 0, 0}
+    });
+    const BRep profile = BRep::from_polylines({contour});
+    const BRep body = brep_sweep::revolve(profile, {0, 0, 0}, {0, 0, 1});
+    const BRep turned = body.transformed(Xform::rotation_z(30, true));
+
+    for (bop::Operation operation : {bop::Operation::Difference, bop::Operation::ReverseDifference, bop::Operation::Xor}) {
+        bop::Report report;
+        const BRep empty = bop::apply(
+            body,
+            turned,
+            operation,
+            1e-7,
+            &report
+        );
+
+        MINI_CHECK(empty.face_count() == 0);
+        MINI_CHECK(report.failure.empty());
+    }
+}
+
 MINI_TEST("BRep BOP", "Round Body Turned In Itself") {
     // Round within a few 1e-6, so that the rims weave about each other: each stretch they share holds one vertex, however long, and a piece is one edge of both where more than half of it lies on the other.
     for (const auto& [out, turn] : {std::pair{1e-6, 20.0}, std::pair{4e-6, 5.0}}) {

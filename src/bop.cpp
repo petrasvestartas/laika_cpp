@@ -1357,8 +1357,18 @@ bool solids_only(const BRep& b) {
 
 void check_empty_result(const BRep& a, const BRep& b, Operation operation, const DS& ds, const Builder& builder, Report& out) {
     bool crossed = operation == Operation::Union;
+
     for (const std::string& line : out.log)
         crossed = crossed || line.rfind("face split:", 0) == 0 || line.rfind("FF incomplete:", 0) == 0;
+
+    bool all_twinned = !builder.pieces.empty();
+
+    for (const Piece& piece : builder.pieces)
+        if (piece.twin < 0)
+            all_twinned = false;
+
+    if (!crossed && operation != Operation::Intersection && all_twinned)
+        return;
     if (!crossed && !a.m_solids.empty() && !b.m_solids.empty())
         for (const Face& f : ds.faces)
             for (int blk : f.sc_blocks) {
