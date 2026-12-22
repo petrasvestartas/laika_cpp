@@ -865,22 +865,57 @@ bool Filler::follow(const Edge& a, const Edge& b, double tolerance, std::vector<
             search(search, last, next);
             last = next;
         }
-    const auto off = [&](size_t k) { return seen[k].off.magnitude(); };
-    for (size_t i = 0, j = 0; i < seen.size(); i = ++j) {
-        size_t best = i;
-        for (j = i; j < seen.size() && off(j) <= tolerance; ++j)
-            best = off(j) < off(best) ? j : best;
-        if (j == i)
-            continue;
-        double lo = seen[best > 0 ? best - 1 : 0].t, hi = seen[std::min(best + 1, seen.size() - 1)].t;
-        for (int k = 0; k < 60; ++k) {
-            const double m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
-            const bool left = place(m1).off.magnitude() < place(m2).off.magnitude();
-            (left ? hi : lo) = left ? m2 : m1;
+    const auto off = [&](double t) {
+        return place(t).off.magnitude();
+    };
+    std::vector<std::array<size_t, 2>> runs;
+
+    for (size_t k = 0; k < seen.size(); ++k)
+        if (seen[k].off.magnitude() <= tolerance) {
+            if (!runs.empty() && (runs.back()[1] + 1 == k || seen[runs.back()[1]].p.distance(seen[k].p) <= 20.0 * tolerance))
+                runs.back()[1] = k;
+            else
+                runs.push_back({k, k});
         }
-        const Place nearest = place(0.5 * (lo + hi));
-        stretches.push_back({nearest.t, nearest.s, {seen[i].t, seen[j - 1].t}});
+
+    for (const std::array<size_t, 2>& run : runs) {
+        const size_t first = run[0];
+        const size_t last = run[1];
+        const double from = seen[first > 0 ? first - 1 : 0].t;
+        const double to = seen[std::min(last + 1, seen.size() - 1)].t;
+        double best = seen[first].t;
+        std::vector<double> met;
+
+        for (int i = 0; i < 10; ++i) {
+            double lo = from + (to - from) * i / 10;
+            double hi = from + (to - from) * (i + 1) / 10;
+
+            for (int k = 0; k < 40; ++k) {
+                const double m1 = lo + (hi - lo) / 3;
+                const double m2 = hi - (hi - lo) / 3;
+
+                if (off(m1) < off(m2))
+                    hi = m2;
+                else
+                    lo = m1;
+            }
+
+            const double t = 0.5 * (lo + hi);
+            const double d = off(t);
+
+            if (d < off(best))
+                best = t;
+
+            if (d < 1e-4 * tolerance)
+                met.push_back(t);
+        }
+
+        if (met.size() > 1)
+            best = 0.5 * (met.front() + met.back());
+
+        stretches.push_back({best, place(best).s, {seen[first].t, seen[last].t}});
     }
+
     return left > 0;
 }
 

@@ -2578,6 +2578,63 @@ MINI_TEST("BRep BOP", "Edges Weaving About Each Other") {
     }
 }
 
+MINI_TEST("BRep BOP", "One Vertex To A Stretch Of Edges Weaving About Each Other") {
+    std::vector<Point> cvs = {
+        {39, 0, 0},
+        {39, 10.977249537993, 0},
+        {35.601207018988, 22.104536788531, 0},
+        {28.649573411757, 32.129257240693, 0},
+        {18.564635206707, 39.705657740672, 0},
+        {6.404379607061, 43.711154119598, 0},
+        {-6.400528791983, 43.693542592882, 0},
+        {-18.48661107616, 39.668713652627, 0},
+        {-28.50168528756, 32.193308940259, 0},
+        {-35.50087208206, 22.276806055895, 0},
+        {-39, 11.138373953634, 0},
+        {-39, 0, 0}
+    };
+    const Point corner(0, -20, 0);
+    const Curve arc = NurbsCurve::create_from_parameters(
+        cvs,
+        std::vector<double>(cvs.size(), 1.0),
+        {0, 1},
+        {12, 12},
+        11
+    );
+    const BRep sheet = brep_sweep::face({arc, Curve::line(cvs.back(), corner), Curve::line(corner, cvs.front())});
+    const BRep part = brep_sweep::extrude(sheet, Vector(0, 0, 4));
+    const BRep turned = brep_sweep::extrude(sheet, Vector(0, -3, -4)).transformed(Xform::rotation_z(8, true));
+    const bop::DS ds = bop::fill(part, turned, 1e-7);
+    std::array<const bop::Edge*, 2> rims{};
+
+    for (const bop::Edge& edge : ds.edges)
+        if (!rims[edge.operand] || edge.blocks.size() > rims[edge.operand]->blocks.size())
+            rims[edge.operand] = &edge;
+
+    for (const bop::Edge* rim : rims) {
+        const bop::Edge& other = *rims[1 - rim->operand];
+        const Curve& curve = ds.curve_of(other);
+
+        MINI_CHECK(rim->blocks.size() >= 10);
+
+        for (int b : rim->blocks) {
+            const bop::PaveBlock& block = ds.blocks[b];
+            double apart = 0.0;
+
+            for (int i = 1; i < 64; ++i) {
+                const Point p = ds.block_point(block, i / 64.0);
+                const double t = bop::parameter(curve, p, other.t0, other.t1);
+                apart = std::max(apart, p.distance(curve.point_at(t)));
+            }
+
+            const bool first_made = ds.vertices[ds.real(block.first.vertex)].operand < 0;
+            const bool last_made = ds.vertices[ds.real(block.last.vertex)].operand < 0;
+
+            MINI_CHECK(!first_made || !last_made || apart > rim->tolerance + other.tolerance + ds.fuzzy);
+        }
+    }
+}
+
 MINI_TEST("BRep BOP", "Edge Weaving About A Face It Lies On") {
     // The top of a bar lies on an arch, and its edges were fitted to it: they pass through it many times, and are farther off than the tolerances in three places. They are as far off their own face there, and lie on the arch all the same.
     NurbsCurve top = arch_top();
