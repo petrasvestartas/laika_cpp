@@ -95,6 +95,23 @@ void check_events(
     }
 }
 
+nlohmann::ordered_json sample_curve_points(
+    const NurbsCurve& curve,
+    double t0,
+    double t1,
+    int steps
+) {
+
+    nlohmann::ordered_json samples = nlohmann::ordered_json::array();
+
+    for (int i = 0; i <= steps; ++i) {
+        const Point p = curve.point_at(t0 + i * (t1 - t0) / static_cast<double>(steps));
+        samples.push_back({p[0], p[1], p[2]});
+    }
+
+    return samples;
+}
+
 void save_case(
     const std::string& name,
     const NurbsCurve& a,
@@ -106,20 +123,18 @@ void save_case(
     nlohmann::ordered_json item;
     item["complete"] = result.complete;
     item["failure"] = result.failure;
-
-    for (const NurbsCurve* curve : {&a, &b}) {
-        nlohmann::ordered_json samples = nlohmann::ordered_json::array();
-
-        for (int i = 0; i <= 256; ++i) {
-            const double t = curve->domain_start() +
-                i * (curve->domain_end() - curve->domain_start()) / 256.0;
-            const Point p = curve->point_at(t);
-            samples.push_back({p[0], p[1], p[2]});
-        }
-
-        item[curve == &a ? "a" : "b"] = samples;
-    }
-
+    item["a"] = sample_curve_points(
+        a,
+        a.domain_start(),
+        a.domain_end(),
+        256
+    );
+    item["b"] = sample_curve_points(
+        b,
+        b.domain_start(),
+        b.domain_end(),
+        256
+    );
     item["points"] = nlohmann::ordered_json::array();
 
     for (const curve_intersection::Hit& hit : result.points)
@@ -133,13 +148,12 @@ void save_case(
     item["overlaps"] = nlohmann::ordered_json::array();
 
     for (const curve_intersection::Overlap& shared : result.overlaps) {
-        nlohmann::ordered_json samples = nlohmann::ordered_json::array();
-
-        for (int i = 0; i <= 64; ++i) {
-            const Point p = a.point_at(shared.a0 + i * (shared.a1 - shared.a0) / 64.0);
-            samples.push_back({p[0], p[1], p[2]});
-        }
-
+        const nlohmann::ordered_json samples = sample_curve_points(
+            a,
+            shared.a0,
+            shared.a1,
+            64
+        );
         item["overlaps"].push_back({
             {"a0", shared.a0},
             {"a1", shared.a1},
@@ -152,6 +166,547 @@ void save_case(
     cases[name] = item;
     std::filesystem::create_directories("build/native-geometry-tests");
     std::ofstream("build/native-geometry-tests/curve_intersection_cases.json") << cases.dump(2);
+}
+
+void check_rational_circle_tangency(const NurbsCurve& a) {
+
+    const NurbsCurve c = Primitives::circle(
+        0,
+        2,
+        0,
+        1
+    );
+    const curve_intersection::Result tangent = curve_intersection::intersect(a, c);
+    check_events(
+        a,
+        c,
+        tangent,
+        1e-7
+    );
+    save_case(
+        "Rational Circle Tangency",
+        a,
+        c,
+        tangent
+    );
+    MINI_CHECK(tangent.points.size() == 1);
+    MINI_CHECK(tangent.overlaps.empty());
+    MINI_CHECK(tangent.points[0].tangent);
+    MINI_CHECK(tangent.points[0].point.distance({0, 1, 0}) < 1e-6);
+
+    const curve_intersection::Result precise = curve_intersection::intersect(a, c, 1e-10);
+    check_events(
+        a,
+        c,
+        precise,
+        1e-10
+    );
+    MINI_CHECK(precise.points.size() == 1);
+    MINI_CHECK(precise.overlaps.empty());
+}
+
+void check_hollow_boundary_direction(
+    const NurbsCurve& boundary,
+    const NurbsCurve& cut,
+    size_t i,
+    double tolerance,
+    bool reversed
+) {
+
+    const NurbsCurve* a = &boundary;
+    const NurbsCurve* b = &cut;
+
+    if (reversed) {
+        a = &cut;
+        b = &boundary;
+    }
+
+    const curve_intersection::Result result = curve_intersection::intersect(
+        *a,
+        *b,
+        tolerance
+    );
+    check_events(
+        *a,
+        *b,
+        result,
+        tolerance
+    );
+    MINI_CHECK(result.points.size() == 1);
+    MINI_CHECK(result.overlaps.empty());
+
+    if (result.points.size() == 1) {
+        const curve_intersection::Hit& hit = result.points[0];
+        double endpoint = cut.domain_start();
+
+        if (i == 0)
+            endpoint = cut.domain_end();
+
+        double hit_cut = hit.b;
+        double hit_boundary = hit.a;
+
+        if (reversed) {
+            hit_cut = hit.a;
+            hit_boundary = hit.b;
+        }
+
+        MINI_CHECK(std::abs(hit_cut - endpoint) < 1e-12);
+        MINI_CHECK(boundary.point_at(hit_boundary).distance(cut.point_at(endpoint)) <= tolerance);
+    }
+}
+
+void check_hollow_boundary_cut(
+    const nlohmann::json& fixture,
+    size_t i,
+    const std::array<double, 2>& bound,
+    double tolerance
+) {
+
+    NurbsCurve boundary = NurbsCurve::create(
+        false,
+        1,
+        {{bound[0], 0, 0}, {bound[1], 0, 0}},
+        2
+    );
+    double dom0 = 42.0;
+    double dom1 = 43.0;
+
+    if (i == 0) {
+        dom0 = 31.0;
+        dom1 = 32.0;
+    }
+
+    MINI_CHECK(boundary.set_domain(dom0, dom1));
+    NurbsCurve cut = NurbsCurve::jsonload(fixture["cuts"][i]["pcurve"]);
+    const std::vector<double> spans = cut.get_span_vector();
+    double trim0 = spans[0];
+    double trim1 = spans[1];
+
+    if (i == 0) {
+        trim0 = spans[spans.size() - 2];
+        trim1 = spans.back();
+    }
+
+    MINI_CHECK(cut.trim(trim0, trim1));
+
+    for (bool reversed : {false, true})
+        check_hollow_boundary_direction(
+            boundary,
+            cut,
+            i,
+            tolerance,
+            reversed
+        );
+}
+
+bool has_clipped_flat_overlap(
+    const std::vector<curve_intersection::Overlap>& overlaps,
+    double scale,
+    double tolerance,
+    bool swapped
+) {
+
+    for (const curve_intersection::Overlap& shared : overlaps) {
+        double a0 = shared.a0;
+        double a1 = shared.a1;
+        double b0 = shared.b0;
+        double b1 = shared.b1;
+
+        if (swapped) {
+            a0 = shared.b0;
+            a1 = shared.b1;
+            b0 = shared.a0;
+            b1 = shared.a1;
+        }
+
+        const bool bounded = a0 >= 0 && a1 <= 1 && b0 >= 0 && b1 <= 1;
+        const bool covers = a0 <= 0.25 && a1 >= 0.75 && b0 <= 5.0 / 12 && b1 >= 7.0 / 12;
+        const double shift = std::max(
+            std::abs(a0 - (-1 + 3 * b0)),
+            std::abs(a1 - (-1 + 3 * b1))
+        );
+
+        if (bounded && covers && std::hypot(shift, 3 * scale / 16) <= tolerance)
+            return true;
+    }
+
+    return false;
+}
+
+void check_extended_flat_branch_direction(
+    const NurbsCurve& a,
+    const NurbsCurve& b,
+    double scale,
+    double tolerance,
+    bool swapped
+) {
+
+    const NurbsCurve* first = &a;
+    const NurbsCurve* second = &b;
+
+    if (swapped) {
+        first = &b;
+        second = &a;
+    }
+
+    const curve_intersection::Result result = curve_intersection::intersect(
+        *first,
+        *second,
+        tolerance
+    );
+    check_events(
+        *first,
+        *second,
+        result,
+        tolerance
+    );
+    bool first_root = false;
+    bool second_root = false;
+
+    for (const curve_intersection::Hit& hit : result.points) {
+        double ta = hit.a;
+        double tb = hit.b;
+
+        if (swapped) {
+            ta = hit.b;
+            tb = hit.a;
+        }
+
+        first_root = first_root ||
+            (std::abs(ta - 0.25) <= tolerance && std::abs(tb - 5.0 / 12) <= tolerance);
+        second_root = second_root ||
+            (std::abs(ta - 0.75) <= tolerance && std::abs(tb - 7.0 / 12) <= tolerance);
+    }
+
+    const bool clipped_range = has_clipped_flat_overlap(
+        result.overlaps,
+        scale,
+        tolerance,
+        swapped
+    );
+    MINI_CHECK((first_root && second_root) || clipped_range);
+}
+
+void check_clipped_raw_domain_direction(
+    const NurbsCurve& a,
+    const NurbsCurve& b,
+    double tolerance,
+    bool swapped
+) {
+
+    const NurbsCurve* first = &a;
+    const NurbsCurve* second = &b;
+
+    if (swapped) {
+        first = &b;
+        second = &a;
+    }
+
+    const curve_intersection::Result result = curve_intersection::intersect(
+        *first,
+        *second,
+        tolerance
+    );
+    check_events(
+        *first,
+        *second,
+        result,
+        tolerance
+    );
+    MINI_CHECK(result.overlaps.size() == 1);
+
+    if (result.overlaps.size() == 1) {
+        const curve_intersection::Overlap& shared = result.overlaps[0];
+        double exp_a0 = -7.0;
+        double exp_a1 = 13.0;
+        double exp_b0 = 34.0;
+        double exp_b1 = 33.0;
+
+        if (swapped) {
+            exp_a0 = 33.0;
+            exp_a1 = 34.0;
+            exp_b0 = 13.0;
+            exp_b1 = -7.0;
+        }
+
+        MINI_CHECK(std::abs(shared.a0 - exp_a0) <= tolerance);
+        MINI_CHECK(std::abs(shared.a1 - exp_a1) <= tolerance);
+        MINI_CHECK(std::abs(shared.b0 - exp_b0) <= tolerance);
+        MINI_CHECK(std::abs(shared.b1 - exp_b1) <= tolerance);
+    }
+}
+
+void check_straight_crossings_and_misses(const NurbsCurve& a) {
+
+    const curve_intersection::Result crossing = curve_intersection::intersect(
+        a,
+        segment({1, -1, 0}, {1, 1, 0})
+    );
+    MINI_CHECK(crossing.complete && crossing.points.size() == 1 && crossing.overlaps.empty());
+    MINI_CHECK(crossing.points[0].a == 0.5);
+    MINI_CHECK(crossing.points[0].b == 0.5);
+    MINI_CHECK(!crossing.points[0].tangent);
+    MINI_CHECK(crossing.points[0].point.distance({1, 0, 0}) == 0.0);
+
+    const curve_intersection::Result corner = curve_intersection::intersect(
+        a,
+        segment({2, 0, 0}, {3, 1, 0})
+    );
+    MINI_CHECK(corner.complete);
+    MINI_CHECK(corner.points.size() == 1);
+    MINI_CHECK(corner.points[0].a == 1.0);
+    MINI_CHECK(corner.points[0].b == 0.0);
+    const curve_intersection::Result end_on_side = curve_intersection::intersect(
+        a,
+        segment({0.5, 0, 0}, {0.5, 1, 0})
+    );
+    MINI_CHECK(end_on_side.points.size() == 1);
+    MINI_CHECK(end_on_side.points[0].a == 0.25);
+    MINI_CHECK(end_on_side.points[0].b == 0.0);
+    const curve_intersection::Result within = curve_intersection::intersect(
+        a,
+        segment({0.5, 5e-8, 0}, {0.5, 1, 0})
+    );
+    MINI_CHECK(within.complete && within.points.size() == 1 && within.points[0].b == 0.0);
+    const curve_intersection::Result beyond = curve_intersection::intersect(
+        a,
+        segment({0.5, 2e-7, 0}, {0.5, 1, 0})
+    );
+    MINI_CHECK(beyond.complete && beyond.points.empty() && beyond.overlaps.empty());
+    const curve_intersection::Result apart = curve_intersection::intersect(
+        a,
+        segment({0, 1, 0}, {2, 1, 0})
+    );
+    MINI_CHECK(apart.complete && apart.points.empty() && apart.overlaps.empty());
+}
+
+void check_straight_overlaps_and_collinear(const NurbsCurve& a) {
+
+    const curve_intersection::Result shared = curve_intersection::intersect(
+        a,
+        segment({1, 0, 0}, {3, 0, 0})
+    );
+    MINI_CHECK(shared.complete && shared.points.empty() && shared.overlaps.size() == 1);
+    MINI_CHECK(shared.overlaps[0].a0 == 0.5);
+    MINI_CHECK(shared.overlaps[0].a1 == 1.0);
+    MINI_CHECK(shared.overlaps[0].b0 == 0.0);
+    MINI_CHECK(shared.overlaps[0].b1 == 0.5);
+    const curve_intersection::Result against = curve_intersection::intersect(
+        a,
+        segment({3, 0, 0}, {1, 0, 0})
+    );
+    MINI_CHECK(against.overlaps.size() == 1);
+    MINI_CHECK(against.overlaps[0].b0 == 1.0);
+    MINI_CHECK(against.overlaps[0].b1 == 0.5);
+    const curve_intersection::Result inside = curve_intersection::intersect(
+        a,
+        segment({0.5, 0, 0}, {1.5, 0, 0})
+    );
+    MINI_CHECK(inside.points.empty() && inside.overlaps.size() == 1);
+    MINI_CHECK(inside.overlaps[0].a0 == 0.25);
+    MINI_CHECK(inside.overlaps[0].a1 == 0.75);
+    MINI_CHECK(inside.overlaps[0].b0 == 0.0);
+    MINI_CHECK(inside.overlaps[0].b1 == 1.0);
+    const curve_intersection::Result in_a_row = curve_intersection::intersect(
+        a,
+        segment({2, 0, 0}, {3, 0, 0})
+    );
+    MINI_CHECK(in_a_row.complete && in_a_row.overlaps.empty() && in_a_row.points.size() == 1);
+    MINI_CHECK(in_a_row.points[0].a == 1.0);
+    MINI_CHECK(in_a_row.points[0].b == 0.0);
+    MINI_CHECK(in_a_row.points[0].tangent);
+
+    const curve_intersection::Result constant = curve_intersection::intersect(
+        a,
+        segment({1, 0, 0}, {1, 0, 0})
+    );
+    MINI_CHECK(!constant.complete && !constant.failure.empty());
+}
+
+void check_straight_distant_and_weighted(const NurbsCurve& a) {
+
+    const Vector far(2000, -2000, 2000);
+    NurbsCurve first = segment(Point(0, 0, 0) + far, Point(2, 0, 0) + far);
+    NurbsCurve second = segment(Point(1, -1, 0) + far, Point(1, 3, 0) + far);
+    MINI_CHECK(first.set_domain(-3, 5) && second.set_domain(10, 14));
+    const curve_intersection::Result distant = curve_intersection::intersect(first, second);
+    MINI_CHECK(distant.complete);
+    MINI_CHECK(distant.points.size() == 1);
+    MINI_CHECK(distant.points[0].a == 1.0);
+    MINI_CHECK(distant.points[0].b == 11.0);
+    MINI_CHECK(distant.points[0].point.distance(Point(1, 0, 0) + far) < 1e-12);
+    const NurbsCurve small = segment({0, 0, 0}, {2e-3, 0, 0});
+    const NurbsCurve upright = segment({1e-3, -1e-3, 0}, {1e-3, 1e-3, 0});
+    const curve_intersection::Result tiny = curve_intersection::intersect(small, upright, 1e-10);
+    MINI_CHECK(tiny.complete);
+    MINI_CHECK(tiny.points.size() == 1);
+    MINI_CHECK(tiny.points[0].a == 0.5);
+    MINI_CHECK(tiny.points[0].b == 0.5);
+
+    NurbsCurve weighted = a;
+    NurbsCurve flat(
+        2,
+        false,
+        2,
+        2
+    );
+    MINI_CHECK(weighted.to_rational());
+    MINI_CHECK(weighted.set_cv_4d(
+        0,
+        0,
+        0,
+        0,
+        2
+    ));
+    MINI_CHECK(weighted.set_cv_4d(
+        1,
+        4,
+        0,
+        0,
+        2
+    ));
+    MINI_CHECK(flat.set_nurbsknot(0, 0.0));
+    MINI_CHECK(flat.set_nurbsknot(1, 1.0));
+    MINI_CHECK(flat.set_cv(0, {1, -1, 0}));
+    MINI_CHECK(flat.set_cv(1, {1, 1, 0}));
+    const curve_intersection::Result mixed = curve_intersection::intersect(weighted, flat);
+    MINI_CHECK(mixed.complete);
+    MINI_CHECK(mixed.points.size() == 1);
+    MINI_CHECK(mixed.points[0].a == 0.5);
+    MINI_CHECK(mixed.points[0].b == 0.5);
+}
+
+void check_curve_trim_pieces(const NurbsCurve& curve) {
+
+    const std::vector<double> spans = curve.get_span_vector();
+    MINI_CHECK(spans.size() > 4);
+    const double lo = spans.front();
+    const double hi = spans.back();
+    const std::vector<std::pair<double, double>> ranges = {
+        {spans[1], spans[2]},
+        {std::lerp(spans[1], spans[2], 0.3), spans[2]},
+        {lo, std::lerp(lo, spans[1], 0.5)},
+        {std::lerp(spans[1], spans[2], 0.25), std::lerp(spans[2], spans[3], 0.75)},
+        {std::lerp(spans[spans.size() - 2], hi, 0.5), hi}
+    };
+    size_t made = 0;
+
+    for (const std::pair<double, double>& range : ranges) {
+        const double first = range.first;
+        const double last = range.second;
+        NurbsCurve piece;
+        NurbsCurve whole = curve;
+        MINI_CHECK(whole.trim(first, last));
+
+        if (curve_intersection::trim_piece(
+            curve,
+            first,
+            last,
+            piece
+        )) {
+            MINI_CHECK(piece.m_cv == whole.m_cv);
+            MINI_CHECK(piece.m_nurbsknot == whole.m_nurbsknot);
+            MINI_CHECK(piece.m_cv_count == whole.m_cv_count);
+            ++made;
+        }
+    }
+
+    MINI_CHECK(made + 1 >= ranges.size());
+    NurbsCurve piece;
+    const double inside = std::lerp(spans[1], spans[2], 0.4);
+    MINI_CHECK(!curve_intersection::trim_piece(
+        curve,
+        lo,
+        hi,
+        piece
+    ));
+    MINI_CHECK(!curve_intersection::trim_piece(
+        curve,
+        std::nextafter(spans[1], hi),
+        spans[2],
+        piece
+    ));
+    MINI_CHECK(!curve_intersection::trim_piece(
+        curve,
+        inside,
+        std::nextafter(inside, hi),
+        piece
+    ));
+}
+
+void check_curved_partial_overlap_piece(const NurbsCurve& wave, bool reversed) {
+
+    NurbsCurve piece = wave;
+    MINI_CHECK(piece.trim(0.2, 0.75) && (!reversed || piece.reverse()));
+
+    for (int i = 0; i < piece.cv_count(); ++i)
+        MINI_CHECK(piece.set_cv(i, piece.get_cv(i) + Vector(0, 0, 1e-8)));
+
+    const curve_intersection::Result shared = curve_intersection::intersect(wave, piece, 1e-6);
+    MINI_CHECK(shared.complete);
+    MINI_CHECK(shared.overlaps.size() == 1);
+
+    if (shared.overlaps.size() == 1) {
+        double exp_b0 = piece.domain_start();
+        double exp_b1 = piece.domain_end();
+
+        if (reversed) {
+            exp_b0 = piece.domain_end();
+            exp_b1 = piece.domain_start();
+        }
+
+        MINI_CHECK(std::abs(shared.overlaps[0].a0 - 0.2) < 1e-7);
+        MINI_CHECK(std::abs(shared.overlaps[0].a1 - 0.75) < 1e-7);
+        MINI_CHECK(std::abs(shared.overlaps[0].b0 - exp_b0) < 1e-9);
+        MINI_CHECK(std::abs(shared.overlaps[0].b1 - exp_b1) < 1e-9);
+    }
+}
+
+void check_two_arcs_written_apart_direction(
+    const NurbsCurve& section,
+    const NurbsCurve& edge,
+    bool swapped
+) {
+
+    const NurbsCurve* first = &section;
+    const NurbsCurve* second = &edge;
+
+    if (swapped) {
+        first = &edge;
+        second = &section;
+    }
+
+    const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    const curve_intersection::Result result = curve_intersection::intersect(
+        *first,
+        *second,
+        3e-7
+    );
+    const std::chrono::steady_clock::duration elapsed = std::chrono::steady_clock::now() - t0;
+    const double ms = std::chrono::duration<double, std::milli>(elapsed).count();
+
+    MINI_CHECK(result.complete);
+    MINI_CHECK(result.points.empty());
+    MINI_CHECK(result.overlaps.size() == 1);
+    MINI_CHECK(ms < 500.0);
+
+    if (result.overlaps.size() != 1)
+        return;
+
+    const curve_intersection::Overlap& shared = result.overlaps[0];
+    double on_edge = shared.b0;
+    double on_section = shared.a0;
+
+    if (swapped) {
+        on_edge = shared.a0;
+        on_section = shared.b0;
+    }
+
+    MINI_CHECK(std::abs(on_edge - edge.domain_start()) < 1e-9);
+    MINI_CHECK(on_section > 0.42);
+    MINI_CHECK(on_section < 0.43);
+    MINI_CHECK(std::abs(shared.a1 - 0.9207369529960578) < 1e-9);
+    MINI_CHECK(std::abs(shared.b1 - 0.9207369529960578) < 1e-9);
 }
 
 }
@@ -363,40 +918,7 @@ MINI_TEST("CurveIntersection", "Rational Circle Crossing And Tangency") {
         b,
         crossing
     );
-
-    const NurbsCurve c = Primitives::circle(
-        0,
-        2,
-        0,
-        1
-    );
-    const curve_intersection::Result tangent = curve_intersection::intersect(a, c);
-    check_events(
-        a,
-        c,
-        tangent,
-        1e-7
-    );
-    save_case(
-        "Rational Circle Tangency",
-        a,
-        c,
-        tangent
-    );
-    MINI_CHECK(tangent.points.size() == 1);
-    MINI_CHECK(tangent.overlaps.empty());
-    MINI_CHECK(tangent.points[0].tangent);
-    MINI_CHECK(tangent.points[0].point.distance({0, 1, 0}) < 1e-6);
-
-    const curve_intersection::Result precise = curve_intersection::intersect(a, c, 1e-10);
-    check_events(
-        a,
-        c,
-        precise,
-        1e-10
-    );
-    MINI_CHECK(precise.points.size() == 1);
-    MINI_CHECK(precise.overlaps.empty());
+    check_rational_circle_tangency(a);
 }
 
 MINI_TEST("CurveIntersection", "Projective Curved Coincidence") {
@@ -702,48 +1224,13 @@ MINI_TEST("CurveIntersection", "Preserved Dense Chair Boundary Endpoints") {
         {{37.523025442843874, 37.93079963218852}, {42.00854152563501, 42.41631571497966}}
     };
 
-    for (size_t i = 0; i < bounds.size(); ++i) {
-        NurbsCurve boundary = NurbsCurve::create(
-            false,
-            1,
-            {{bounds[i][0], 0, 0}, {bounds[i][1], 0, 0}},
-            2
+    for (size_t i = 0; i < bounds.size(); ++i)
+        check_hollow_boundary_cut(
+            fixture,
+            i,
+            bounds[i],
+            tolerance
         );
-        MINI_CHECK(boundary.set_domain(i == 0 ? 31.0 : 42.0, i == 0 ? 32.0 : 43.0));
-        NurbsCurve cut = NurbsCurve::jsonload(fixture["cuts"][i]["pcurve"]);
-        const std::vector<double> spans = cut.get_span_vector();
-        MINI_CHECK(
-            cut.trim(i == 0 ? spans[spans.size() - 2] : spans[0], i == 0 ? spans.back() : spans[1])
-        );
-
-        for (bool reversed : {false, true}) {
-            const NurbsCurve& a = reversed ? cut : boundary;
-            const NurbsCurve& b = reversed ? boundary : cut;
-            const curve_intersection::Result result = curve_intersection::intersect(
-                a,
-                b,
-                tolerance
-            );
-            check_events(
-                a,
-                b,
-                result,
-                tolerance
-            );
-            MINI_CHECK(result.points.size() == 1);
-            MINI_CHECK(result.overlaps.empty());
-
-            if (result.points.size() == 1) {
-                const curve_intersection::Hit& hit = result.points[0];
-                const double endpoint = i == 0 ? cut.domain_end() : cut.domain_start();
-                MINI_CHECK(std::abs((reversed ? hit.a : hit.b) - endpoint) < 1e-12);
-                MINI_CHECK(
-                    boundary.point_at(reversed ? hit.b : hit.a).distance(cut.point_at(endpoint)) <=
-                        tolerance
-                );
-            }
-        }
-    }
 }
 
 MINI_TEST("CurveIntersection", "Near Parallel Singleton Endpoint") {
@@ -753,14 +1240,22 @@ MINI_TEST("CurveIntersection", "Near Parallel Singleton Endpoint") {
     const double tolerance = 1e-10;
 
     for (bool reversed : {false, true}) {
+        const NurbsCurve* first = &a;
+        const NurbsCurve* second = &b;
+
+        if (reversed) {
+            first = &b;
+            second = &a;
+        }
+
         const curve_intersection::Result result = curve_intersection::intersect(
-            reversed ? b : a,
-            reversed ? a : b,
+            *first,
+            *second,
             tolerance
         );
         check_events(
-            reversed ? b : a,
-            reversed ? a : b,
+            *first,
+            *second,
             result,
             tolerance
         );
@@ -780,14 +1275,22 @@ MINI_TEST("CurveIntersection", "Near Parallel Interior Crossing") {
     const double tolerance = 1e-10;
 
     for (bool reversed : {false, true}) {
+        const NurbsCurve* first = &a;
+        const NurbsCurve* second = &b;
+
+        if (reversed) {
+            first = &b;
+            second = &a;
+        }
+
         const curve_intersection::Result result = curve_intersection::intersect(
-            reversed ? b : a,
-            reversed ? a : b,
+            *first,
+            *second,
             tolerance
         );
         check_events(
-            reversed ? b : a,
-            reversed ? a : b,
+            *first,
+            *second,
             result,
             tolerance
         );
@@ -810,12 +1313,18 @@ MINI_TEST("CurveIntersection", "Preserved Windows Dodecahedron Boundary Endpoint
     const double endpoint = cut.domain_end();
 
     for (bool reversed : {false, true}) {
-        const NurbsCurve& a = reversed ? cut : boundary;
-        const NurbsCurve& b = reversed ? boundary : cut;
-        const curve_intersection::Result result = curve_intersection::intersect(a, b, tolerance);
+        const NurbsCurve* a = &boundary;
+        const NurbsCurve* b = &cut;
+
+        if (reversed) {
+            a = &cut;
+            b = &boundary;
+        }
+
+        const curve_intersection::Result result = curve_intersection::intersect(*a, *b, tolerance);
         check_events(
-            a,
-            b,
+            *a,
+            *b,
             result,
             tolerance
         );
@@ -824,8 +1333,14 @@ MINI_TEST("CurveIntersection", "Preserved Windows Dodecahedron Boundary Endpoint
 
         if (result.points.size() == 1) {
             const curve_intersection::Hit& hit = result.points[0];
-            const double on_cut = reversed ? hit.a : hit.b;
-            const double on_boundary = reversed ? hit.b : hit.a;
+            double on_cut = hit.b;
+            double on_boundary = hit.a;
+
+            if (reversed) {
+                on_cut = hit.a;
+                on_boundary = hit.b;
+            }
+
             MINI_CHECK(std::abs(on_cut - endpoint) < 1e-12);
             MINI_CHECK(on_boundary > boundary.domain_start());
             MINI_CHECK(on_boundary < boundary.domain_end());
@@ -847,14 +1362,22 @@ MINI_TEST("CurveIntersection", "Flat Single Span Distinct Parameter Crossings") 
     MINI_CHECK(scale / 2 < tolerance * 0.05);
 
     for (bool reversed : {false, true}) {
+        const NurbsCurve* first_curve = &a;
+        const NurbsCurve* second_curve = &b;
+
+        if (reversed) {
+            first_curve = &b;
+            second_curve = &a;
+        }
+
         const curve_intersection::Result result = curve_intersection::intersect(
-            reversed ? b : a,
-            reversed ? a : b,
+            *first_curve,
+            *second_curve,
             tolerance
         );
         check_events(
-            reversed ? b : a,
-            reversed ? a : b,
+            *first_curve,
+            *second_curve,
             result,
             tolerance
         );
@@ -899,7 +1422,11 @@ MINI_TEST("CurveIntersection", "Certified Flat Range Raw Domains And Reversal") 
     for (NurbsCurve* curve : {&a, &b})
         for (int i = 0; i < curve->cv_count(); ++i) {
             const Point point = curve->get_cv(i);
-            const double weight = curve == &a ? 2 : 3;
+            double weight = 3.0;
+
+            if (curve == &a)
+                weight = 2.0;
+
             MINI_CHECK(curve->set_cv_4d(
                 i,
                 point[0] * weight,
@@ -913,16 +1440,22 @@ MINI_TEST("CurveIntersection", "Certified Flat Range Raw Domains And Reversal") 
     MINI_CHECK(b.reverse());
 
     for (bool swapped : {false, true}) {
-        const NurbsCurve& first = swapped ? b : a;
-        const NurbsCurve& second = swapped ? a : b;
+        const NurbsCurve* first = &a;
+        const NurbsCurve* second = &b;
+
+        if (swapped) {
+            first = &b;
+            second = &a;
+        }
+
         const curve_intersection::Result result = curve_intersection::intersect(
-            first,
-            second,
+            *first,
+            *second,
             tolerance
         );
         check_events(
-            first,
-            second,
+            *first,
+            *second,
             result,
             tolerance
         );
@@ -931,8 +1464,8 @@ MINI_TEST("CurveIntersection", "Certified Flat Range Raw Domains And Reversal") 
 
         if (result.overlaps.size() == 1) {
             const curve_intersection::Overlap& range = result.overlaps[0];
-            MINI_CHECK(range.a0 == first.domain_start() && range.a1 == first.domain_end());
-            MINI_CHECK(range.b0 == second.domain_end() && range.b1 == second.domain_start());
+            MINI_CHECK(range.a0 == first->domain_start() && range.a1 == first->domain_end());
+            MINI_CHECK(range.b0 == second->domain_end() && range.b1 == second->domain_start());
         }
     }
 }
@@ -942,25 +1475,39 @@ MINI_TEST("CurveIntersection", "Flat Range Beyond Tolerance Is Rejected") {
     const NurbsCurve a = curve_from_points({{0, 0, 0}, {1, 0, 0}});
 
     for (bool crossing : {false, true}) {
-        const Point start(0, crossing ? -2 * tolerance : 2 * tolerance, 0);
+        double start_y = 2 * tolerance;
+        size_t expected_hits = 0;
+
+        if (crossing) {
+            start_y = -2 * tolerance;
+            expected_hits = 1;
+        }
+
+        const Point start(0, start_y, 0);
         const NurbsCurve b = curve_from_points({start, {1, 2 * tolerance, 0}});
 
         for (bool swapped : {false, true}) {
-            const NurbsCurve& first = swapped ? b : a;
-            const NurbsCurve& second = swapped ? a : b;
+            const NurbsCurve* first = &a;
+            const NurbsCurve* second = &b;
+
+            if (swapped) {
+                first = &b;
+                second = &a;
+            }
+
             const curve_intersection::Result result = curve_intersection::intersect(
-                first,
-                second,
+                *first,
+                *second,
                 tolerance
             );
             check_events(
-                first,
-                second,
+                *first,
+                *second,
                 result,
                 tolerance
             );
             MINI_CHECK(result.overlaps.empty());
-            MINI_CHECK(result.points.size() == (crossing ? 1 : 0));
+            MINI_CHECK(result.points.size() == expected_hits);
 
             if (crossing && result.points.size() == 1)
                 MINI_CHECK(result.points[0].point.distance({0.5, 0, 0}) <= tolerance);
@@ -978,50 +1525,14 @@ MINI_TEST("CurveIntersection", "Extended Line Retains Both Flat Parameter Branch
     const NurbsCurve b = curve_from_points({{-1, 0, 0}, {2, 0, 0}});
     MINI_CHECK(scale / 2 < tolerance * 0.05);
 
-    for (bool swapped : {false, true}) {
-        const NurbsCurve& first = swapped ? b : a;
-        const NurbsCurve& second = swapped ? a : b;
-        const curve_intersection::Result result = curve_intersection::intersect(
-            first,
-            second,
-            tolerance
+    for (bool swapped : {false, true})
+        check_extended_flat_branch_direction(
+            a,
+            b,
+            scale,
+            tolerance,
+            swapped
         );
-        check_events(
-            first,
-            second,
-            result,
-            tolerance
-        );
-        bool first_root = false;
-        bool second_root = false;
-        bool clipped_range = false;
-
-        for (const curve_intersection::Hit& hit : result.points) {
-            const double ta = swapped ? hit.b : hit.a;
-            const double tb = swapped ? hit.a : hit.b;
-            first_root = first_root ||
-                (std::abs(ta - 0.25) <= tolerance && std::abs(tb - 5.0 / 12) <= tolerance);
-            second_root = second_root ||
-                (std::abs(ta - 0.75) <= tolerance && std::abs(tb - 7.0 / 12) <= tolerance);
-        }
-
-        for (const curve_intersection::Overlap& shared : result.overlaps) {
-            const double a0 = swapped ? shared.b0 : shared.a0;
-            const double a1 = swapped ? shared.b1 : shared.a1;
-            const double b0 = swapped ? shared.a0 : shared.b0;
-            const double b1 = swapped ? shared.a1 : shared.b1;
-            const bool bounded = a0 >= 0 && a1 <= 1 && b0 >= 0 && b1 <= 1;
-            const bool covers = a0 <= 0.25 && a1 >= 0.75 && b0 <= 5.0 / 12 && b1 >= 7.0 / 12;
-            const double shift = std::max(
-                std::abs(a0 - (-1 + 3 * b0)),
-                std::abs(a1 - (-1 + 3 * b1))
-            );
-            clipped_range = clipped_range ||
-                (bounded && covers && std::hypot(shift, 3 * scale / 16) <= tolerance);
-        }
-
-        MINI_CHECK((first_root && second_root) || clipped_range);
-    }
 }
 
 MINI_TEST("CurveIntersection", "Clipped Range Keeps Raw Domains And Reversal") {
@@ -1037,7 +1548,11 @@ MINI_TEST("CurveIntersection", "Clipped Range Keeps Raw Domains And Reversal") {
     for (NurbsCurve* curve : {&a, &b})
         for (int i = 0; i < curve->cv_count(); ++i) {
             const Point point = curve->get_cv(i);
-            const double weight = curve == &a ? 2 : 3;
+            double weight = 3.0;
+
+            if (curve == &a)
+                weight = 2.0;
+
             MINI_CHECK(curve->set_cv_4d(
                 i,
                 point[0] * weight,
@@ -1049,30 +1564,13 @@ MINI_TEST("CurveIntersection", "Clipped Range Keeps Raw Domains And Reversal") {
 
     MINI_CHECK(a.set_domain(-7, 13) && b.set_domain(32, 35) && b.reverse());
 
-    for (bool swapped : {false, true}) {
-        const NurbsCurve& first = swapped ? b : a;
-        const NurbsCurve& second = swapped ? a : b;
-        const curve_intersection::Result result = curve_intersection::intersect(
-            first,
-            second,
-            tolerance
+    for (bool swapped : {false, true})
+        check_clipped_raw_domain_direction(
+            a,
+            b,
+            tolerance,
+            swapped
         );
-        check_events(
-            first,
-            second,
-            result,
-            tolerance
-        );
-        MINI_CHECK(result.overlaps.size() == 1);
-
-        if (result.overlaps.size() == 1) {
-            const curve_intersection::Overlap& shared = result.overlaps[0];
-            MINI_CHECK(std::abs(shared.a0 - (swapped ? 33 : -7)) <= tolerance);
-            MINI_CHECK(std::abs(shared.a1 - (swapped ? 34 : 13)) <= tolerance);
-            MINI_CHECK(std::abs(shared.b0 - (swapped ? 13 : 34)) <= tolerance);
-            MINI_CHECK(std::abs(shared.b1 - (swapped ? -7 : 33)) <= tolerance);
-        }
-    }
 }
 
 MINI_TEST("CurveIntersection", "Close Endpoints Cannot Certify Distant Interior") {
@@ -1085,16 +1583,22 @@ MINI_TEST("CurveIntersection", "Close Endpoints Cannot Certify Distant Interior"
     MINI_CHECK(a.point_at(0.5).distance({0.5, 0, 0}) > tolerance);
 
     for (bool swapped : {false, true}) {
-        const NurbsCurve& first = swapped ? b : a;
-        const NurbsCurve& second = swapped ? a : b;
+        const NurbsCurve* first = &a;
+        const NurbsCurve* second = &b;
+
+        if (swapped) {
+            first = &b;
+            second = &a;
+        }
+
         const curve_intersection::Result result = curve_intersection::intersect(
-            first,
-            second,
+            *first,
+            *second,
             tolerance
         );
         check_events(
-            first,
-            second,
+            *first,
+            *second,
             result,
             tolerance
         );
@@ -1110,7 +1614,11 @@ MINI_TEST("CurveIntersection", "Dense Knot Spans Preserve Sparse Events") {
         for (int i = 0; i <= 512; ++i) {
             const double t = -1 + i / 256.0;
             horizontal.push_back({t, 0, 0});
-            vertical.push_back(variant == 1 ? Point(t, 0, 1) : Point(.125, t, 0));
+
+            if (variant == 1)
+                vertical.push_back(Point(t, 0, 1));
+            else
+                vertical.push_back(Point(.125, t, 0));
         }
 
         NurbsCurve a = curve_from_points(horizontal, 3);
@@ -1142,7 +1650,12 @@ MINI_TEST("CurveIntersection", "Dense Knot Spans Preserve Sparse Events") {
             1e-7
         );
         MINI_CHECK(result.overlaps.empty());
-        MINI_CHECK(result.points.size() == (variant == 1 ? 0 : 1));
+        size_t expected_points = 1;
+
+        if (variant == 1)
+            expected_points = 0;
+
+        MINI_CHECK(result.points.size() == expected_points);
 
         if (variant != 1 && result.points.size() == 1) {
             MINI_CHECK(result.points[0].point.distance({.125, 0, 0}) <= 1e-7);
@@ -1165,9 +1678,17 @@ MINI_TEST("CurveIntersection", "Certified Disjoint Before Coordinate Resolution"
         MINI_CHECK(a.get_cv(i)[1] - b.get_cv(0)[1] > 0.1);
 
     for (bool swapped : {false, true}) {
+        const NurbsCurve* left = &a;
+        const NurbsCurve* right = &b;
+
+        if (swapped) {
+            left = &b;
+            right = &a;
+        }
+
         const curve_intersection::Result events = curve_intersection::intersect(
-            swapped ? b : a,
-            swapped ? a : b,
+            *left,
+            *right,
             tolerance
         );
         MINI_CHECK(events.complete && events.failure.empty());
@@ -1180,7 +1701,11 @@ MINI_TEST("CurveIntersection", "Certified Disjoint Before Coordinate Resolution"
 
     for (int i = 0; i < second.cv_count(); ++i) {
         const Point point = second.get_cv(i);
-        const double weight = i ? 3 : 2;
+        double weight = 2.0;
+
+        if (i != 0)
+            weight = 3.0;
+
         MINI_CHECK(second.set_cv_4d(
             i,
             point[0] * weight,
@@ -1284,136 +1809,9 @@ MINI_TEST("CurveIntersection", "Copies Of A Section Overlap On Every Span") {
 
 MINI_TEST("CurveIntersection", "Straight Pairs In Closed Form") {
     const NurbsCurve a = segment({0, 0, 0}, {2, 0, 0});
-    const curve_intersection::Result crossing = curve_intersection::intersect(
-        a,
-        segment({1, -1, 0}, {1, 1, 0})
-    );
-    MINI_CHECK(crossing.complete && crossing.points.size() == 1 && crossing.overlaps.empty());
-    MINI_CHECK(crossing.points[0].a == 0.5);
-    MINI_CHECK(crossing.points[0].b == 0.5);
-    MINI_CHECK(!crossing.points[0].tangent);
-    MINI_CHECK(crossing.points[0].point.distance({1, 0, 0}) == 0.0);
-
-    const curve_intersection::Result corner = curve_intersection::intersect(
-        a,
-        segment({2, 0, 0}, {3, 1, 0})
-    );
-    MINI_CHECK(corner.complete);
-    MINI_CHECK(corner.points.size() == 1);
-    MINI_CHECK(corner.points[0].a == 1.0);
-    MINI_CHECK(corner.points[0].b == 0.0);
-    const curve_intersection::Result end_on_side = curve_intersection::intersect(
-        a,
-        segment({0.5, 0, 0}, {0.5, 1, 0})
-    );
-    MINI_CHECK(end_on_side.points.size() == 1);
-    MINI_CHECK(end_on_side.points[0].a == 0.25);
-    MINI_CHECK(end_on_side.points[0].b == 0.0);
-    const curve_intersection::Result within = curve_intersection::intersect(
-        a,
-        segment({0.5, 5e-8, 0}, {0.5, 1, 0})
-    );
-    MINI_CHECK(within.complete && within.points.size() == 1 && within.points[0].b == 0.0);
-    const curve_intersection::Result beyond = curve_intersection::intersect(
-        a,
-        segment({0.5, 2e-7, 0}, {0.5, 1, 0})
-    );
-    MINI_CHECK(beyond.complete && beyond.points.empty() && beyond.overlaps.empty());
-    const curve_intersection::Result apart = curve_intersection::intersect(
-        a,
-        segment({0, 1, 0}, {2, 1, 0})
-    );
-    MINI_CHECK(apart.complete && apart.points.empty() && apart.overlaps.empty());
-
-    const curve_intersection::Result shared = curve_intersection::intersect(
-        a,
-        segment({1, 0, 0}, {3, 0, 0})
-    );
-    MINI_CHECK(shared.complete && shared.points.empty() && shared.overlaps.size() == 1);
-    MINI_CHECK(shared.overlaps[0].a0 == 0.5);
-    MINI_CHECK(shared.overlaps[0].a1 == 1.0);
-    MINI_CHECK(shared.overlaps[0].b0 == 0.0);
-    MINI_CHECK(shared.overlaps[0].b1 == 0.5);
-    const curve_intersection::Result against = curve_intersection::intersect(
-        a,
-        segment({3, 0, 0}, {1, 0, 0})
-    );
-    MINI_CHECK(against.overlaps.size() == 1);
-    MINI_CHECK(against.overlaps[0].b0 == 1.0);
-    MINI_CHECK(against.overlaps[0].b1 == 0.5);
-    const curve_intersection::Result inside = curve_intersection::intersect(
-        a,
-        segment({0.5, 0, 0}, {1.5, 0, 0})
-    );
-    MINI_CHECK(inside.points.empty() && inside.overlaps.size() == 1);
-    MINI_CHECK(inside.overlaps[0].a0 == 0.25);
-    MINI_CHECK(inside.overlaps[0].a1 == 0.75);
-    MINI_CHECK(inside.overlaps[0].b0 == 0.0);
-    MINI_CHECK(inside.overlaps[0].b1 == 1.0);
-    const curve_intersection::Result in_a_row = curve_intersection::intersect(
-        a,
-        segment({2, 0, 0}, {3, 0, 0})
-    );
-    MINI_CHECK(in_a_row.complete && in_a_row.overlaps.empty() && in_a_row.points.size() == 1);
-    MINI_CHECK(in_a_row.points[0].a == 1.0);
-    MINI_CHECK(in_a_row.points[0].b == 0.0);
-    MINI_CHECK(in_a_row.points[0].tangent);
-
-    const curve_intersection::Result constant = curve_intersection::intersect(
-        a,
-        segment({1, 0, 0}, {1, 0, 0})
-    );
-    MINI_CHECK(!constant.complete && !constant.failure.empty());
-
-    const Vector far(2000, -2000, 2000);
-    NurbsCurve first = segment(Point(0, 0, 0) + far, Point(2, 0, 0) + far);
-    NurbsCurve second = segment(Point(1, -1, 0) + far, Point(1, 3, 0) + far);
-    MINI_CHECK(first.set_domain(-3, 5) && second.set_domain(10, 14));
-    const curve_intersection::Result distant = curve_intersection::intersect(first, second);
-    MINI_CHECK(distant.complete);
-    MINI_CHECK(distant.points.size() == 1);
-    MINI_CHECK(distant.points[0].a == 1.0);
-    MINI_CHECK(distant.points[0].b == 11.0);
-    MINI_CHECK(distant.points[0].point.distance(Point(1, 0, 0) + far) < 1e-12);
-    const NurbsCurve small = segment({0, 0, 0}, {2e-3, 0, 0});
-    const NurbsCurve upright = segment({1e-3, -1e-3, 0}, {1e-3, 1e-3, 0});
-    const curve_intersection::Result tiny = curve_intersection::intersect(small, upright, 1e-10);
-    MINI_CHECK(tiny.complete);
-    MINI_CHECK(tiny.points.size() == 1);
-    MINI_CHECK(tiny.points[0].a == 0.5);
-    MINI_CHECK(tiny.points[0].b == 0.5);
-
-    NurbsCurve weighted = a;
-    NurbsCurve flat(
-        2,
-        false,
-        2,
-        2
-    );
-    MINI_CHECK(weighted.to_rational());
-    MINI_CHECK(weighted.set_cv_4d(
-        0,
-        0,
-        0,
-        0,
-        2
-    ));
-    MINI_CHECK(weighted.set_cv_4d(
-        1,
-        4,
-        0,
-        0,
-        2
-    ));
-    MINI_CHECK(flat.set_nurbsknot(0, 0.0));
-    MINI_CHECK(flat.set_nurbsknot(1, 1.0));
-    MINI_CHECK(flat.set_cv(0, {1, -1, 0}));
-    MINI_CHECK(flat.set_cv(1, {1, 1, 0}));
-    const curve_intersection::Result mixed = curve_intersection::intersect(weighted, flat);
-    MINI_CHECK(mixed.complete);
-    MINI_CHECK(mixed.points.size() == 1);
-    MINI_CHECK(mixed.points[0].a == 0.5);
-    MINI_CHECK(mixed.points[0].b == 0.5);
+    check_straight_crossings_and_misses(a);
+    check_straight_overlaps_and_collinear(a);
+    check_straight_distant_and_weighted(a);
 }
 
 MINI_TEST("CurveIntersection", "Trim Piece Is The Trim Of The Whole Curve") {
@@ -1433,62 +1831,8 @@ MINI_TEST("CurveIntersection", "Trim Piece Is The Trim Of The Whole Curve") {
         NurbsCurve::create(false, 2, points)
     };
 
-    for (const NurbsCurve& curve : curves) {
-        const std::vector<double> spans = curve.get_span_vector();
-        MINI_CHECK(spans.size() > 4);
-        const double lo = spans.front();
-        const double hi = spans.back();
-        const std::vector<std::pair<double, double>> ranges = {
-            {spans[1], spans[2]},
-            {std::lerp(spans[1], spans[2], 0.3), spans[2]},
-            {lo, std::lerp(lo, spans[1], 0.5)},
-            {std::lerp(spans[1], spans[2], 0.25), std::lerp(spans[2], spans[3], 0.75)},
-            {std::lerp(spans[spans.size() - 2], hi, 0.5), hi}
-        };
-        size_t made = 0;
-
-        for (const std::pair<double, double>& range : ranges) {
-            const double first = range.first;
-            const double last = range.second;
-            NurbsCurve piece;
-            NurbsCurve whole = curve;
-            MINI_CHECK(whole.trim(first, last));
-
-            if (curve_intersection::trim_piece(
-                curve,
-                first,
-                last,
-                piece
-            )) {
-                MINI_CHECK(piece.m_cv == whole.m_cv);
-                MINI_CHECK(piece.m_nurbsknot == whole.m_nurbsknot);
-                MINI_CHECK(piece.m_cv_count == whole.m_cv_count);
-                ++made;
-            }
-        }
-
-        MINI_CHECK(made + 1 >= ranges.size());
-        NurbsCurve piece;
-        const double inside = std::lerp(spans[1], spans[2], 0.4);
-        MINI_CHECK(!curve_intersection::trim_piece(
-            curve,
-            lo,
-            hi,
-            piece
-        ));
-        MINI_CHECK(!curve_intersection::trim_piece(
-            curve,
-            std::nextafter(spans[1], hi),
-            spans[2],
-            piece
-        ));
-        MINI_CHECK(!curve_intersection::trim_piece(
-            curve,
-            inside,
-            std::nextafter(inside, hi),
-            piece
-        ));
-    }
+    for (const NurbsCurve& curve : curves)
+        check_curve_trim_pieces(curve);
 }
 
 MINI_TEST("CurveIntersection", "Spans Apart By Their Control Boxes Are Passed By") {
@@ -1574,32 +1918,8 @@ MINI_TEST("CurveIntersection", "Curved Partial Overlap Within Tolerance And High
         3
     );
 
-    for (const bool reversed : {false, true}) {
-        NurbsCurve piece = wave;
-        MINI_CHECK(piece.trim(0.2, 0.75) && (!reversed || piece.reverse()));
-
-        for (int i = 0; i < piece.cv_count(); ++i)
-            MINI_CHECK(piece.set_cv(i, piece.get_cv(i) + Vector(0, 0, 1e-8)));
-
-        const curve_intersection::Result shared = curve_intersection::intersect(wave, piece, 1e-6);
-        MINI_CHECK(shared.complete);
-        MINI_CHECK(shared.overlaps.size() == 1);
-
-        if (shared.overlaps.size() == 1) {
-            MINI_CHECK(std::abs(shared.overlaps[0].a0 - 0.2) < 1e-7);
-            MINI_CHECK(std::abs(shared.overlaps[0].a1 - 0.75) < 1e-7);
-            MINI_CHECK(
-                std::abs(
-                    shared.overlaps[0].b0 - (reversed ? piece.domain_end() : piece.domain_start())
-                ) < 1e-9
-            );
-            MINI_CHECK(
-                std::abs(
-                    shared.overlaps[0].b1 - (reversed ? piece.domain_start() : piece.domain_end())
-                ) < 1e-9
-            );
-        }
-    }
+    for (const bool reversed : {false, true})
+        check_curved_partial_overlap_piece(wave, reversed);
 
     std::vector<Point> pa;
     std::vector<Point> pb;
@@ -1678,32 +1998,8 @@ MINI_TEST("CurveIntersection", "Two Arcs Of One Circle Written Apart") {
     MINI_CHECK(section.set_domain(0.3359001084398625, 0.9207369529960578));
     MINI_CHECK(edge.set_domain(0.42316657103957933, 0.9207369529960577));
 
-    for (bool swapped : {false, true}) {
-        const NurbsCurve& first = swapped ? edge : section;
-        const NurbsCurve& second = swapped ? section : edge;
-        const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-        const curve_intersection::Result result = curve_intersection::intersect(first, second, 3e-7);
-        const double ms =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-
-        MINI_CHECK(result.complete);
-        MINI_CHECK(result.points.empty());
-        MINI_CHECK(result.overlaps.size() == 1);
-        MINI_CHECK(ms < 500.0);
-
-        if (result.overlaps.size() != 1)
-            continue;
-
-        const curve_intersection::Overlap& shared = result.overlaps[0];
-        const double on_edge = swapped ? shared.a0 : shared.b0;
-        const double on_section = swapped ? shared.b0 : shared.a0;
-
-        MINI_CHECK(std::abs(on_edge - edge.domain_start()) < 1e-9);
-        MINI_CHECK(on_section > 0.42);
-        MINI_CHECK(on_section < 0.43);
-        MINI_CHECK(std::abs(shared.a1 - 0.9207369529960578) < 1e-9);
-        MINI_CHECK(std::abs(shared.b1 - 0.9207369529960578) < 1e-9);
-    }
+    for (bool swapped : {false, true})
+        check_two_arcs_written_apart_direction(section, edge, swapped);
 }
 
 MINI_TEST("CurveIntersection", "A Dense Cubic Along A High Degree Curve Overlaps It Whole") {

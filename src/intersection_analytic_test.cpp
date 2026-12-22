@@ -16,7 +16,11 @@ namespace {
 /// Unit vector normal to z.
 Vector normal_to(const Vector& z) {
 
-    Vector x = std::abs(z[0]) < 0.9 ? Vector(1, 0, 0).cross(z) : Vector(0, 1, 0).cross(z);
+    Vector x = Vector(0, 1, 0).cross(z);
+
+    if (std::abs(z[0]) < 0.9)
+        x = Vector(1, 0, 0).cross(z);
+
     x.normalize_self();
 
     return x;
@@ -141,7 +145,8 @@ int heaviest(const Result& r) {
     for (const Section& s : r.curves)
         for (const Curve* c :
             {&s.curve, static_cast<const Curve*>(&s.on_a), static_cast<const Curve*>(&s.on_b)})
-            count = std::max(count, c->kind() == Curve::Kind::Nurbs ? c->nurbs().cv_count() : 0);
+            if (c->kind() == Curve::Kind::Nurbs)
+                count = std::max(count, c->nurbs().cv_count());
 
     return count;
 }
@@ -202,7 +207,8 @@ size_t hits_between(const Result& r, double first, double last) {
     size_t count = 0;
 
     for (const Hit& hit : r.points)
-        count += hit.t >= first && hit.t <= last ? 1 : 0;
+        if (hit.t >= first && hit.t <= last)
+            ++count;
 
     return count;
 }
@@ -212,6 +218,248 @@ const Point X(1, 0, 0);
 const Vector Xv(1, 0, 0);
 const Vector Yv(0, 1, 0);
 const Vector Zv(0, 0, 1);
+
+void check_cylinder_crossing_and_grazing(const Surface& a) {
+
+    const Surface turned = surface(
+        Surface::Kind::Cylinder,
+        Point(0, 0, 0),
+        Point(0, std::sin(5 * Tolerance::PI / 180), std::cos(5 * Tolerance::PI / 180)),
+        1
+    );
+    const Result ellipses = surface_surface(a, turned, 1e-7);
+    MINI_CHECK(kinds(ellipses, {Curve::Kind::Ellipse, Curve::Kind::Ellipse}));
+    MINI_CHECK(worst(a, turned, ellipses) < 1e-8);
+    const Surface through = surface(
+        Surface::Kind::Cylinder,
+        Point(0, 0, 0),
+        X,
+        0.5
+    );
+    const Result loops = surface_surface(a, through, 1e-7);
+    MINI_CHECK(kinds(loops, {Curve::Kind::Nurbs, Curve::Kind::Nurbs}));
+    MINI_CHECK(worst(a, through, loops) < 1e-7);
+    MINI_CHECK(loops.curves[0].fit < 1e-7);
+    MINI_CHECK(loops.curves[0].deviation_a < 1e-7);
+    MINI_CHECK(loops.curves[0].deviation_b < 1e-7);
+    MINI_CHECK(loops.curves[0].curve.is_closed());
+    const Surface grazing = surface(
+        Surface::Kind::Cylinder,
+        Point(1.5, 0, 0),
+        Point(0, 1, 0),
+        0.5
+    );
+    const Result touch_point = surface_surface(a, grazing, 1e-7);
+    MINI_CHECK(kinds(touch_point, {}, 1));
+    MINI_CHECK(touch_point.points[0].tangent);
+    MINI_CHECK(touch_point.points[0].point.distance(Point(1, 0, 0)) < 1e-6);
+    MINI_CHECK(kinds(
+        surface_surface(
+            a,
+            surface(
+                Surface::Kind::Cylinder,
+                Point(1.6, 0, 0),
+                Point(0, 1, 0),
+                0.5
+            ),
+            1e-7
+        ),
+        {}
+    ));
+}
+
+void check_moved_equal_torus(const Surface& torus, const Point& axis) {
+
+    const Surface moved = surface(
+        Surface::Kind::Torus,
+        Point(1e-5, 0, 0),
+        axis,
+        43.5,
+        1.5
+    );
+    const Result near = surface_surface(torus, moved, 1e-7);
+    MINI_CHECK(kinds(
+        near,
+        {Curve::Kind::Circle, Curve::Kind::Circle, Curve::Kind::Circle, Curve::Kind::Circle}
+    ));
+    MINI_CHECK(within(near, 1e-8));
+    MINI_CHECK(worst(torus, moved, near) < 1e-8);
+
+    for (size_t i = 0; i < near.curves.size(); ++i) {
+        const Curve& s = near.curves[i].curve;
+        const Point p = s.point_at(0.3);
+
+        if (i < 2) {
+            MINI_CHECK(std::abs(p[0] - 5e-6) < 1e-12);
+            MINI_CHECK(std::abs(s.radius() - 1.5) < 1e-12);
+        } else {
+            MINI_CHECK(std::abs(std::abs(p[2]) - 1.5) < 1e-12);
+            MINI_CHECK(std::abs(s.radius() - 43.5) < 1e-12);
+        }
+    }
+}
+
+void check_sphere_cylinder_pairs(const Surface& sphere) {
+
+    const Surface cylinder = surface(
+        Surface::Kind::Cylinder,
+        Point(1.2, 0, 0),
+        Z,
+        0.5
+    );
+    const Result loops = surface_surface(sphere, cylinder, 1e-7);
+    MINI_CHECK(kinds(loops, {Curve::Kind::Nurbs, Curve::Kind::Nurbs}));
+    MINI_CHECK(loops.curves[0].curve.is_closed());
+    MINI_CHECK(loops.curves[0].fit < 1e-7);
+    MINI_CHECK(worst(sphere, cylinder, loops) < 1e-7);
+    MINI_CHECK(loops.curves[0].deviation_a < 1e-7);
+    MINI_CHECK(loops.curves[1].deviation_b < 1e-7);
+    const Surface wide = surface(
+        Surface::Kind::Cylinder,
+        Point(1.8, 0, 0),
+        Z,
+        0.5
+    );
+    const Result one = surface_surface(wide, sphere, 1e-7);
+    MINI_CHECK(kinds(one, {Curve::Kind::Nurbs}));
+    MINI_CHECK(one.curves[0].curve.is_closed());
+    MINI_CHECK(worst(wide, sphere, one) < 1e-7);
+}
+
+void check_cone_winding_and_eight(const Surface& cone, const Point& apex) {
+
+    const Surface first = surface(
+        Surface::Kind::Cone,
+        Point(-4.135657, -0.347133, 1.967461),
+        Point(-0.103541, -0.077841, 0.991575),
+        0.920141,
+        0.538084
+    );
+    const Surface second = surface(
+        Surface::Kind::Cone,
+        Point(-4.432875, -0.056893, 2.160909),
+        Point(-0.460488, 0.722611, 0.515543),
+        0.984918,
+        0.444715
+    );
+    const Result winding = surface_surface(first, second, 1e-7);
+    MINI_CHECK(!winding.curves.empty());
+    MINI_CHECK(within(winding, 1e-8));
+    MINI_CHECK(worst(first, second, winding) < 1e-8);
+    MINI_CHECK(heaviest(winding) <= 300);
+    const Surface ball = surface(
+        Surface::Kind::Sphere,
+        Point(1, 0, apex[2]),
+        Z,
+        1
+    );
+    const Result eight = surface_surface(ball, cone, 1e-7);
+    MINI_CHECK(kinds(eight, {Curve::Kind::Nurbs, Curve::Kind::Nurbs}));
+    MINI_CHECK(within(eight, 1e-8));
+    MINI_CHECK(heaviest(eight) <= 60);
+
+    for (const Section& s : eight.curves) {
+        MINI_CHECK(s.curve.point_at(s.curve.domain().first).distance(apex) < 1e-9);
+        MINI_CHECK(s.curve.point_at(s.curve.domain().second).distance(apex) < 1e-9);
+    }
+}
+
+void check_large_cylinder_rounding_loop() {
+
+    const Result loop = surface_surface(
+        surface(
+            Surface::Kind::Cylinder,
+            Point(0, 0, 0),
+            Z,
+            1000
+        ),
+        surface(
+            Surface::Kind::Cylinder,
+            Point(2000 - 1e-10, 0, 0),
+            Point(0, 1, 0),
+            1000
+        ),
+        3e-7
+    );
+    MINI_CHECK(kinds(loop, {Curve::Kind::Nurbs}));
+    const Point start = loop.curves[0].curve.point_at(loop.curves[0].curve.domain().first);
+    MINI_CHECK(std::abs(start.distance(Point(1000, 0, 0)) - std::sqrt(2e-7)) < 2e-6);
+}
+
+void check_upright_and_leaning_cones() {
+
+    const Surface upright = surface(
+        Surface::Kind::Cone,
+        Point(0, 0, 0),
+        Z,
+        1,
+        0.4
+    );
+    const Vector slant(std::sin(0.5), 0, std::cos(0.5));
+    const Point foot = Point(0, 0, -1 / std::tan(0.4)) + slant * (0.5 / std::tan(0.3));
+    const Surface leaning = Surface::cone(
+        foot,
+        slant,
+        Yv,
+        0.5,
+        0.3,
+        {0, 2 * Tolerance::PI, -10, 10}
+    );
+    const Result rulings = surface_surface(upright, leaning, 1e-7);
+    MINI_CHECK(
+        kinds(rulings, {Curve::Kind::Line, Curve::Kind::Line, Curve::Kind::Line, Curve::Kind::Line})
+    );
+    MINI_CHECK(within(rulings, 1e-12));
+    MINI_CHECK(straight(rulings.curves[0].on_a));
+    MINI_CHECK(straight(rulings.curves[0].on_b));
+}
+
+void check_line_surface_analytic(
+    const Surface& sphere,
+    const Surface& cylinder,
+    const Surface& torus
+) {
+
+    const Curve line = Curve::line(
+        Point(-5, 0, 0),
+        Xv,
+        0,
+        10
+    );
+    const Result through = curve_surface(line, sphere, 1e-7);
+    MINI_CHECK(through.points.size() == 2);
+    MINI_CHECK(std::abs(through.points[0].t - 3) < 1e-12);
+    MINI_CHECK(std::abs(through.points[1].t - 7) < 1e-12);
+    MINI_CHECK(
+        sphere.point_at(through.points[0].uv_a.first, through.points[0].uv_a.second)
+            .distance(Point(-2, 0, 0)) < 1e-12
+    );
+    const Result graze = curve_surface(
+        Curve::line(
+            Point(-5, 2, 0),
+            Xv,
+            0,
+            10
+        ),
+        sphere,
+        1e-7
+    );
+    MINI_CHECK(graze.points.size() == 1 && graze.points[0].tangent);
+    MINI_CHECK(
+        curve_surface(
+            Curve::line(
+                Point(1, 0, 0),
+                Zv,
+                0,
+                1
+            ),
+            cylinder,
+            1e-7
+        )
+            .coincident == 1
+    );
+    MINI_CHECK(curve_surface(line, torus, 1e-7).points.size() == 4);
+}
 
 }
 
@@ -475,51 +723,7 @@ MINI_TEST("Intersection Analytic", "Cylinder Cylinder") {
         )
             .coincident != 0
     );
-    const Surface turned = surface(
-        Surface::Kind::Cylinder,
-        Point(0, 0, 0),
-        Point(0, std::sin(5 * Tolerance::PI / 180), std::cos(5 * Tolerance::PI / 180)),
-        1
-    );
-    const Result ellipses = surface_surface(a, turned, 1e-7);
-    MINI_CHECK(kinds(ellipses, {Curve::Kind::Ellipse, Curve::Kind::Ellipse}));
-    MINI_CHECK(worst(a, turned, ellipses) < 1e-8);
-    const Surface through = surface(
-        Surface::Kind::Cylinder,
-        Point(0, 0, 0),
-        X,
-        0.5
-    );
-    const Result loops = surface_surface(a, through, 1e-7);
-    MINI_CHECK(kinds(loops, {Curve::Kind::Nurbs, Curve::Kind::Nurbs}));
-    MINI_CHECK(worst(a, through, loops) < 1e-7);
-    MINI_CHECK(loops.curves[0].fit < 1e-7);
-    MINI_CHECK(loops.curves[0].deviation_a < 1e-7);
-    MINI_CHECK(loops.curves[0].deviation_b < 1e-7);
-    MINI_CHECK(loops.curves[0].curve.is_closed());
-    const Surface grazing = surface(
-        Surface::Kind::Cylinder,
-        Point(1.5, 0, 0),
-        Point(0, 1, 0),
-        0.5
-    );
-    const Result touch_point = surface_surface(a, grazing, 1e-7);
-    MINI_CHECK(kinds(touch_point, {}, 1));
-    MINI_CHECK(touch_point.points[0].tangent);
-    MINI_CHECK(touch_point.points[0].point.distance(Point(1, 0, 0)) < 1e-6);
-    MINI_CHECK(kinds(
-        surface_surface(
-            a,
-            surface(
-                Surface::Kind::Cylinder,
-                Point(1.6, 0, 0),
-                Point(0, 1, 0),
-                0.5
-            ),
-            1e-7
-        ),
-        {}
-    ));
+    check_cylinder_crossing_and_grazing(a);
 }
 
 MINI_TEST("Intersection Analytic", "Coaxial") {
@@ -641,35 +845,8 @@ MINI_TEST("Intersection Analytic", "Equal Tori Moved Across Their Axes") {
         1.5
     );
 
-    for (const Point& axis : {Point(0, 0, 1), Point(0, 0, -1)}) {
-        const Surface moved = surface(
-            Surface::Kind::Torus,
-            Point(1e-5, 0, 0),
-            axis,
-            43.5,
-            1.5
-        );
-        const Result near = surface_surface(torus, moved, 1e-7);
-        MINI_CHECK(kinds(
-            near,
-            {Curve::Kind::Circle, Curve::Kind::Circle, Curve::Kind::Circle, Curve::Kind::Circle}
-        ));
-        MINI_CHECK(within(near, 1e-8));
-        MINI_CHECK(worst(torus, moved, near) < 1e-8);
-
-        for (size_t i = 0; i < near.curves.size(); ++i) {
-            const Curve& s = near.curves[i].curve;
-            const Point p = s.point_at(0.3);
-
-            if (i < 2) {
-                MINI_CHECK(std::abs(p[0] - 5e-6) < 1e-12);
-                MINI_CHECK(std::abs(s.radius() - 1.5) < 1e-12);
-            } else {
-                MINI_CHECK(std::abs(std::abs(p[2]) - 1.5) < 1e-12);
-                MINI_CHECK(std::abs(s.radius() - 43.5) < 1e-12);
-            }
-        }
-    }
+    for (const Point& axis : {Point(0, 0, 1), Point(0, 0, -1)})
+        check_moved_equal_torus(torus, axis);
 
     const Surface border = surface(
         Surface::Kind::Torus,
@@ -706,29 +883,7 @@ MINI_TEST("Intersection Analytic", "Quadric Pairs") {
         Z,
         2
     );
-    const Surface cylinder = surface(
-        Surface::Kind::Cylinder,
-        Point(1.2, 0, 0),
-        Z,
-        0.5
-    );
-    const Result loops = surface_surface(sphere, cylinder, 1e-7);
-    MINI_CHECK(kinds(loops, {Curve::Kind::Nurbs, Curve::Kind::Nurbs}));
-    MINI_CHECK(loops.curves[0].curve.is_closed());
-    MINI_CHECK(loops.curves[0].fit < 1e-7);
-    MINI_CHECK(worst(sphere, cylinder, loops) < 1e-7);
-    MINI_CHECK(loops.curves[0].deviation_a < 1e-7);
-    MINI_CHECK(loops.curves[1].deviation_b < 1e-7);
-    const Surface wide = surface(
-        Surface::Kind::Cylinder,
-        Point(1.8, 0, 0),
-        Z,
-        0.5
-    );
-    const Result one = surface_surface(wide, sphere, 1e-7);
-    MINI_CHECK(kinds(one, {Curve::Kind::Nurbs}));
-    MINI_CHECK(one.curves[0].curve.is_closed());
-    MINI_CHECK(worst(wide, sphere, one) < 1e-7);
+    check_sphere_cylinder_pairs(sphere);
     const Surface cone = surface(
         Surface::Kind::Cone,
         Point(0, 0, 0),
@@ -818,40 +973,7 @@ MINI_TEST("Intersection Analytic", "Apex") {
         Tolerance::PI / 6
     );
     const Point apex(0, 0, -std::sqrt(3.0));
-    const Surface first = surface(
-        Surface::Kind::Cone,
-        Point(-4.135657, -0.347133, 1.967461),
-        Point(-0.103541, -0.077841, 0.991575),
-        0.920141,
-        0.538084
-    );
-    const Surface second = surface(
-        Surface::Kind::Cone,
-        Point(-4.432875, -0.056893, 2.160909),
-        Point(-0.460488, 0.722611, 0.515543),
-        0.984918,
-        0.444715
-    );
-    const Result winding = surface_surface(first, second, 1e-7);
-    MINI_CHECK(!winding.curves.empty());
-    MINI_CHECK(within(winding, 1e-8));
-    MINI_CHECK(worst(first, second, winding) < 1e-8);
-    MINI_CHECK(heaviest(winding) <= 300);
-    const Surface ball = surface(
-        Surface::Kind::Sphere,
-        Point(1, 0, apex[2]),
-        Z,
-        1
-    );
-    const Result eight = surface_surface(ball, cone, 1e-7);
-    MINI_CHECK(kinds(eight, {Curve::Kind::Nurbs, Curve::Kind::Nurbs}));
-    MINI_CHECK(within(eight, 1e-8));
-    MINI_CHECK(heaviest(eight) <= 60);
-
-    for (const Section& s : eight.curves) {
-        MINI_CHECK(s.curve.point_at(s.curve.domain().first).distance(apex) < 1e-9);
-        MINI_CHECK(s.curve.point_at(s.curve.domain().second).distance(apex) < 1e-9);
-    }
+    check_cone_winding_and_eight(cone, apex);
 
     const Result alone = surface_surface(
         surface(
@@ -908,7 +1030,8 @@ MINI_TEST("Intersection Analytic", "Pole") {
 
         for (const Section& section : r.curves)
             for (double t : {section.curve.domain().first, section.curve.domain().second})
-                ends += ends_at_pole(s, section, t) ? 1 : 0;
+                if (ends_at_pole(s, section, t))
+                    ++ends;
 
         MINI_CHECK(ends == 4);
     }
@@ -980,8 +1103,14 @@ MINI_TEST("Intersection Analytic", "Light Sections") {
 
 MINI_TEST("Intersection Analytic", "Torus Loop Through Its Start") {
     for (double side : {-1.0, 1.0}) {
-        const double from = side < 0 ? -0.4 : 0.1;
-        const double to = side < 0 ? -0.1 : 0.4;
+        double from = 0.1;
+        double to = 0.4;
+
+        if (side < 0) {
+            from = -0.4;
+            to = -0.1;
+        }
+
         const Surface patch = Surface::torus(
             Point(0, 0, 0),
             Vector(0, 0, 1),
@@ -1043,24 +1172,7 @@ MINI_TEST("Intersection Analytic", "Touch Met With Rounding") {
         MINI_CHECK(round.points[0].point.distance(Point(5, 0, 0).transformed(motion)) < 3e-7);
     }
 
-    const Result loop = surface_surface(
-        surface(
-            Surface::Kind::Cylinder,
-            Point(0, 0, 0),
-            Z,
-            1000
-        ),
-        surface(
-            Surface::Kind::Cylinder,
-            Point(2000 - 1e-10, 0, 0),
-            Point(0, 1, 0),
-            1000
-        ),
-        3e-7
-    );
-    MINI_CHECK(kinds(loop, {Curve::Kind::Nurbs}));
-    const Point start = loop.curves[0].curve.point_at(loop.curves[0].curve.domain().first);
-    MINI_CHECK(std::abs(start.distance(Point(1000, 0, 0)) - std::sqrt(2e-7)) < 2e-6);
+    check_large_cylinder_rounding_loop();
 }
 
 MINI_TEST("Intersection Analytic", "Exact Sections") {
@@ -1104,30 +1216,7 @@ MINI_TEST("Intersection Analytic", "Exact Sections") {
     MINI_CHECK(ruling.curves[1].tangent);
     MINI_CHECK(ruling.curves[2].tangent);
     MINI_CHECK(within(ruling, 1e-8));
-    const Surface upright = surface(
-        Surface::Kind::Cone,
-        Point(0, 0, 0),
-        Z,
-        1,
-        0.4
-    );
-    const Vector slant(std::sin(0.5), 0, std::cos(0.5));
-    const Point foot = Point(0, 0, -1 / std::tan(0.4)) + slant * (0.5 / std::tan(0.3));
-    const Surface leaning = Surface::cone(
-        foot,
-        slant,
-        Yv,
-        0.5,
-        0.3,
-        {0, 2 * Tolerance::PI, -10, 10}
-    );
-    const Result rulings = surface_surface(upright, leaning, 1e-7);
-    MINI_CHECK(
-        kinds(rulings, {Curve::Kind::Line, Curve::Kind::Line, Curve::Kind::Line, Curve::Kind::Line})
-    );
-    MINI_CHECK(within(rulings, 1e-12));
-    MINI_CHECK(straight(rulings.curves[0].on_a));
-    MINI_CHECK(straight(rulings.curves[0].on_b));
+    check_upright_and_leaning_cones();
 }
 
 MINI_TEST("Intersection Analytic", "Cone Against Its Copy Turned About A Point Of Its Axis") {
@@ -1236,14 +1325,23 @@ MINI_TEST("Intersection Analytic", "Cylinders Touching Where Branches Cross") {
         for (int end = 0; end < 2; ++end) {
             const double t0 = s.curve.domain().first;
             const double t1 = s.curve.domain().second;
+            double endpoint = t0;
 
-            if (s.curve.point_at(end ? t1 : t0).distance(touch) > 1e-9)
+            if (end != 0)
+                endpoint = t1;
+
+            if (s.curve.point_at(endpoint).distance(touch) > 1e-9)
                 continue;
 
             ++ends;
 
             for (double step : {1e-5, 1e-4}) {
-                const Point p = s.curve.point_at(end ? t1 - step : t0 + step);
+                double t_step = t0 + step;
+
+                if (end != 0)
+                    t_step = t1 - step;
+
+                const Point p = s.curve.point_at(t_step);
                 const double y = p[1] - touch[1];
                 const double w = -0.5 * y + 0.86602540378443871 * (p[2] - touch[2]);
                 MINI_CHECK(std::abs(std::sqrt(3.0) * std::abs(y) - std::abs(w)) < 1e-3 * step);
@@ -1276,7 +1374,8 @@ MINI_TEST("Intersection Analytic", "Cylinders Touching Where The Sweep Starts") 
 
         for (const Section& s : r.curves)
             for (double t : {s.curve.domain().first, s.curve.domain().second})
-                ends += s.curve.point_at(t).distance(Point(0, 0, 8)) < 1e-9 ? 1 : 0;
+                if (s.curve.point_at(t).distance(Point(0, 0, 8)) < 1e-9)
+                    ++ends;
 
         MINI_CHECK(kinds(
             r,
@@ -1311,7 +1410,8 @@ MINI_TEST("Intersection Analytic", "Torus Saddle Crossing Not Wrapped Across Cut
 
     for (const Section& s : r.curves)
         for (double t : {s.curve.domain().first, s.curve.domain().second})
-            at_saddle += s.curve.point_at(t).distance(Point(0, 0, 3)) < 1e-9 ? 1 : 0;
+            if (s.curve.point_at(t).distance(Point(0, 0, 3)) < 1e-9)
+                ++at_saddle;
 
     MINI_CHECK(r.done && at_saddle == 4);
 }
@@ -1467,45 +1567,7 @@ MINI_TEST("Intersection Analytic", "Curve Surface") {
         3,
         1
     );
-    const Curve line = Curve::line(
-        Point(-5, 0, 0),
-        Xv,
-        0,
-        10
-    );
-    const Result through = curve_surface(line, sphere, 1e-7);
-    MINI_CHECK(through.points.size() == 2);
-    MINI_CHECK(std::abs(through.points[0].t - 3) < 1e-12);
-    MINI_CHECK(std::abs(through.points[1].t - 7) < 1e-12);
-    MINI_CHECK(
-        sphere.point_at(through.points[0].uv_a.first, through.points[0].uv_a.second)
-            .distance(Point(-2, 0, 0)) < 1e-12
-    );
-    const Result graze = curve_surface(
-        Curve::line(
-            Point(-5, 2, 0),
-            Xv,
-            0,
-            10
-        ),
-        sphere,
-        1e-7
-    );
-    MINI_CHECK(graze.points.size() == 1 && graze.points[0].tangent);
-    MINI_CHECK(
-        curve_surface(
-            Curve::line(
-                Point(1, 0, 0),
-                Zv,
-                0,
-                1
-            ),
-            cylinder,
-            1e-7
-        )
-            .coincident == 1
-    );
-    MINI_CHECK(curve_surface(line, torus, 1e-7).points.size() == 4);
+    check_line_surface_analytic(sphere, cylinder, torus);
     const Curve circle = Curve::circle(
         Point(0, 0, 0),
         Xv,

@@ -111,6 +111,42 @@ void check_lifts(
         }
 }
 
+void check_off_grid_tangent_tolerance(
+    const NurbsCurve& tangent,
+    const NurbsSurface& surface,
+    double tolerance,
+    const std::string& label,
+    const std::string& prefix
+) {
+
+    const curve_surface_intersection::Result contact = curve_surface_intersection::intersect(
+        tangent,
+        surface,
+        tolerance
+    );
+    save_regression(
+        label,
+        tangent,
+        surface,
+        contact,
+        tolerance
+    );
+
+    if (!contact.complete)
+        throw std::runtime_error(prefix + contact.failure);
+
+    check_lifts(
+        contact,
+        tangent,
+        surface,
+        tolerance
+    );
+    MINI_CHECK(contact.points.size() == 1);
+    MINI_CHECK(contact.overlaps.empty());
+    MINI_CHECK(contact.points[0].tangent);
+    MINI_CHECK(contact.points[0].point.distance({0, 0.2, 0.04}) < tolerance);
+}
+
 void save_parameter_regression(
     const std::string& name,
     const NurbsCurve& curve,
@@ -416,37 +452,19 @@ MINI_TEST("Curve Surface Native", "Freeform Tangency And Near Miss") {
 MINI_TEST("Curve Surface Native", "Off Grid Tangency And Nearby Roots") {
     const NurbsSurface surface = test_bowl();
     const NurbsCurve tangent = NurbsCurve::create(false, 1, {{-1, 0.2, 0.04}, {1, 0.2, 0.04}});
+    const std::array<std::tuple<double, std::string, std::string>, 2> cases = {{
+        {1e-6, "off_grid_tangent_1e-6", "tol 1e-6: "},
+        {1e-8, "off_grid_tangent_1e-8", "tol 1e-8: "}
+    }};
 
-    for (const double tolerance : {1e-6, 1e-8}) {
-        const curve_surface_intersection::Result contact = curve_surface_intersection::intersect(
+    for (const std::tuple<double, std::string, std::string>& item : cases)
+        check_off_grid_tangent_tolerance(
             tangent,
             surface,
-            tolerance
+            std::get<0>(item),
+            std::get<1>(item),
+            std::get<2>(item)
         );
-        save_regression(
-            tolerance == 1e-6 ? "off_grid_tangent_1e-6" : "off_grid_tangent_1e-8",
-            tangent,
-            surface,
-            contact,
-            tolerance
-        );
-
-        if (!contact.complete)
-            throw std::runtime_error(
-                std::string(tolerance == 1e-6 ? "tol 1e-6: " : "tol 1e-8: ") + contact.failure
-            );
-
-        check_lifts(
-            contact,
-            tangent,
-            surface,
-            tolerance
-        );
-        MINI_CHECK(contact.points.size() == 1);
-        MINI_CHECK(contact.overlaps.empty());
-        MINI_CHECK(contact.points[0].tangent);
-        MINI_CHECK(contact.points[0].point.distance({0, 0.2, 0.04}) < tolerance);
-    }
 
     const NurbsCurve miss = NurbsCurve::create(false, 1, {{-1, 0.2, 0.03999}, {1, 0.2, 0.03999}});
     const curve_surface_intersection::Result empty = curve_surface_intersection::intersect(
@@ -697,8 +715,14 @@ MINI_TEST("Curve Surface Native", "Rational Nonlinear Graph Overlap") {
         5
     );
 
-    for (int i = 0; i < curve.nurbsknot_count(); ++i)
-        MINI_CHECK(curve.set_nurbsknot(i, i < 4 ? 0.0 : 1.0));
+    for (int i = 0; i < curve.nurbsknot_count(); ++i) {
+        double knot = 1.0;
+
+        if (i < 4)
+            knot = 0.0;
+
+        MINI_CHECK(curve.set_nurbsknot(i, knot));
+    }
 
     const std::array<double, 5> weights = {1.0, 0.5, 0.5, 0.5, 1.0};
     const std::array<double, 5> xs = {-1.0, -0.25, 0.0, 0.25, 1.0};
@@ -737,19 +761,31 @@ MINI_TEST("Curve Surface Native", "Unsupported Coincidence Is Explicit") {
         5
     );
 
-    for (int i = 0; i < curve.nurbsknot_count(); ++i)
-        MINI_CHECK(curve.set_nurbsknot(i, i < 4 ? 0.0 : 1.0));
+    for (int i = 0; i < curve.nurbsknot_count(); ++i) {
+        double knot = 1.0;
+
+        if (i < 4)
+            knot = 0.0;
+
+        MINI_CHECK(curve.set_nurbsknot(i, knot));
+    }
 
     const std::array<double, 5> heights = {2, 0, -2, 0, 2};
 
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 5; ++i) {
+        double weight = 1.0;
+
+        if (i == 2)
+            weight = 5.0 / 3.0;
+
         MINI_CHECK(curve.set_cv_4d(
             i,
             i * 0.5 - 1.0,
             i * 0.5 - 1.0,
             heights[i],
-            i == 2 ? 5.0 / 3.0 : 1.0
+            weight
         ));
+    }
 
     const curve_surface_intersection::Result result = curve_surface_intersection::intersect(
         curve,
@@ -1206,9 +1242,12 @@ MINI_TEST("Curve Surface Native", "Certified Focal Endpoint Negative Witness") {
     for (int variant = 0; variant < 4; ++variant) {
         NurbsCurve pcurve = NurbsCurve::jsonload(fixture.at("pcurve"));
         MINI_CHECK(pcurve.set_domain(32, 35));
-        NurbsCurve displaced = original.transformed(
-            Xform::translation(0, (variant & 1 ? -4 : 4) * tolerance, 0)
-        );
+        double shift_y = 4.0 * tolerance;
+
+        if ((variant & 1) != 0)
+            shift_y = -4.0 * tolerance;
+
+        NurbsCurve displaced = original.transformed(Xform::translation(0, shift_y, 0));
 
         if (variant & 2) {
             MINI_CHECK(displaced.reverse());
@@ -1296,7 +1335,11 @@ MINI_TEST("Curve Surface Native", "Exact World Chart Rational Homogeneous Certif
     for (int i = 0; i < 2; ++i)
         for (int j = 0; j < 2; ++j) {
             const Point point = surface.get_cv(i, j);
-            const double w = i ? 2 : 1;
+            double w = 1.0;
+
+            if (i != 0)
+                w = 2.0;
+
             MINI_CHECK(surface.set_cv_4d(
                 i,
                 j,
@@ -1515,6 +1558,592 @@ MINI_TEST("Curve Surface Native", "Structured Parameter Failure Preserves Raw Lo
     MINI_CHECK(failure.kind == curve_surface_intersection::ParameterFailure::Kind::None);
     MINI_CHECK(!failure.has_interval);
 }
+
+namespace {
+
+void check_critical_bilinear_record(const nlohmann::json& record, bool second) {
+
+    const NurbsCurve world = NurbsCurve::jsonload(record["world"]);
+    const double tolerance = record["accuracy"];
+    std::string pc_key = "first_pcurve";
+    std::string surf_key = "first";
+
+    if (second) {
+        pc_key = "second_pcurve";
+        surf_key = "second";
+    }
+
+    const NurbsCurve pc = NurbsCurve::jsonload(record[pc_key]);
+    const NurbsSurface support = NurbsSurface::jsonload(record[surf_key]);
+    const nlohmann::ordered_json before_world = world.jsondump();
+    const nlohmann::ordered_json before_pc = pc.jsondump();
+    const nlohmann::ordered_json before_surface = support.jsondump();
+    std::string diagnostic = "previous failure";
+    curve_surface_intersection::ParameterFailure failure;
+    failure.kind = curve_surface_intersection::ParameterFailure::Kind::Bound;
+    failure.has_interval = true;
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            world,
+            pc,
+            support,
+            tolerance,
+            &diagnostic,
+            &failure
+        ) == curve_surface_intersection::ParameterMatch::Matched
+    );
+    MINI_CHECK(diagnostic.empty());
+    MINI_CHECK(failure.kind == curve_surface_intersection::ParameterFailure::Kind::None);
+    MINI_CHECK(!failure.has_interval && !failure.has_point);
+    MINI_CHECK(world.jsondump() == before_world);
+    MINI_CHECK(pc.jsondump() == before_pc);
+    MINI_CHECK(support.jsondump() == before_surface);
+}
+
+NurbsSurface make_directed_bilinear_raw_surface(const Point& origin) {
+
+    NurbsSurface surface(
+        3,
+        true,
+        2,
+        2,
+        2,
+        2
+    );
+
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j) {
+            const Point p(origin[0] + i, origin[1] + j, origin[2] + .5 * i * j);
+            MINI_CHECK(surface.set_cv_4d(
+                i,
+                j,
+                p[0] * 5,
+                p[1] * 5,
+                p[2] * 5,
+                5
+            ));
+        }
+
+    MINI_CHECK(surface.set_domain(0, -7, 13) && surface.set_domain(1, 32, 35));
+
+    return surface;
+}
+
+void check_directed_bilinear_raw_laws(const Point& origin, int pc_dimension) {
+
+    const NurbsSurface surface = make_directed_bilinear_raw_surface(origin);
+    NurbsCurve world(
+        3,
+        true,
+        2,
+        2
+    );
+    NurbsCurve pc(
+        pc_dimension,
+        true,
+        2,
+        2
+    );
+    world.m_nurbsknot = {-3, 2};
+    pc.m_nurbsknot = {11, 17};
+
+    for (int i = 0; i < 2; ++i) {
+        const Point p(origin[0] + .25, origin[1] + i, origin[2] + .125 * i);
+        MINI_CHECK(world.set_cv_4d(
+            i,
+            p[0] * 2,
+            p[1] * 2,
+            p[2] * 2,
+            2
+        ));
+        MINI_CHECK(pc.set_cv_4d(
+            i,
+            -2 * 3,
+            (32 + 3 * i) * 3,
+            0,
+            3
+        ));
+    }
+
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            world,
+            pc,
+            surface,
+            2.5e-13
+        ) == curve_surface_intersection::ParameterMatch::Matched
+    );
+}
+
+NurbsSurface make_directed_bilinear_excursion_surface(const Point& origin, bool variable_weight) {
+
+    NurbsSurface surface(
+        3,
+        false,
+        2,
+        2,
+        2,
+        2
+    );
+
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j) {
+            double dz = static_cast<double>(i * j);
+
+            if (variable_weight)
+                dz = 0.0;
+
+            MINI_CHECK(surface.set_cv(i, j, {origin[0] + i, origin[1] + j, origin[2] + dz}));
+        }
+
+    MINI_CHECK(surface.set_domain(0, -7, 13) && surface.set_domain(1, 32, 35));
+
+    return surface;
+}
+
+void check_directed_bilinear_excursion(const Point& origin, bool variable_weight) {
+
+    const NurbsSurface surface = make_directed_bilinear_excursion_surface(origin, variable_weight);
+    NurbsCurve world(
+        3,
+        variable_weight,
+        2,
+        2
+    );
+    NurbsCurve pc(
+        3,
+        false,
+        2,
+        2
+    );
+    world.m_nurbsknot = {-3, 2};
+    pc.m_nurbsknot = {11, 17};
+    MINI_CHECK(pc.set_cv(0, {-7, 32, 0}) && pc.set_cv(1, {13, 35, 0}));
+
+    for (int i = 0; i < 2; ++i) {
+        double dz = static_cast<double>(i);
+
+        if (variable_weight)
+            dz = 0.0;
+
+        const Point p(origin[0] + i, origin[1] + i, origin[2] + dz);
+
+        if (variable_weight) {
+            const double weight = 2 + i;
+            MINI_CHECK(world.set_cv_4d(
+                i,
+                p[0] * weight,
+                p[1] * weight,
+                p[2] * weight,
+                weight
+            ));
+        } else
+            MINI_CHECK(world.set_cv(i, p));
+    }
+
+    const Point middle = pc.point_at(pc.domain_middle());
+    MINI_CHECK(
+        world.point_at(world.domain_middle()).distance(surface.point_at(middle[0], middle[1])) > .09
+    );
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            world,
+            pc,
+            surface,
+            1e-12
+        ) != curve_surface_intersection::ParameterMatch::Matched
+    );
+}
+
+NurbsSurface make_directed_bilinear_weighted_surface(const Point& origin, bool variable_support) {
+
+    NurbsSurface surface(
+        3,
+        true,
+        2,
+        2,
+        2,
+        2
+    );
+
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j) {
+            double weight = 1.0;
+
+            if (variable_support)
+                weight = 2.0 + i;
+
+            MINI_CHECK(surface.set_cv_4d(
+                i,
+                j,
+                (origin[0] + i) * weight,
+                (origin[1] + j) * weight,
+                origin[2] * weight,
+                weight
+            ));
+        }
+
+    MINI_CHECK(surface.set_domain(0, -7, 13) && surface.set_domain(1, 32, 35));
+
+    return surface;
+}
+
+void check_directed_bilinear_variable_weights(const Point& origin, bool variable_support) {
+
+    const NurbsSurface surface = make_directed_bilinear_weighted_surface(origin, variable_support);
+    NurbsCurve world(
+        3,
+        false,
+        2,
+        2
+    );
+    NurbsCurve pc(
+        2,
+        true,
+        2,
+        2
+    );
+    world.m_nurbsknot = {-3, 2};
+    pc.m_nurbsknot = {11, 17};
+
+    for (int i = 0; i < 2; ++i) {
+        MINI_CHECK(world.set_cv(i, {origin[0] + i, origin[1] + i, origin[2]}));
+        double weight = 2.0 + i;
+
+        if (variable_support)
+            weight = 1.0;
+
+        MINI_CHECK(pc.set_cv_4d(
+            i,
+            (-7 + 20 * i) * weight,
+            (32 + 3 * i) * weight,
+            0,
+            weight
+        ));
+    }
+
+    const Point middle = pc.point_at(pc.domain_middle());
+    MINI_CHECK(
+        world.point_at(world.domain_middle()).distance(surface.point_at(middle[0], middle[1])) > .09
+    );
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            world,
+            pc,
+            surface,
+            1e-12
+        ) != curve_surface_intersection::ParameterMatch::Matched
+    );
+}
+
+void check_feature_nonconstant_image() {
+
+    NurbsCurve feature(
+        3,
+        true,
+        3,
+        3
+    );
+    feature.m_nurbsknot = {0, 0, 1, 1};
+    const double epsilon = std::ldexp(1., -30);
+    const double weights[3] = {2, 3, 5};
+
+    for (int i = 0; i < 3; ++i) {
+        double y = 0.0;
+
+        if (i == 1)
+            y = epsilon;
+
+        MINI_CHECK(feature.set_cv_4d(
+            i,
+            0,
+            y * weights[i],
+            0,
+            weights[i]
+        ));
+    }
+
+    MINI_CHECK(std::abs(feature.point_at(.5)[1] - (6. / 13) * epsilon) < 1e-24);
+    MINI_CHECK(!nurbs_coincidence::curve_constant_image(feature));
+    MINI_CHECK(feature.point_at_start().distance(Point()) == 0);
+    MINI_CHECK(feature.point_at_end().distance(Point()) == 0);
+    feature.m_cv[3] = 0;
+    MINI_CHECK(!nurbs_coincidence::curve_constant_image(feature));
+    feature.m_cv[3] = 2;
+    feature.m_cv[0] = std::numeric_limits<double>::infinity();
+    MINI_CHECK(!nurbs_coincidence::curve_constant_image(feature));
+}
+
+void check_recognised_surface_line_hits(
+    const NurbsCurve& line,
+    const NurbsSurface& surface,
+    size_t expected_hits
+) {
+
+    const curve_surface_intersection::Result events = curve_surface_intersection::intersect(
+        line,
+        surface,
+        1e-7
+    );
+    MINI_CHECK(events.complete);
+    MINI_CHECK(events.overlaps.empty());
+    MINI_CHECK(events.points.size() == expected_hits);
+
+    for (const curve_surface_intersection::Hit& hit : events.points) {
+        MINI_CHECK(!hit.tangent);
+        MINI_CHECK(surface.point_at(hit.u, hit.v).distance(line.point_at(hit.t)) < 1e-9);
+    }
+}
+
+void check_fresh_memo_tolerances(
+    const NurbsCurve& world,
+    const NurbsCurve& pcurve,
+    const NurbsSurface& body
+) {
+
+    for (double tolerance : {1e-7, 1e-9, 1e-11}) {
+        const curve_surface_intersection::ParameterMatch kept =
+            curve_surface_intersection::same_parameter(
+                world,
+                pcurve,
+                body,
+                tolerance
+            );
+        nurbs_memo::Scope fresh;
+        MINI_CHECK(
+            kept ==
+                curve_surface_intersection::same_parameter(
+                    world,
+                    pcurve,
+                    body,
+                    tolerance
+                )
+        );
+    }
+}
+
+void check_piece_span_certificate_memo(
+    const NurbsCurve& world,
+    const NurbsCurve& pcurve,
+    const NurbsCurve& piece,
+    const NurbsCurve& piece_pcurve,
+    const NurbsCurve& moved,
+    const NurbsSurface& body,
+    curve_surface_intersection::ParameterMatch off
+) {
+
+    nurbs_memo::Scope scope;
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            world,
+            pcurve,
+            body,
+            1e-7
+        ) == curve_surface_intersection::ParameterMatch::Matched
+    );
+    const size_t whole = span_total(scope);
+    MINI_CHECK(whole >= static_cast<size_t>(world.span_count()));
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            world,
+            pcurve,
+            body,
+            1e-6
+        ) == curve_surface_intersection::ParameterMatch::Matched
+    );
+    MINI_CHECK(span_total(scope) == whole);
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            piece,
+            piece_pcurve,
+            body,
+            1e-7
+        ) == curve_surface_intersection::ParameterMatch::Matched
+    );
+    const size_t cut = span_total(scope) - whole;
+    MINI_CHECK(cut > 0 && cut * 2 < whole);
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            piece,
+            moved,
+            body,
+            1e-7
+        ) == off
+    );
+    MINI_CHECK(span_total(scope) == whole + cut);
+    check_fresh_memo_tolerances(world, pcurve, body);
+}
+
+void check_tight_tolerance_not_inherited(
+    const NurbsCurve& world,
+    const NurbsCurve& pcurve,
+    const NurbsSurface& body,
+    double first,
+    const nurbs_memo::Scope& scope,
+    size_t inherited
+) {
+
+    NurbsCurve other = world;
+    MINI_CHECK(other.trim(first, std::lerp(world.domain_start(), world.domain_end(), 0.5)));
+    NurbsCurve other_pcurve = pcurve;
+    MINI_CHECK(other_pcurve.trim(first, std::lerp(world.domain_start(), world.domain_end(), 0.5)));
+    curve_surface_intersection::inherit(
+        other,
+        other_pcurve,
+        world,
+        pcurve,
+        body,
+        1e-30
+    );
+    MINI_CHECK(span_total(scope) == inherited);
+}
+
+void check_piece_inherited_certificate_memo(
+    const NurbsCurve& world,
+    const NurbsCurve& pcurve,
+    const NurbsCurve& piece,
+    const NurbsCurve& piece_pcurve,
+    const NurbsCurve& moved,
+    const NurbsSurface& body,
+    double first
+) {
+
+    nurbs_memo::Scope scope;
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            world,
+            pcurve,
+            body,
+            1e-7
+        ) == curve_surface_intersection::ParameterMatch::Matched
+    );
+    const size_t whole = span_total(scope);
+    curve_surface_intersection::inherit(
+        piece,
+        moved,
+        world,
+        pcurve,
+        body,
+        1e-7
+    );
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            piece,
+            moved,
+            body,
+            1e-7
+        ) != curve_surface_intersection::ParameterMatch::Matched
+    );
+    const size_t before = span_total(scope);
+    curve_surface_intersection::inherit(
+        piece,
+        piece_pcurve,
+        world,
+        pcurve,
+        body,
+        1e-7
+    );
+    MINI_CHECK(span_total(scope) > before && span_total(scope) >= whole + 2);
+    const size_t inherited = span_total(scope);
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            piece,
+            piece_pcurve,
+            body,
+            1e-7
+        ) == curve_surface_intersection::ParameterMatch::Matched
+    );
+    MINI_CHECK(span_total(scope) == inherited);
+    check_tight_tolerance_not_inherited(
+        world,
+        pcurve,
+        body,
+        first,
+        scope,
+        inherited
+    );
+}
+
+void check_rational_surface_trim_pieces(const NurbsSurface& plain, int dir) {
+
+    NurbsSurface rational = plain.bare();
+    MINI_CHECK(rational.to_rational());
+
+    for (int i = 0; i < rational.cv_count(0); ++i)
+        for (int j = 0; j < rational.cv_count(1); ++j)
+            MINI_CHECK(rational.set_weight(i, j, 1.0 + 0.1 * ((i + 2 * j) % 5)));
+
+    MINI_CHECK(rational.insert_nurbsknot(dir, 3.0, 2));
+    const std::vector<std::pair<double, double>> ranges =
+        {{0.0, 2.5}, {2.25, 5.75}, {3.0, 6.5}, {5.25, rational.domain(dir).second}};
+
+    for (const std::pair<double, double>& range : ranges) {
+        NurbsSurface piece;
+        NurbsSurface whole = rational.bare();
+        MINI_CHECK(whole.trim(dir, range));
+
+        if (rational.trim_piece(dir, range, piece)) {
+            MINI_CHECK(piece.m_cv == whole.m_cv);
+            MINI_CHECK(piece.m_nurbsknot[0] == whole.m_nurbsknot[0]);
+            MINI_CHECK(piece.m_nurbsknot[1] == whole.m_nurbsknot[1]);
+        }
+    }
+}
+
+void check_knot_line_ruling_witness(
+    const NurbsSurface& cylinder,
+    int around,
+    int along,
+    const std::pair<double, double>& height,
+    double turn
+) {
+
+    const NurbsCurve ruling = cylinder.iso_curve(along, turn);
+    NurbsCurve pcurve(
+        3,
+        false,
+        2,
+        2
+    );
+    pcurve.m_nurbsknot = {height.first, height.second};
+    Point start;
+    Point end;
+    start[around] = end[around] = turn;
+    start[along] = height.first;
+    end[along] = height.second;
+    MINI_CHECK(ruling.domain() == height && pcurve.set_cv(0, start) && pcurve.set_cv(1, end));
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            ruling,
+            pcurve,
+            cylinder,
+            1e-7
+        ) == curve_surface_intersection::ParameterMatch::Matched
+    );
+    const Point foot = ruling.point_at_start();
+    const NurbsCurve lifted = ruling.transformed(
+        Xform::translation(foot[0] * 3e-9, foot[1] * 3e-9, 0)
+    );
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            lifted,
+            pcurve,
+            cylinder,
+            1e-7
+        ) == curve_surface_intersection::ParameterMatch::Mismatched
+    );
+    MINI_CHECK(
+        curve_surface_intersection::same_parameter(
+            lifted,
+            pcurve,
+            cylinder,
+            1e-6
+        ) == curve_surface_intersection::ParameterMatch::Matched
+    );
+}
+
+}
+
 MINI_TEST(
     "Curve Surface Native",
     "Directed Bilinear Agreement Preserves Actual Critical Witnesses"
@@ -1525,42 +2154,9 @@ MINI_TEST(
     const nlohmann::json fixture = nlohmann::json::parse(input);
     MINI_CHECK(fixture["records"].size() == 2);
 
-    for (const nlohmann::json& record : fixture["records"]) {
-        const NurbsCurve world = NurbsCurve::jsonload(record["world"]);
-        const double tolerance = record["accuracy"];
-
-        for (bool second : {false, true}) {
-            const NurbsCurve pc = NurbsCurve::jsonload(
-                record[second ? "second_pcurve" : "first_pcurve"]
-            );
-            const NurbsSurface support = NurbsSurface::jsonload(
-                record[second ? "second" : "first"]
-            );
-            const nlohmann::ordered_json before_world = world.jsondump();
-            const nlohmann::ordered_json before_pc = pc.jsondump();
-            const nlohmann::ordered_json before_surface = support.jsondump();
-            std::string diagnostic = "previous failure";
-            curve_surface_intersection::ParameterFailure failure;
-            failure.kind = curve_surface_intersection::ParameterFailure::Kind::Bound;
-            failure.has_interval = true;
-            MINI_CHECK(
-                curve_surface_intersection::same_parameter(
-                    world,
-                    pc,
-                    support,
-                    tolerance,
-                    &diagnostic,
-                    &failure
-                ) == curve_surface_intersection::ParameterMatch::Matched
-            );
-            MINI_CHECK(diagnostic.empty());
-            MINI_CHECK(failure.kind == curve_surface_intersection::ParameterFailure::Kind::None);
-            MINI_CHECK(!failure.has_interval && !failure.has_point);
-            MINI_CHECK(world.jsondump() == before_world);
-            MINI_CHECK(pc.jsondump() == before_pc);
-            MINI_CHECK(support.jsondump() == before_surface);
-        }
-    }
+    for (const nlohmann::json& record : fixture["records"])
+        for (bool second : {false, true})
+            check_critical_bilinear_record(record, second);
 }
 
 MINI_TEST(
@@ -1569,73 +2165,12 @@ MINI_TEST(
 ) {
     for (bool translated : {false, true})
         for (int pc_dimension : {2, 3}) {
-            const Point origin = translated
-                ? Point(std::ldexp(1., 20), -std::ldexp(1., 19), std::ldexp(1., 18))
-                : Point();
-            NurbsSurface surface(
-                3,
-                true,
-                2,
-                2,
-                2,
-                2
-            );
+            Point origin;
 
-            for (int i = 0; i < 2; ++i)
-                for (int j = 0; j < 2; ++j) {
-                    const Point p(origin[0] + i, origin[1] + j, origin[2] + .5 * i * j);
-                    MINI_CHECK(surface.set_cv_4d(
-                        i,
-                        j,
-                        p[0] * 5,
-                        p[1] * 5,
-                        p[2] * 5,
-                        5
-                    ));
-                }
+            if (translated)
+                origin = Point(std::ldexp(1., 20), -std::ldexp(1., 19), std::ldexp(1., 18));
 
-            MINI_CHECK(surface.set_domain(0, -7, 13) && surface.set_domain(1, 32, 35));
-            NurbsCurve world(
-                3,
-                true,
-                2,
-                2
-            );
-            NurbsCurve pc(
-                pc_dimension,
-                true,
-                2,
-                2
-            );
-            world.m_nurbsknot = {-3, 2};
-            pc.m_nurbsknot = {11, 17};
-
-            for (int i = 0; i < 2; ++i) {
-                const Point p(origin[0] + .25, origin[1] + i, origin[2] + .125 * i);
-                MINI_CHECK(world.set_cv_4d(
-                    i,
-                    p[0] * 2,
-                    p[1] * 2,
-                    p[2] * 2,
-                    2
-                ));
-                MINI_CHECK(pc.set_cv_4d(
-                    i,
-                    -2 * 3,
-                    (32 + 3 * i) * 3,
-                    0,
-                    3
-                ));
-            }
-
-            MINI_CHECK(
-                curve_surface_intersection::same_parameter(
-                    world,
-                    pc,
-                    surface,
-                    2.5e-13
-                ) == curve_surface_intersection::ParameterMatch::Matched
-            );
+            check_directed_bilinear_raw_laws(origin, pc_dimension);
         }
 }
 
@@ -1644,75 +2179,13 @@ MINI_TEST(
     "Directed Bilinear Agreement Rejects Interior And Weight Excursions"
 ) {
     for (bool translated : {false, true}) {
-        const Point origin = translated
-            ? Point(std::ldexp(1., 20), -std::ldexp(1., 19), std::ldexp(1., 18))
-            : Point();
+        Point origin;
 
-        for (bool variable_weight : {false, true}) {
-            NurbsSurface surface(
-                3,
-                false,
-                2,
-                2,
-                2,
-                2
-            );
+        if (translated)
+            origin = Point(std::ldexp(1., 20), -std::ldexp(1., 19), std::ldexp(1., 18));
 
-            for (int i = 0; i < 2; ++i)
-                for (int j = 0; j < 2; ++j)
-                    MINI_CHECK(surface.set_cv(
-                        i,
-                        j,
-                        {origin[0] + i, origin[1] + j, origin[2] + (variable_weight ? 0. : i * j)}
-                    ));
-
-            MINI_CHECK(surface.set_domain(0, -7, 13) && surface.set_domain(1, 32, 35));
-            NurbsCurve world(
-                3,
-                variable_weight,
-                2,
-                2
-            );
-            NurbsCurve pc(
-                3,
-                false,
-                2,
-                2
-            );
-            world.m_nurbsknot = {-3, 2};
-            pc.m_nurbsknot = {11, 17};
-            MINI_CHECK(pc.set_cv(0, {-7, 32, 0}) && pc.set_cv(1, {13, 35, 0}));
-
-            for (int i = 0; i < 2; ++i) {
-                const Point p(origin[0] + i, origin[1] + i, origin[2] + (variable_weight ? 0. : i));
-
-                if (variable_weight) {
-                    const double weight = 2 + i;
-                    MINI_CHECK(world.set_cv_4d(
-                        i,
-                        p[0] * weight,
-                        p[1] * weight,
-                        p[2] * weight,
-                        weight
-                    ));
-                } else
-                    MINI_CHECK(world.set_cv(i, p));
-            }
-
-            const Point middle = pc.point_at(pc.domain_middle());
-            MINI_CHECK(
-                world.point_at(world.domain_middle())
-                    .distance(surface.point_at(middle[0], middle[1])) > .09
-            );
-            MINI_CHECK(
-                curve_surface_intersection::same_parameter(
-                    world,
-                    pc,
-                    surface,
-                    1e-12
-                ) != curve_surface_intersection::ParameterMatch::Matched
-            );
-        }
+        for (bool variable_weight : {false, true})
+            check_directed_bilinear_excursion(origin, variable_weight);
     }
 }
 
@@ -1722,72 +2195,10 @@ MINI_TEST(
 ) {
     const Point origin(std::ldexp(1., 20), -std::ldexp(1., 19), std::ldexp(1., 18));
 
-    for (bool variable_support : {false, true}) {
-        NurbsSurface surface(
-            3,
-            true,
-            2,
-            2,
-            2,
-            2
-        );
-
-        for (int i = 0; i < 2; ++i)
-            for (int j = 0; j < 2; ++j) {
-                const double weight = variable_support ? 2. + i : 1.;
-                MINI_CHECK(surface.set_cv_4d(
-                    i,
-                    j,
-                    (origin[0] + i) * weight,
-                    (origin[1] + j) * weight,
-                    origin[2] * weight,
-                    weight
-                ));
-            }
-
-        MINI_CHECK(surface.set_domain(0, -7, 13) && surface.set_domain(1, 32, 35));
-        NurbsCurve world(
-            3,
-            false,
-            2,
-            2
-        );
-        NurbsCurve pc(
-            2,
-            true,
-            2,
-            2
-        );
-        world.m_nurbsknot = {-3, 2};
-        pc.m_nurbsknot = {11, 17};
-
-        for (int i = 0; i < 2; ++i) {
-            MINI_CHECK(world.set_cv(i, {origin[0] + i, origin[1] + i, origin[2]}));
-            const double weight = variable_support ? 1. : 2. + i;
-            MINI_CHECK(pc.set_cv_4d(
-                i,
-                (-7 + 20 * i) * weight,
-                (32 + 3 * i) * weight,
-                0,
-                weight
-            ));
-        }
-
-        const Point middle = pc.point_at(pc.domain_middle());
-        MINI_CHECK(
-            world.point_at(world.domain_middle()).distance(surface.point_at(middle[0], middle[1])) >
-                .09
-        );
-        MINI_CHECK(
-            curve_surface_intersection::same_parameter(
-                world,
-                pc,
-                surface,
-                1e-12
-            ) != curve_surface_intersection::ParameterMatch::Matched
-        );
-    }
+    for (bool variable_support : {false, true})
+        check_directed_bilinear_variable_weights(origin, variable_support);
 }
+
 MINI_TEST("Curve Surface Native", "Whole Constant Image Uses Exact Homogeneous Proportions") {
     NurbsCurve point(
         3,
@@ -1819,37 +2230,7 @@ MINI_TEST("Curve Surface Native", "Whole Constant Image Uses Exact Homogeneous P
     MINI_CHECK(nurbs_coincidence::curve_constant_image(point));
     point.m_cv[point.m_cv_stride + 1] = std::nextafter(point.m_cv[point.m_cv_stride + 1], 0.);
     MINI_CHECK(!nurbs_coincidence::curve_constant_image(point));
-
-    NurbsCurve feature(
-        3,
-        true,
-        3,
-        3
-    );
-    feature.m_nurbsknot = {0, 0, 1, 1};
-    const double epsilon = std::ldexp(1., -30);
-    const double weights[3] = {2, 3, 5};
-
-    for (int i = 0; i < 3; ++i) {
-        const double y = i == 1 ? epsilon : 0;
-        MINI_CHECK(feature.set_cv_4d(
-            i,
-            0,
-            y * weights[i],
-            0,
-            weights[i]
-        ));
-    }
-
-    MINI_CHECK(std::abs(feature.point_at(.5)[1] - (6. / 13) * epsilon) < 1e-24);
-    MINI_CHECK(!nurbs_coincidence::curve_constant_image(feature));
-    MINI_CHECK(feature.point_at_start().distance(Point()) == 0);
-    MINI_CHECK(feature.point_at_end().distance(Point()) == 0);
-    feature.m_cv[3] = 0;
-    MINI_CHECK(!nurbs_coincidence::curve_constant_image(feature));
-    feature.m_cv[3] = 2;
-    feature.m_cv[0] = std::numeric_limits<double>::infinity();
-    MINI_CHECK(!nurbs_coincidence::curve_constant_image(feature));
+    check_feature_nonconstant_image();
 }
 
 MINI_TEST("Curve Surface Native", "Line Running Past A Surface Along Its Ruling") {
@@ -1947,21 +2328,8 @@ MINI_TEST(
     );
     const size_t expected[] = {2, 2, 2, 4};
 
-    for (int k = 0; k < 4; ++k) {
-        const curve_surface_intersection::Result events = curve_surface_intersection::intersect(
-            line,
-            surfaces[k],
-            1e-7
-        );
-        MINI_CHECK(events.complete);
-        MINI_CHECK(events.overlaps.empty());
-        MINI_CHECK(events.points.size() == expected[k]);
-
-        for (const curve_surface_intersection::Hit& hit : events.points) {
-            MINI_CHECK(!hit.tangent);
-            MINI_CHECK(surfaces[k].point_at(hit.u, hit.v).distance(line.point_at(hit.t)) < 1e-9);
-        }
-    }
+    for (int k = 0; k < 4; ++k)
+        check_recognised_surface_line_hits(line, surfaces[k], expected[k]);
 
     const NurbsCurve miss = NurbsCurve::create(
         false,
@@ -2041,7 +2409,6 @@ MINI_TEST("Curve Surface Native", "Crossing Cylinders Section Stays Small And Ce
 }
 
 MINI_TEST("Curve Surface Native", "A Piece Of A Matched Curve Keeps The Certificate Of Its Spans") {
-    using curve_surface_intersection::ParameterMatch;
     NurbsSurface drill = Primitives::cylinder_surface(
         0,
         0,
@@ -2079,79 +2446,29 @@ MINI_TEST("Curve Surface Native", "A Piece Of A Matched Curve Keeps The Certific
     NurbsCurve moved = piece_pcurve;
     const Point end = moved.get_cv(moved.cv_count() - 1);
     MINI_CHECK(moved.set_cv(moved.cv_count() - 1, Point(end[0] + 1e-3, end[1] + 1e-3, 0)));
-    const ParameterMatch off = curve_surface_intersection::same_parameter(
-        piece,
-        moved,
-        body,
-        1e-7
-    );
-    MINI_CHECK(off != ParameterMatch::Matched);
-
-    nurbs_memo::Scope scope;
-    MINI_CHECK(
-        curve_surface_intersection::same_parameter(
-            world,
-            pcurve,
-            body,
-            1e-7
-        ) == ParameterMatch::Matched
-    );
-    const size_t whole = span_total(scope);
-    MINI_CHECK(whole >= static_cast<size_t>(world.span_count()));
-    MINI_CHECK(
-        curve_surface_intersection::same_parameter(
-            world,
-            pcurve,
-            body,
-            1e-6
-        ) == ParameterMatch::Matched
-    );
-    MINI_CHECK(span_total(scope) == whole);
-    MINI_CHECK(
-        curve_surface_intersection::same_parameter(
-            piece,
-            piece_pcurve,
-            body,
-            1e-7
-        ) == ParameterMatch::Matched
-    );
-    const size_t cut = span_total(scope) - whole;
-    MINI_CHECK(cut > 0 && cut * 2 < whole);
-    MINI_CHECK(
+    const curve_surface_intersection::ParameterMatch off =
         curve_surface_intersection::same_parameter(
             piece,
             moved,
             body,
             1e-7
-        ) == off
+        );
+    MINI_CHECK(off != curve_surface_intersection::ParameterMatch::Matched);
+    check_piece_span_certificate_memo(
+        world,
+        pcurve,
+        piece,
+        piece_pcurve,
+        moved,
+        body,
+        off
     );
-    MINI_CHECK(span_total(scope) == whole + cut);
-
-    for (double tolerance : {1e-7, 1e-9, 1e-11}) {
-        const ParameterMatch kept = curve_surface_intersection::same_parameter(
-            world,
-            pcurve,
-            body,
-            tolerance
-        );
-        nurbs_memo::Scope fresh;
-        MINI_CHECK(
-            kept ==
-                curve_surface_intersection::same_parameter(
-                    world,
-                    pcurve,
-                    body,
-                    tolerance
-                )
-        );
-    }
 }
 
 MINI_TEST(
     "Curve Surface Native",
     "A Piece Inherits The Certificate Of Its Whole Within The Rounding Of The Cut"
 ) {
-    using curve_surface_intersection::ParameterMatch;
     NurbsSurface drill = Primitives::cylinder_surface(
         0,
         0,
@@ -2186,66 +2503,15 @@ MINI_TEST(
     NurbsCurve moved = piece_pcurve;
     const Point end = moved.get_cv(moved.cv_count() - 1);
     MINI_CHECK(moved.set_cv(moved.cv_count() - 1, Point(end[0] + 1e-3, end[1] + 1e-3, 0)));
-
-    nurbs_memo::Scope scope;
-    MINI_CHECK(
-        curve_surface_intersection::same_parameter(
-            world,
-            pcurve,
-            body,
-            1e-7
-        ) == ParameterMatch::Matched
-    );
-    const size_t whole = span_total(scope);
-    curve_surface_intersection::inherit(
-        piece,
-        moved,
+    check_piece_inherited_certificate_memo(
         world,
         pcurve,
-        body,
-        1e-7
-    );
-    MINI_CHECK(
-        curve_surface_intersection::same_parameter(
-            piece,
-            moved,
-            body,
-            1e-7
-        ) != ParameterMatch::Matched
-    );
-    const size_t before = span_total(scope);
-    curve_surface_intersection::inherit(
         piece,
         piece_pcurve,
-        world,
-        pcurve,
+        moved,
         body,
-        1e-7
+        first
     );
-    MINI_CHECK(span_total(scope) > before && span_total(scope) >= whole + 2);
-    const size_t inherited = span_total(scope);
-    MINI_CHECK(
-        curve_surface_intersection::same_parameter(
-            piece,
-            piece_pcurve,
-            body,
-            1e-7
-        ) == ParameterMatch::Matched
-    );
-    MINI_CHECK(span_total(scope) == inherited);
-    NurbsCurve other = world;
-    MINI_CHECK(other.trim(first, std::lerp(world.domain_start(), world.domain_end(), 0.5)));
-    NurbsCurve other_pcurve = pcurve;
-    MINI_CHECK(other_pcurve.trim(first, std::lerp(world.domain_start(), world.domain_end(), 0.5)));
-    curve_surface_intersection::inherit(
-        other,
-        other_pcurve,
-        world,
-        pcurve,
-        body,
-        1e-30
-    );
-    MINI_CHECK(span_total(scope) == inherited);
 }
 
 MINI_TEST("Curve Surface Native", "A Cached Mesh Costs Nothing") {
@@ -2291,36 +2557,13 @@ MINI_TEST("Curve Surface Native", "A Cached Mesh Costs Nothing") {
     MINI_CHECK(trimmed.m_mesh.is_empty());
     MINI_CHECK(trimmed.m_mesh_key.empty());
 
-    for (int dir : {0, 1}) {
-        NurbsSurface rational = plain.bare();
-        MINI_CHECK(rational.to_rational());
-
-        for (int i = 0; i < rational.cv_count(0); ++i)
-            for (int j = 0; j < rational.cv_count(1); ++j)
-                MINI_CHECK(rational.set_weight(i, j, 1.0 + 0.1 * ((i + 2 * j) % 5)));
-
-        MINI_CHECK(rational.insert_nurbsknot(dir, 3.0, 2));
-        const std::vector<std::pair<double, double>> ranges =
-            {{0.0, 2.5}, {2.25, 5.75}, {3.0, 6.5}, {5.25, rational.domain(dir).second}};
-
-        for (const std::pair<double, double>& range : ranges) {
-            NurbsSurface piece;
-            NurbsSurface whole = rational.bare();
-            MINI_CHECK(whole.trim(dir, range));
-
-            if (rational.trim_piece(dir, range, piece)) {
-                MINI_CHECK(piece.m_cv == whole.m_cv);
-                MINI_CHECK(piece.m_nurbsknot[0] == whole.m_nurbsknot[0]);
-                MINI_CHECK(piece.m_nurbsknot[1] == whole.m_nurbsknot[1]);
-            }
-        }
-    }
+    for (int dir : {0, 1})
+        check_rational_surface_trim_pieces(plain, dir);
 
     MINI_CHECK(best_memo_seconds(curve, dense) < 4 * best_memo_seconds(curve, plain));
 }
 
 MINI_TEST("Curve Surface Native", "A Witness On A Knot Line Is Bounded By Both Cells") {
-    using curve_surface_intersection::ParameterMatch;
     const NurbsSurface cylinder = Primitives::cylinder_surface(
         0,
         0,
@@ -2328,56 +2571,24 @@ MINI_TEST("Curve Surface Native", "A Witness On A Knot Line Is Bounded By Both C
         100,
         425
     );
-    const int around = cylinder.get_span_vector(0).size() > 2 ? 0 : 1;
+    int around = 1;
+
+    if (cylinder.get_span_vector(0).size() > 2)
+        around = 0;
+
     const int along = 1 - around;
     const std::vector<double> turns = cylinder.get_span_vector(around);
     MINI_CHECK(turns.size() > 2);
     const std::pair<double, double> height = cylinder.domain(along);
 
-    for (const double turn : {turns[1], turns.front(), turns.back()}) {
-        const NurbsCurve ruling = cylinder.iso_curve(along, turn);
-        NurbsCurve pcurve(
-            3,
-            false,
-            2,
-            2
+    for (const double turn : {turns[1], turns.front(), turns.back()})
+        check_knot_line_ruling_witness(
+            cylinder,
+            around,
+            along,
+            height,
+            turn
         );
-        pcurve.m_nurbsknot = {height.first, height.second};
-        Point start;
-        Point end;
-        start[around] = end[around] = turn;
-        start[along] = height.first;
-        end[along] = height.second;
-        MINI_CHECK(ruling.domain() == height && pcurve.set_cv(0, start) && pcurve.set_cv(1, end));
-        MINI_CHECK(
-            curve_surface_intersection::same_parameter(
-                ruling,
-                pcurve,
-                cylinder,
-                1e-7
-            ) == ParameterMatch::Matched
-        );
-        const Point foot = ruling.point_at_start();
-        const NurbsCurve lifted = ruling.transformed(
-            Xform::translation(foot[0] * 3e-9, foot[1] * 3e-9, 0)
-        );
-        MINI_CHECK(
-            curve_surface_intersection::same_parameter(
-                lifted,
-                pcurve,
-                cylinder,
-                1e-7
-            ) == ParameterMatch::Mismatched
-        );
-        MINI_CHECK(
-            curve_surface_intersection::same_parameter(
-                lifted,
-                pcurve,
-                cylinder,
-                1e-6
-            ) == ParameterMatch::Matched
-        );
-    }
 }
 
 MINI_TEST("Curve Surface Native", "Transverse Crossing On Graph Surface Past Zero Knot Line") {
@@ -2434,17 +2645,25 @@ MINI_TEST("Curve Surface Native", "A Line Meets A Twisted Patch Twice") {
         {{-1, -1, 1}, {-1, 1, -1}, {1, -1, -1}, {1, 1, 1}}
     );
     const NurbsCurve line = NurbsCurve::create(false, 1, {{-1, -1, 0.25}, {1, 1, 0.25}});
-    const curve_surface_intersection::Result result = curve_surface_intersection::intersect(line, saddle, 1e-7);
+    const curve_surface_intersection::Result result = curve_surface_intersection::intersect(
+        line,
+        saddle,
+        1e-7
+    );
 
     MINI_CHECK(result.complete);
     MINI_CHECK(result.overlaps.empty());
     MINI_CHECK(result.points.size() == 2);
 
     for (const curve_surface_intersection::Hit& hit : result.points) {
-        const Point expected(std::copysign(0.5, hit.u - 0.5), std::copysign(0.5, hit.v - 0.5), 0.25);
+        const Point expected(
+            std::copysign(0.5, hit.u - 0.5),
+            std::copysign(0.5, hit.v - 0.5),
+            0.25
+        );
 
         MINI_CHECK(saddle.point_at(hit.u, hit.v).distance(expected) < 1e-10);
     }
 }
 
-} // namespace laika_cpp
+}

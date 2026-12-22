@@ -308,6 +308,43 @@ MINI_TEST("Closest", "Surface Point Beside A Closed Seam") {
     }
 }
 
+namespace {
+
+void check_cylinder_pcurves(
+    const std::vector<NurbsCurve>& pcurves,
+    double u0,
+    double u1,
+    double v0,
+    double v1
+) {
+
+    int on_border = 0;
+    bool inside = true;
+
+    for (const NurbsCurve& pcurve : pcurves) {
+        MINI_CHECK(pcurve.is_valid());
+
+        for (double e : {0.0, 1.0}) {
+            const Point p2 = pcurve.point_at(e);
+
+            if (std::abs(p2[0] - u0) < 1e-9 || std::abs(p2[0] - u1) < 1e-9)
+                on_border += 1;
+        }
+
+        for (int i = 0; i < 17; i++) {
+            const Point p2 = pcurve.point_at(i / 16.0);
+
+            if (p2[0] < u0 - 1e-6 || p2[0] > u1 + 1e-6 || p2[1] < v0 - 1e-6 || p2[1] > v1 + 1e-6)
+                inside = false;
+        }
+    }
+
+    MINI_CHECK(on_border == 2);
+    MINI_CHECK(inside);
+}
+
+}
+
 MINI_TEST("Closest", "Surface Curve") {
     // using laika_cpp::Closest;
     // using laika_cpp::NurbsCurve;
@@ -339,34 +376,17 @@ MINI_TEST("Closest", "Surface Curve") {
     }
 
     const NurbsCurve crv = NurbsCurve::create_interpolated(crv_pts);
-
     const std::vector<NurbsCurve> pcurves = Closest::surface_curve(cyl, crv);
 
     MINI_CHECK(pcurves.size() == 2);
 
-    int on_border = 0;
-    bool inside = true;
-
-    for (const NurbsCurve& pcurve : pcurves) {
-        MINI_CHECK(pcurve.is_valid());
-
-        for (double e : {0.0, 1.0}) {
-            const Point p2 = pcurve.point_at(e);
-
-            if (std::abs(p2[0] - u0) < 1e-9 || std::abs(p2[0] - u1) < 1e-9)
-                on_border += 1;
-        }
-
-        for (int i = 0; i < 17; i++) {
-            const Point p2 = pcurve.point_at(i / 16.0);
-
-            if (p2[0] < u0 - 1e-6 || p2[0] > u1 + 1e-6 || p2[1] < v0 - 1e-6 || p2[1] > v1 + 1e-6)
-                inside = false;
-        }
-    }
-
-    MINI_CHECK(on_border == 2);
-    MINI_CHECK(inside);
+    check_cylinder_pcurves(
+        pcurves,
+        u0,
+        u1,
+        v0,
+        v1
+    );
 
     const NurbsCurve off = NurbsCurve::create(
         false,
@@ -734,4 +754,4 @@ MINI_TEST("Closest", "Scaled Surface And Curve Curve") {
     MINI_CHECK(std::abs(u0 - ru0) < 1e-8 && std::abs(u1 - ru1) < 1e-8);
 }
 
-} // namespace laika_cpp
+}
