@@ -180,6 +180,7 @@ struct Side {
     mutable double hull_flat = -1.0; // Flatness of the control points, once asked for.
     mutable Paces paces; // Bounds of the derivatives, once asked for.
     mutable LocateGrid grid; // Cached locate seed lattice, once asked for.
+    mutable std::vector<xyz> facets; // Cached parallel-check sample grid, once asked for.
     mutable std::vector<std::array<double, 6>> hulls; // Control-hull boxes over span blocks.
     mutable bool hulls_made = false; // Whether hulls have been built.
     Surface form; // Analytic surface over the box.
@@ -4114,25 +4115,28 @@ std::vector<Facet> facets(const Side& side) {
     const NurbsSurface& s = side.nurbs();
     const int nu = mesh_count(s, 0);
     const int nv = mesh_count(s, 1);
-    std::vector<xyz> grid;
-    grid.reserve((nu + 1) * (nv + 1));
+    std::vector<xyz>& grid = side.facets;
 
-    for (int i = 0; i <= nu; ++i)
-        for (int j = 0; j <= nv; ++j)
-            grid.push_back(s.point(
-                grid_line(
-                    side,
-                    0,
-                    i,
-                    nu
-                ),
-                grid_line(
-                    side,
-                    1,
-                    j,
-                    nv
-                )
-            ));
+    if (grid.empty()) {
+        grid.reserve(static_cast<size_t>(nu + 1) * (nv + 1));
+
+        for (int i = 0; i <= nu; ++i)
+            for (int j = 0; j <= nv; ++j)
+                grid.push_back(s.point(
+                    grid_line(
+                        side,
+                        0,
+                        i,
+                        nu
+                    ),
+                    grid_line(
+                        side,
+                        1,
+                        j,
+                        nv
+                    )
+                ));
+    }
 
     std::vector<Facet> mesh;
     mesh.reserve(2 * nu * nv);
