@@ -2623,6 +2623,43 @@ static bool point_in_polygon_2d(const std::vector<Point>& polygon, const Point& 
     return in;
 }
 
+/// Return the sample count that resolves every span of 2D pcurve c in a loop polygon.
+static int pcurve_polygon_samples(const NurbsCurve& c) {
+    return std::max(16, 4 * c.span_count());
+}
+
+/// Append sampled UV points of pending loop lp to polygon and return twice its signed area.
+static double pending_loop_polygon(
+    const std::vector<PendingEdge>& lp,
+    std::vector<Point>& polygon
+) {
+    for (const PendingEdge& pe : lp) {
+        const double t0 = pe.c2d.domain_start();
+        const double span_t = pe.c2d.domain_end() - t0;
+        const int n = pcurve_polygon_samples(pe.c2d);
+        for (int k = 0; k < n; k++)
+            polygon.push_back(pe.c2d.point_at(t0 + span_t * k / n));
+    }
+
+    double area = 0.0;
+    for (size_t k = 0; k < polygon.size(); k++) {
+        const Point& pa = polygon[k];
+        const Point& pb = polygon[(k + 1) % polygon.size()];
+        area += pa[0] * pb[1] - pb[0] * pa[1];
+    }
+
+    return area;
+}
+
+/// Return the farthest distance of a polygon point from the polygon's first point.
+static double polygon_size(const std::vector<Point>& polygon) {
+    double size = 0.0;
+    for (const Point& p : polygon)
+        size = std::max(size, p.distance(polygon.front()));
+
+    return size;
+}
+
 /// Return true when closed loop k lies outside every other loop modulo chart periods.
 static bool pending_loop_apart(
     const BRep& brep,
@@ -2653,8 +2690,9 @@ static bool pending_loop_apart(
         for (const PendingEdge& pe : loops[j]) {
             const double t0 = pe.c2d.domain_start();
             const double span_t = pe.c2d.domain_end() - t0;
-            for (int i = 0; i < 256; i++)
-                fine.push_back(pe.c2d.point_at(t0 + span_t * i / 256.0));
+            const int n = std::max(256, pcurve_polygon_samples(pe.c2d));
+            for (int i = 0; i < n; i++)
+                fine.push_back(pe.c2d.point_at(t0 + span_t * i / n));
         }
 
         for (const Point& p : polygons[k]) {
@@ -2684,21 +2722,9 @@ void BRepBuilder::finish_face(
 
     close_uv_gaps(si, loops);
 
-    double area = 0.0;
-    double size = 0.0;
-    Point a = loops.front().back().c2d.point_at_end();
-    const Point start_ref = loops.front().front().c2d.point_at_start();
-    for (const PendingEdge& pe : loops.front()) {
-        const double t0 = pe.c2d.domain_start();
-        const double t1 = pe.c2d.domain_end();
-        for (int k = 0; k <= 16; k++) {
-            const Point b = pe.c2d.point_at(t0 + (t1 - t0) * k / 16.0);
-            area += a[0] * b[1] - b[0] * a[1];
-            size = std::max(size, b.distance(start_ref));
-            a = b;
-        }
-    }
-
+    std::vector<Point> first;
+    const double area = pending_loop_polygon(loops.front(), first);
+    const double size = polygon_size(first);
     if (area < 0.0 && pending_loop_comes_back(brep.m_surfaces[si], loops.front(), size))
         reverse_pending_loop(loops.front());
 
@@ -2709,25 +2735,8 @@ void BRepBuilder::finish_face(
 
     for (const std::vector<PendingEdge>& lp : loops) {
         polygons.emplace_back();
-        areas.push_back(0.0);
-        double poly_size = 0.0;
-        const Point lp_ref = lp.front().c2d.point_at_start();
-
-        for (const PendingEdge& pe : lp) {
-            const double t0 = pe.c2d.domain_start();
-            const double span_t = pe.c2d.domain_end() - t0;
-            for (int k = 0; k < 16; k++) {
-                polygons.back().push_back(pe.c2d.point_at(t0 + span_t * k / 16.0));
-                poly_size = std::max(poly_size, polygons.back().back().distance(lp_ref));
-            }
-        }
-
-        for (size_t k = 0; k < polygons.back().size(); k++) {
-            const Point& pa = polygons.back()[k];
-            const Point& pb = polygons.back()[(k + 1) % polygons.back().size()];
-            areas.back() += pa[0] * pb[1] - pb[0] * pa[1];
-        }
-
+        areas.push_back(pending_loop_polygon(lp, polygons.back()));
+        const double poly_size = polygon_size(polygons.back());
         const bool cb = pending_loop_comes_back(brep.m_surfaces[si], lp, poly_size);
         closed.push_back(static_cast<uint8_t>(cb));
     }

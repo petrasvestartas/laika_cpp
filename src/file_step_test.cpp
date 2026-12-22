@@ -4834,4 +4834,236 @@ MINI_TEST("FileStep", "BRep Round Trip Keeps Surface Of Revolution And Linear Ex
     MINI_CHECK(r_hole[0].is_solid());
     MINI_CHECK(std::abs(r_hole[0].volume_exact() - drilled.volume_exact()) < 1e-6);
 }
+
+MINI_TEST("FileStep", "BRep Read One Edge Snake Hole Keeps Its Sense On The Plane") {
+    // A plate with a round hole and a thin snake coiling 1.5 turns out and back as one closed
+    // cubic whose return knots are a tenth of its outbound ones: 16 samples wind the other way.
+    const double h = 4.0;
+    std::vector<Point> out;
+    std::vector<Point> back;
+    for (int i = 0; i < 24; i++) {
+        const double a = 3.0 * Tolerance::PI * i / 23.0;
+        const double r = 2.5 + 9.0 * i / 23.0;
+        out.push_back(Point(r * std::cos(a), r * std::sin(a), 0.0));
+    }
+
+    back.push_back(out.back());
+    for (int i = 22; i > 0; i--) {
+        const double a = 3.0 * Tolerance::PI * i / 23.0;
+        const double r = 3.5 + 9.0 * i / 23.0;
+        back.push_back(Point(r * std::cos(a), r * std::sin(a), 0.0));
+    }
+
+    back.push_back(out.front());
+    std::vector<Point> poles = out;
+    poles.insert(poles.end(), back.begin() + 1, back.end());
+    std::vector<double> knots = {0.0};
+    std::vector<int> mults = {4};
+    for (int s = 1; s <= 21; s++) {
+        knots.push_back(s);
+        mults.push_back(1);
+    }
+
+    mults.back() = 3;
+    for (int s = 1; s <= 21; s++) {
+        knots.push_back(21.0 + 0.1 * s);
+        mults.push_back(1);
+    }
+
+    mults.back() = 4;
+    const NurbsCurve snake = NurbsCurve::create_from_parameters(
+        poles,
+        std::vector<double>(poles.size(), 1.0),
+        knots,
+        mults,
+        3
+    );
+    const double gauss_x[4] = {
+        -0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526};
+    const double gauss_w[4] = {
+        0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538};
+    double hole = 0.0;
+    for (size_t s = 0; s + 1 < knots.size(); s++) {
+        const double mid = 0.5 * (knots[s] + knots[s + 1]);
+        const double half = 0.5 * (knots[s + 1] - knots[s]);
+        for (int g = 0; g < 4; g++) {
+            const std::vector<Vector> jet = snake.evaluate(mid + half * gauss_x[g], 1);
+            hole += gauss_w[g] * half * jet[0][0] * jet[1][1];
+        }
+    }
+
+    double coarse = 0.0;
+    for (int k = 0; k < 16; k++) {
+        const Point a = snake.point_at(knots.back() * k / 16.0);
+        const Point b = snake.point_at(knots.back() * ((k + 1) % 16) / 16.0);
+        coarse += a[0] * b[1] - b[0] * a[1];
+    }
+
+    MINI_CHECK(hole < -60.0 && hole > -70.0 && coarse > 0.0);
+    std::vector<int> low;
+    for (int i = 0; i < 24; i++)
+        low.push_back(100 + i);
+
+    for (int i = 1; i < 23; i++)
+        low.push_back(150 + i);
+
+    low.push_back(100);
+    std::string low_list;
+    std::string high_list;
+    std::string net;
+    std::string out_list;
+    std::string back_list;
+    for (size_t i = 0; i < poles.size(); i++) {
+        low_list += ",#" + std::to_string(low[i]);
+        high_list += ",#" + std::to_string(200 + i);
+        net += ",(#" + std::to_string(low[i]) + ",#" + std::to_string(200 + i) + ")";
+        if (i < 24)
+            out_list += ",#" + std::to_string(low[i]);
+        if (i >= 23)
+            back_list += ",#" + std::to_string(low[i]);
+    }
+
+    low_list.erase(0, 1);
+    high_list.erase(0, 1);
+    net.erase(0, 1);
+    out_list.erase(0, 1);
+    back_list.erase(0, 1);
+    std::ostringstream mult_list;
+    std::ostringstream knot_list;
+    std::ostringstream out_knots;
+    std::ostringstream back_knots;
+    knot_list << std::setprecision(17);
+    out_knots << std::setprecision(17);
+    back_knots << std::setprecision(17);
+    for (size_t s = 0; s < knots.size(); s++) {
+        mult_list << "," << mults[s];
+        knot_list << "," << knots[s];
+        if (s <= 21)
+            out_knots << "," << knots[s];
+        if (s >= 21)
+            back_knots << "," << knots[s];
+    }
+
+    const std::string ml = mult_list.str().substr(1);
+    const std::string kl = knot_list.str().substr(1);
+    const std::string half_mults = "4,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,4";
+    std::ostringstream text;
+    text << std::setprecision(17);
+    text << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\n"
+         << "FILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n"
+         << "ENDSEC;\nDATA;\n#1=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),$,'','');\n"
+         << "#2=DIRECTION('',(1.,0.,0.));#3=DIRECTION('',(0.,1.,0.));#4=DIRECTION('',(0.,0.,1.));\n"
+         << "#5=CARTESIAN_POINT('',(0.,0.,0.));#6=CARTESIAN_POINT('',(0.,0.,4.));\n"
+         << "#7=AXIS2_PLACEMENT_3D('',#5,#4,#2);#8=AXIS2_PLACEMENT_3D('',#6,#4,#2);\n"
+         << "#9=PLANE('',#7);#10=PLANE('',#8);#11=CYLINDRICAL_SURFACE('',#7,20.);\n"
+         << "#12=CIRCLE('',#7,20.);#13=CIRCLE('',#8,20.);\n"
+         << "#14=CARTESIAN_POINT('',(20.,0.,0.));#15=VERTEX_POINT('',#14);\n"
+         << "#16=CARTESIAN_POINT('',(20.,0.,4.));#17=VERTEX_POINT('',#16);\n"
+         << "#18=VECTOR('',#4,1.);#19=LINE('',#14,#18);\n"
+         << "#20=EDGE_CURVE('',#15,#15,#12,.T.);#21=EDGE_CURVE('',#17,#17,#13,.T.);\n"
+         << "#22=EDGE_CURVE('',#15,#17,#19,.T.);\n"
+         << "#420=CARTESIAN_POINT('',(-15.,0.,0.));#421=CARTESIAN_POINT('',(-15.,0.,4.));\n"
+         << "#422=AXIS2_PLACEMENT_3D('',#420,#4,#2);#423=AXIS2_PLACEMENT_3D('',#421,#4,#2);\n"
+         << "#424=CYLINDRICAL_SURFACE('',#422,1.5);#425=CIRCLE('',#422,1.5);\n"
+         << "#426=CIRCLE('',#423,1.5);\n"
+         << "#427=CARTESIAN_POINT('',(-13.5,0.,0.));#428=VERTEX_POINT('',#427);\n"
+         << "#429=CARTESIAN_POINT('',(-13.5,0.,4.));#430=VERTEX_POINT('',#429);\n"
+         << "#431=LINE('',#427,#18);\n"
+         << "#432=EDGE_CURVE('',#428,#428,#425,.T.);#433=EDGE_CURVE('',#430,#430,#426,.T.);\n"
+         << "#434=EDGE_CURVE('',#428,#430,#431,.T.);\n"
+         << "#435=ORIENTED_EDGE('',*,*,#433,.F.);#436=EDGE_LOOP('',(#435));\n"
+         << "#437=FACE_BOUND('',#436,.T.);\n"
+         << "#438=ORIENTED_EDGE('',*,*,#432,.T.);#439=EDGE_LOOP('',(#438));\n"
+         << "#440=FACE_BOUND('',#439,.T.);\n"
+         << "#441=ORIENTED_EDGE('',*,*,#432,.F.);#442=ORIENTED_EDGE('',*,*,#434,.T.);\n"
+         << "#443=ORIENTED_EDGE('',*,*,#433,.T.);#444=ORIENTED_EDGE('',*,*,#434,.F.);\n"
+         << "#445=EDGE_LOOP('',(#441,#442,#443,#444));#446=FACE_BOUND('',#445,.T.);\n"
+         << "#447=ADVANCED_FACE('',(#446),#424,.F.);\n";
+    for (size_t i = 0; i < poles.size(); i++) {
+        if (i < 46) {
+            text << "#" << low[i] << "=CARTESIAN_POINT('',(" << poles[i][0] << "," << poles[i][1]
+                 << ",0.));";
+        }
+        text << "#" << 200 + i << "=CARTESIAN_POINT('',(" << poles[i][0] << "," << poles[i][1]
+             << ",4.));\n";
+    }
+
+    text << "#30=B_SPLINE_CURVE_WITH_KNOTS('',3,(" << out_list << "),.UNSPECIFIED.,.F.,.F.,("
+         << half_mults << "),(" << out_knots.str().substr(1) << "),.UNSPECIFIED.);\n"
+         << "#39=B_SPLINE_CURVE_WITH_KNOTS('',3,(" << back_list << "),.UNSPECIFIED.,.F.,.F.,("
+         << half_mults << "),(" << back_knots.str().substr(1) << "),.UNSPECIFIED.);\n"
+         << "#31=B_SPLINE_CURVE_WITH_KNOTS('',3,(" << high_list << "),.UNSPECIFIED.,.F.,.F.,(" << ml
+         << "),(" << kl << "),.UNSPECIFIED.);\n"
+         << "#32=VERTEX_POINT('',#100);#33=VERTEX_POINT('',#200);#48=VERTEX_POINT('',#123);\n"
+         << "#34=LINE('',#100,#18);#82=GEOMETRIC_REPRESENTATION_CONTEXT(2);\n"
+         << "#83=CARTESIAN_POINT('',(0.,0.));#84=CARTESIAN_POINT('',(21.,0.));\n"
+         << "#85=B_SPLINE_CURVE_WITH_KNOTS('',1,(#83,#84),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,21.),"
+         << ".UNSPECIFIED.);#86=DEFINITIONAL_REPRESENTATION('',(#85),#82);#87=PCURVE('',#38,#86);\n"
+         << "#88=SURFACE_CURVE('',#30,(#87),.PCURVE_S1.);\n"
+         << "#500=CARTESIAN_POINT('',(21.,0.));\n"
+         << "#501=CARTESIAN_POINT('',(" << knots.back() << ",0.));\n"
+         << "#502=B_SPLINE_CURVE_WITH_KNOTS('',1,(#500,#501),.UNSPECIFIED.,.F.,.F.,(2,2),(21.,"
+         << knots.back() << "),.UNSPECIFIED.);\n"
+         << "#503=DEFINITIONAL_REPRESENTATION('',(#502),#82);\n"
+         << "#504=PCURVE('',#38,#503);#505=SURFACE_CURVE('',#39,(#504),.PCURVE_S1.);\n"
+         << "#506=CARTESIAN_POINT('',(0.,1.));\n"
+         << "#507=CARTESIAN_POINT('',(" << knots.back() << ",1.));\n"
+         << "#508=B_SPLINE_CURVE_WITH_KNOTS('',1,(#506,#507),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,"
+         << knots.back() << "),.UNSPECIFIED.);\n"
+         << "#509=DEFINITIONAL_REPRESENTATION('',(#508),#82);\n"
+         << "#510=PCURVE('',#38,#509);#511=SURFACE_CURVE('',#31,(#510),.PCURVE_S1.);\n"
+         << "#35=EDGE_CURVE('',#32,#48,#88,.T.);#49=EDGE_CURVE('',#48,#32,#505,.T.);\n"
+         << "#36=EDGE_CURVE('',#33,#33,#511,.T.);#37=EDGE_CURVE('',#32,#33,#34,.T.);\n"
+         << "#38=B_SPLINE_SURFACE_WITH_KNOTS('',3,1,(" << net << "),.UNSPECIFIED.,.F.,.F.,.F.,("
+         << ml << "),(2,2),(" << kl << "),(0.,1.),.UNSPECIFIED.);\n"
+         << "#40=ORIENTED_EDGE('',*,*,#21,.T.);#41=EDGE_LOOP('',(#40));\n"
+         << "#42=FACE_BOUND('',#41,.T.);\n"
+         << "#43=ORIENTED_EDGE('',*,*,#36,.T.);#44=EDGE_LOOP('',(#43));\n"
+         << "#45=FACE_BOUND('',#44,.T.);\n"
+         << "#46=ADVANCED_FACE('',(#42,#437,#45),#10,.T.);\n"
+         << "#50=ORIENTED_EDGE('',*,*,#20,.F.);#51=EDGE_LOOP('',(#50));\n"
+         << "#52=FACE_BOUND('',#51,.T.);\n"
+         << "#53=ORIENTED_EDGE('',*,*,#35,.F.);#57=ORIENTED_EDGE('',*,*,#49,.F.);\n"
+         << "#54=EDGE_LOOP('',(#57,#53));#55=FACE_BOUND('',#54,.T.);\n"
+         << "#56=ADVANCED_FACE('',(#52,#440,#55),#9,.F.);\n"
+         << "#60=ORIENTED_EDGE('',*,*,#20,.T.);#61=ORIENTED_EDGE('',*,*,#22,.T.);\n"
+         << "#62=ORIENTED_EDGE('',*,*,#21,.F.);#63=ORIENTED_EDGE('',*,*,#22,.F.);\n"
+         << "#64=EDGE_LOOP('',(#60,#61,#62,#63));#65=FACE_BOUND('',#64,.T.);\n"
+         << "#66=ADVANCED_FACE('',(#65),#11,.T.);\n"
+         << "#70=ORIENTED_EDGE('',*,*,#35,.T.);#77=ORIENTED_EDGE('',*,*,#49,.T.);\n"
+         << "#71=ORIENTED_EDGE('',*,*,#37,.T.);#72=ORIENTED_EDGE('',*,*,#36,.F.);\n"
+         << "#73=ORIENTED_EDGE('',*,*,#37,.F.);\n"
+         << "#74=EDGE_LOOP('',(#70,#77,#71,#72,#73));#75=FACE_BOUND('',#74,.T.);\n"
+         << "#76=ADVANCED_FACE('',(#75),#38,.T.);\n"
+         << "#80=CLOSED_SHELL('',(#46,#56,#66,#76,#447));#81=MANIFOLD_SOLID_BREP('',#80);\n"
+         << "ENDSEC;\nEND-ISO-10303-21;\n";
+    const std::vector<BRep> shapes = step_read_text(text.str(), "snake_hole_plate.step");
+    MINI_CHECK(shapes.size() == 1);
+    if (shapes.size() != 1)
+        return;
+
+    const BRep& plate = shapes[0];
+    const brep_check::Report report = brep_check::check(plate);
+    MINI_CHECK(!report.has(brep_check::Status::ShellNotOrientable));
+    MINI_CHECK(report.valid());
+    MINI_CHECK(plate.is_valid());
+    MINI_CHECK(plate.is_solid());
+    const double expected = (397.75 * Tolerance::PI + hole) * h;
+    if (!report.valid())
+        return;
+
+    MINI_CHECK(std::abs(plate.volume_exact() - expected) < 1e-6);
+    bop::Report log;
+    const BRep self = bop::apply(
+        plate,
+        plate,
+        bop::Operation::Intersection,
+        0.0,
+        &log
+    );
+    MINI_CHECK(log.failure.empty());
+    MINI_CHECK(self.is_valid());
+    MINI_CHECK(self.is_solid());
+    MINI_CHECK(std::abs(self.volume_exact() - expected) < 1e-6);
+}
 }
