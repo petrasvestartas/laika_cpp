@@ -3662,3 +3662,38 @@ MINI_TEST("Bop FF", "Two Branches Nearer Than The Walk Steps Tell Are Both Drawn
     MINI_CHECK(nearest_on_curves(r, Point(15, 0.05, 0)) <= 1e-6);
     MINI_CHECK(nearest_on_curves(r, Point(15, -0.05, 0)) <= 1e-6);
 }
+
+/// Build a sheet z = slope * x * y over y in [0, 2] wrapped in a single-face shell and solid.
+static BRep shared_rim_sheet(double slope) {
+    const std::vector<Point> points = {
+        Point(-10, 0, 0),
+        Point(-10, 2, -20 * slope),
+        Point(10, 0, 0),
+        Point(10, 2, 20 * slope)
+    };
+    BRep b = patch(
+        NurbsSurface::create(
+            false,
+            false,
+            1,
+            1,
+            2,
+            2,
+            points
+        )
+    );
+    const int shell = b.add_shell({{0, BRepOrientation::Forward}});
+    b.add_solid({{shell, BRepOrientation::Forward}});
+
+    return b;
+}
+
+/// Two sheets sharing rim y = 0 cross along x = 0 and cut the shared rim where the section begins.
+MINI_TEST("Bop FF", "A Section That Begins On A Shared Bound Cuts It") {
+    const bop::DS ds = bop::fill(shared_rim_sheet(4e-5), shared_rim_sheet(-4e-5), 1e-7);
+
+    MINI_CHECK(ds.edges[0].blocks.size() == 2);
+    MINI_CHECK(ds.edges[4].blocks.size() == 2);
+    MINI_CHECK(ds.faces[0].sc_blocks.size() == 1);
+    MINI_CHECK(ds.faces[1].sc_blocks.size() == 1);
+}

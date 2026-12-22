@@ -2729,7 +2729,7 @@ struct BoundCutter {
         return !(tangent.cross(z).magnitude() <= 0.05) && !(chord.cross(z).magnitude() <= 0.05);
     }
 
-    /// Return whether a crossing cuts the section and the bound away from their ends.
+    /// Return whether a crossing cuts the section and the bound away from the bound's ends.
     bool cuts(
         double t,
         double s,
@@ -2745,9 +2745,6 @@ struct BoundCutter {
 
         if (q.distance(r) > reach || !runs_across(t, bound.tangent_at(s), step) ||
             filler.section_near_pave(c, t))
-            return false;
-
-        if (q.distance(w.point_at(t0)) <= reach || q.distance(w.point_at(t1)) <= reach)
             return false;
 
         return !near_end(
