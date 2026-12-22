@@ -30,13 +30,19 @@ public:
     );
 
     /// Return the parameters and distance of the closest approach between two curves.
-    static std::tuple<double, double, double> curve_curve(const NurbsCurve& curve0, const NurbsCurve& curve1);
+    static std::tuple<double, double, double> curve_curve(
+        const NurbsCurve& curve0,
+        const NurbsCurve& curve1
+    );
 
     /// Return the closest point, parameter in [0, 1] and distance on a segment.
     static std::tuple<Point, double, double> line_point(const Line& line, const Point& test_point);
 
     /// Return the closest point, length parameter in [0, 1] and distance on a polyline.
-    static std::tuple<Point, double, double> polyline_point(const Polyline& polyline, const Point& test_point);
+    static std::tuple<Point, double, double> polyline_point(
+        const Polyline& polyline,
+        const Point& test_point
+    );
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Surfaces
@@ -63,24 +69,35 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Meshes and clouds
     // ═══════════════════════════════════════════════════════════════════════════
-
     /// Return the closest point, face key and distance on a mesh via its triangle BVH.
     static std::tuple<Point, size_t, double> mesh_point(const Mesh& mesh, const Point& test_point);
 
     /// Return the closest point, face key and distance on a mesh via its triangle AABB tree.
-    static std::tuple<Point, size_t, double> mesh_point_aabb(const Mesh& mesh, const Point& test_point);
+    static std::tuple<Point, size_t, double> mesh_point_aabb(
+        const Mesh& mesh,
+        const Point& test_point
+    );
 
     /// Return the closest point, index and distance in a cloud by linear scan.
-    static std::tuple<Point, size_t, double> pointcloud_point(const PointCloud& cloud, const Point& test_point);
+    static std::tuple<Point, size_t, double> pointcloud_point(
+        const PointCloud& cloud,
+        const Point& test_point
+    );
 
     /// Return the closest point, index and distance in a cloud via a kd-tree.
-    static std::tuple<Point, size_t, double> pointcloud_point_kdtree(const PointCloud& cloud, const Point& test_point);
+    static std::tuple<Point, size_t, double> pointcloud_point_kdtree(
+        const PointCloud& cloud,
+        const Point& test_point
+    );
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Collections
     // ═══════════════════════════════════════════════════════════════════════════
     /// Return the index pairs of lines whose endpoints come within threshold of each other.
-    static std::vector<std::pair<size_t, size_t>> lines_closest(const std::vector<Line>& lines, double threshold = 0.0);
+    static std::vector<std::pair<size_t, size_t>> lines_closest(
+        const std::vector<Line>& lines,
+        double threshold = 0.0
+    );
 
     /// Index pairs of polylines whose vertices come within threshold of each other.
     static std::vector<std::pair<size_t, size_t>> polylines_closest(
@@ -95,7 +112,10 @@ public:
     );
 
     /// Return the index pairs of boxes within threshold of each other.
-    static std::vector<std::pair<size_t, size_t>> boxes_closest(const std::vector<AABB>& boxes, double threshold = 0.0);
+    static std::vector<std::pair<size_t, size_t>> boxes_closest(
+        const std::vector<AABB>& boxes,
+        double threshold = 0.0
+    );
 };
 
 } // namespace laika_cpp
