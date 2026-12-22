@@ -18,7 +18,6 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -240,36 +239,44 @@ struct Work {
     int outer_depth = 0; // Maximum recursion depth reached on outer integrals.
 };
 
-/// Splitmix64 hash functor over fixed-size arrays of exact 64-bit word keys.
-struct BitsHash {
-
-    /// Hash an N-word 64-bit key array into std::size_t.
-    template <std::size_t N>
-    std::size_t operator()(const std::array<std::uint64_t, N>& key) const {
-        std::uint64_t h = 0x9e3779b97f4a7c15ull;
-        for (const std::uint64_t word : key) {
-            h ^= word + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
-            h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull;
-            h = (h ^ (h >> 27)) * 0x94d049bb133111ebull;
-            h ^= h >> 31;
-        }
-        return static_cast<std::size_t>(h);
-    }
+/// One inner integral's quadrature sums keyed by support, v, and interval endpoints.
+struct Sum {
+    std::array<std::uint64_t, 4> key{}; // Support, v, and interval endpoint bits.
+    std::array<double, 3> value{}; // Kronrod, Gauss, and optional higher Gauss sums.
 };
 
-/// Cross-pass memo of inner Kronrod sums, polynomial face primitives, and pcurve knot pieces.
+/// Ordered inner quadrature sums replayed across successive volume passes.
 struct Sums {
-    std::unordered_map<
-        std::array<std::uint64_t, 4>,
-        std::array<double, 3>,
-        BitsHash
-    > found; // Cached inner Kronrod sums.
+    std::vector<Sum> found; // Sums recorded in the previous pass.
+    std::vector<Sum> asked; // Sums recorded in the current pass when another pass follows.
+    std::size_t cursor = 0; // Replay cursor into found.
+    bool record = true; // True when a finer pass may follow this pass.
     std::array<std::uint64_t, 2> line{}; // Active support index and bit-cast v coordinate.
     std::map<int, std::pair<std::shared_ptr<const plane::Primitive>, double>> primitives; // Caches.
     std::map<std::pair<int, int>, std::vector<double>> pieces; // Knot pieces by (pcurve, support).
+
+    /// Swap the sums recorded so far into found and reset the replay cursor.
+    void begin_pass() {
+        found.swap(asked);
+        asked.clear();
+        cursor = 0;
+    }
+
+    /// Look up a matching sum near the replay cursor and advance past it.
+    const Sum* replay(const std::array<std::uint64_t, 4>& key) {
+        const std::size_t end = std::min(found.size(), cursor + 64);
+
+        for (std::size_t i = cursor; i < end; ++i)
+            if (found[i].key == key) {
+                cursor = i + 1;
+                return &found[i];
+            }
+
+        return nullptr;
+    }
 };
 
-/// Adaptively integrate function over [first, last] using Gauss-Kronrod rules and memoization.
+/// Adaptively integrate function over [first, last] using Gauss-Kronrod rules and ordered replay.
 template <typename Function>
 double integrate(
     const Function& function,
@@ -296,21 +303,22 @@ double integrate(
     if (work.total > work.limit)
         throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
 
-    std::array<double, 3>* known = nullptr;
+    std::array<std::uint64_t, 4> sum_key = {
+        0,
+        0,
+        std::bit_cast<std::uint64_t>(first),
+        std::bit_cast<std::uint64_t>(last),
+    };
+    const Sum* known = nullptr;
     if (sums != nullptr) {
-        const std::array<std::uint64_t, 4> sum_key = {
-            sums->line[0],
-            sums->line[1],
-            std::bit_cast<std::uint64_t>(first),
-            std::bit_cast<std::uint64_t>(last),
-        };
-        const std::array<double, 3> empty_sum{NAN, NAN, NAN};
-        known = &sums->found.try_emplace(sum_key, empty_sum).first->second;
+        sum_key[0] = sums->line[0];
+        sum_key[1] = sums->line[1];
+        known = sums->replay(sum_key);
     }
 
     std::array<double, 2> pair{};
-    if (known != nullptr && !std::isnan((*known)[0])) {
-        pair = {(*known)[0], (*known)[1]};
+    if (known != nullptr) {
+        pair = {known->value[0], known->value[1]};
     } else if (inner) {
         pair = kronrod(
             function,
@@ -331,8 +339,14 @@ double integrate(
         );
     }
 
-    if (known != nullptr)
-        std::copy(pair.begin(), pair.end(), known->begin());
+    const std::size_t none = std::numeric_limits<std::size_t>::max();
+    std::size_t asked = none;
+    if (sums != nullptr && sums->record) {
+        asked = sums->asked.size();
+        sums->asked.push_back({sum_key, {pair[0], pair[1], NAN}});
+        if (known != nullptr)
+            sums->asked.back().value[2] = known->value[2];
+    }
 
     const double fine = pair[0];
     const double coarse = pair[1];
@@ -348,8 +362,8 @@ double integrate(
             throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
 
         double higher = 0.0;
-        if (known != nullptr && !std::isnan((*known)[2])) {
-            higher = (*known)[2];
+        if (known != nullptr && !std::isnan(known->value[2])) {
+            higher = known->value[2];
         } else {
             higher = gauss(
                 function,
@@ -359,8 +373,8 @@ double integrate(
                 HIGHER_WEIGHTS
             );
         }
-        if (known != nullptr)
-            (*known)[2] = higher;
+        if (asked != none)
+            sums->asked[asked].value[2] = higher;
         if (!std::isfinite(higher))
             throw std::runtime_error("Native BRep volume encountered a nonfinite integrand");
         if (std::abs(higher - fine) <= tolerance)
@@ -938,7 +952,7 @@ struct InnerSurfaceIntegrand {
     }
 };
 
-/// Integrate surface radial flux along u from anchor first to u at fixed v with memoization.
+/// Integrate surface radial flux along u from anchor first to u at fixed v.
 double primitive(
     SurfaceEvaluator& surface,
     double u,
@@ -947,7 +961,6 @@ double primitive(
     Work& work,
     int support,
     double first,
-    std::unordered_map<std::array<std::uint64_t, 5>, double, BitsHash>& memo,
     Sums& sums
 ) {
     const bool cacheable =
@@ -956,25 +969,6 @@ double primitive(
         std::isfinite(v) &&
         std::isfinite(tolerance) &&
         tolerance > 0.0;
-    std::array<std::uint64_t, 5> key{};
-    if (cacheable) {
-        key = {
-            static_cast<std::uint64_t>(support),
-            std::bit_cast<std::uint64_t>(first),
-            std::bit_cast<std::uint64_t>(u),
-            std::bit_cast<std::uint64_t>(v),
-            std::bit_cast<std::uint64_t>(tolerance),
-        };
-        const std::unordered_map<
-            std::array<std::uint64_t, 5>,
-            double,
-            BitsHash
-        >::const_iterator found = memo.find(key);
-        if (found != memo.end())
-            return found->second;
-    }
-
-    const size_t before = work.inner;
     const std::vector<double>& knots = surface.knots[0];
     sums.line = {static_cast<std::uint64_t>(support), std::bit_cast<std::uint64_t>(v)};
     const double lo = std::min(first, u);
@@ -1001,9 +995,7 @@ double primitive(
     }
 
     if (u < first)
-        value = -value;
-    if (cacheable && work.inner != before && std::isfinite(value))
-        memo.emplace(key, value);
+        return -value;
 
     return value;
 }
@@ -1599,9 +1591,8 @@ struct AdaptiveBoundaryIntegrand {
     SurfaceEvaluator* evaluator = nullptr; // Span-cached surface flux evaluator.
     double inner_tolerance = 0.0; // Inner u-integral tolerance (tolerance * 0.05).
     Work* work = nullptr; // Mutable workload tracker.
-    int support = -1; // Surface index key for memoization.
+    int support = -1; // Surface index key for sum replay.
     double anchor = 0.0; // Anchor u coordinate for inner integral.
-    std::unordered_map<std::array<std::uint64_t, 5>, double, BitsHash>* memo = nullptr; // Memo.
     Sums* sums = nullptr; // Cross-pass quadrature sum cache.
 
     /// Evaluate primitive(u, v) * dv at path parameter.
@@ -1618,7 +1609,6 @@ struct AdaptiveBoundaryIntegrand {
             *work,
             support,
             anchor,
-            *memo,
             *sums
         );
         return prim * sample[2];
@@ -1639,7 +1629,6 @@ double integrate_boundary_path(
     Work& work,
     int support,
     double anchor,
-    std::unordered_map<std::array<std::uint64_t, 5>, double, BitsHash>& memo,
     Sums& sums
 ) {
     if (cache != nullptr) {
@@ -1660,7 +1649,6 @@ double integrate_boundary_path(
         &work,
         support,
         anchor,
-        &memo,
         &sums,
     };
     return integrate(
@@ -1679,8 +1667,7 @@ struct SeamCrossingIntegrand {
     double u_end = 0.0; // Upper u-domain boundary.
     double inner_tolerance = 0.0; // Inner u-integral tolerance (tolerance * 0.05).
     Work* work = nullptr; // Mutable workload tracker.
-    int support = -1; // Surface index key for memoization.
-    std::unordered_map<std::array<std::uint64_t, 5>, double, BitsHash>* memo = nullptr; // Memo.
+    int support = -1; // Surface index key for sum replay.
     Sums* sums = nullptr; // Cross-pass quadrature sum cache.
 
     /// Evaluate full-u inner primitive from u_start to u_end at parameter v.
@@ -1693,7 +1680,6 @@ struct SeamCrossingIntegrand {
             *work,
             support,
             u_start,
-            *memo,
             *sums
         );
     }
@@ -1757,7 +1743,6 @@ double face_volume(
     const Frame& bounds,
     double tolerance,
     Work& work,
-    std::unordered_map<std::array<std::uint64_t, 5>, double, BitsHash>& memo,
     Sums& sums,
     bool cached = true
 ) {
@@ -1828,7 +1813,6 @@ double face_volume(
                     work,
                     boundary.surface_index,
                     anchor,
-                    memo,
                     sums
                 );
             }
@@ -1851,7 +1835,6 @@ double face_volume(
                     tolerance * 0.05,
                     &work,
                     boundary.surface_index,
-                    &memo,
                     &sums,
                 };
                 value += gap[4] * integrate(
@@ -1877,7 +1860,6 @@ double face_volume(
                     work,
                     boundary.surface_index,
                     anchor,
-                    memo,
                     sums
                 );
             }
@@ -1895,11 +1877,11 @@ double sum_volume(
     Sums& sums,
     std::vector<double>* shares = nullptr
 ) {
+    sums.begin_pass();
     Work work;
     const size_t face_scaled =
         size_t(30000) * static_cast<size_t>(std::max(0, brep.face_count()));
     work.limit = std::max(BUDGET, face_scaled);
-    std::unordered_map<std::array<std::uint64_t, 5>, double, BitsHash> memo;
     double total_vol = 0.0;
 
     for (const BRepSolid& solid : brep.m_solids) {
@@ -1925,7 +1907,6 @@ double sum_volume(
                             bounds,
                             face_tol,
                             work,
-                            memo,
                             sums
                         );
                     } catch (const std::runtime_error&) {
@@ -1935,7 +1916,6 @@ double sum_volume(
                             bounds,
                             face_tol,
                             work,
-                            memo,
                             sums,
                             false
                         );
@@ -2379,6 +2359,7 @@ Volume measure_unchecked(
     if (estimate != 0.0 && requested < min_res)
         throw std::runtime_error("Native BRep volume tolerance is below numerical resolution");
 
+    sums.record = false;
     double refined = 0.0;
     if (estimate != 0.0) {
         refined = sum_volume(

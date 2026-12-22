@@ -797,3 +797,56 @@ MINI_TEST("BRep Measure", "Face Swallowed By A Vertex") {
     MINI_CHECK(brep_check::check(body).valid() && std::abs(body.volume_exact() - cut.volume_exact()) < 1e-9);
     MINI_CHECK(std::abs(widest(body) - area) < 1e-9);
 }
+
+/// Build a box whose spline faces have cells knot spans along u and pcurves shifted by shift.
+static BRep dense_box(int cells, double shift) {
+    BRep box = BRep::create_box(2, 3, 4).as_nurbs();
+
+    for (int index = 0; index < static_cast<int>(box.m_surfaces.size()); ++index) {
+        NurbsSurface surface = box.m_surfaces[index].nurbs();
+        const std::pair<double, double> domain = surface.domain(0);
+
+        for (int k = 1; k < cells; ++k)
+            surface.insert_nurbsknot(0, domain.first + (domain.second - domain.first) * k / cells);
+
+        box.m_surfaces[index] = Surface(surface);
+    }
+
+    for (int index = 0; index < static_cast<int>(box.m_curves_2d.size()); index += 2) {
+        NurbsCurve curve = box.m_curves_2d[index].nurbs();
+
+        for (int k = 0; k < curve.cv_count(); ++k)
+            curve.set_cv(k, curve.get_cv(k) + Vector(0, shift, 0));
+
+        box.m_curves_2d[index] = Curve(curve);
+    }
+
+    return box;
+}
+
+/// Measure milliseconds volume_exact takes on brep at tolerance.
+static double measure_ms(const BRep& brep, double tolerance, double* volume) {
+    const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    *volume = brep.volume_exact(tolerance);
+    const std::chrono::steady_clock::duration taken = std::chrono::steady_clock::now() - start;
+
+    return std::chrono::duration<double, std::milli>(taken).count();
+}
+
+MINI_TEST("BRep Measure", "Loose Pcurves On Dense Surfaces Replay Their Sums") {
+    const BRep loose = dense_box(1024, 1e-4);
+    const BRep tight = dense_box(1024, 0.0);
+
+    MINI_CHECK(loose.is_solid());
+    MINI_CHECK(tight.is_solid());
+
+    double loose_volume = 0.0;
+    double tight_volume = 0.0;
+    const double tight_ms = measure_ms(tight, 1e-10, &tight_volume);
+    const double loose_ms = measure_ms(loose, 1e-10, &loose_volume);
+
+    MINI_CHECK(std::abs(tight_volume - 24.0) < 1e-9);
+    MINI_CHECK(std::abs(loose_volume - 24.0) < 1e-6);
+    MINI_CHECK(std::abs(loose.volume_exact(1e-6) - loose_volume) < 1e-6);
+    MINI_CHECK(loose_ms < 12.0 * tight_ms);
+}
