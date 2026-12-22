@@ -17,6 +17,7 @@
 #include <ranges>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace laika_proto {
@@ -25,22 +26,48 @@ class BRep;
 
 namespace laika_cpp {
 
-/// A pool read as NURBS, for consumers not yet on Surface, Curve and Curve2d
+/// Functor projecting a pooled `Surface`, `Curve`, or `Curve2d` to its NURBS representation.
 template <typename T>
-auto nurbs(const std::vector<T>& pool) {
-    return pool | std::views::transform([](const T& item) -> decltype(auto) { return item.nurbs(); });
-}
+struct NurbsProjector {
 
-/// A pooled surface or curve edited as NURBS by a consumer not yet on the types: the copy is stored back when the handle goes
-template <typename T>
-struct NurbsEdit {
-    T& item;
-    std::remove_cvref_t<decltype(item.nurbs())> value = item.nurbs();
-    ~NurbsEdit() { item = T(value); }
-    auto* operator->() { return &value; }
-    auto& operator*() { return value; }
+    /// Returns `item.nurbs()` by const reference.
+    decltype(std::declval<const T&>().nurbs()) operator()(const T& item) const {
+        return item.nurbs();
+    }
 };
 
+/// Projects `pool` lazily to a view of each element's NURBS representation.
+template <typename T>
+std::ranges::transform_view<std::ranges::ref_view<const std::vector<T>>, NurbsProjector<T>>
+nurbs(const std::vector<T>& pool) {
+    return std::ranges::transform_view<
+        std::ranges::ref_view<const std::vector<T>>,
+        NurbsProjector<T>>(std::ranges::ref_view<const std::vector<T>>(pool), NurbsProjector<T>{});
+}
+
+/// RAII handle editing a pooled `Surface` or `Curve` as a mutable NURBS copy stored back on exit.
+template <typename T>
+struct NurbsEdit {
+    T& item;                                                          // Referenced pool entry
+    std::remove_cvref_t<decltype(item.nurbs())> value = item.nurbs(); // Editable NURBS copy
+
+    /// Writes the edited NURBS value back into `item`.
+    ~NurbsEdit() {
+        item = T(value);
+    }
+
+    /// Provides pointer access to the editable NURBS copy.
+    std::remove_cvref_t<decltype(std::declval<T&>().nurbs())>* operator->() {
+        return &value;
+    }
+
+    /// Provides reference access to the editable NURBS copy.
+    std::remove_cvref_t<decltype(std::declval<T&>().nurbs())>& operator*() {
+        return value;
+    }
+};
+
+/// Opens a mutable NURBS edit handle for `item`.
 template <typename T>
 NurbsEdit<T> edit(T& item) {
     return {item};
@@ -48,170 +75,196 @@ NurbsEdit<T> edit(T& item) {
 
 class BRep;
 
-/// The pcurve of a curve lying on a plane: the same line, circle or ellipse in the plane's parameters over the same parameter, the affine image of any other curve
+/// Returns the 2D pcurve of `c` lying on `plane` in the plane's UV coordinates.
 Curve2d plane_pcurve(const Surface& plane, const Curve& c);
 
-/// The pcurve of an edge curve on a surface in its true parameters, by closed-form inversion along the curve: each periodic parameter on the turn nearest `guess` (a rough uv at a curve parameter), which also gives the angle where it is free. A 2D line over its own length where the image is one at even speed, the same conic on a plane, else a cubic fit over the curve's parameter. `deviation` is the largest distance found from the curve to the surface
-Curve2d true_pcurve(const Surface& surface, const Curve& world, const std::function<Point(double)>& guess, double& deviation);
+/// Computes the UV pcurve of `world` on `surface` near `guess` and stores maximum `deviation`.
+Curve2d true_pcurve(
+    const Surface& surface,
+    const Curve& world,
+    const std::function<Point(double)>& guess,
+    double& deviation
+);
 
-/// TopAbs_Orientation: carried by the parent -> child reference, never by the shape
+/// Topological orientation carried by a parent-to-child reference.
 enum class BRepOrientation {
-    Forward = 0, // Same direction as the shape.
-    Reversed = 1, // Opposite direction.
-    Internal = 2, // Inside the parent, both sides.
-    External = 3, // Outside the parent, no side.
+    Forward = 0,  // Same direction as the underlying shape
+    Reversed = 1, // Opposite direction to the underlying shape
+    Internal = 2, // Embedded inside the parent with both sides inside
+    External = 3, // Outside the parent with neither side inside
 };
 
-/// TopAbs::Reverse
+/// Reverses `Forward` and `Reversed` while leaving `Internal` and `External` unchanged.
 BRepOrientation brep_reverse(BRepOrientation o);
 
-/// TopAbs::Compose: the orientation of a sub-shape reached through a parent with orientation `a`
+/// Composes child orientation `b` through parent orientation `a`.
 BRepOrientation brep_compose(BRepOrientation a, BRepOrientation b);
 
-/// TopoDS_Shape: an oriented reference to a sub-shape (index into the owning table)
+/// Oriented index reference into an owning topology table.
 struct BRepRef {
-    int index = -1; // Index into the owning table.
-    BRepOrientation orientation = BRepOrientation::Forward; // Orientation of this use.
+    int index = -1;                                         // Index into the owning table
+    BRepOrientation orientation = BRepOrientation::Forward; // Orientation of this use
 
-    /// Compare index and orientation.
+    /// Compares table index and orientation for equality.
     bool operator==(const BRepRef& o) const {
-
         return index == o.index && orientation == o.orientation;
     }
 };
 
-/// BRep_TVertex
+/// Topological vertex with 3D position, tolerance, and optional identity metadata.
 struct BRepVertex {
-    Point point; // Position.
-    double tolerance = 0.0; // Vertex tolerance.
-    std::string guid; // Identity of its own, empty when none.
-    std::string attributes_json; // User attributes as a JSON object, empty when none.
+    Point point;                 // 3D vertex position
+    double tolerance = 0.0;      // Vertex coincidence tolerance
+    std::string guid;            // Optional persistent identifier
+    std::string attributes_json; // Optional user attributes JSON object
 };
 
-/// BRep_CurveOnSurface: curve_2d_index_2 is the pcurve of the REVERSED use on a closed surface (seam), -1 otherwise; pcurves run in the edge's own direction
+/// Pcurve binding of an edge onto a surface, with an optional second slot for periodic seams.
 struct BRepCurveOnSurface {
-    int surface_index = -1; // Surface the pcurve lies on.
-    int curve_2d_index = -1; // Pcurve of the forward use.
-    int curve_2d_index_2 = -1; // Reversed use on a seam, else -1.
-    std::array<double, 2> range = {0.0, 0.0}; // Part of the pcurve in use, the whole pcurve when empty; it maps linearly onto the edge's range.
-    std::array<double, 2> range_2 = {0.0, 0.0}; // The same for the reversed use.
+    int surface_index = -1;                     // Target surface index
+    int curve_2d_index = -1;                    // Forward-use pcurve index
+    int curve_2d_index_2 = -1;                  // Reversed-use seam pcurve index, or -1
+    std::array<double, 2> range = {0.0, 0.0};   // Active parameter sub-range of forward pcurve
+    std::array<double, 2> range_2 = {0.0, 0.0}; // Active parameter sub-range of reversed pcurve
 
-    bool use_second(BRepOrientation o) const { return o == BRepOrientation::Reversed && curve_2d_index_2 >= 0; }
-    int index_for(BRepOrientation o) const { return use_second(o) ? curve_2d_index_2 : curve_2d_index; }
-    int& slot_for(BRepOrientation o) { return use_second(o) ? curve_2d_index_2 : curve_2d_index; }
+    /// Returns true when orientation `o` selects the second seam pcurve slot.
+    bool use_second(BRepOrientation o) const {
+        return o == BRepOrientation::Reversed && curve_2d_index_2 >= 0;
+    }
+
+    /// Returns the pcurve pool index for edge use orientation `o`.
+    int index_for(BRepOrientation o) const {
+        if (use_second(o))
+            return curve_2d_index_2;
+        return curve_2d_index;
+    }
+
+    /// Returns a mutable reference to the pcurve slot for orientation `o`.
+    int& slot_for(BRepOrientation o) {
+        if (use_second(o))
+            return curve_2d_index_2;
+        return curve_2d_index;
+    }
 };
 
-/// BRep_TEdge: curve_3d_index is -1 for a degenerated edge (sphere pole, cone apex)
+/// Topological edge referencing a 3D curve (or `-1` when degenerated), end vertices, and pcurves.
 struct BRepEdge {
-    int curve_3d_index = -1; // 3D curve, -1 when degenerated.
-    int start_vertex = -1; // Start vertex.
-    int end_vertex = -1; // End vertex.
-    double tolerance = 0.0; // Edge tolerance.
-    bool degenerated = false; // True for a pole or apex edge.
-    std::vector<BRepCurveOnSurface> pcurves; // One per surface.
-    std::array<double, 2> range = {0.0, 0.0}; // Part of the 3D curve the edge runs over, the whole curve when empty: split edges share a curve and differ in range.
-    std::string guid; // Identity of its own, empty when none.
-    std::string attributes_json; // User attributes as a JSON object, empty when none.
+    int curve_3d_index = -1;                  // 3D curve index, or -1 when degenerated
+    int start_vertex = -1;                    // Start vertex index
+    int end_vertex = -1;                      // End vertex index
+    double tolerance = 0.0;                   // Edge deviation tolerance
+    bool degenerated = false;                 // True for pole or apex degenerated edges
+    std::vector<BRepCurveOnSurface> pcurves;  // Surface pcurve bindings
+    std::array<double, 2> range = {0.0, 0.0}; // Active 3D curve parameter sub-range
+    std::string guid;                         // Optional persistent identifier
+    std::string attributes_json;              // Optional user attributes JSON object
 };
 
-/// TopoDS_TWire
+/// Closed or open topological loop of oriented edge uses.
 struct BRepWire {
-    std::vector<BRepRef> edges; // Traversal order.
+    std::vector<BRepRef> edges; // Oriented edge uses in wire traversal order
 };
 
-/// BRep_TFace: the first wire is the outer boundary; facecolor alpha 0 means unset
+/// Trimmed topological face on a surface bounded by an outer wire and optional hole wires.
 struct BRepFace {
-    int surface_index = -1; // Underlying surface.
-    std::vector<BRepRef> wires; // Outer wire first, then holes.
-    double tolerance = 0.0; // Face tolerance.
-    Color facecolor = Color(0, 0, 0, 0); // Display color, alpha 0 when unset.
-    std::string guid; // Identity of its own, empty when none.
-    std::string attributes_json; // User attributes as a JSON object, empty when none.
+    int surface_index = -1;                 // Underlying surface pool index
+    std::vector<BRepRef> wires;             // Outer boundary wire followed by inner hole wires
+    double tolerance = 0.0;                 // Face tolerance
+    Color facecolor{0, 0, 0, 0};            // Per-face display color (alpha 0 means unset)
+    std::string guid;                       // Optional persistent identifier
+    std::string attributes_json;            // Optional user attributes JSON object
 };
 
-/// TopoDS_TShell
+/// Connected or multi-face topological shell of oriented face uses.
 struct BRepShell {
-    std::vector<BRepRef> faces; // Oriented faces.
+    std::vector<BRepRef> faces; // Oriented face uses
 };
 
-/// TopoDS_TSolid
+/// Solid region bounded by an outer shell and optional internal cavity shells.
 struct BRepSolid {
-    std::vector<BRepRef> shells; // Outer first.
+    std::vector<BRepRef> shells; // Outer shell first, followed by cavity shells
 };
 
-/// Boundary representation after OCCT's TopoDS/BRep model: geometry pools, indexed shape tables, every parent -> child link a BRepRef carrying the orientation
+/// Boundary-representation shape storing geometry pools and indexed topological tables.
 class BRep {
 private:
-    mutable std::string _guid; // Lazily minted GUID.
-    mutable Mesh _mesh; // Cached trimmed mesh, never serialized.
-    mutable std::vector<double> _mesh_key; // Geometry the cached mesh was built from.
+    mutable std::string _guid;             // Lazily minted persistent identifier
+    mutable Mesh _mesh;                    // Cached welded display mesh
+    mutable std::vector<double> _mesh_key; // Geometry fingerprint of the cached mesh
 
 public:
-    std::string name = "my_brep"; // BRep name.
-    bool is_visible = true; // Whether a viewer draws it.
-    bool is_locked = false; // Whether a viewer keeps it from moving.
-    double width = 1.0; // Display width.
-    Color surfacecolor = Color::lightgrey(); // Display color of the faces.
-    std::string units; // Length unit of the coordinates, such as "mm", empty when unknown.
-    std::vector<Surface> m_surfaces; // Surface pool.
-    std::vector<Curve> m_curves_3d; // 3D edge curve pool.
-    std::vector<Curve2d> m_curves_2d; // Pcurve pool.
-    std::vector<BRepVertex> m_vertices; // Vertex table.
-    std::vector<BRepEdge> m_edges; // Edge table.
-    std::vector<BRepWire> m_wires; // Wire table.
-    std::vector<BRepFace> m_faces; // Face table.
-    std::vector<BRepShell> m_shells; // Shell table.
-    std::vector<BRepSolid> m_solids; // Solid table.
+    std::string name = "my_brep";               // Shape display name
+    bool is_visible = true;                     // Viewer visibility flag
+    bool is_locked = false;                      // Viewer selection lock flag
+    double width = 1.0;                         // Wireframe display line width
+    Color surfacecolor = Color::lightgrey();    // Default face display color
+    std::string units;                          // Coordinate length unit name (empty when unset)
+    std::vector<Surface> m_surfaces;            // 3D surface geometry pool
+    std::vector<Curve> m_curves_3d;             // 3D edge curve geometry pool
+    std::vector<Curve2d> m_curves_2d;           // 2D surface-parameter pcurve pool
+    std::vector<BRepVertex> m_vertices;         // Vertex topology table
+    std::vector<BRepEdge> m_edges;              // Edge topology table
+    std::vector<BRepWire> m_wires;              // Wire topology table
+    std::vector<BRepFace> m_faces;              // Face topology table
+    std::vector<BRepShell> m_shells;            // Shell topology table
+    std::vector<BRepSolid> m_solids;            // Solid topology table
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Constructors
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Construct an empty BRep.
+
+    /// Constructs an empty BRep.
     BRep();
 
-    /// Copy with a new guid and the same data.
+    /// Copies geometry and topology tables while clearing the lazy GUID.
     BRep(const BRep& other);
 
-    /// Copy-assign with a new guid and the same data.
+    /// Copy-assigns geometry and topology tables while clearing the lazy GUID.
     BRep& operator=(const BRep& other);
 
-    /// Destroy the BRep.
+    /// Destroys the BRep.
     ~BRep();
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Static constructors
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Axis-aligned box centered at the origin: 6 faces, 12 edges, 8 vertices, one solid
+
+    /// Creates an origin-centered axis-aligned box solid with side lengths `(sx, sy, sz)`.
     static BRep create_box(double sx, double sy, double sz);
 
-    /// Cylinder along +Z: one periodic body face (seam edge) and two planar caps
+    /// Creates a solid cylinder of `radius` and `height` along `+Z` from the origin.
     static BRep create_cylinder(double radius, double height);
 
-    /// Sphere centered at the origin: one face, a seam meridian and two degenerated pole edges
+    /// Creates an origin-centered solid sphere of `radius`.
     static BRep create_sphere(double radius);
 
-    /// Cone along +Z: base circle at z=0, apex at z=height (degenerated apex edge), planar base
+    /// Creates a solid circular cone of base `radius` at `z = 0` and apex at `z = height`.
     static BRep create_cone(double radius, double height);
 
-    /// Truncated cone along +Z: base circle of radius_base at z=0, top circle of radius_top at z=height, two planar caps; a cone when radius_top is zero
+    /// Creates a solid truncated cone along `+Z` from `radius_base` to `radius_top`.
     static BRep create_frustum(double radius_base, double radius_top, double height);
 
-    /// Square pyramid: base edge `base` centered at the origin in z=0, apex at (0,0,height)
+    /// Creates a square-base pyramid solid of side `base` in `z = 0` and `height` along `+Z`.
     static BRep create_pyramid(double base, double height);
 
-    /// Torus in the XY plane: one face closed in both directions, two seam edges, one vertex
+    /// Creates an origin-centered torus solid in the XY plane.
     static BRep create_torus(double major_radius, double minor_radius);
 
-    /// Axis-aligned box with a cylindrical through-hole along Z
-    static BRep create_block_with_hole(double sx, double sy, double sz, double hole_radius);
+    /// Creates an origin-centered box `(sx, sy, sz)` with a cylindrical Z through-hole.
+    static BRep create_block_with_hole(
+        double sx,
+        double sy,
+        double sz,
+        double hole_radius
+    );
 
-    /// One planar face per closed polyline, holes[i] the closed polylines bounding the holes of face i; coincident vertices and edges are shared, closed sheets become solids
+    /// Builds planar faces from closed `polylines` and optional `holes`, closing watertight shells.
     static BRep from_polylines(
         const std::vector<Polyline>& polylines,
         const std::vector<std::vector<Polyline>>& holes = {}
     );
 
-    /// One planar face per closed curve with optional hole curves (inner wires); closed sheets become solids
+    /// Builds planar faces from closed `curves` and optional `holes`, closing watertight shells.
     static BRep from_nurbscurves(
         const std::vector<NurbsCurve>& curves,
         const std::vector<std::vector<NurbsCurve>>& holes = {}
@@ -220,291 +273,325 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Operators
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Compare name, width, color, units and table sizes; guid ignored.
+
+    /// Compares metadata and geometry/topology table counts, ignoring GUID.
     bool operator==(const BRep& other) const;
 
-    /// Compare name, width, color, units and table sizes; guid ignored.
+    /// Returns the negation of `operator==`.
     bool operator!=(const BRep& other) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Accessors
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Return whether the lazy guid has been created.
-    bool has_guid() const {
 
+    /// Returns true when the lazy GUID has already been generated.
+    bool has_guid() const {
         return !_guid.empty();
     }
 
-    /// Return the guid, creating it on first access.
+    /// Returns the persistent GUID, generating one lazily on first access.
     const std::string& guid() const {
-
         if (_guid.empty())
             _guid = ::guid();
-
         return _guid;
     }
 
-    /// Return the mutable guid, creating it on first access.
+    /// Returns a mutable reference to the GUID, generating one lazily on first access.
     std::string& guid() {
-
         if (_guid.empty())
             _guid = ::guid();
-
         return _guid;
     }
 
-    /// Clear the guid so a fresh one mints lazily on next read
+    /// Clears the cached GUID so a fresh identifier is minted on next read.
     void refresh_guid() {
-
         _guid.clear();
     }
 
-    /// Return the number of vertices.
+    /// Returns the number of vertices.
     int vertex_count() const;
 
-    /// Return the number of edges.
+    /// Returns the number of edges.
     int edge_count() const;
 
-    /// Return the number of wires.
+    /// Returns the number of wires.
     int wire_count() const;
 
-    /// Return the number of faces.
+    /// Returns the number of faces.
     int face_count() const;
 
-    /// Return the number of shells.
+    /// Returns the number of shells.
     int shell_count() const;
 
-    /// Return the number of solids.
+    /// Returns the number of solids.
     int solid_count() const;
 
-    /// brep_check::check finds nothing but shell and solid statuses or how edges, vertices and pcurves agree and loops turn: what the old pipeline admits (bop judges its results by the whole check).
+    /// Returns true when `m_faces` is non-empty and `brep_check::check` finds no fatal errors.
     bool is_valid() const;
 
-    /// BRep_Tool::IsClosed(shell): every non-degenerated edge is used an even number of times by the shell's faces (a seam counts twice through its two pcurves; four times where two parts of the shell touch along it)
+    /// Returns true when every non-degenerated edge of `shell_index` has even multiplicity.
     bool is_closed(int shell_index) const;
 
-    /// is_valid with at least one solid whose shells are closed and orientable; the sign of the volume is left to its readers (face_planes flips it).
+    /// Returns true when the BRep has at least one structurally valid closed orientable solid.
     bool is_solid() const;
 
-    /// Compose the first solid-shell-face orientation; Forward for a free face.
+    /// Returns the composed orientation of `face_index` in its owning solid or shell.
     BRepOrientation face_orientation(int face_index) const;
 
-    /// BRep_CurveOnSurface record of an edge on a surface, or nullptr if none
+    /// Finds the pcurve binding of `edge_index` on `surface_index`, or `nullptr` when absent.
     const BRepCurveOnSurface* find_pcurve(int edge_index, int surface_index) const;
+
+    /// Finds a mutable pcurve binding of `edge_index` on `surface_index`, or `nullptr` when absent.
     BRepCurveOnSurface* find_pcurve(int edge_index, int surface_index);
 
-    /// BRep_Tool::CurveOnSurface(E, F): the pcurve index of an edge on a face's surface for the given use orientation (the REVERSED pcurve on a seam); -1 if none
+    /// Returns the 2D curve pool index of `edge_index` on `face_index` for `orientation`, or `-1`.
     int pcurve_index(int edge_index, int face_index, BRepOrientation orientation) const;
 
-    /// The edges of a wire composed with the wire's own orientation (a Reversed wire is traversed backwards with every edge reversed)
+    /// Returns the oriented edge uses of `wire` composed with the wire's own orientation.
     std::vector<BRepRef> wire_edges(const BRepRef& wire) const;
 
-    /// Faces sharing an edge, each with the orientation of that edge use
+    /// Returns all faces incident to `edge_index` with their composed edge-use orientations.
     std::vector<BRepRef> edge_faces(int edge_index) const;
 
-    /// Vertex positions, in vertex order
+    /// Returns all vertex 3D positions in vertex table order.
     std::vector<Point> vertex_points() const;
 
-    /// One closed polyline per PLANAR face: the outer wire walked in wire order with its winding untouched (lofts pair loops by it), inner wires ignored; index-aligned with face_planes
+    /// Returns one outer-wire closed polyline per planar face, index-aligned with `face_planes()`.
     std::vector<Polyline> face_polylines() const;
 
-    /// The plane of every face face_polylines emits: centroid origin, Newell normal flipped for a Reversed face, and the whole set flipped when a closed solid encloses negative volume so normals point outward; free faces keep the wire's sign
+    /// Returns outward-oriented planes for all planar faces emitted by `face_polylines()`.
     std::vector<Plane> face_planes() const;
 
-    /// BRep_Tool::Range: the part of its 3D curve an edge runs over, the curve's domain when the edge has no range
+    /// Returns the active 3D curve parameter interval of `edge_index`.
     std::pair<double, double> edge_range(int edge_index) const;
 
-    /// The part of a pcurve an edge use runs over (the reversed use of a seam with second), the pcurve's domain when it has no range
-    std::pair<double, double> pcurve_range(const BRepCurveOnSurface& use, bool second = false) const;
+    /// Returns the active 2D parameter interval of pcurve binding `use`.
+    std::pair<double, double> pcurve_range(
+        const BRepCurveOnSurface& use,
+        bool second = false
+    ) const;
 
-    /// An edge's 3D curve over its range
+    /// Returns the 3D curve of `edge_index` trimmed to its active parameter range.
     Curve edge_curve(int edge_index) const;
 
-    /// A pcurve over its range
+    /// Returns the 2D pcurve of `use` trimmed to its active parameter range.
     Curve2d pcurve(const BRepCurveOnSurface& use, bool second = false) const;
 
-    /// An edge's 3D curve over its range as NURBS: for consumers not yet on ranges
+    /// Returns the 3D curve of `edge_index` over its active range as a `NurbsCurve`.
     NurbsCurve edge_nurbs(int edge_index) const;
 
-    /// A pcurve over its range as NURBS
+    /// Returns the 2D pcurve of `use` over its active range as a `NurbsCurve`.
     NurbsCurve pcurve_nurbs(const BRepCurveOnSurface& use, bool second = false) const;
 
-    /// Whether an edge or a pcurve use runs over a part of its curve.
+    /// Returns true when any edge or pcurve binding restricts its curve to a sub-range.
     bool has_ranges() const;
 
-    /// A copy in which every edge and pcurve use owns its whole curve (ranges cut into curves of their own, of the same kind)
+    /// Returns a copy where every ranged edge and pcurve owns an independent trimmed curve.
     BRep unshared() const;
 
-    /// Whether every surface, curve and pcurve is freeform, with or without ranges.
+    /// Returns true when every surface, 3D curve, and pcurve is already a NURBS object.
     bool is_freeform() const;
 
-    /// Whether every surface, curve and pcurve is freeform and no edge has a range: what a consumer of NURBS can read as it is.
+    /// Returns true when every geometry entry is NURBS and no edge or pcurve uses a sub-range.
     bool is_nurbs() const;
 
-    /// The bridge for consumers of NURBS: the same solid with every surface and curve as its NURBS and every pcurve in the parameter of that NURBS, over the parameter of its edge's NURBS; exact for lines on planes and for circles and rulings of a surface, fitted otherwise with the distance left put into the edge tolerance. An angle becomes a parameter of one unit a quarter turn; a length runs from 0 to 1, or without unit_lengths keeps its parameter. Itself when is_nurbs()
+    /// Converts all surfaces, curves, and pcurves to range-free NURBS form.
     BRep as_nurbs(bool unit_lengths = true) const;
 
-    /// BRepLib::SameParameter + UpdateTolerances: raise an edge tolerance brep_check::deviation exceeds to it (the check allows a margin), every vertex tolerance to its edges' and to the worst gap between their curve ends (3D and lifted pcurves) and it; returns the largest
+    /// Raises edge and vertex tolerances to cover 3D/pcurve deviations and returns the maximum.
     double update_tolerances();
 
-    /// Volume of the tessellated boundary (divergence theorem); meaningful for solids only
+    /// Computes solid volume from the cached boundary tessellation.
     double volume() const;
 
-    /// Integrate the trimmed NURBS solid volume natively without tessellation.
+    /// Integrates exact solid volume directly over trimmed faces within `tolerance`.
     double volume_exact(double tolerance = 1e-7) const;
 
-    /// Minimum distance to another BRep and the closest point on each: 0 where they touch, cross or one solid holds the other.
-    std::tuple<double, Point, Point> distance_to_brep(const BRep& other, double tolerance = 1e-7) const;
+    /// Computes minimum distance and closest point pair between this BRep and `other`.
+    std::tuple<double, Point, Point> distance_to_brep(
+        const BRep& other,
+        double tolerance = 1e-7
+    ) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Building
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Append a surface to the pool; returns its index.
+
+    /// Appends `srf` to the surface pool and returns its index.
     int add_surface(const Surface& srf);
 
-    /// Append a 3D curve to the pool; returns its index.
+    /// Appends `crv` to the 3D curve pool and returns its index.
     int add_curve_3d(const Curve& crv);
 
-    /// Append a pcurve to the pool; returns its index.
+    /// Appends `crv` to the 2D pcurve pool and returns its index.
     int add_curve_2d(const Curve2d& crv);
 
-    /// MakeVertex
+    /// Appends a vertex at `pt` with `tolerance` and returns its index.
     int add_vertex(const Point& pt, double tolerance = 0.0);
 
-    /// MakeEdge: curve_3d_index -1 makes a degenerated edge (start == end vertex)
-    int add_edge(int curve_3d_index, int start_vertex, int end_vertex, double tolerance = 0.0, const std::array<double, 2>& range = {0.0, 0.0});
+    /// Appends an edge (`curve_3d_index < 0` marks a degenerated edge) and returns its index.
+    int add_edge(
+        int curve_3d_index,
+        int start_vertex,
+        int end_vertex,
+        double tolerance = 0.0,
+        const std::array<double, 2>& range = {0.0, 0.0}
+    );
 
-    /// UpdateEdge(E, pcurve, S): attach a pcurve on a surface, curve_2d_index_2 for the reversed use on a closed surface; replaces an existing record for the same surface
-    void add_pcurve(int edge_index, int surface_index, int curve_2d_index, int curve_2d_index_2 = -1, const std::array<double, 2>& range = {0.0, 0.0}, const std::array<double, 2>& range_2 = {0.0, 0.0});
+    /// Attaches or replaces the pcurve binding of `edge_index` on `surface_index`.
+    void add_pcurve(
+        int edge_index,
+        int surface_index,
+        int curve_2d_index,
+        int curve_2d_index_2 = -1,
+        const std::array<double, 2>& range = {0.0, 0.0},
+        const std::array<double, 2>& range_2 = {0.0, 0.0}
+    );
 
-    /// MakeWire + Add(edges)
+    /// Appends a wire from oriented `edges` and returns its index.
     int add_wire(const std::vector<BRepRef>& edges);
 
-    /// MakeFace(S) + Add(wires); the first wire is the outer boundary
+    /// Appends a face on `surface_index` bounded by `wires` and returns its index.
     int add_face(int surface_index, const std::vector<BRepRef>& wires, double tolerance = 0.0);
 
-    /// MakeShell + Add(faces)
+    /// Appends a shell from oriented `faces` and returns its index.
     int add_shell(const std::vector<BRepRef>& faces);
 
-    /// MakeSolid + Add(shells)
+    /// Appends a solid from oriented `shells` and returns its index.
     int add_solid(const std::vector<BRepRef>& shells);
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Meshing
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Return the cached welded mesh of every trimmed face, rebuilt with a new guid when the geometry changes.
+
+    /// Returns the cached welded triangle mesh of all faces, rebuilding when geometry changes.
     const Mesh& mesh() const;
 
-    /// Return whether the cached mesh matches the current geometry.
+    /// Returns true when the cached mesh matches the current geometry fingerprint.
     bool has_mesh() const;
 
-    /// Tessellate trimmed faces with absolute chord deflection and angular deflection in radians.
+    /// Tessellates trimmed faces with chord `deflection` and angular limit `angle` (radians).
     Mesh tessellate(double deflection, double angle = 0.35) const;
 
-    /// One mesh per face, in face order (vertices not shared across faces)
+    /// Returns one unwelded triangle mesh per face in face table order.
     std::vector<Mesh> face_meshes() const;
 
-    /// As face_meshes with a tessellation-quality override (max_angle_deg, chord_factor) when has_quality
-    std::vector<Mesh> face_meshes_q(bool has_quality, double max_angle_deg, double chord_factor) const;
+    /// Returns per-face meshes with an optional `(max_angle_deg, chord_factor)` quality override.
+    std::vector<Mesh> face_meshes_q(
+        bool has_quality,
+        double max_angle_deg,
+        double chord_factor
+    ) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Evaluation
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Surface point of a face at (u, v)
+
+    /// Evaluates the 3D point of `face_index` at surface parameters `(u, v)`.
     Point point_at(int face_index, double u, double v) const;
 
-    /// Surface normal of a face at (u, v), flipped when the face is Reversed in its shell
+    /// Evaluates the outward-oriented surface normal of `face_index` at `(u, v)`.
     Vector normal_at(int face_index, double u, double v) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Transformation
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Transform surfaces, 3D curves and vertices in place (pcurves are parametric, untouched)
+
+    /// Transforms surfaces, 3D curves, vertices, and scaled tolerances in place by `xform`.
     void transform(const Xform& xform);
 
-    /// Return a transformed copy
+    /// Returns a copy transformed by `xform`.
     BRep transformed(const Xform& xform) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Cutting
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Return the part on the side the plane normal points to, every section loop capped by one planar face; a copy when everything lies on that side, empty when the plane cuts a BRep with a curved face or edge
+
+    /// Cuts the BRep by `plane`, keeping the half-space pointed to by `plane.z_axis()`.
     BRep cut_by_plane(const Plane& plane) const;
 
-    /// Miter-offset a convex planar solid; reject curved or nonconvex inputs and return empty after complete erosion.
+    /// Miter-offsets a convex planar solid by signed `distance`, returning empty on full erosion.
     BRep offset_convex(double distance, double tolerance = 1e-6) const;
 
-    /// Union of solid BReps using native face intersections and shell assembly.
+    /// Computes the solid boolean union of this BRep and `other`.
     BRep boolean_union(const BRep& other, double tolerance = 1e-7) const;
 
-    /// Common volume of solid BReps using native face intersections and shell assembly.
+    /// Computes the solid boolean intersection of this BRep and `other`.
     BRep boolean_intersection(const BRep& other, double tolerance = 1e-7) const;
 
-    /// Subtract another solid BRep using native face intersections and shell assembly.
+    /// Subtracts solid `other` from this BRep.
     BRep boolean_difference(const BRep& other, double tolerance = 1e-7) const;
 
-    /// Symmetric difference of solid BReps using native face intersections and shell assembly.
+    /// Computes the solid symmetric difference (XOR) of this BRep and `other`.
     BRep boolean_xor(const BRep& other, double tolerance = 1e-7) const;
 
-    /// Offset a BRep natively.
+    /// Offsets a solid or shell BRep natively by signed `distance`.
     BRep offset(double distance, double tolerance = 1e-7, bool sharp = false) const;
 
-    /// Build a hollow solid with signed wall thickness, removing the specified faces as openings.
-    BRep hollow(const std::vector<int>& openings, double thickness, double tolerance = 1e-7, bool sharp = false) const;
+    /// Hollows a solid with signed wall `thickness`, removing `openings` faces.
+    BRep hollow(
+        const std::vector<int>& openings,
+        double thickness,
+        double tolerance = 1e-7,
+        bool sharp = false
+    ) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // JSON
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Serialize to a JSON object.
+
+    /// Serializes the BRep to an ordered JSON object.
     nlohmann::ordered_json jsondump() const;
 
-    /// Deserialize from a JSON object.
+    /// Deserializes a BRep from a JSON object.
     static BRep jsonload(const nlohmann::json& data);
 
-    /// Serialize to a JSON string.
+    /// Serializes the BRep to a JSON string.
     std::string file_json_dumps() const;
 
-    /// Deserialize from a JSON string.
+    /// Deserializes a BRep from a JSON string.
     static BRep file_json_loads(const std::string& json_string);
 
-    /// Write to a JSON file.
+    /// Writes the BRep to `filename` as formatted JSON.
     void file_json_dump(const std::string& filename) const;
 
-    /// Read from a JSON file.
+    /// Reads a BRep from JSON file `filename`.
     static BRep file_json_load(const std::string& filename);
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Protobuf
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Convert to the protobuf message.
+
+    /// Converts the BRep to its protobuf message representation.
     laika_proto::BRep to_proto() const;
 
-    /// Construct from the protobuf message.
+    /// Constructs a BRep from its protobuf message representation.
     static BRep from_proto(const laika_proto::BRep& proto);
 
-    /// Serialize to protobuf bytes.
+    /// Serializes the BRep to binary protobuf bytes.
     std::string pb_dumps() const;
 
-    /// Deserialize from protobuf bytes.
+    /// Deserializes a BRep from binary protobuf bytes.
     static BRep pb_loads(const std::string& data);
 
-    /// Write to a protobuf file.
+    /// Writes binary protobuf bytes of the BRep to `filename`.
     void pb_dump(const std::string& filename) const;
 
-    /// Read from a protobuf file.
+    /// Reads a BRep from binary protobuf file `filename`.
     static BRep pb_load(const std::string& filename);
 
     // ═══════════════════════════════════════════════════════════════════════════
     // String
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Return "BRep(name=..., faces=..., edges=..., vertices=...)".
+
+    /// Returns a compact single-line summary string.
     std::string str() const;
 
-    /// Return the multi-line form with the solid flag.
+    /// Returns a multi-line summary string including solid validity.
     std::string repr() const;
 
-    /// Stream the str() form.
+    /// Streams `brep.str()` to `os`.
     friend std::ostream& operator<<(std::ostream& os, const BRep& brep);
 };
 
-} // namespace laika_cpp
+}
