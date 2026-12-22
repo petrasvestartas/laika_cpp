@@ -329,6 +329,12 @@ public:
     /// Copy-assign with a new guid and the same data.
     Mesh& operator=(const Mesh& other);
 
+    /// Move while preserving the guid.
+    Mesh(Mesh&& other) noexcept = default;
+
+    /// Move-assign while preserving the guid.
+    Mesh& operator=(Mesh&& other) noexcept = default;
+
     /// Destroy the mesh.
     ~Mesh();
 

@@ -3294,6 +3294,25 @@ MINI_TEST("Mesh", "Is Visible Round Trip") {
     MINI_CHECK(!proto.is_visible);
 }
 
+MINI_TEST("Mesh", "Move Keeps The Data In Place") {
+    // using laika_cpp::Mesh;
+
+    Mesh box = Mesh::create_box(1.0, 1.0, 1.0);
+    const std::string guid = box.guid();
+    const VertexData* const first = &box.vertex.begin()->second;
+    Mesh moved = std::move(box);
+
+    MINI_CHECK(&moved.vertex.begin()->second == first);
+    MINI_CHECK(moved.guid() == guid);
+
+    Mesh assigned;
+    assigned = std::move(moved);
+
+    MINI_CHECK(&assigned.vertex.begin()->second == first);
+    MINI_CHECK(assigned.guid() == guid);
+    MINI_CHECK(assigned == Mesh::create_box(1.0, 1.0, 1.0));
+}
+
 MINI_TEST("Mesh", "Is Locked Round Trip") {
     // using laika_cpp::Mesh;
 
