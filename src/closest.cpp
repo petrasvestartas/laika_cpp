@@ -53,9 +53,13 @@ static const std::vector<xyz>& seed_grid(
 
     for (const std::vector<double>* vec : {&knots0, &knots1, &cv}) {
         hash = (hash ^ static_cast<std::uint64_t>(vec->size())) * 1099511628211ull;
+        size_t step = 1;
 
-        for (double v : *vec)
-            hash = hash_value(hash, v);
+        if (vec == &cv)
+            step = 8;
+
+        for (size_t i = 0; i < vec->size(); i += step)
+            hash = hash_value(hash, (*vec)[i]);
     }
 
     thread_local std::array<SeedGrid, Slots> kept;
