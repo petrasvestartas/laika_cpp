@@ -20,3 +20,4 @@ Copyright (c) 1999-2026 OPEN CASCADE SAS. Licensed under the GNU Lesser General 
 - src/brep_chamfer.h, src/brep_chamfer.cpp: BRepFilletAPI_MakeChamfer
 - src/brep_draft.h, src/brep_draft.cpp: BRepOffsetAPI_DraftAngle
 - src/brep_tweak.h, src/brep_tweak.cpp: BRepTools_Modifier, Draft_Modification, BRepOffset_MakeOffset
+- src/brep_sweep.h, src/brep_sweep.cpp: BRepPrimAPI_MakePrism, BRepPrimAPI_MakeRevol, BRepOffsetAPI_ThruSections, BRepOffsetAPI_MakePipe
