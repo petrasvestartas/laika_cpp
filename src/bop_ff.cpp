@@ -180,6 +180,8 @@ struct Side {
     mutable double hull_flat = -1.0; // Flatness of the control points, once asked for.
     mutable Paces paces; // Bounds of the derivatives, once asked for.
     mutable LocateGrid grid; // Cached locate seed lattice, once asked for.
+    mutable std::vector<std::array<double, 6>> hulls; // Control-hull boxes over span blocks.
+    mutable bool hulls_made = false; // Whether hulls have been built.
     Surface form; // Analytic surface over the box.
     bool analytic = false; // Whether the surface is analytic.
     std::array<double, 4> box{}; // Box of the face in u and v.
@@ -841,6 +843,114 @@ bool same_nurbs(const Side& a, const Side& b, double tol) {
         nurbs_coincidence::coplanar(fa, fb, tol);
 }
 
+/// Build or reuse control-hull boxes over blocks of up to 16x16 spans when weights are positive.
+const std::vector<std::array<double, 6>>& span_hulls(const Side& side) {
+
+    if (side.hulls_made)
+        return side.hulls;
+
+    side.hulls_made = true;
+    const NurbsSurface& ns = side.nurbs();
+    const int ou = ns.order(0);
+    const int ov = ns.order(1);
+    const int nu = ns.cv_count(0);
+    const int nv = ns.cv_count(1);
+
+    if (!ns.is_valid())
+        return side.hulls;
+
+    for (int i = 0; i < nu; ++i)
+        for (int j = 0; j < nv; ++j)
+            if (!(ns.weight(i, j) > 0.0))
+                return side.hulls;
+
+    const int su = nu - ou + 1;
+    const int sv = nv - ov + 1;
+    const int bu = (su + 15) / 16;
+    const int bv = (sv + 15) / 16;
+
+    for (int i = 0; i < su; i += bu)
+        for (int j = 0; j < sv; j += bv) {
+            std::array<double, 6> box = {
+                infinity,
+                -infinity,
+                infinity,
+                -infinity,
+                infinity,
+                -infinity
+            };
+
+            for (int a = i; a < std::min(su, i + bu) + ou - 1; ++a)
+                for (int b = j; b < std::min(sv, j + bv) + ov - 1; ++b) {
+                    const laika_cpp::Point q = ns.get_cv(a, b);
+
+                    for (int k = 0; k < 3; ++k) {
+                        box[2 * k] = std::min(box[2 * k], q[k]);
+                        box[2 * k + 1] = std::max(box[2 * k + 1], q[k]);
+                    }
+                }
+
+            side.hulls.push_back(box);
+        }
+
+    return side.hulls;
+}
+
+/// Return whether p lies within reach of at least one control-hull box.
+bool hits_any_hull(
+    const std::vector<std::array<double, 6>>& hulls,
+    const xyz& p,
+    double reach
+) {
+
+    for (const std::array<double, 6>& h : hulls) {
+        double d2 = 0.0;
+
+        for (int k = 0; k < 3; ++k) {
+            const double out = std::max({h[2 * k] - p[k], p[k] - h[2 * k + 1], 0.0});
+            d2 += out * out;
+        }
+
+        if (std::sqrt(d2) <= reach)
+            return true;
+    }
+
+    return false;
+}
+
+/// Count up to nine samples of side a that lie within tol of side b's control-hull boxes.
+int near_hulls(const Side& a, const Side& b, double tol) {
+
+    const std::vector<std::array<double, 6>>& hulls = span_hulls(b);
+    const int n = 9;
+
+    if (hulls.empty())
+        return n * n;
+
+    const bool a_elem = a.elementary();
+    int count = 0;
+
+    for (int i = 0; i < n && count < n; ++i)
+        for (int j = 0; j < n && count < n; ++j) {
+            const double u_s = a.box[0] + (i + 0.5) / n * (a.box[1] - a.box[0]);
+            const double v_s = a.box[2] + (j + 0.5) / n * (a.box[3] - a.box[2]);
+            xyz p{};
+
+            if (a_elem)
+                p = xyz(a.form.point_at(u_s, v_s));
+            else
+                p = a.nurbs().point(u_s, v_s);
+
+            const double reach =
+                tol + 1e-12 * (std::abs(p[0]) + std::abs(p[1]) + std::abs(p[2]) + b.size);
+
+            if (hits_any_hull(hulls, p, reach))
+                ++count;
+        }
+
+    return count;
+}
+
 /// Whether one surface lies within tol of the other wherever the faces' boxes lie over each other.
 bool same_domain(const Side& a, const Side& b, double tol) {
 
@@ -860,15 +970,24 @@ bool same_domain(const Side& a, const Side& b, double tol) {
     if (same_nurbs(a, b, tol))
         return true;
 
+    if (implicit)
+        return covered(
+            a,
+            a.box,
+            b,
+            tol
+        ) > 0;
+
+    if (!a.implicit.kind && !b.implicit.kind && near_hulls(a, b, tol) < 9 &&
+        near_hulls(b, a, tol) < 9)
+        return false;
+
     const int ab = covered(
         a,
         a.box,
         b,
         tol
     );
-
-    if (implicit)
-        return ab > 0;
 
     if (ab < 0)
         return false;
