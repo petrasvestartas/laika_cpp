@@ -6,11 +6,11 @@
 #include "nurbssurface_trimmed.pb.h"
 #include "primitives.h"
 #include "remesh_nurbssurface_grid.h"
-#include "tolerance.h"
 #include <array>
 #include <fstream>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <set>
 #include <stdexcept>
 #include <tuple>
@@ -144,7 +144,7 @@ double span_turn(const NurbsSurface& srf, int dir, double t0, double t1, double 
 
         if (k > 0) {
             const double d = std::max(-1.0, std::min(1.0, pn.dot(nm)));
-            ma += std::acos(d) * 180.0 / Tolerance::PI;
+            ma += std::acos(d) * 180.0 / std::numbers::pi;
         }
 
         pn = nm;
@@ -2798,7 +2798,7 @@ void flip_to_surface(const Delaunay2D& dt, const std::vector<Point>& points, std
         const auto facing = [&](int p, int q, int r) { return (points[q] - points[p]).cross(points[r] - points[p]); };
         const Vector before = facing(a, b, c) + facing(b, a, d);
 
-        if (gamma < 0 || delta < 0 || gamma + delta <= Tolerance::PI * (1 + 1e-9) || !ccw(c, a, d) || !ccw(d, b, c)
+        if (gamma < 0 || delta < 0 || gamma + delta <= std::numbers::pi * (1 + 1e-9) || !ccw(c, a, d) || !ccw(d, b, c)
             || angle(a, c, d) < 0 || angle(b, d, c) < 0 || facing(c, a, d).dot(before) <= 0 || facing(d, b, c).dot(before) <= 0)
             continue;
 
@@ -3962,7 +3962,7 @@ Mesh NurbsSurfaceTrimmed::triangulate(const TrimLoops& given, double max_angle_d
 
     const double bbox_diag = bbox_diagonal();
     const double deflection = bbox_diag * chord_factor;
-    const double cos_max_angle = std::cos(std::min(std::max(max_angle_deg, 0.1), 179.0) * Tolerance::PI / 180.0);
+    const double cos_max_angle = std::cos(std::min(std::max(max_angle_deg, 0.1), 179.0) * std::numbers::pi / 180.0);
     const std::array<double, 4> bounds = loop_bounds(loops.uv[0]);
 
     Delaunay2D dt(bounds[0], bounds[1], bounds[2], bounds[3], crease_knots);
