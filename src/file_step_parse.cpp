@@ -9,91 +9,85 @@
 
 namespace laika_cpp::file_step {
 
+// ═══════════════════════════════════════════════════════════════════════════
+// Lexical cursor and STEP DATA parser
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Read cursor scanning a STEP source buffer.
 struct Cursor {
-    std::string_view s; // Text being parsed.
-    size_t p; // Current position.
-    size_t end; // End of text.
+    std::string_view s; // Source STEP text buffer.
+    size_t p = 0; // Current byte offset.
+    size_t end = 0; // End byte offset.
 };
 
-/// Advance the cursor past whitespace.
+/// Advance cursor past ASCII whitespace characters.
 static void skip_ws(Cursor& c) {
-
-    while (c.p < c.end && std::isspace((unsigned char)c.s[c.p]))
+    while (c.p < c.end && std::isspace(static_cast<unsigned char>(c.s[c.p])))
         c.p++;
 }
 
-/// Advance past ch when it is next, skipping whitespace first.
+/// Skip whitespace and consume ch when next, returning true on match.
 static bool consume(Cursor& c, char ch) {
-
     skip_ws(c);
-
     if (c.p < c.end && c.s[c.p] == ch) {
         c.p++;
-
         return true;
     }
 
     return false;
 }
 
-/// Return whether ch can start or continue an identifier.
+/// Return true when ch can appear in an uppercase STEP identifier.
 static bool isident(char ch) {
-    return std::isupper((unsigned char)ch) || std::isdigit((unsigned char)ch) || ch == '_';
+    const unsigned char u = static_cast<unsigned char>(ch);
+    return std::isupper(u) || std::isdigit(u) || ch == '_';
 }
 
-/// Read an optionally signed integer.
+/// Parse unsigned decimal entity id at cursor.
 static int parse_int(Cursor& c) {
-
     int id = 0;
-
-    while (c.p < c.end && std::isdigit((unsigned char)c.s[c.p]))
+    while (c.p < c.end && std::isdigit(static_cast<unsigned char>(c.s[c.p])))
         id = id * 10 + (c.s[c.p++] - '0');
 
     return id;
 }
 
-/// Read a real, an integer or an enum literal as a double.
+/// Parse signed integer or floating-point literal at cursor as double.
 static double parse_number(Cursor& c) {
-
     const size_t start = c.p;
-
     if (c.p < c.end && (c.s[c.p] == '+' || c.s[c.p] == '-'))
         c.p++;
 
-    while (c.p < c.end && (std::isdigit((unsigned char)c.s[c.p]) || c.s[c.p] == '.'))
+    while (c.p < c.end && (std::isdigit(static_cast<unsigned char>(c.s[c.p])) || c.s[c.p] == '.'))
         c.p++;
 
     if (c.p < c.end && (c.s[c.p] == 'e' || c.s[c.p] == 'E')) {
         size_t q = c.p + 1;
-
         if (q < c.end && (c.s[q] == '+' || c.s[q] == '-'))
             q++;
 
-        if (q < c.end && std::isdigit((unsigned char)c.s[q])) {
+        if (q < c.end && std::isdigit(static_cast<unsigned char>(c.s[q]))) {
             c.p = q;
-
-            while (c.p < c.end && std::isdigit((unsigned char)c.s[c.p]))
+            while (c.p < c.end && std::isdigit(static_cast<unsigned char>(c.s[c.p])))
                 c.p++;
         }
     }
 
-    return std::strtod(std::string(c.s.substr(start, c.p - start)).c_str(), nullptr);
+    const std::string token(c.s.substr(start, c.p - start));
+    return std::strtod(token.c_str(), nullptr);
 }
 
-/// Read an identifier.
+/// Parse uppercase STEP identifier at cursor.
 static std::string parse_ident(Cursor& c) {
-
     const size_t start = c.p;
-
     while (c.p < c.end && isident(c.s[c.p]))
         c.p++;
 
     return std::string(c.s.substr(start, c.p - start));
 }
 
-/// Read a quoted string, unescaping doubled quotes.
+/// Parse single-quoted STEP string, unescaping doubled single quotes.
 static std::string parse_string(Cursor& c) {
-
     std::string out;
     c.p++;
 
@@ -104,7 +98,6 @@ static std::string parse_string(Cursor& c) {
         }
 
         c.p++;
-
         if (c.p >= c.end || c.s[c.p] != '\'')
             break;
 
@@ -115,26 +108,21 @@ static std::string parse_string(Cursor& c) {
     return out;
 }
 
-/// Read one parameter: reference, number, string, enum, list or sub-entity.
 static StepParam parse_param(Cursor& c, int depth);
 
-/// Read a parenthesised parameter list, recursing one level deeper.
+/// Parse parenthesized comma-separated STEP parameter list at nesting depth.
 static std::vector<StepParam> parse_params(Cursor& c, int depth) {
-
     std::vector<StepParam> out;
-
     if (!consume(c, '('))
         return out;
 
     while (c.p < c.end) {
         skip_ws(c);
-
         if (c.p >= c.end || c.s[c.p] == ')')
             break;
 
         out.push_back(parse_param(c, depth));
         skip_ws(c);
-
         if (c.p < c.end && c.s[c.p] == ',')
             c.p++;
     }
@@ -145,37 +133,30 @@ static std::vector<StepParam> parse_params(Cursor& c, int depth) {
     return out;
 }
 
-/// Skip a parenthesised group without recursing, for lists nested deeper than MAX_DEPTH.
+/// Iteratively skip balanced parenthesized list exceeding MAX_DEPTH.
 static void skip_list(Cursor& c) {
-
     int open = 0;
-
     while (c.p < c.end) {
         if (c.s[c.p] == '(')
             open++;
-
         if (c.s[c.p] == ')')
             open--;
 
         c.p++;
-
         if (open == 0)
             return;
     }
 }
 
-/// Read one parameter: reference, number, string, enum, list or sub-entity.
+/// Parse one STEP parameter value at nesting depth.
 static StepParam parse_param(Cursor& c, int depth) {
-
     skip_ws(c);
-
     StepParam r;
-
     if (c.p >= c.end)
         return r;
 
     const char ch = c.s[c.p];
-
+    const unsigned char uch = static_cast<unsigned char>(ch);
     if (ch == '#') {
         c.p++;
         r.tag = StepTag::Ref;
@@ -184,7 +165,6 @@ static StepParam parse_param(Cursor& c, int depth) {
         c.p++;
     } else if (ch == '(') {
         r.tag = StepTag::List;
-
         if (depth < MAX_DEPTH)
             r.list = parse_params(c, depth + 1);
         else
@@ -194,25 +174,21 @@ static StepParam parse_param(Cursor& c, int depth) {
         r.str = parse_string(c);
     } else if (ch == '.') {
         c.p++;
-
         const size_t start = c.p;
-
         while (c.p < c.end && c.s[c.p] != '.')
             c.p++;
 
         r.tag = StepTag::Enum;
         r.str = std::string(c.s.substr(start, c.p - start));
-
         if (c.p < c.end)
             c.p++;
-    } else if (std::isdigit((unsigned char)ch) || ch == '-' || ch == '+') {
+    } else if (std::isdigit(uch) || ch == '-' || ch == '+') {
         r.tag = StepTag::Num;
         r.num = parse_number(c);
-    } else if (std::isupper((unsigned char)ch)) {
+    } else if (std::isupper(uch)) {
         r.tag = StepTag::Enum;
         r.str = parse_ident(c);
         skip_ws(c);
-
         if (c.p < c.end && c.s[c.p] == '(')
             r.list = parse_params(c, depth + 1);
     } else {
@@ -222,50 +198,41 @@ static StepParam parse_param(Cursor& c, int depth) {
     return r;
 }
 
-/// Read one TYPE(params) instance.
+/// Parse one TYPE(params) sub-entity record.
 static StepSubEntity parse_sub_entity(Cursor& c) {
-
     StepSubEntity sub;
     sub.type = parse_ident(c);
     skip_ws(c);
-
     if (c.p < c.end && c.s[c.p] == '(')
         sub.params = parse_params(c, 0);
 
     return sub;
 }
 
-/// Advance past the next semicolon.
+/// Advance cursor past next semicolon outside quoted strings.
 static void skip_statement(Cursor& c) {
-
     bool in_str = false;
-
     while (c.p < c.end) {
         const char ch = c.s[c.p++];
-
         if (ch == '\'')
             in_str = !in_str;
-
         if (ch == ';' && !in_str)
             return;
     }
 }
 
-/// Fill sf from the DATA sections of a STEP text: entity instances between DATA; and ENDSEC; only.
+/// Populate StepFile sf from entity instances inside STEP DATA sections.
 static void parse_step_string(const std::string& content, StepFile& sf) {
-
     Cursor c{content, 0, content.size()};
     bool data = false;
 
     while (c.p < c.end) {
         skip_ws(c);
-
         if (c.p >= c.end)
             break;
 
         if (c.s[c.p] != '#' || !data) {
             const std::string keyword = parse_ident(c);
-
             if (keyword == "DATA" || keyword == "ENDSEC")
                 data = keyword == "DATA";
 
@@ -274,26 +241,20 @@ static void parse_step_string(const std::string& content, StepFile& sf) {
         }
 
         c.p++;
-
         const int id = parse_int(c);
-
         if (!consume(c, '='))
             continue;
 
         skip_ws(c);
-
         if (c.p >= c.end)
             break;
 
         StepEntity ent;
-
         if (c.s[c.p] == '(') {
             c.p++;
-
             while (c.p < c.end) {
                 skip_ws(c);
-
-                if (c.p >= c.end || !std::isupper((unsigned char)c.s[c.p]))
+                if (c.p >= c.end || !std::isupper(static_cast<unsigned char>(c.s[c.p])))
                     break;
 
                 ent.parts.push_back(parse_sub_entity(c));
@@ -312,22 +273,19 @@ static void parse_step_string(const std::string& content, StepFile& sf) {
     }
 }
 
-/// Remove /* */ comments outside strings from the raw text.
+/// Strip slash-star block comments outside single-quoted STEP strings.
 static std::string strip_comments(const std::string& raw) {
-
     std::string text;
     text.reserve(raw.size());
 
     size_t i = 0;
     bool in_str = false;
-
     while (i < raw.size()) {
         if (raw[i] == '\'')
             in_str = !in_str;
 
         if (!in_str && i + 1 < raw.size() && raw[i] == '/' && raw[i + 1] == '*') {
             i += 2;
-
             while (i + 1 < raw.size() && !(raw[i] == '*' && raw[i + 1] == '/'))
                 i++;
 
@@ -340,116 +298,94 @@ static std::string strip_comments(const std::string& raw) {
     return text;
 }
 
-/// Read and parse a STEP file.
 StepFile parse_step_file(const std::string& filepath) {
-
     StepFile sf;
     std::ifstream in(filepath);
-
     if (!in)
         return sf;
 
     std::stringstream buf;
     buf << in.rdbuf();
-
     parse_step_string(strip_comments(buf.str()), sf);
-
     return sf;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Parameter access
 // ═══════════════════════════════════════════════════════════════════════════
-/// Return the first reference parameter, or -1.
-int first_ref(const std::vector<StepParam>& params) {
 
-    for (const StepParam& p : params)
+int first_ref(const std::vector<StepParam>& params) {
+    for (const StepParam& p : params) {
         if (p.tag == StepTag::Ref)
             return p.ref_id;
+    }
 
     return -1;
 }
 
-/// Return every reference parameter in order.
 std::vector<int> all_refs(const std::vector<StepParam>& params) {
-
     std::vector<int> out;
-
-    for (const StepParam& p : params)
+    for (const StepParam& p : params) {
         if (p.tag == StepTag::Ref)
             out.push_back(p.ref_id);
+    }
 
     return out;
 }
 
-/// Return every reference inside the list parameters.
 std::vector<int> list_refs(const std::vector<StepParam>& params) {
-
     std::vector<int> out;
-
-    for (const StepParam& p : params)
+    for (const StepParam& p : params) {
         for (int ref : all_refs(p.list))
             out.push_back(ref);
+    }
 
     return out;
 }
 
-/// Return every numeric parameter in order.
 std::vector<double> nums(const std::vector<StepParam>& params) {
-
     std::vector<double> out;
-
-    for (const StepParam& p : params)
+    for (const StepParam& p : params) {
         if (p.tag == StepTag::Num)
             out.push_back(p.num);
+    }
 
     return out;
 }
 
-/// Return the numbers of a list parameter as integers.
+/// Extract numeric elements of list parameter p rounded toward zero as ints.
 static std::vector<int> int_list(const StepParam& p) {
-
     std::vector<int> out;
-
     for (double v : nums(p.list))
-        out.push_back((int)v);
+        out.push_back(static_cast<int>(v));
 
     return out;
 }
 
-/// Return the numbers of a list parameter.
 std::vector<double> dbl_list(const StepParam& p) {
     return nums(p.list);
 }
 
-/// Return the numbers of a list-of-lists parameter.
 std::vector<std::vector<double>> dbl_list_list(const StepParam& p) {
-
     std::vector<std::vector<double>> out;
-
     for (const StepParam& row : p.list)
         out.push_back(dbl_list(row));
 
     return out;
 }
 
-/// Return the references of a list-of-lists parameter.
+/// Extract entity reference rows from a list-of-lists parameter p.
 static std::vector<std::vector<int>> ref_list_list(const StepParam& p) {
-
     std::vector<std::vector<int>> out;
-
     for (const StepParam& row : p.list)
         out.push_back(all_refs(row.list));
 
     return out;
 }
 
-/// Numbers of the first list parameter that holds any.
 std::vector<double> coords(const std::vector<StepParam>& params) {
-
     for (const StepParam& p : params) {
         const std::vector<double> out = dbl_list(p);
-
         if (!out.empty())
             return out;
     }
@@ -457,84 +393,92 @@ std::vector<double> coords(const std::vector<StepParam>& params) {
     return {};
 }
 
-/// Last enum parameter as a flag (.T. is true), fallback when there is none.
 bool last_flag(const std::vector<StepParam>& params, bool fallback) {
-
     bool out = fallback;
-
-    for (const StepParam& p : params)
+    for (const StepParam& p : params) {
         if (p.tag == StepTag::Enum)
             out = p.str == "T";
+    }
 
     return out;
 }
 
-/// Degree, control point ids and knots of a B-spline curve entity.
-/// Multiplicities and values of the knots a B-spline subtype implies for n control points: clamped uniform, Bezier or uniform.
-static std::pair<std::vector<int>, std::vector<double>> implicit_knots(const StepEntity& e, const std::string& kind, int degree, int n) {
-
+/// Synthesize knot multiplicities and values implied by uniform or Bezier subtypes.
+static std::pair<std::vector<int>, std::vector<double>> implicit_knots(
+    const StepEntity& e,
+    const std::string& kind,
+    int degree,
+    int n
+) {
     std::vector<int> mults;
     std::vector<double> knots;
 
     if (e.has("UNIFORM_" + kind)) {
         for (int i = 0; i < n + degree + 1; i++) {
             mults.push_back(1);
-            knots.push_back(i - degree);
+            knots.push_back(static_cast<double>(i - degree));
         }
     } else if (e.has("QUASI_UNIFORM_" + kind) || e.has("BEZIER_" + kind)) {
-        const int spans = e.has("BEZIER_" + kind) ? 1 : n - degree;
+        int spans = n - degree;
+        if (e.has("BEZIER_" + kind))
+            spans = 1;
 
         for (int i = 0; i <= spans; i++) {
-            mults.push_back(i == 0 || i == spans ? degree + 1 : 1);
-            knots.push_back(i);
+            int mult = 1;
+            if (i == 0 || i == spans)
+                mult = degree + 1;
+            mults.push_back(mult);
+            knots.push_back(static_cast<double>(i));
         }
     }
 
     return {mults, knots};
 }
 
-/// B_SPLINE_CURVE_WITH_KNOTS parameters, simple or split across a complex instance, knots implied by a uniform, quasi-uniform or Bezier subtype; none when missing, short or empty.
 std::optional<CurveParams> curve_params(const StepEntity& e) {
-
     const StepSubEntity* bsc = e.find("B_SPLINE_CURVE_WITH_KNOTS");
     const StepSubEntity* base = e.find("B_SPLINE_CURVE");
     CurveParams cp;
 
-    if (!bsc) {
-        const StepSubEntity* simple = base ? base : e.find("QUASI_UNIFORM_CURVE");
-
-        if (!simple)
+    if (bsc == nullptr) {
+        const StepSubEntity* simple = base;
+        if (simple == nullptr)
+            simple = e.find("QUASI_UNIFORM_CURVE");
+        if (simple == nullptr)
             simple = e.find("BEZIER_CURVE");
-
-        if (!simple)
+        if (simple == nullptr)
             simple = e.find("UNIFORM_CURVE");
 
-        const size_t at = base ? 0 : 1;
-
-        if (!simple || simple->params.size() < at + 2)
+        size_t at = 1;
+        if (base != nullptr)
+            at = 0;
+        if (simple == nullptr || simple->params.size() < at + 2)
             return std::nullopt;
 
-        cp.degree = (int)simple->params[at].num;
+        cp.degree = static_cast<int>(simple->params[at].num);
         cp.pt_refs = all_refs(simple->params[at + 1].list);
-        std::tie(cp.mults, cp.knots) = implicit_knots(e, "CURVE", cp.degree, (int)cp.pt_refs.size());
-    } else if (!base) {
+        std::tie(cp.mults, cp.knots) = implicit_knots(
+            e,
+            "CURVE",
+            cp.degree,
+            static_cast<int>(cp.pt_refs.size())
+        );
+    } else if (base == nullptr) {
         const std::vector<StepParam>& pp = bsc->params;
-
         if (pp.size() < 8)
             return std::nullopt;
 
-        cp.degree = (int)pp[1].num;
+        cp.degree = static_cast<int>(pp[1].num);
         cp.pt_refs = all_refs(pp[2].list);
         cp.mults = int_list(pp[6]);
         cp.knots = dbl_list(pp[7]);
     } else {
         const std::vector<StepParam>& bp = base->params;
         const std::vector<StepParam>& kp = bsc->params;
-
         if (bp.size() < 2 || kp.size() < 2)
             return std::nullopt;
 
-        cp.degree = (int)bp[0].num;
+        cp.degree = static_cast<int>(bp[0].num);
         cp.pt_refs = all_refs(bp[1].list);
         cp.mults = int_list(kp[0]);
         cp.knots = dbl_list(kp[1]);
@@ -546,44 +490,62 @@ std::optional<CurveParams> curve_params(const StepEntity& e) {
     return cp;
 }
 
-/// B_SPLINE_SURFACE_WITH_KNOTS parameters, simple or split across a complex instance, knots implied by a uniform, quasi-uniform or Bezier subtype; none when missing, short or empty.
-std::optional<SurfaceParams> surface_params(const StepEntity& e) {
+/// Populate SurfaceParams sp from an implicit-knot B-spline surface entity e.
+static bool fill_implicit_surface_params(
+    const StepEntity& e,
+    const StepSubEntity* base,
+    SurfaceParams& sp
+) {
+    const StepSubEntity* simple = base;
+    if (simple == nullptr)
+        simple = e.find("QUASI_UNIFORM_SURFACE");
+    if (simple == nullptr)
+        simple = e.find("BEZIER_SURFACE");
+    if (simple == nullptr)
+        simple = e.find("UNIFORM_SURFACE");
 
+    size_t at = 1;
+    if (base != nullptr)
+        at = 0;
+    if (simple == nullptr || simple->params.size() < at + 3)
+        return false;
+
+    sp.u_deg = static_cast<int>(simple->params[at].num);
+    sp.v_deg = static_cast<int>(simple->params[at + 1].num);
+    sp.ctrl_pts = ref_list_list(simple->params[at + 2]);
+    if (sp.ctrl_pts.empty())
+        return false;
+
+    std::tie(sp.u_mults, sp.u_knots) = implicit_knots(
+        e,
+        "SURFACE",
+        sp.u_deg,
+        static_cast<int>(sp.ctrl_pts.size())
+    );
+    std::tie(sp.v_mults, sp.v_knots) = implicit_knots(
+        e,
+        "SURFACE",
+        sp.v_deg,
+        static_cast<int>(sp.ctrl_pts[0].size())
+    );
+    return true;
+}
+
+std::optional<SurfaceParams> surface_params(const StepEntity& e) {
     const StepSubEntity* bss = e.find("B_SPLINE_SURFACE_WITH_KNOTS");
     const StepSubEntity* base = e.find("B_SPLINE_SURFACE");
     SurfaceParams sp;
 
-    if (!bss) {
-        const StepSubEntity* simple = base ? base : e.find("QUASI_UNIFORM_SURFACE");
-
-        if (!simple)
-            simple = e.find("BEZIER_SURFACE");
-
-        if (!simple)
-            simple = e.find("UNIFORM_SURFACE");
-
-        const size_t at = base ? 0 : 1;
-
-        if (!simple || simple->params.size() < at + 3)
+    if (bss == nullptr) {
+        if (!fill_implicit_surface_params(e, base, sp))
             return std::nullopt;
-
-        sp.u_deg = (int)simple->params[at].num;
-        sp.v_deg = (int)simple->params[at + 1].num;
-        sp.ctrl_pts = ref_list_list(simple->params[at + 2]);
-
-        if (sp.ctrl_pts.empty())
-            return std::nullopt;
-
-        std::tie(sp.u_mults, sp.u_knots) = implicit_knots(e, "SURFACE", sp.u_deg, (int)sp.ctrl_pts.size());
-        std::tie(sp.v_mults, sp.v_knots) = implicit_knots(e, "SURFACE", sp.v_deg, (int)sp.ctrl_pts[0].size());
-    } else if (!base) {
+    } else if (base == nullptr) {
         const std::vector<StepParam>& pp = bss->params;
-
         if (pp.size() < 12)
             return std::nullopt;
 
-        sp.u_deg = (int)pp[1].num;
-        sp.v_deg = (int)pp[2].num;
+        sp.u_deg = static_cast<int>(pp[1].num);
+        sp.v_deg = static_cast<int>(pp[2].num);
         sp.ctrl_pts = ref_list_list(pp[3]);
         sp.u_mults = int_list(pp[8]);
         sp.v_mults = int_list(pp[9]);
@@ -592,12 +554,11 @@ std::optional<SurfaceParams> surface_params(const StepEntity& e) {
     } else {
         const std::vector<StepParam>& bp = base->params;
         const std::vector<StepParam>& kp = bss->params;
-
         if (bp.size() < 3 || kp.size() < 4)
             return std::nullopt;
 
-        sp.u_deg = (int)bp[0].num;
-        sp.v_deg = (int)bp[1].num;
+        sp.u_deg = static_cast<int>(bp[0].num);
+        sp.v_deg = static_cast<int>(bp[1].num);
         sp.ctrl_pts = ref_list_list(bp[2]);
         sp.u_mults = int_list(kp[0]);
         sp.v_mults = int_list(kp[1]);
@@ -612,40 +573,37 @@ std::optional<SurfaceParams> surface_params(const StepEntity& e) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Knot utilities
+// Knot utilities and entity census
 // ═══════════════════════════════════════════════════════════════════════════
-/// Repeat each knot value by its multiplicity.
+
 std::vector<double> expand_knots(const std::vector<double>& vals, const std::vector<int>& mults) {
-
     std::vector<double> flat;
-
-    for (size_t i = 0; i < vals.size() && i < mults.size(); i++)
+    for (size_t i = 0; i < vals.size() && i < mults.size(); i++) {
         for (int j = 0; j < mults[i]; j++)
             flat.push_back(vals[i]);
+    }
 
     return flat;
 }
 
-/// Drop the two clamped end knots of a full knot vector.
 std::vector<double> internal_from_full(const std::vector<double>& full) {
-
     if (full.size() < 2)
         return full;
 
     return std::vector<double>(full.begin() + 1, full.end() - 1);
 }
 
-
 std::map<std::string, int> read_file_step_entity_counts(const std::string& filepath) {
-
     std::map<std::string, int> counts;
+    const StepFile sf = parse_step_file(filepath);
 
-    for (const auto& [id, e] : parse_step_file(filepath).entities) {
+    for (const std::pair<const int, StepEntity>& kv : sf.entities) {
         std::string type;
-
-        for (const StepSubEntity& part : e.parts)
-            type += (type.empty() ? "" : "+") + part.type;
-
+        for (const StepSubEntity& part : kv.second.parts) {
+            if (!type.empty())
+                type += "+";
+            type += part.type;
+        }
         counts[type]++;
     }
 
