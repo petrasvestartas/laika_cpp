@@ -1,11 +1,16 @@
 #include "surface_ray.h"
 #include "brep.h"
+#include "curve_surface_intersection.h"
 #include "mini_test.h"
+#include "nurbs_interval.h"
+#include "tolerance.h"
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 
@@ -400,6 +405,111 @@ MINI_TEST("Surface Ray", "Disjoint Spans Clear The Ray Without Blossoming") {
     const auto hit = surface_ray::intersect(dome, {0.03, 0.03, -1.0}, {0.0, 0.0, 1.0}, 1e-7);
     MINI_CHECK(hit.complete && hit.roots.size() == 1);
     MINI_CHECK(hit.cells > 0 && hit.cells < 20);
+}
+
+MINI_TEST("Surface Ray", "Thread Flank Of Many High Degree Spans") {
+    constexpr int count = 290;
+    std::vector<double> knots(10, 0.0);
+
+    for (int k = 1; k < 32; ++k)
+        knots.insert(knots.end(), 9, k);
+
+    knots.insert(knots.end(), 10, 32.0);
+
+    std::vector<Point> points;
+
+    for (double radius : {8.0, 10.0})
+        for (int j = 0; j < count; ++j) {
+            const double turn = std::accumulate(knots.begin() + j, knots.begin() + j + 10, 0.0) / 320.0;
+            const double angle = 4.0 * Tolerance::TWO_PI * turn;
+            points.push_back({radius * std::cos(angle), radius * std::sin(angle), 6.0 * turn + 0.05 * (radius - 8.0)});
+        }
+
+    NurbsSurface flank = NurbsSurface::create(
+        false,
+        false,
+        1,
+        10,
+        2,
+        count,
+        points
+    );
+    flank.m_nurbsknot[1] = knots;
+
+    MINI_CHECK(flank.is_valid());
+    MINI_CHECK(flank.get_span_vector(1).size() == 33);
+
+    std::vector<Point> origins;
+    std::vector<Vector> directions;
+
+    for (int k = 0; k < 400; ++k) {
+        origins.push_back({9.0 * std::sin(k), 9.0 * std::cos(3.0 * k), 3.0 + 2.4 * std::sin(7.0 * k)});
+        directions.push_back(Vector(std::cos(5.0 * k), std::sin(2.0 * k), 0.3 * std::cos(11.0 * k)).normalized());
+    }
+
+    std::optional<surface_ray::Form> form;
+    surface_ray::Options options{200000, 96, true};
+    options.form = &form;
+    std::vector<surface_ray::Result> results;
+    const std::clock_t start = std::clock();
+
+    for (int k = 0; k < 400; ++k)
+        results.push_back(surface_ray::intersect(
+            flank,
+            origins[k],
+            directions[k],
+            1e-7,
+            options
+        ));
+
+    const double search = static_cast<double>(std::clock() - start);
+    std::size_t roots = 0;
+    std::size_t cells = 0;
+
+    for (const surface_ray::Result& result : results) {
+        MINI_CHECK(result.complete);
+        roots += result.roots.size();
+        cells += result.cells;
+    }
+
+    MINI_CHECK(roots == 123);
+    MINI_CHECK(cells > 10000);
+
+    for (int k = 0; k < 400; k += 10) {
+        const NurbsCurve line = NurbsCurve::create(false, 1, {origins[k], origins[k] + directions[k] * 60.0});
+        const curve_surface_intersection::Result crossings = curve_surface_intersection::intersect(line, flank, 1e-7);
+
+        MINI_CHECK(crossings.complete);
+        MINI_CHECK(crossings.points.size() == results[k].roots.size());
+
+        for (const surface_ray::Root& root : results[k].roots)
+            verify(
+                flank,
+                origins[k],
+                directions[k],
+                root,
+                1e-7
+            );
+    }
+
+    std::array<nurbs_interval::Homogeneous, 22> controls{};
+    const std::clock_t blossoming = std::clock();
+
+    for (int k = 0; k < 4000; ++k) {
+        const double span = static_cast<double>(k % 32);
+
+        MINI_CHECK(nurbs_interval::surface_controls(
+            flank,
+            {0.25, 0.5, span + 0.25, span + 0.5},
+            {0.0, 0.0, 0.0},
+            false,
+            controls.data()
+        ));
+    }
+
+    const double each = static_cast<double>(std::clock() - blossoming) / 4000.0;
+
+    MINI_CHECK(search < 0.7 * each * static_cast<double>(cells));
 }
 
 MINI_TEST("Surface Ray", "Invalid Inputs") {

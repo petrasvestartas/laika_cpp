@@ -46,10 +46,17 @@ struct Krawczyk {
     int crossing = 0; // Certified crossing orientation sign (+1 or -1).
 };
 
+/// A cell of the search as the ray sees it in homogeneous Bernstein form.
+struct Sight {
+    std::array<nurbs_implicit::Bernstein, 3> f{}; // Two transverse and one forward coordinates times weight.
+    std::array<double, 3> slip{}; // Parameter-rounding drift bound per subdivision step.
+};
+
 /// UV parameter cell and subdivision depth on explicit search stack.
 struct Cell {
     std::array<double, 4> rectangle{}; // Parameter box [u0, u1, v0, v1].
     int depth = 0; // Subdivision depth from initial knot cell.
+    std::optional<Sight> sight; // Ray-frame Bernstein form, unset when unavailable.
 };
 
 /// Certified uniqueness chart paired with its emitted root slot index.
@@ -2124,12 +2131,247 @@ bool validate_surface_support(
     return true;
 }
 
+/// Parameter-rounding drift bound for a unit-scale polynomial on a knot cell.
+double grain(const nurbs_implicit::Patches& patches, const std::array<int, 2>& cell) {
+    double result = 0.0;
+
+    for (int d = 0; d < 2; ++d) {
+        const double lo = patches.spans[d][cell[d]];
+        const double hi = patches.spans[d][cell[d] + 1];
+        const double size = std::max(std::abs(lo), std::abs(hi));
+        result = std::max(result, patches.surface.degree(d) * size / (hi - lo));
+    }
+
+    return 4.0 * nurbs_implicit::rounding * result;
+}
+
+/// Transform the Bezier patch of a knot cell into the ray frame, or nullopt when out of degree reach.
+std::optional<Sight> look(
+    const nurbs_implicit::Patches& patches,
+    const std::array<int, 2>& cell,
+    const Frame& frame
+) {
+    const NurbsSurface& surface = patches.surface;
+
+    if (std::max(surface.degree(0), surface.degree(1)) > nurbs_implicit::degree_limit)
+        return std::nullopt;
+
+    const std::array<nurbs_implicit::Bernstein, 4>* patch = patches.at(cell[0], cell[1]);
+
+    if (!patch)
+        return std::nullopt;
+
+    std::array<nurbs_interval::Interval, 3> shift{};
+
+    for (int d = 0; d < 3; ++d)
+        shift[d] = nurbs_interval::Interval(patches.origin[d]) - nurbs_interval::Interval(frame.origin_coordinates[d]);
+
+    Sight result;
+    result.f.fill(nurbs_implicit::Bernstein(surface.degree(0), surface.degree(1)));
+    const nurbs_implicit::Bernstein& weight = (*patch)[3];
+
+    for (std::size_t k = 0; k < weight.c.size(); ++k) {
+        nurbs_interval::Homogeneous cv{};
+        cv[3] = nurbs_interval::outward(weight.c[k] - weight.error, weight.c[k] + weight.error);
+
+        for (int d = 0; d < 3; ++d) {
+            const nurbs_implicit::Bernstein& h = (*patch)[d];
+            cv[d] = nurbs_interval::outward(h.c[k] - h.error, h.c[k] + h.error) + shift[d] * cv[3];
+        }
+
+        const std::array<nurbs_interval::Interval, 2> across = transverse(cv, frame);
+        const std::array<nurbs_interval::Interval, 3> seen = {
+            across[0],
+            across[1],
+            nurbs_interval::Interval(frame.sign) * cv[frame.dominant]
+        };
+
+        for (int d = 0; d < 3; ++d) {
+            if (!nurbs_interval::finite(seen[d]))
+                return std::nullopt;
+
+            const double middle = std::midpoint(seen[d].lo, seen[d].hi);
+            const double reach = std::max(seen[d].hi - middle, middle - seen[d].lo);
+            result.f[d].c[k] = middle;
+            result.f[d].error = std::max(result.f[d].error, nurbs_interval::next_up(reach));
+        }
+    }
+
+    const double slip = grain(patches, cell);
+
+    for (int d = 0; d < 3; ++d)
+        result.slip[d] = slip * (result.f[d].peak() + result.f[d].error);
+
+    return result;
+}
+
+/// Subdivide a ray-frame Bernstein cell in half along direction with certified rounding slip.
+std::array<Sight, 2> halves(const Sight& sight, int direction) {
+    std::array<Sight, 2> result{};
+
+    for (int d = 0; d < 3; ++d) {
+        nurbs_implicit::halve(
+            sight.f[d],
+            direction,
+            result[0].f[d],
+            result[1].f[d]
+        );
+
+        for (Sight& half : result) {
+            half.f[d].error += sight.slip[d];
+            half.slip[d] = sight.slip[d];
+        }
+    }
+
+    return result;
+}
+
+/// Return true when a ray-frame Bernstein cell is certified behind the origin or strictly off the ray.
+bool passed(const Sight& sight) {
+    const nurbs_implicit::Bernstein& x = sight.f[0];
+    const nurbs_implicit::Bernstein& y = sight.f[1];
+    const nurbs_implicit::Bernstein& along = sight.f[2];
+
+    if (*std::max_element(along.c.begin(), along.c.end()) < -along.error)
+        return true;
+
+    for (const nurbs_implicit::Bernstein* f : {&x, &y}) {
+        const auto bounds_it = std::minmax_element(f->c.begin(), f->c.end());
+
+        if (*bounds_it.first > f->error || *bounds_it.second < -f->error)
+            return true;
+    }
+
+    const double slack = 8.0 * nurbs_implicit::rounding;
+    const double wide = x.error + slack * (x.peak() + x.error);
+    const double high = y.error + slack * (y.peak() + y.error);
+
+    for (std::size_t i = 1; i < x.c.size(); ++i) {
+        const double a = y.c[i - 1] - y.c[i];
+        const double b = x.c[i] - x.c[i - 1];
+        const double margin = std::abs(a) * wide + std::abs(b) * high;
+        double least = std::numeric_limits<double>::infinity();
+        double most = -least;
+
+        for (std::size_t k = 0; k < x.c.size(); ++k) {
+            const double side = a * x.c[k] + b * y.c[k];
+            least = std::min(least, side);
+            most = std::max(most, side);
+        }
+
+        if (least > margin || most < -margin)
+            return true;
+    }
+
+    return false;
+}
+
+/// Scaled first differences of Bernstein control points along one parameter direction.
+nurbs_interval::Interval slopes(const nurbs_implicit::Bernstein& f, int direction) {
+    double least = std::numeric_limits<double>::infinity();
+    double most = -least;
+
+    for (int i = 0; i <= f.m - (direction == 0 ? 1 : 0); ++i)
+        for (int j = 0; j <= f.n - (direction == 1 ? 1 : 0); ++j) {
+            const double step = f.at(i + (direction == 0 ? 1 : 0), j + (direction == 1 ? 1 : 0)) - f.at(i, j);
+            least = std::min(least, step);
+            most = std::max(most, step);
+        }
+
+    const std::array<int, 2> degree = {f.m, f.n};
+
+    return {degree[direction] * least, degree[direction] * most};
+}
+
+/// Return true when double-precision slopes show Krawczyk contraction cannot hold on this cell.
+bool bends(const Sight& sight) {
+    std::array<std::array<double, 2>, 2> middle{};
+    std::array<std::array<double, 2>, 2> radius{};
+    std::array<double, 2> centre_val{};
+
+    for (int d = 0; d < 2; ++d) {
+        const nurbs_implicit::Bernstein& f = sight.f[d];
+        const double least = 1e3 * f.error;
+
+        if (!(f.peak() > least))
+            return false;
+
+        for (int j = 0; j < 2; ++j) {
+            const nurbs_interval::Interval slope = slopes(f, j);
+
+            if (!(nurbs_interval::magnitude(slope) > least))
+                return false;
+
+            middle[d][j] = std::midpoint(slope.lo, slope.hi);
+            radius[d][j] = 0.5 * (slope.hi - slope.lo);
+        }
+
+        const nurbs_interval::Interval value = nurbs_implicit::value(f, nurbs_interval::Interval(0.5), nurbs_interval::Interval(0.5));
+        centre_val[d] = std::midpoint(value.lo, value.hi);
+    }
+
+    const double determinant = middle[0][0] * middle[1][1] - middle[0][1] * middle[1][0];
+
+    if (!std::isfinite(determinant) || determinant == 0.0)
+        return false;
+
+    const std::array<std::array<double, 2>, 2> inverse = {{
+        {middle[1][1] / determinant, -middle[0][1] / determinant},
+        {-middle[1][0] / determinant, middle[0][0] / determinant}
+    }};
+    double contraction = 0.0;
+
+    for (int i = 0; i < 2; ++i) {
+        double norm = 0.0;
+
+        for (int j = 0; j < 2; ++j)
+            norm += std::abs(inverse[i][0]) * radius[0][j] + std::abs(inverse[i][1]) * radius[1][j];
+
+        const double step = inverse[i][0] * centre_val[0] + inverse[i][1] * centre_val[1];
+
+        if (!(std::abs(step) < 0.499 * (1.0 + norm)))
+            return false;
+
+        contraction = std::max(contraction, norm);
+    }
+
+    return contraction > 2.001;
+}
+
+/// Bisect a cell across its wider normalized side and push both halves onto work.
+bool split_cell(const Cell& cell, const std::array<double, 4>& domain, std::vector<Cell>& work) {
+    const double u_width = (cell.rectangle[1] - cell.rectangle[0]) / (domain[1] - domain[0]);
+    const double v_width = (cell.rectangle[3] - cell.rectangle[2]) / (domain[3] - domain[2]);
+    const int d = u_width < v_width ? 1 : 0;
+    const double middle = std::midpoint(cell.rectangle[2 * d], cell.rectangle[2 * d + 1]);
+
+    if (!(middle > cell.rectangle[2 * d] && middle < cell.rectangle[2 * d + 1]))
+        return false;
+
+    Cell low{cell.rectangle, cell.depth + 1, std::nullopt};
+    Cell high = low;
+    low.rectangle[2 * d + 1] = middle;
+    high.rectangle[2 * d] = middle;
+
+    if (cell.sight) {
+        std::array<Sight, 2> seen = halves(*cell.sight, d);
+        low.sight = std::move(seen[0]);
+        high.sight = std::move(seen[1]);
+    }
+
+    work.push_back(std::move(high));
+    work.push_back(std::move(low));
+
+    return true;
+}
+
 /// Build initial stack of uncleared knot-span UV cells for subdivision search.
 std::vector<Cell> collect_initial_cells(
     const NurbsSurface& surface,
     const Frame& frame,
     double tolerance,
-    const std::array<std::vector<double>, 2>& spans
+    const std::array<std::vector<double>, 2>& spans,
+    const nurbs_implicit::Patches& patches
 ) {
     std::vector<Cell> work;
     for (std::size_t i = 1; i < spans[0].size(); ++i) {
@@ -2146,7 +2388,7 @@ std::vector<Cell> collect_initial_cells(
                 surface.m_nurbsknot[1],
                 std::midpoint(spans[1][j - 1], spans[1][j])
             );
-            if (!cleared(
+            if (cleared(
                     surface,
                     frame,
                     tolerance,
@@ -2155,8 +2397,11 @@ std::vector<Cell> collect_initial_cells(
                     v0,
                     v0 + surface.order(1)
                 )) {
-                work.push_back({{spans[0][i - 1], spans[0][i], spans[1][j - 1], spans[1][j]}, 0});
+                continue;
             }
+            const std::array<double, 4> rectangle = {spans[0][i - 1], spans[0][i], spans[1][j - 1], spans[1][j]};
+            const std::array<int, 2> place = {static_cast<int>(i) - 1, static_cast<int>(j) - 1};
+            work.push_back({rectangle, 0, look(patches, place, frame)});
         }
     }
 
@@ -2176,6 +2421,12 @@ bool process_subdivision_cell(
     Result& result
 ) {
     if (charts_cover_rectangle(charts, cell.rectangle))
+        return true;
+
+    if (cell.sight && passed(*cell.sight))
+        return true;
+
+    if (cell.depth > 0 && cell.depth < options.max_depth && cell.sight && bends(*cell.sight) && split_cell(cell, domain, work))
         return true;
 
     Bounds cell_bounds;
@@ -2261,24 +2512,11 @@ bool process_subdivision_cell(
         return false;
     }
 
-    const double u_width = (cell.rectangle[1] - cell.rectangle[0]) / (domain[1] - domain[0]);
-    const double v_width = (cell.rectangle[3] - cell.rectangle[2]) / (domain[3] - domain[2]);
-    int d = 1;
-    if (u_width >= v_width)
-        d = 0;
-
-    const double middle = std::midpoint(cell.rectangle[2 * d], cell.rectangle[2 * d + 1]);
-    if (!(middle > cell.rectangle[2 * d] && middle < cell.rectangle[2 * d + 1])) {
+    if (!split_cell(cell, domain, work)) {
         fail(result, "Surface ray subdivision reached parameter resolution");
         return false;
     }
 
-    Cell low{cell.rectangle, cell.depth + 1};
-    Cell high = low;
-    low.rectangle[2 * d + 1] = middle;
-    high.rectangle[2 * d] = middle;
-    work.push_back(high);
-    work.push_back(low);
     return true;
 }
 
@@ -2364,11 +2602,18 @@ Result intersect(
         }
     }
 
+    std::optional<nurbs_implicit::Patches> own;
+
+    if (options.form == nullptr)
+        own.emplace(surface, centre(surface));
+
+    const nurbs_implicit::Patches& patches = own ? *own : (*options.form)->patches;
     std::vector<Cell> work = collect_initial_cells(
         surface,
         frame,
         tolerance,
-        spans
+        spans,
+        patches
     );
     std::vector<Chart> charts;
 
@@ -2378,7 +2623,7 @@ Result intersect(
             break;
         }
         ++result.cells;
-        const Cell cell = work.back();
+        const Cell cell = std::move(work.back());
         work.pop_back();
         if (!process_subdivision_cell(
                 surface,
