@@ -2566,13 +2566,14 @@ bool flat_part(const Part& part, double tolerance) {
 
 /// One cell of a surface between its knots.
 struct Cell {
-    NurbsSurface surface; // The cell.
+    std::array<size_t, 2> span; // Its spans in u and v, from one.
     Bounds box; // Box of its controls.
 };
 
 /// The cells of a surface between its knots, in u and then in v.
 struct Cells : nurbs_memo::Kept {
     std::vector<Cell> cells; // The cells.
+    std::vector<NurbsSurface> surfaces; // Their surfaces, empty where a memo had no room.
     bool cut = true; // Every cell could be cut.
 };
 
@@ -2582,6 +2583,8 @@ struct RootPieces {
     std::vector<Bounds> boxes; // Their boxes.
     std::shared_ptr<const Cells> cells; // Cells of the surface, holding the ones below.
     std::vector<const Cell*> reached; // Cells the box of the curve reaches.
+    std::vector<const NurbsSurface*> surfaces; // Their surfaces.
+    std::vector<NurbsSurface> made; // Surfaces cut again, holding the ones above.
 };
 
 /// Cut a surface into its cells, false when one cannot be cut.
@@ -2589,7 +2592,7 @@ bool cut_cells(
     const NurbsSurface& surface,
     const std::vector<double>& us,
     const std::vector<double>& vs,
-    std::vector<Cell>& cells
+    Cells& made
 ) {
 
     for (size_t iu = 1; iu < us.size(); ++iu) {
@@ -2619,7 +2622,8 @@ bool cut_cells(
             if (!bounds(sv, box))
                 return false;
 
-            cells.push_back({std::move(sv), box});
+            made.cells.push_back({{iu, iv}, box});
+            made.surfaces.push_back(std::move(sv));
         }
     }
 
@@ -2649,15 +2653,105 @@ std::shared_ptr<const Cells> cells_of(
         surface,
         us,
         vs,
-        made->cells
+        *made
     );
 
-    if (scope && scope->cell_count + made->cells.size() <= size_t(1) << 16) {
+    if (!scope) {
+        return made;
+    }
+
+    if (scope->cell_count + made->cells.size() <= size_t(1) << 15) {
         scope->cell_count += made->cells.size();
         scope->cells.emplace(std::move(key), made);
+    } else if (scope->box_count + made->cells.size() <= size_t(1) << 18) {
+        const std::shared_ptr<Cells> boxes = std::make_shared<Cells>();
+        boxes->cells = made->cells;
+        boxes->cut = made->cut;
+        scope->box_count += boxes->cells.size();
+        scope->cells.emplace(std::move(key), boxes);
     }
 
     return made;
+}
+
+/// Cut the reached cells of a surface out of it again, false when one cannot be cut.
+bool cut_reached(
+    const NurbsSurface& surface,
+    const std::vector<double>& us,
+    const std::vector<double>& vs,
+    RootPieces& pieces
+) {
+
+    NurbsSurface row;
+    size_t row_span = 0;
+
+    for (const Cell* const cell : pieces.reached) {
+        const size_t iu = cell->span[0];
+        const size_t iv = cell->span[1];
+
+        if (us.size() <= 2) {
+            row = surface.bare();
+        } else if (iu != row_span && !surface.trimmed_bare(0, {us[iu - 1], us[iu]}, row)) {
+            return false;
+        }
+
+        row_span = iu;
+        NurbsSurface piece;
+
+        if (vs.size() <= 2) {
+            piece = row.bare();
+        } else if (!row.trimmed_bare(1, {vs[iv - 1], vs[iv]}, piece)) {
+            return false;
+        }
+
+        pieces.made.push_back(std::move(piece));
+    }
+
+    return true;
+}
+
+/// Find the cells the box of the curve reaches, false when one cannot be cut again.
+bool reach_cells(
+    const NurbsSurface& surface,
+    const std::vector<double>& us,
+    const std::vector<double>& vs,
+    const Bounds& curve,
+    RootPieces& pieces
+) {
+
+    const Cells& all = *pieces.cells;
+    const bool kept = !all.surfaces.empty();
+
+    for (size_t i = 0; i < all.cells.size(); ++i) {
+        if (separated(curve, all.cells[i].box)) {
+            continue;
+        }
+
+        pieces.reached.push_back(&all.cells[i]);
+
+        if (kept) {
+            pieces.surfaces.push_back(&all.surfaces[i]);
+        }
+    }
+
+    if (kept) {
+        return true;
+    }
+
+    if (!cut_reached(
+        surface,
+        us,
+        vs,
+        pieces
+    )) {
+        return false;
+    }
+
+    for (const NurbsSurface& piece : pieces.made) {
+        pieces.surfaces.push_back(&piece);
+    }
+
+    return true;
 }
 
 /// Cut out the spans whose boxes meet the box of the surface, false when one cannot be cut.
@@ -2729,7 +2823,7 @@ void reaching_pairs(const RootPieces& pieces, std::vector<Part>& work) {
 
         for (const int index : hits)
             if (!separated(box, pieces.reached[index]->box))
-                work.push_back({pieces.curves[i], pieces.reached[index]->surface, 0});
+                work.push_back({pieces.curves[i], *pieces.surfaces[index], 0});
     }
 }
 
@@ -2770,9 +2864,15 @@ bool root_parts(
     if (!pieces.cells->cut)
         return false;
 
-    for (const Cell& cell : pieces.cells->cells)
-        if (!separated(curve_box, cell.box))
-            pieces.reached.push_back(&cell);
+    if (!reach_cells(
+        surface,
+        us,
+        vs,
+        curve_box,
+        pieces
+    )) {
+        return false;
+    }
 
     reaching_pairs(pieces, work);
 

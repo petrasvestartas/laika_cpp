@@ -403,6 +403,49 @@ MINI_TEST("Curve Surface Native", "Cells Kept While A Memo Lives") {
     MINI_CHECK(same && points > 6 && memo.cells.size() == 1 && memo.cell_count == 16);
 }
 
+MINI_TEST("Curve Surface Native", "Boxes Kept Of A Surface Of Many Cells") {
+    std::vector<Point> controls;
+
+    for (int i = 0; i <= 200; ++i) {
+        for (int j = 0; j <= 200; ++j) {
+            controls.push_back(Point(i, j, std::sin(0.9 * i) * std::cos(0.7 * j)));
+        }
+    }
+
+    const NurbsSurface surface = NurbsSurface::create(
+        false,
+        false,
+        1,
+        1,
+        201,
+        201,
+        controls
+    );
+    const std::vector<NurbsCurve> lines = {
+        NurbsCurve::create(false, 1, {{3.3, 5.1, -0.4}, {21.7, 14.2, 0.5}}),
+        NurbsCurve::create(false, 1, {{180.2, 40.3, 0.6}, {180.9, 61.8, -0.3}})
+    };
+    const std::vector<curve_surface_intersection::Result> bare = crossings_twice(lines, surface);
+    nurbs_memo::Scope memo;
+    const std::vector<curve_surface_intersection::Result> kept = crossings_twice(lines, surface);
+
+    MINI_CHECK(memo.cells.size() == 1);
+    MINI_CHECK(memo.cell_count == 0);
+    MINI_CHECK(memo.box_count == 40000);
+    MINI_CHECK(bare.size() == kept.size());
+
+    for (size_t k = 0; k < bare.size(); ++k) {
+        MINI_CHECK(bare[k].complete);
+        MINI_CHECK(kept[k].complete);
+        MINI_CHECK(bare[k].points.size() > 2);
+        MINI_CHECK(bare[k].points.size() == kept[k].points.size());
+
+        for (size_t i = 0; i < bare[k].points.size(); ++i) {
+            MINI_CHECK(same_parameters(bare[k].points[i], kept[k].points[i]));
+        }
+    }
+}
+
 MINI_TEST("Curve Surface Native", "Freeform Multiple Roots") {
     const NurbsSurface surface = test_bowl();
     const NurbsCurve curve = NurbsCurve::create(false, 1, {{-1, 0.2, 0.29}, {1, 0.2, 0.29}});

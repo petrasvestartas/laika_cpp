@@ -37,6 +37,7 @@ struct Scope {
     std::unordered_map<std::string, std::unique_ptr<Recognised>> forms; // Recognized surface forms.
     std::unordered_map<std::string, std::shared_ptr<const Kept>> cells; // Cached surface cell data.
     size_t cell_count = 0; // Total cached cell entries across surfaces.
+    size_t box_count = 0; // Total cells cached by their boxes alone.
     Scope* outer = active; // Enclosing scope restored on destruction.
 
     /// Push this memoization scope as active on the current thread.
