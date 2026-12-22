@@ -547,6 +547,55 @@ MINI_TEST("BRep BOP", "Fused Vertices") {
     MINI_CHECK(ds.vertices[across].point.distance(Point(0.4, 0, 0)) < 1e-12 && std::abs(ds.vertices[across].tolerance - 0.7) < 1e-12);
 }
 
+MINI_TEST("BRep BOP", "Block Collapsed By The Merges Of A Later Edge") {
+    const BRep drum = BRep::create_cylinder(1, 1);
+    bop::DS ds;
+    bop::detail::Filler filler{ds};
+    filler.init(drum, moved(BRep::create_box(1, 1, 1), 5, 5, 5));
+    int rim = -1;
+    int seam = -1;
+
+    for (size_t e = 0; e < ds.edges.size(); ++e) {
+        const bop::Edge& edge = ds.edges[e];
+
+        if (edge.operand != 0)
+            continue;
+
+        const Curve& c = ds.curve_of(edge);
+
+        if (c.kind() == Curve::Kind::Circle && c.point_at(edge.t0)[2] < 0.5)
+            rim = static_cast<int>(e);
+        else if (c.kind() == Curve::Kind::Line)
+            seam = static_cast<int>(e);
+    }
+
+    MINI_CHECK(rim >= 0);
+    MINI_CHECK(seam >= 0);
+
+    const bop::Edge& ring = ds.edges[rim];
+    const bop::Edge& line = ds.edges[seam];
+    const int end = ring.paves[1].vertex;
+    const Point foot = ds.vertices[end].point;
+    const Point near_point = ds.curve_of(ring).point_at(ring.t1 - 1e-6);
+
+    MINI_CHECK(line.paves[0].vertex == end);
+    MINI_CHECK(std::abs(near_point.distance(foot) - 1e-6) < 1e-9);
+
+    const int near = ds.add_vertex(near_point, 1e-7);
+    const int between = ds.add_vertex(foot + (near_point - foot) * 0.5, 6e-7);
+    filler.add_pave(rim, near, ring.t1 - 1e-6);
+    filler.add_pave(seam, between, line.t0 + 5e-7);
+    filler.add_pave(seam, near, line.t0 + 1e-6);
+    filler.make_blocks();
+    const std::vector<int>& blocks = ds.edges[rim].blocks;
+
+    MINI_CHECK(ds.real(near) == ds.real(end));
+    MINI_CHECK(ds.real(between) == ds.real(end));
+    MINI_CHECK(blocks.size() == 1);
+    MINI_CHECK(ds.blocks[blocks[0]].first.vertex == ds.blocks[blocks[0]].last.vertex);
+    MINI_CHECK(ds.blocks[blocks[0]].first.t == ring.t0);
+}
+
 MINI_TEST("BRep BOP", "Arc Through The End Of An Edge It Touches") {
     // A stadium prism against its copy turned 30 degrees about an axis 5e-8 off its own: the copy's arc passes the vertex where an arc of the first meets its straight edge and crosses that edge 3e-4 on, inside the common part that holds the vertex.
     const BRep a = bop::apply(moved(BRep::create_box(2, 2, 1), 1, 0, 0.5), BRep::create_cylinder(1, 1), bop::Operation::Union);

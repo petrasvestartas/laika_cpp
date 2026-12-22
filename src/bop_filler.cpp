@@ -1249,7 +1249,7 @@ void Filler::tolerant_ee(int ea, int eb, double tolerance, const std::array<doub
             ee_point(ea, eb, ta, parameter(cb, ca.point_at(ta), b.t0, b.t1));
 }
 
-/// Sort the paves of every edge, merge paves whose vertices touch, and cut the edge into pave blocks
+/// Sort edge paves, merge touching vertices, cut edges into blocks, and drop collapsed blocks.
 void Filler::make_blocks() {
     for (int o = 0; o < 2; ++o)
         for (int e : act_e[o]) {
@@ -1283,10 +1283,8 @@ void Filler::make_blocks() {
                 ds.blocks.push_back({e, -1, paves[i], paves[i + 1]});
             }
         }
-    for (PaveBlock& b : ds.blocks) {
-        b.first.vertex = ds.real(b.first.vertex);
-        b.last.vertex = ds.real(b.last.vertex);
-    }
+
+    update_pave_blocks();
 }
 
 bool Filler::coincide(const PaveBlock& a, const PaveBlock& b, double tolerance) const {
