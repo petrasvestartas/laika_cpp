@@ -2747,6 +2747,65 @@ MINI_TEST("BRep BOP", "Section Walk Ending On An Edge That Weaves About The Othe
     MINI_CHECK(outside > 0.3 && outside < 0.4 && std::abs(volumes[static_cast<int>(bop::Operation::Union)] - whole - outside) < 1e-5 && std::abs(volumes[static_cast<int>(bop::Operation::Intersection)] - part + outside) < 1e-5);
 }
 
+MINI_TEST("BRep BOP", "Boss Standing Over The Rounded Edge Of Its Plate") {
+    const double rounding = 334.6;
+    const double radius = 111.02;
+    const double centre = -50.9;
+    const double depth = 130.0;
+    const double lift = 3e-9;
+    const double y = -depth;
+    const double left = centre - radius - 20.0;
+    const double right = 6.0 + rounding;
+    const double floor = -rounding;
+    const double top = 10.0 - rounding + lift;
+    const BRep plate = brep_sweep::extrude(
+        brep_sweep::face({
+            Curve::line(Point(left, y, floor), Point(left, y, 10)),
+            Curve::line(Point(left, y, 10), Point(6, y, 10)),
+            Curve::circle(
+                Point(6, y, top),
+                Vector(0, 0, 1),
+                Vector(1, 0, 0),
+                rounding,
+                0.0,
+                0.5 * Tolerance::PI
+            ),
+            Curve::line(Point(right, y, top), Point(right, y, floor)),
+            Curve::line(Point(right, y, floor), Point(left, y, floor))
+        }),
+        Vector(0, 2.0 * depth, 0)
+    );
+    const BRep boss = moved(
+        BRep::create_cylinder(radius, 8.0),
+        centre,
+        0,
+        10
+    );
+    const double plate_volume = plate.volume_exact(1e-7);
+    const double boss_volume = boss.volume_exact(1e-7);
+    const std::vector<std::pair<bop::Operation, double>> expected = {
+        {bop::Operation::Union, plate_volume + boss_volume},
+        {bop::Operation::Difference, plate_volume},
+        {bop::Operation::ReverseDifference, boss_volume},
+        {bop::Operation::Xor, plate_volume + boss_volume}
+    };
+
+    for (const std::pair<bop::Operation, double>& check : expected) {
+        bop::Report report;
+        const BRep result = bop::apply(
+            plate,
+            boss,
+            check.first,
+            0.0,
+            &report
+        );
+
+        MINI_CHECK(report.failure.empty());
+        MINI_CHECK(report.solid);
+        MINI_CHECK(std::abs(result.volume_exact(1e-7) - check.second) < 1e-6 * check.second);
+    }
+}
+
 MINI_TEST("BRep BOP", "Edge Rising A Few Tolerances Off A Face It Lies On") {
     // A bar on an arch, or 1e-7 under it, rises 2 to 200 tolerances to a peak at a knot of its edge, where the middles of the spans on both sides reach less than three quarters of it. What stands out of the arch is cut off, or the operation fails.
     const BRep whole = brep_sweep::extrude(arch(), Vector(0, 0, 3));

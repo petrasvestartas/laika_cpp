@@ -725,7 +725,7 @@ void Filler::ef_point(int e, int fid, double t, Point uv, double nearness) {
         // ReduceIntersectionRange: a pave stands for the common part of the edge/edge crossing that made it, not for that of another crossing of this edge with a face.
         return (off <= tv || (off <= ds.vertices[v].reach && std::none_of(ds.ef_vertices.begin(), ds.ef_vertices.end(), [&](const std::array<int, 3>& made) { return made[0] == e && ds.real(made[2]) == v; }))) && (!through || d < limit);
     };
-    const bool flat = s.kind() == Surface::Kind::Plane || (s.kind() == Surface::Kind::Nurbs && s.nurbs().degree(0) == 1 && s.nurbs().degree(1) == 1);
+    const bool flat = Filler::flat(s);
     if (v0 != v1 && ((reaches(v0) && reaches(v1)) || (straight(c) && flat && (reaches(v0) || reaches(v1)))) && in_known(v0) && in_known(v1))
         return;
     if (at(v1).distance(p) < at(v0).distance(p))
@@ -840,7 +840,7 @@ void Filler::make_in_blocks() {
             const Surface& s = ds.surface_of(f);
             std::vector<int> known = face_vertices(f);
             std::sort(known.begin(), known.end());
-            const bool flat = s.kind() == Surface::Kind::Plane || (s.kind() == Surface::Kind::Nurbs && s.nurbs().degree(0) == 1 && s.nurbs().degree(1) == 1);
+            const bool flat = Filler::flat(s);
             for (int e : hits) {
                 const Edge& edge = ds.edges[e];
                 if (edge.degenerated || !edge.box.overlaps(f.box, ds.fuzzy))
@@ -890,7 +890,7 @@ void Filler::put_se_in_other_faces() {
                 known.insert(known.end(), {ds.real(ds.blocks[b].first.vertex), ds.real(ds.blocks[b].last.vertex)});
             std::sort(known.begin(), known.end());
             const Surface& s = ds.surface_of(f);
-            const bool flat = s.kind() == Surface::Kind::Plane || (s.kind() == Surface::Kind::Nurbs && s.nurbs().degree(0) == 1 && s.nurbs().degree(1) == 1);
+            const bool flat = Filler::flat(s);
             for (int idx : hits) {
                 const int sb = secs[idx];
                 if (!boxes[idx].overlaps(f.box, ds.fuzzy))

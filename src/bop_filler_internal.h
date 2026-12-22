@@ -202,7 +202,14 @@ struct Filler {
     bool face_bounded(const Face& f, int b) const { return ds.face_bounded(static_cast<int>(&f - ds.faces.data()), b); }
     bool face_has(const Face& f, int b) const { return ds.face_has(static_cast<int>(&f - ds.faces.data()), b); }
     std::vector<int> face_blocks(const Face& f) const { return ds.face_blocks(static_cast<int>(&f - ds.faces.data())); }
+
+    /// A plane, or a NURBS surface linear both ways
+    static bool flat(const Surface& s) {
+        return s.kind() == Surface::Kind::Plane || (s.kind() == Surface::Kind::Nurbs && s.nurbs().degree(0) == 1 && s.nurbs().degree(1) == 1);
+    }
+
     bool coincident_on_face(const PaveBlock& block, const Curve& c, double btol, const Face& f, bool flat, bool strict_interior) const;
+    bool runs_in_faces(int b, const Section& c) const;
     void make_in_blocks();
     void common_tolerances();
     void split_block(int b, int v);

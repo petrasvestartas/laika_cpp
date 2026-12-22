@@ -1153,6 +1153,24 @@ void Filler::cut_blocks(int ia, int ib, const std::set<int>& ends, const std::ve
     }
 }
 
+/// Whether a block runs in both faces of a section within its tolerance (IntTools_EdgeFace::IsCoincident)
+bool Filler::runs_in_faces(int b, const Section& c) const {
+    const PaveBlock& block = ds.blocks[b];
+    for (int f : {c.face_a, c.face_b})
+        if (!face_has(ds.faces[f], b)
+            && !coincident_on_face(
+                block,
+                ds.block_curve(block),
+                c.tolerance,
+                ds.faces[f],
+                flat(ds.surface_of(ds.faces[f])),
+                false
+            ))
+            return false;
+
+    return true;
+}
+
 /// MakeBlocks: the pieces of a section that are edges, each an existing one or a new one
 void Filler::block_section(const PendingSection& ps, std::map<int, double>& before, const std::set<int>& ends, const std::vector<SectionBound>& bounds) {
     const Section& c = ds.curves[ps.curve];
@@ -1174,9 +1192,12 @@ void Filler::block_section(const PendingSection& ps, std::map<int, double>& befo
         const Point mid = ds.block_point(block, 0.5);
         const Span pa = ranged(c.pcurve_a, range, block.first.t, block.last.t), pb = ranged(c.pcurve_b, range, block.first.t, block.last.t);
         int existing = existing_block(block, true);
-        // A piece that ends where the walk of its section ended, along an edge of one face that runs on past it, is that edge, as IsExistingPaveBlock takes any piece whose ends lie on one: the walk left the face across the edge, the intersection goes on along it.
-        if (existing < 0 && (made(block.first.vertex) || made(block.last.vertex)))
-            existing = existing_block(block, false);
+        if (existing < 0 && (made(block.first.vertex) || made(block.last.vertex))) {
+            const int whole = existing_block(block, false);
+
+            if (whole >= 0 && runs_in_faces(whole, c))
+                existing = whole;
+        }
         if (existing < 0) {
             existing = static_cast<int>(ds.blocks.size());
             ds.blocks.push_back(block);
