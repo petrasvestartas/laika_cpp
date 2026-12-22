@@ -355,7 +355,19 @@ struct SupportView {
     }
 };
 
-using Preimage = std::function<Point(const Point&, const Point&)>;
+/// Functor lifting 2D UV parameters onto 3D points of a SupportView.
+struct SupportLift {
+    SupportView view; // Bound surface view.
+
+    /// Construct lift functor over SupportView v.
+    explicit SupportLift(const SupportView& v) : view(v) {
+    }
+
+    /// Evaluate 3D point at UV coordinates (u, v).
+    Point operator()(double u, double v) const {
+        return view.point(u, v);
+    }
+};
 
 /// Estimate worst 3D deviation between world curve and lifted 2D pcurve pc.
 template <typename World, typename Pcurve, typename Lift>
@@ -796,7 +808,7 @@ public:
         int edge,
         bool reversed,
         const SupportView& srf,
-        const Preimage& pre,
+        const std::function<Point(const Point&, const Point&)>& pre,
         const std::vector<Point>& seeds,
         const NurbsCurve& file = NurbsCurve(),
         double file_error = INFINITY
