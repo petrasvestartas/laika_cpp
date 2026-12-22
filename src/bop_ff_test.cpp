@@ -1098,6 +1098,49 @@ MINI_TEST("Bop FF", "A Crease Section Along A Shared Circular Bound Does Not Cut
     MINI_CHECK(!ds.curves.empty() && spurious == 0);
 }
 
+MINI_TEST("Bop FF", "Flat Spline Turned Is Still A Plane") {
+    std::vector<Point> pts;
+
+    for (const Point& foot : {Point(-2.906, -6.366, 0), Point(-1.6, -5.783, 0)})
+        for (double z : {83.672, 81.836, 40.0, -1.836, -3.672})
+            pts.push_back(foot + Vector(0, 0, z));
+
+    const NurbsSurface wall = NurbsSurface::create(
+        false,
+        false,
+        1,
+        2,
+        2,
+        5,
+        pts
+    );
+    const BRep a = patch(wall);
+
+    for (int angle = 5; angle < 90; angle += 5) {
+        const Xform spin = Xform::translation(0, 0, 40) * Xform::rotation_x(angle, true) * Xform::translation(0, 0, -40);
+        const BRep b = a.transformed(spin);
+        const bop_ff::Result r = bop_ff::intersect(
+            a,
+            0,
+            b,
+            0,
+            1e-7
+        );
+        const double fit = worst_fit(
+            a,
+            0,
+            b,
+            0,
+            r
+        );
+
+        MINI_CHECK(b.m_surfaces[0].nurbs().is_planar(nullptr, 1e-7));
+        MINI_CHECK(!r.same_domain);
+        MINI_CHECK(r.curves.size() == 1);
+        MINI_CHECK(fit <= 1.0);
+    }
+}
+
 MINI_TEST("Bop FF", "High Degree Multi Turn Thread Flank Runout") {
     std::vector<Point> pts;
     for (int i = 0; i < 2; ++i)
