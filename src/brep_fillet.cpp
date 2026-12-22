@@ -1,4 +1,5 @@
 #include "brep_fillet.h"
+#include "aabb.h"
 #include "bop.h"
 #include "brep_blend.h"
 #include "brep_check.h"
@@ -3211,8 +3212,75 @@ std::vector<double> check_parameters(const Curve& c) {
     return at;
 }
 
+/// Return control-hull boxes of NURBS faces with positive weights, invalid elsewhere.
+std::vector<AABB> rail_face_hulls(const std::vector<Surface>& faces) {
+
+    std::vector<AABB> hulls(
+        faces.size(),
+        AABB(
+            0.0,
+            0.0,
+            0.0,
+            -1.0,
+            -1.0,
+            -1.0
+        )
+    );
+
+    for (size_t f = 0; f < faces.size(); ++f) {
+        if (faces[f].kind() != Surface::Kind::Nurbs)
+            continue;
+
+        const NurbsSurface& ns = faces[f].nurbs();
+        bool positive = ns.is_valid();
+
+        for (int i = 0; i < ns.cv_count(0) && positive; ++i)
+            for (int j = 0; j < ns.cv_count(1) && positive; ++j)
+                positive = ns.weight(i, j) > 0.0;
+
+        if (positive)
+            hulls[f] = AABB::from_nurbssurface(ns);
+    }
+
+    return hulls;
+}
+
+/// Return distance from x to the nearest face, pruning NURBS faces by control-hull distance.
+double least_rail_distance(
+    const std::vector<Surface>& faces,
+    const std::vector<AABB>& hulls,
+    const Point& x
+) {
+
+    double least = UNSET;
+
+    for (size_t f = 0; f < faces.size(); ++f)
+        if (faces[f].kind() != Surface::Kind::Nurbs)
+            least = std::min(least, faces[f].distance(x));
+
+    for (size_t f = 0; f < faces.size(); ++f) {
+        if (faces[f].kind() != Surface::Kind::Nurbs)
+            continue;
+
+        if (hulls[f].is_valid()) {
+            const double scale =
+                std::max({std::abs(x[0]), std::abs(x[1]), std::abs(x[2]), hulls[f].diagonal()});
+
+            if (hulls[f].closest_point(x).distance(x) > least + 1e-12 * scale)
+                continue;
+        }
+
+        least = std::min(least, faces[f].distance(x));
+    }
+
+    return least;
+}
+
 /// Hold each edge of a sewn wedge to twice its distance off the nearest face a rail may run on.
 void hold_rails_to_faces(BRep& wedge, const std::vector<Surface>& faces, double tol) {
+
+    const std::vector<AABB> hulls = rail_face_hulls(faces);
+
     for (int k = 0; k < wedge.edge_count(); ++k) {
         BRepEdge& e = wedge.m_edges[k];
 
@@ -3222,15 +3290,8 @@ void hold_rails_to_faces(BRep& wedge, const std::vector<Surface>& faces, double 
         const Curve c = wedge.edge_curve(k);
         double worst = 0.0;
 
-        for (double t : check_parameters(c)) {
-            const Point x = c.point_at(t);
-            double least = UNSET;
-
-            for (const Surface& face : faces)
-                least = std::min(least, face.distance(x));
-
-            worst = std::max(worst, least);
-        }
+        for (double t : check_parameters(c))
+            worst = std::max(worst, least_rail_distance(faces, hulls, c.point_at(t)));
 
         if (worst > tol && worst < 1e-3)
             e.tolerance = std::max(e.tolerance, 2.0 * worst);
