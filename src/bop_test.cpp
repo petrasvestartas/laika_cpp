@@ -9191,3 +9191,49 @@ MINI_TEST("BRep BOP", "Coplanar Faces With Edges Inside One Of Them Are One") {
 
     MINI_CHECK(held);
 }
+
+/// GetNormalToFaceOnEdge: a closed section on a bent top reads its normal from its pcurve.
+MINI_TEST("BRep BOP", "Blade Through A Bent Top Is Told By The Pcurve Of Its Section") {
+    const std::vector<Point> top = {
+        Point(-15, -15, 2),
+        Point(-5, -15, 2.5),
+        Point(5, -15, 1.5),
+        Point(15, -15, 2)
+    };
+    const Point right(15, -15, -2);
+    const Point left(-15, -15, -2);
+    const std::vector<Curve> outline = {
+        Curve(NurbsCurve::create(false, 3, top)),
+        Curve::line(top.back(), right),
+        Curve::line(right, left),
+        Curve::line(left, top.front())
+    };
+    const BRep block = brep_sweep::extrude(brep_sweep::face(outline), Vector(0, 30, 0));
+    std::vector<Point> rim;
+
+    for (int k = 0; k < 8; ++k) {
+        const double turn = 0.25 * Tolerance::PI * k;
+        const double angle = 0.32 + turn + 0.4 * std::sin(turn);
+        rim.push_back(Point(10 * std::cos(angle), 0.1 * std::sin(angle), -3));
+    }
+
+    const BRep sheet = brep_sweep::face({Curve(NurbsCurve::create(true, 3, rim))});
+    const BRep blade = brep_sweep::extrude(sheet, Vector(1, 0, 6));
+    const BRep common = bop::apply(
+        block,
+        blade,
+        bop::Operation::Intersection,
+        1e-7
+    );
+    const BRep whole = bop::apply(
+        block,
+        blade,
+        bop::Operation::Union,
+        1e-7
+    );
+
+    MINI_CHECK(common.face_count() == 3);
+    MINI_CHECK(std::abs(common.volume_exact() - 9.832250) <= 1e-4);
+    MINI_CHECK(whole.face_count() == 10);
+    MINI_CHECK(std::abs(whole.volume_exact() - 3604.929629) <= 1e-4);
+}

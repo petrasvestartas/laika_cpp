@@ -1386,8 +1386,11 @@ struct Builder {
         const double chord = c.point_at(block.first.t).distance(c.point_at(block.last.t));
         const Point uv = use.pcurve.at(0.5);
 
-        if (s.point_at(uv[0], uv[1]).distance(p) > 1e-3 * chord)
+        const double limit = std::max(ds.block_tolerance(block), 1e-3 * chord);
+
+        if (s.point_at(uv[0], uv[1]).distance(p) > limit) {
             return s.closest_parameters(p);
+        }
 
         return {uv[0], uv[1]};
     }
