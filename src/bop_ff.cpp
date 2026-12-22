@@ -161,6 +161,16 @@ double hull_flatness(const NurbsSurface& a) {
     return worst;
 }
 
+/// Cube lattice indexing the 8-per-span locate seed grid of one side.
+struct LocateGrid {
+    std::vector<xyz> points; // Sampled 3D points in row-major grid order.
+    std::array<double, 3> lo{}; // Lower corner of the sampled grid box.
+    double cell = 1.0; // Cube cell edge length.
+    std::array<int, 3> n{}; // Lattice cell counts along x, y, z.
+    std::vector<int> starts; // Prefix offsets into order per cell.
+    std::vector<int> order; // Point indices grouped by lattice cell.
+};
+
 /// One face of a pair, its surface over the box of its pcurves.
 struct Side {
     const Surface* raw = nullptr; // Surface of the face.
@@ -169,6 +179,7 @@ struct Side {
     mutable bool has_surface = false; // Whether surface is made.
     mutable double hull_flat = -1.0; // Flatness of the control points, once asked for.
     mutable Paces paces; // Bounds of the derivatives, once asked for.
+    mutable LocateGrid grid; // Cached locate seed lattice, once asked for.
     Surface form; // Analytic surface over the box.
     bool analytic = false; // Whether the surface is analytic.
     std::array<double, 4> box{}; // Box of the face in u and v.
@@ -4349,6 +4360,161 @@ void march(const Context& c, const std::vector<Seed>& found, Result& result) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Points of a section on a side
 // ═══════════════════════════════════════════════════════════════════════════
+/// Return the linear lattice cell index holding a grid point.
+int lattice_cell(const LocateGrid& g, const xyz& q) {
+
+    int cell = 0;
+
+    for (int k = 0; k < 3; ++k) {
+        const int at = std::clamp(
+            static_cast<int>(std::floor((q[k] - g.lo[k]) / g.cell)),
+            0,
+            g.n[k] - 1
+        );
+        cell = cell * g.n[k] + at;
+    }
+
+    return cell;
+}
+
+/// Partition sampled grid points into cube lattice buckets of roughly four points per cell.
+void index_locate_grid(LocateGrid& g) {
+
+    std::array<double, 3> hi = g.lo;
+
+    for (const xyz& q : g.points)
+        for (int k = 0; k < 3; ++k) {
+            g.lo[k] = std::min(g.lo[k], q[k]);
+            hi[k] = std::max(hi[k], q[k]);
+        }
+
+    const double extent = std::max({hi[0] - g.lo[0], hi[1] - g.lo[1], hi[2] - g.lo[2]});
+    const int m = std::max(1, static_cast<int>(std::cbrt(g.points.size() / 4.0)));
+    g.cell = 1.0;
+
+    if (extent > 0.0 && std::isfinite(extent))
+        g.cell = extent / m;
+
+    for (int k = 0; k < 3; ++k)
+        g.n[k] = std::clamp(static_cast<int>((hi[k] - g.lo[k]) / g.cell) + 1, 1, m);
+
+    g.starts.assign(static_cast<size_t>(g.n[0]) * g.n[1] * g.n[2] + 1, 0);
+    std::vector<int> cells(g.points.size());
+
+    for (size_t i = 0; i < g.points.size(); ++i) {
+        cells[i] = lattice_cell(g, g.points[i]);
+        ++g.starts[cells[i] + 1];
+    }
+
+    for (size_t c = 1; c < g.starts.size(); ++c)
+        g.starts[c] += g.starts[c - 1];
+
+    std::vector<int> fill(g.starts.begin(), g.starts.end() - 1);
+    g.order.resize(g.points.size());
+
+    for (size_t i = 0; i < g.points.size(); ++i)
+        g.order[fill[cells[i]]++] = static_cast<int>(i);
+}
+
+/// Build or reuse the 8-per-span locate seed lattice of a side.
+const LocateGrid& locate_grid(const Side& side, int nu, int nv) {
+
+    LocateGrid& g = side.grid;
+
+    if (!g.points.empty())
+        return g;
+
+    const NurbsSurface& ns = side.nurbs();
+    g.points.reserve(static_cast<size_t>(nu + 1) * (nv + 1));
+
+    for (int i = 0; i <= nu; ++i)
+        for (int k = 0; k <= nv; ++k)
+            g.points.push_back(ns.point(
+                grid_line(
+                    side,
+                    0,
+                    i,
+                    nu
+                ),
+                grid_line(
+                    side,
+                    1,
+                    k,
+                    nv
+                )
+            ));
+
+    for (int k = 0; k < 3; ++k)
+        g.lo[k] = g.points[0][k];
+
+    index_locate_grid(g);
+
+    return g;
+}
+
+/// Update best and found with any closer grid point in one lattice cell.
+void scan_locate_cell(
+    const LocateGrid& g,
+    int cell,
+    const xyz& p,
+    double& best,
+    int& found
+) {
+
+    for (int s = g.starts[cell]; s < g.starts[cell + 1]; ++s) {
+        const int index = g.order[s];
+        const xyz off = g.points[index] - p;
+        const double apart = std::max({std::abs(off[0]), std::abs(off[1]), std::abs(off[2])});
+
+        if (apart > best * (1.0 + 1e-12))
+            continue;
+
+        const double d = off.length();
+
+        if (d < best || (d == best && index < found)) {
+            best = d;
+            found = index;
+        }
+    }
+}
+
+/// Return the first-in-grid-order index of the seed point nearest to p via ring expansion.
+int nearest_seed(const LocateGrid& g, const xyz& p) {
+
+    std::array<int, 3> c{};
+    int rings = 0;
+
+    for (int k = 0; k < 3; ++k) {
+        c[k] = static_cast<int>(std::floor((p[k] - g.lo[k]) / g.cell));
+        rings = std::max({rings, c[k], g.n[k] - 1 - c[k]});
+    }
+
+    double best = infinity;
+    int found = -1;
+
+    for (int r = 0; r <= rings; ++r) {
+        if (r > 0 && (r - 1) * g.cell > best * (1.0 + 1e-12))
+            break;
+
+        for (int i = std::max(0, c[0] - r); i <= std::min(g.n[0] - 1, c[0] + r); ++i)
+            for (int j = std::max(0, c[1] - r); j <= std::min(g.n[1] - 1, c[1] + r); ++j)
+                for (int k = std::max(0, c[2] - r); k <= std::min(g.n[2] - 1, c[2] + r); ++k) {
+                    if (std::max({std::abs(i - c[0]), std::abs(j - c[1]), std::abs(k - c[2])}) != r)
+                        continue;
+
+                    scan_locate_cell(
+                        g,
+                        (i * g.n[1] + j) * g.n[2] + k,
+                        p,
+                        best,
+                        found
+                    );
+                }
+    }
+
+    return found;
+}
+
 /// The parameters of the point of a grid over a side nearest to a point.
 std::array<double, 2> grid_nearest(const Side& side, const xyz& p) {
 
@@ -4356,29 +4522,26 @@ std::array<double, 2> grid_nearest(const Side& side, const xyz& p) {
     const int nu = 8 * s.span_count(0);
     const int nv = 8 * s.span_count(1);
     std::array<double, 2> uv{};
-    double best = infinity;
+    const int found = nearest_seed(locate_grid(side, nu, nv), p);
 
-    for (int i = 0; i <= nu; ++i)
-        for (int k = 0; k <= nv; ++k) {
-            const double u = grid_line(
+    if (found >= 0) {
+        const int i = found / (nv + 1);
+        const int k = found % (nv + 1);
+        uv = {
+            grid_line(
                 side,
                 0,
                 i,
                 nu
-            );
-            const double v = grid_line(
+            ),
+            grid_line(
                 side,
                 1,
                 k,
                 nv
-            );
-            const double d = (s.point(u, v) - p).length();
-
-            if (d < best) {
-                best = d;
-                uv = {u, v};
-            }
-        }
+            )
+        };
+    }
 
     return uv;
 }
