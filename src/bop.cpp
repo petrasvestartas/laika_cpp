@@ -4165,21 +4165,24 @@ std::optional<BRep> whole_solid(const BRep& a) {
 /// The result of two identical operands, or nullopt where it takes the whole algorithm.
 std::optional<BRep> of_identical(
     const BRep& a,
-    const BRep& b,
+    bool same,
     Operation operation,
     Report& out
 ) {
 
-    if (!identical(a, b))
+    if (!same) {
         return std::nullopt;
+    }
 
-    if (operation != Operation::Union && operation != Operation::Intersection)
+    if (operation != Operation::Union && operation != Operation::Intersection) {
         return BRep();
+    }
 
     const std::optional<BRep> whole = whole_solid(a);
 
-    if (whole)
+    if (whole) {
         out.solid = true;
+    }
 
     return whole;
 }
@@ -4278,6 +4281,7 @@ BRep retried(
 BRep combined(
     const BRep& a,
     const BRep& b,
+    bool same,
     Operation operation,
     double fuzzy,
     const std::array<double, 2>& volumes,
@@ -4286,7 +4290,7 @@ BRep combined(
 
     const std::optional<BRep> whole = of_identical(
         a,
-        b,
+        same,
         operation,
         out
     );
@@ -4338,11 +4342,19 @@ BRep apply(
 ) {
 
     const nurbs_memo::Scope memo_scope;
+    const bool same = identical(a, b);
     std::array<double, 2> volumes{0.0, 0.0};
     const std::optional<BRep> out_a = brep_measure::outward(a, &volumes[0]);
-    const std::optional<BRep> out_b = brep_measure::outward(b, &volumes[1]);
+    std::optional<BRep> out_b;
 
-    if (out_a || out_b)
+    if (same) {
+        out_b = out_a;
+        volumes[1] = volumes[0];
+    } else {
+        out_b = brep_measure::outward(b, &volumes[1]);
+    }
+
+    if (out_a || out_b) {
         return apply(
             either(out_a, a),
             either(out_b, b),
@@ -4350,6 +4362,7 @@ BRep apply(
             fuzzy,
             report
         );
+    }
 
     Report local;
 
@@ -4380,6 +4393,7 @@ BRep apply(
     return combined(
         a,
         b,
+        same,
         operation,
         fuzzy,
         volumes,
