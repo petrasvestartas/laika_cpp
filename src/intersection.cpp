@@ -15,7 +15,6 @@
 #include "boolean_polyline.h"
 #include "closest.h"
 #include "spatial_bvh.h"
-#include "tolerance.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -26,6 +25,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <numeric>
 #include <string_view>
 #include <tuple>
@@ -1016,7 +1016,7 @@ std::vector<double> Intersection::curve_plane(const NurbsCurve& curve, const Pla
         return {};
 
     if (!std::isfinite(tolerance) || tolerance <= 0.0)
-        tolerance = Tolerance::ZERO_TOLERANCE;
+        tolerance = 1e-12;
 
     Vector normal = plane.z_axis();
     const double length = normal.magnitude();
@@ -3767,7 +3767,7 @@ static bool fit_cone(
 
     double alpha = sumang / gs.size();
 
-    if (alpha < 1e-4 || alpha > Tolerance::PI / 2 - 1e-4)
+    if (alpha < 1e-4 || alpha > std::numbers::pi / 2 - 1e-4)
         return false;
 
     double ca = std::cos(alpha);
@@ -4632,7 +4632,7 @@ static bool plane_cone_section(
     s.w = ssi_unit(cone.p2);
     s.alpha = cone.r;
 
-    if (s.alpha < 1e-7 || s.alpha > Tolerance::PI / 2 - 1e-7)
+    if (s.alpha < 1e-7 || s.alpha > std::numbers::pi / 2 - 1e-7)
         return false;
 
     s.ta = std::tan(s.alpha);
@@ -4670,19 +4670,21 @@ static void collect_cone_runs(
 
     for (int i = 0; i <= n; ++i) {
         int k = (start + i) % n;
-        double uphi = Tolerance::TWO_PI * start / n + Tolerance::TWO_PI * i / n;
+        double uphi = 2.0 * std::numbers::pi * start / n + 2.0 * std::numbers::pi * i / n;
         bool v = ok[k] != 0;
 
         if (v && !in) {
             if (i > 0)
-                cur.push_back(s.point(s.refine_base(uphi - Tolerance::TWO_PI / n, uphi, dtarget)));
+                cur.push_back(
+                    s.point(s.refine_base(uphi - 2.0 * std::numbers::pi / n, uphi, dtarget))
+                );
 
             cur.push_back(s.point(uphi));
             in = true;
         } else if (v && in) {
             cur.push_back(s.point(uphi));
         } else if (!v && in) {
-            cur.push_back(s.point(s.refine_base(uphi - Tolerance::TWO_PI / n, uphi, dtarget)));
+            cur.push_back(s.point(s.refine_base(uphi - 2.0 * std::numbers::pi / n, uphi, dtarget)));
 
             if (cur.size() >= 2)
                 runs.push_back(cur);
@@ -4707,7 +4709,7 @@ static void sample_plane_cone_arcs(const PlaneConeSection& s, std::vector<std::v
     int cnt = 0;
 
     for (int k = 0; k < n; ++k) {
-        double h = s.height_at(Tolerance::TWO_PI * k / n);
+        double h = s.height_at(2.0 * std::numbers::pi * k / n);
         ok[k] = (h > eps && h < s.height + eps) ? 1 : 0;
         cnt += ok[k];
     }
@@ -4719,7 +4721,7 @@ static void sample_plane_cone_arcs(const PlaneConeSection& s, std::vector<std::v
         std::vector<Point> loop;
 
         for (int k = 0; k <= n; ++k)
-            loop.push_back(s.point(Tolerance::TWO_PI * (k % n) / n));
+            loop.push_back(s.point(2.0 * std::numbers::pi * (k % n) / n));
 
         runs.push_back(loop);
         closed = true;
@@ -5643,11 +5645,11 @@ struct AnalyticResult {
 /// Angle shifted by whole turns to within half a turn of prev.
 static double unwrap_angle(double a, double prev) {
 
-    while (a - prev > Tolerance::PI)
-        a -= Tolerance::TWO_PI;
+    while (a - prev > std::numbers::pi)
+        a -= 2.0 * std::numbers::pi;
 
-    while (a - prev < -Tolerance::PI)
-        a += Tolerance::TWO_PI;
+    while (a - prev < -std::numbers::pi)
+        a += 2.0 * std::numbers::pi;
 
     return a;
 }
@@ -5655,11 +5657,11 @@ static double unwrap_angle(double a, double prev) {
 /// Angle shifted by whole turns into [-pi, pi].
 static double wrap_angle(double a) {
 
-    while (a > Tolerance::PI)
-        a -= Tolerance::TWO_PI;
+    while (a > std::numbers::pi)
+        a -= 2.0 * std::numbers::pi;
 
-    while (a < -Tolerance::PI)
-        a += Tolerance::TWO_PI;
+    while (a < -std::numbers::pi)
+        a += 2.0 * std::numbers::pi;
 
     return a;
 }
@@ -5668,10 +5670,10 @@ static double wrap_angle(double a) {
 static double wrap_to_range(double a, double lo, double hi) {
 
     while (a < lo - 1e-9)
-        a += Tolerance::TWO_PI;
+        a += 2.0 * std::numbers::pi;
 
     while (a > hi + 1e-9)
-        a -= Tolerance::TWO_PI;
+        a -= 2.0 * std::numbers::pi;
 
     return a;
 }
@@ -8933,7 +8935,7 @@ static void emit_spiric_loops(const SpiricFrame& f, bool inner, std::vector<Nurb
         pts.reserve(n);
 
         for (int k = 0; k < n; ++k) {
-            double phi = Tolerance::TWO_PI * k / n;
+            double phi = 2.0 * std::numbers::pi * k / n;
             double t = f.r * std::cos(phi);
             double z = f.r * std::sin(phi);
             double x;
@@ -9496,7 +9498,7 @@ std::vector<NurbsCurve> Intersection::surface_plane(const NurbsSurface& surface,
         return {};
 
     if (tolerance <= 0.0)
-        tolerance = Tolerance::ZERO_TOLERANCE;
+        tolerance = 1e-12;
 
     NurbsSurface normalized = surface;
     if (!normalized.set_domain(0, 0.0, 1.0) || !normalized.set_domain(1, 0.0, 1.0))
@@ -9587,7 +9589,7 @@ std::vector<std::pair<NurbsCurve, NurbsCurve>> Intersection::surface_plane_uv(
         return {};
 
     if (tolerance <= 0.0)
-        tolerance = Tolerance::ZERO_TOLERANCE;
+        tolerance = 1e-12;
 
     if (const auto exact = iso_plane_sections(surface, plane, tolerance))
         return *exact;
@@ -14136,7 +14138,7 @@ std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> Intersection::surfac
         return {};
 
     if (tolerance <= 0.0)
-        tolerance = Tolerance::ZERO_TOLERANCE;
+        tolerance = 1e-12;
 
     for (int side = 0; side < 2; ++side) {
         const NurbsSurface& planar = side == 0 ? a : b;
@@ -14578,7 +14580,7 @@ static bool vectors_nearly_parallel(const Vector& v0, const Vector& v1, double a
     double m0 = v0.magnitude();
     double m1 = v1.magnitude();
 
-    if (m0 < Tolerance::ZERO_TOLERANCE || m1 < Tolerance::ZERO_TOLERANCE)
+    if (m0 < 1e-12 || m1 < 1e-12)
         return false;
 
     double cos_angle = std::fabs(v0.dot(v1) / (m0 * m1));
@@ -14610,7 +14612,7 @@ double Intersection::remap(double val, double from1, double to1, double from2, d
 
     double span = to1 - from1;
 
-    if (std::fabs(span) < Tolerance::ZERO_TOLERANCE)
+    if (std::fabs(span) < 1e-12)
         return from2;
 
     double t = (val - from1) / span;
@@ -14770,8 +14772,8 @@ bool Intersection::polyline_plane(
         Point b = polyline.get_point(i + 1);
         double va = plane_value_at(plane, a);
         double vb = plane_value_at(plane, b);
-        bool a_on = std::fabs(va) < Tolerance::ZERO_TOLERANCE;
-        bool b_on = std::fabs(vb) < Tolerance::ZERO_TOLERANCE;
+        bool a_on = std::fabs(va) < 1e-12;
+        bool b_on = std::fabs(vb) < 1e-12;
 
         if (a_on && b_on)
             continue;
@@ -14785,9 +14787,9 @@ bool Intersection::polyline_plane(
         if (b_on) {
             if (i + 2 == n) {
                 Point front = polyline.get_point(0);
-                bool closes = std::fabs(b[0] - front[0]) < Tolerance::ZERO_TOLERANCE &&
-                    std::fabs(b[1] - front[1]) < Tolerance::ZERO_TOLERANCE &&
-                    std::fabs(b[2] - front[2]) < Tolerance::ZERO_TOLERANCE;
+                bool closes = std::fabs(b[0] - front[0]) < 1e-12 &&
+                    std::fabs(b[1] - front[1]) < 1e-12 &&
+                    std::fabs(b[2] - front[2]) < 1e-12;
 
                 if (!closes) {
                     points.push_back(b);
@@ -14830,7 +14832,7 @@ bool Intersection::scale_vector_to_distance_of_2planes(
     Vector& output
 ) {
 
-    if (direction.magnitude() < Tolerance::ZERO_TOLERANCE)
+    if (direction.magnitude() < 1e-12)
         return false;
 
     Line ray(0.0, 0.0, 0.0, direction[0], direction[1], direction[2]);
@@ -14847,7 +14849,7 @@ bool Intersection::scale_vector_to_distance_of_2planes(
     Vector n1 = plane1.z_axis();
     double n1_mag = n1.magnitude();
 
-    if (n1_mag < Tolerance::ZERO_TOLERANCE)
+    if (n1_mag < 1e-12)
         return false;
 
     Point o0 = plane0.origin();
@@ -14857,7 +14859,7 @@ bool Intersection::scale_vector_to_distance_of_2planes(
 
     double dist_ortho_sq = d * d;
 
-    if (dist_ortho_sq < Tolerance::ZERO_TOLERANCE)
+    if (dist_ortho_sq < 1e-12)
         return false;
 
     double dist_sq = output.dot(output);
