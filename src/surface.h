@@ -18,89 +18,199 @@ class BRepSurface;
 
 namespace laika_cpp {
 
-/// Geom_Surface: a plane, cylinder, cone, sphere or torus kept as such, in its true parameters (length, and angle about the axis z from x toward y, periodic), or a NURBS surface for freeform. With e(u) = cos u x + sin u y:
-/// plane O + u x + v y; cylinder O + R e(u) + v z; cone O + (R + v sin a) e(u) + v cos a z; sphere O + R cos v e(u) + R sin v z; torus O + (R + r cos v) e(u) + r sin v z.
-/// A surface of revolution turns a profile curve C about the axis by u (Geom_SurfaceOfRevolution): O + rot(u) (C(v) - O), periodic in u; an extrusion moves it along the unit direction z (Geom_SurfaceOfLinearExtrusion): C(u) + v z.
-/// One interface for all; the NURBS of an analytic surface over its domain is made on demand
+/// Geom_Surface: an elementary or swept surface in its true parameters, or a NURBS for freeform.
 class Surface {
 public:
-    enum class Kind { Nurbs, Plane, Cylinder, Cone, Sphere, Torus, Revolution, Extrusion };
+
+    /// What a surface is, with e(u) = cos u x + sin u y.
+    enum class Kind {
+        Nurbs, // Freeform.
+        Plane, // O + u x + v y.
+        Cylinder, // O + R e(u) + v z.
+        Cone, // O + (R + v sin a) e(u) + v cos a z.
+        Sphere, // O + R cos v e(u) + R sin v z.
+        Torus, // O + (R + r cos v) e(u) + r sin v z.
+        Revolution, // O + rot(u) (C(v) - O), as Geom_SurfaceOfRevolution.
+        Extrusion, // C(u) + v z, as Geom_SurfaceOfLinearExtrusion.
+    };
 
 private:
     Kind m_kind = Kind::Nurbs; // What the surface is.
-    Point m_origin = Point(0, 0, 0); // A point of the plane or of the axis, the centre of a sphere or torus.
+    Point m_origin = Point(0, 0, 0); // Point of the plane or axis, centre of a sphere or torus.
     Vector m_x = Vector(1, 0, 0); // Direction of u on a plane, of angle 0 about the axis.
     Vector m_y = Vector(0, 1, 0); // Direction of v on a plane, of angle pi / 2 about the axis.
-    Vector m_z = Vector(0, 0, 1); // Normal of the plane, the axis; the three are unit and normal to each other, of either hand.
+    Vector m_z = Vector(0, 0, 1); // Normal of the plane, the axis; x, y, z are of either hand.
     double m_radius = 0.0; // Radius; of a cone at the origin; major radius of a torus.
     double m_minor = 0.0; // Semi-angle of a cone, minor radius of a torus.
-    std::array<double, 4> m_domain = {0.0, 0.0, 0.0, 0.0}; // Parameter rectangle in use: u0, u1, v0, v1.
-    mutable std::shared_ptr<const NurbsSurface> m_nurbs; // The freeform surface; the cached NURBS of an analytic one.
-    std::shared_ptr<const Curve> m_profile; // The curve a revolution turns or an extrusion moves, in space.
+    std::array<double, 4> m_domain = {0.0, 0.0, 0.0, 0.0}; // u0, u1, v0, v1.
+    mutable std::shared_ptr<const NurbsSurface> m_nurbs; // Freeform surface, or cached NURBS.
+    std::shared_ptr<const Curve> m_profile; // Curve swept, in space.
 
-    static Surface analytic(Kind kind, const Point& origin, const Vector& z, const Vector& x, double radius, double minor, const std::array<double, 4>& domain);
+    /// Surface of a kind with its frame made unit and right-handed.
+    static Surface analytic(
+        Kind kind,
+        const Point& origin,
+        const Vector& z,
+        const Vector& x,
+        double radius,
+        double minor,
+        const std::array<double, 4>& domain
+    );
 
-    /// Distance from the axis and height along it at v, with their derivatives up to the second: rho, rho', rho'', h, h', h''.
+    /// Distance from the axis and height at v with derivatives: rho, rho', rho'', h, h', h''.
     std::array<double, 6> profile(double v) const;
 
     /// The profile over the surface's domain along it.
     Curve swept() const;
-    std::vector<Vector> sweep_evaluate(double u, double v, int num_derivs) const;
+
+    /// evaluate of a revolution or extrusion.
+    std::vector<Vector> sweep_evaluate(double u, double v, int derivative_count) const;
+
+    /// closest_parameters of a revolution or extrusion.
     std::pair<double, double> sweep_parameters(const Point& point) const;
+
+    /// coincident where one of the two is a revolution or extrusion.
     int sweep_coincident(const Surface& other, double tolerance) const;
+
+    /// transform of a revolution or extrusion, false where it does not stay one.
     bool sweep_transform(const Xform& xform);
+
+    /// reverse of a revolution or extrusion.
     void sweep_reverse(int dir);
+
+    /// nurbs of a revolution or extrusion.
     const NurbsSurface& sweep_nurbs() const;
+
+    /// NURBS of a plane, cylinder, cone, sphere or torus over its domain.
+    NurbsSurface elementary_nurbs() const;
 
 public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Constructors
     // ═══════════════════════════════════════════════════════════════════════════
+
     /// Construct an invalid surface.
     Surface() = default;
 
     /// Construct a freeform surface.
     Surface(const NurbsSurface& nurbs);
 
-    /// Plane through origin with normal z and u along x (gp_Ax3: y = z cross x), over the rectangle {u0, u1, v0, v1}
-    static Surface plane(const Point& origin, const Vector& z, const Vector& x, const std::array<double, 4>& domain = {-1.0, 1.0, -1.0, 1.0});
+    /// Plane through origin with normal z and u along x (gp_Ax3) over {u0, u1, v0, v1}.
+    static Surface plane(
+        const Point& origin,
+        const Vector& z,
+        const Vector& x,
+        const std::array<double, 4>& domain = {-1.0, 1.0, -1.0, 1.0}
+    );
 
-    /// Cylinder about the axis z through origin, angle 0 at x
-    static Surface cylinder(const Point& origin, const Vector& z, const Vector& x, double radius, const std::array<double, 4>& domain = {0.0, 2.0 * 3.14159265358979323846, 0.0, 1.0});
+    /// Cylinder about the axis z through origin, angle 0 at x.
+    static Surface cylinder(
+        const Point& origin,
+        const Vector& z,
+        const Vector& x,
+        double radius,
+        const std::array<double, 4>& domain = {0.0, Tolerance::TWO_PI, 0.0, 1.0}
+    );
 
-    /// Cone about the axis z: `radius` at the origin, widening along z by the semi-angle; v is length along a generator
-    static Surface cone(const Point& origin, const Vector& z, const Vector& x, double radius, double semi_angle, const std::array<double, 4>& domain = {0.0, 2.0 * 3.14159265358979323846, 0.0, 1.0});
+    /// Cone of a radius at the origin widening along z by the semi-angle; v is along a generator.
+    static Surface cone(
+        const Point& origin,
+        const Vector& z,
+        const Vector& x,
+        double radius,
+        double semi_angle,
+        const std::array<double, 4>& domain = {0.0, Tolerance::TWO_PI, 0.0, 1.0}
+    );
 
-    /// Sphere about origin, v the latitude from -pi / 2 to pi / 2
-    static Surface sphere(const Point& origin, const Vector& z, const Vector& x, double radius, const std::array<double, 4>& domain = {0.0, 2.0 * 3.14159265358979323846, -0.5 * 3.14159265358979323846, 0.5 * 3.14159265358979323846});
+    /// Sphere about origin, v the latitude from -pi / 2 to pi / 2.
+    static Surface sphere(
+        const Point& origin,
+        const Vector& z,
+        const Vector& x,
+        double radius,
+        const std::array<double, 4>& domain =
+            {0.0, Tolerance::TWO_PI, -Tolerance::HALF_PI, Tolerance::HALF_PI}
+    );
 
-    /// Torus about the axis z through origin, v the angle about the tube from its outer equator
-    static Surface torus(const Point& origin, const Vector& z, const Vector& x, double radius, double minor, const std::array<double, 4>& domain = {0.0, 2.0 * 3.14159265358979323846, 0.0, 2.0 * 3.14159265358979323846});
+    /// Torus about the axis z through origin, v the angle about the tube from its outer equator.
+    static Surface torus(
+        const Point& origin,
+        const Vector& z,
+        const Vector& x,
+        double radius,
+        double minor,
+        const std::array<double, 4>& domain = {0.0, Tolerance::TWO_PI, 0.0, Tolerance::TWO_PI}
+    );
 
-    /// The profile turned about the axis z through origin, u the angle from the profile itself over [u0, u1], v the profile's parameter over its domain; the profile lies anywhere in space
-    static Surface revolution(const Point& origin, const Vector& z, const Curve& profile, double u0 = 0.0, double u1 = 2.0 * 3.14159265358979323846);
+    /// Profile turned about the axis z through origin over [u0, u1], v the profile's parameter.
+    static Surface revolution(
+        const Point& origin,
+        const Vector& z,
+        const Curve& profile,
+        double u0 = 0.0,
+        double u1 = Tolerance::TWO_PI
+    );
 
-    /// The profile moved along the direction, made unit: u the profile's parameter over its domain, v the length over [v0, v1]
-    static Surface extrusion(const Curve& profile, const Vector& direction, double v0 = 0.0, double v1 = 1.0);
+    /// Profile moved along the unit direction over [v0, v1], u the profile's parameter.
+    static Surface extrusion(
+        const Curve& profile,
+        const Vector& direction,
+        double v0 = 0.0,
+        double v1 = 1.0
+    );
 
-    /// The plane, cylinder, cone, sphere or torus a NURBS surface lies on within tolerance, over the extent of the surface with angle 0 at its first corner; the freeform surface otherwise
+    /// The elementary surface a NURBS surface lies on within tolerance, else the freeform surface.
     static Surface recognized(const NurbsSurface& nurbs, double tolerance = 1e-7);
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Accessors
     // ═══════════════════════════════════════════════════════════════════════════
-    Kind kind() const { return m_kind; }
-    const Point& origin() const { return m_origin; }
-    const Vector& x() const { return m_x; }
-    const Vector& y() const { return m_y; }
-    const Vector& z() const { return m_z; }
-    double radius() const { return m_radius; }
-    double minor() const { return m_minor; }
 
-    /// The profile of a revolution or extrusion over the surface's domain along it; invalid for any other kind.
-    Curve profile() const { return m_profile ? swept() : Curve(); }
+    /// What the surface is.
+    Kind kind() const {
+        return m_kind;
+    }
 
-    /// Whether x, y, z are a right-handed frame: the normal Su cross Sv of a right-handed plane is z, of a right-handed cylinder, cone, sphere or torus points away from the axis or tube.
+    /// A point of the plane or of the axis, the centre of a sphere or torus.
+    const Point& origin() const {
+        return m_origin;
+    }
+
+    /// Direction of u on a plane, of angle 0 about the axis.
+    const Vector& x() const {
+        return m_x;
+    }
+
+    /// Direction of v on a plane, of angle pi / 2 about the axis.
+    const Vector& y() const {
+        return m_y;
+    }
+
+    /// Normal of the plane, the axis.
+    const Vector& z() const {
+        return m_z;
+    }
+
+    /// Radius; of a cone at the origin; major radius of a torus.
+    double radius() const {
+        return m_radius;
+    }
+
+    /// Semi-angle of a cone, minor radius of a torus.
+    double minor() const {
+        return m_minor;
+    }
+
+    /// The profile of a revolution or extrusion over the surface's domain, invalid for other kinds.
+    Curve profile() const {
+
+        if (m_profile)
+            return swept();
+
+        return Curve();
+    }
+
+    /// Whether x, y, z are right-handed: then Su cross Sv is z of a plane, else points outward.
     bool right_handed() const;
 
     /// Whether the surface is analytic or holds a valid NURBS surface.
@@ -112,34 +222,42 @@ public:
     /// Set the parameter range in use along a direction; a freeform surface is trimmed to it.
     bool set_domain(int dir, double t0, double t1);
 
-    /// 2 pi along an angle (u of a cylinder, cone, sphere, torus or revolution, v of a torus), the period of the profile along it, 0 otherwise.
+    /// 2 pi along an angle, the period of the profile along it, 0 otherwise.
     double period(int dir) const;
 
-    /// (u, v) moved by whole periods to lie in, or else nearest to, the rectangle {u0, u1, v0, v1}, which may run past a period.
+    /// (u, v) moved by whole periods into, or else nearest to, the rectangle {u0, u1, v0, v1}.
     std::pair<double, double> adjusted(double u, double v, const std::array<double, 4>& box) const;
 
-    /// Whether two analytic surfaces are one surface whatever their parameter origins and directions: 1 with the normals alike, -1 opposed, 0 when they differ or one is freeform (freeform surfaces are one when they are the same object). A revolution or extrusion is compared with any analytic surface over the domains of both.
+    /// 1 where two surfaces are one with normals alike, -1 opposed, 0 where they differ.
     int coincident(const Surface& other, double tolerance) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Evaluation
     // ═══════════════════════════════════════════════════════════════════════════
+
     /// Point at (u, v), inside the domain or not.
-    Point point_at(double u, double v) const { return Point(point(u, v)); }
+    Point point_at(double u, double v) const {
+        return Point(point(u, v));
+    }
 
     /// point_at as bare coordinates, for the loops of the kernel.
     xyz point(double u, double v) const;
 
     /// evaluate as bare coordinates.
-    void jet(double u, double v, int num_derivs, std::array<xyz, 6>& out) const;
+    void jet(
+        double u,
+        double v,
+        int derivative_count,
+        std::array<xyz, 6>& out
+    ) const;
 
-    /// Point and partials up to num_derivs (at most 2) in NurbsSurface::evaluate's order: [S, Sv, Svv, Su, Suv, Suu].
-    std::vector<Vector> evaluate(double u, double v, int num_derivs = 0) const;
+    /// Point and partials up to derivative_count (at most 2): [S, Sv, Svv, Su, Suv, Suu].
+    std::vector<Vector> evaluate(double u, double v, int derivative_count = 0) const;
 
-    /// Unit normal Su cross Sv; away from the centre at a pole of a right-handed sphere, zero at the apex of a cone.
+    /// Unit normal Su cross Sv, defined at the poles of a sphere, zero at the apex of a cone.
     Vector normal_at(double u, double v) const;
 
-    /// Parameters of the closest point of the whole plane, cylinder, cone, sphere or torus (ElSLib::Parameters), an angle in [domain start, domain start + 2 pi); of a revolution or extrusion by Newton along the profile from its nearest sample in the domain, the angle or length in closed form; of a freeform surface, within its domain
+    /// Parameters of the closest point of the whole surface (ElSLib), or of a freeform domain.
     std::pair<double, double> closest_parameters(const xyz& point) const;
 
     /// Closest point, as closest_parameters.
@@ -154,24 +272,27 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Mutators
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Transform in place: analytic under a similarity (a plane under any map that keeps its frame square, an extrusion under any map), freeform under any other map.
+
+    /// Transform in place: analytic under a similarity, freeform under any other map.
     void transform(const Xform& xform);
 
     /// Return a transformed copy.
     Surface transformed(const Xform& xform) const;
 
-    /// Reverse a parameter: S(u, v) becomes S(-u, v) (dir 0) or S(u, -v) (dir 1), the domain following; the normal turns over. A freeform surface keeps its domain, as does a sweep along a freeform profile.
+    /// Reverse u (dir 0) or v (dir 1), which turns the normal over; a freeform domain stays.
     void reverse(int dir);
 
     // ═══════════════════════════════════════════════════════════════════════════
     // NURBS
     // ═══════════════════════════════════════════════════════════════════════════
-    /// The surface over its domain as a NURBS surface, made once: rational quadratic along an angle in arcs of at most a quarter turn with knots at their angles, degree 1 along a length in its own parameter.
+
+    /// The surface over its domain as a NURBS surface, made once.
     const NurbsSurface& nurbs() const;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // JSON
     // ═══════════════════════════════════════════════════════════════════════════
+
     /// Serialize to a JSON object.
     nlohmann::ordered_json jsondump() const;
 
@@ -181,6 +302,7 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Protobuf
     // ═══════════════════════════════════════════════════════════════════════════
+
     /// Convert to the protobuf message, kept as its kind.
     laika_proto::BRepSurface to_proto() const;
 
@@ -188,4 +310,4 @@ public:
     static Surface from_proto(const laika_proto::BRepSurface& proto);
 };
 
-} // namespace laika_cpp
+}

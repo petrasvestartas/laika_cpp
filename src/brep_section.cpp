@@ -453,7 +453,7 @@ bool excluded(const NurbsSurface& a, const NurbsSurface& b, double tolerance) {
 }
 
 bool projective_cv(const NurbsCurve& curve, int index,
-                   const surface_point_preimages::ProjectivePoint& point) {
+                   const std::array<double, 4>& point) {
     if (curve.dimension()!=3)
         return false;
     const double weight=curve.weight(index);
@@ -465,8 +465,8 @@ bool projective_cv(const NurbsCurve& curve, int index,
     return true;
 }
 
-bool same_projective(const surface_point_preimages::ProjectivePoint& a,
-                     const surface_point_preimages::ProjectivePoint& b) {
+bool same_projective(const std::array<double, 4>& a,
+                     const std::array<double, 4>& b) {
     for (int d=0;d<3;++d)
         if (!nurbs_coincidence::exact_products_equal(a[d],b[3],b[d],a[3]))
             return false;
@@ -878,7 +878,7 @@ const NurbsCurve& event_source(const BoundaryEvent& event,const BRep& a,const BR
     return owner.m_curves_3d[owner.m_edges[event.edge].curve_3d_index].nurbs();
 }
 
-bool exact_vertex(const Point& vertex,const surface_point_preimages::ProjectivePoint& witness) {
+bool exact_vertex(const Point& vertex,const std::array<double, 4>& witness) {
     if (!std::isfinite(witness[3]) || !(witness[3]>0))
         return false;
     for (int d=0;d<3;++d)
@@ -888,7 +888,7 @@ bool exact_vertex(const Point& vertex,const surface_point_preimages::ProjectiveP
     return true;
 }
 
-bool excludes_vertex_ball(const Point& vertex,const surface_point_preimages::ProjectivePoint& point,I radius) {
+bool excludes_vertex_ball(const Point& vertex,const std::array<double, 4>& point,I radius) {
     I lower;
     for (int d=0;d<3;++d) {
         const I gap=I(point[d])/I(point[3])-I(vertex[d]);
@@ -931,7 +931,7 @@ void degenerate_point_uses(FaceResult& result,const BRep& owner,int face,int ope
             constant.m_nurbsknot={pc.domain_start(),pc.domain_end()};
             for (int end=0;end<2;++end) {
                 const auto h=same?contact.exact_witness:
-                    surface_point_preimages::ProjectivePoint{vertex[0],vertex[1],vertex[2],1};
+                    std::array<double, 4>{vertex[0],vertex[1],vertex[2],1};
                 if (!constant.set_cv_4d(end,h[0],h[1],h[2],h[3]))
                     unresolved();
             }
