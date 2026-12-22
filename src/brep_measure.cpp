@@ -1,113 +1,250 @@
 #include "brep_measure.h"
 #include "brep_check.h"
-#include "brep_measure_polynomial.h"
 #include "brep_measure_plane.h"
+#include "brep_measure_polynomial.h"
 #include "nurbs_memo.h"
 #include "nurbsknot.h"
 #include <algorithm>
-#include <tuple>
-#include <map>
-#include <unordered_map>
-#include <memory>
-#include <cstdint>
-#include <bit>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <limits>
+#include <map>
+#include <memory>
+#include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace laika_cpp::brep_measure {
+
 namespace {
 
-constexpr std::array<double, 8> nodes = {0.09501250983763744, 0.2816035507792589,
-    0.4580167776572274, 0.6178762444026438, 0.7554044083550030, 0.8656312023878318,
-    0.9445750230732326, 0.9894009349916499};
-constexpr std::array<double, 8> weights = {0.1894506104550685, 0.1826034150449236,
-    0.1691565193950025, 0.1495959888165767, 0.1246289712555339, 0.0951585116824928,
-    0.06225352393864789, 0.02715245941175409};
-constexpr std::array<double, 4> coarse_nodes = {0.1834346424956498, 0.5255324099163290,
-    0.7966664774136267, 0.9602898564975363};
-constexpr std::array<double, 4> coarse_weights = {0.3626837833783620, 0.3137066458778873,
-    0.2223810344533745, 0.1012285362903763};
+// ═══════════════════════════════════════════════════════════════════════════
+// Quadrature tables and adaptive integrators
+// ═══════════════════════════════════════════════════════════════════════════
 
-// Kronrod rules of 15 and 21 points, nodes from the middle out, each with the weights of its embedded Gauss rule of 7 or 10 points, zero off that rule's nodes.
-constexpr std::array<double, 8> k15_nodes = {0.0, 0.20778495500789847, 0.40584515137739717, 0.58608723546769113,
-    0.74153118559939444, 0.86486442335976907, 0.94910791234275852, 0.99145537112081264};
-constexpr std::array<double, 8> k15_weights = {0.20948214108472783, 0.20443294007529889, 0.19035057806478541,
-    0.16900472663926790, 0.14065325971552592, 0.10479001032225018, 0.063092092629978553, 0.022935322010529225};
-constexpr std::array<double, 8> g7_weights = {0.41795918367346939, 0.0, 0.38183005050511894, 0.0, 0.27970539148927667, 0.0,
-    0.12948496616886969, 0.0};
-constexpr std::array<double, 11> k21_nodes = {0.0, 0.14887433898163121, 0.29439286270146020, 0.43339539412924719,
-    0.56275713466860468, 0.67940956829902441, 0.78081772658641690, 0.86506336668898451, 0.93015749135570823,
-    0.97390652851717172, 0.99565716302580808};
-constexpr std::array<double, 11> k21_weights = {0.14944555400291691, 0.14773910490133849, 0.14277593857706008,
-    0.13470921731147333, 0.12349197626206585, 0.10938715880229764, 0.093125454583697606, 0.075039674810919953,
-    0.054755896574351996, 0.032558162307964727, 0.011694638867371874};
-constexpr std::array<double, 11> g10_weights = {0.0, 0.29552422471475287, 0.0, 0.26926671930999636, 0.0,
-    0.21908636251598204, 0.0, 0.14945134915058059, 0.0, 0.066671344308688138, 0.0};
+constexpr std::array<double, 8> NODES = {
+    0.09501250983763744,
+    0.2816035507792589,
+    0.4580167776572274,
+    0.6178762444026438,
+    0.7554044083550030,
+    0.8656312023878318,
+    0.9445750230732326,
+    0.9894009349916499,
+};
 
-// Higher-order inner retry avoids bisecting smooth rational span integrals.
-constexpr std::array<double, 16> higher_nodes = {0.04830766568773831, 0.14447196158279649, 0.23928736225213706,
-    0.33186860228212767, 0.42135127613063533, 0.50689990893222936,
-    0.5877157572407623, 0.66304426693021523, 0.73218211874028971,
-    0.79448379596794239, 0.84936761373256997, 0.89632115576605209,
-    0.93490607593773967, 0.96476225558750639, 0.98561151154526838,
-    0.99726386184948157};
-constexpr std::array<double, 16> higher_weights = {0.096540088514727854, 0.095638720079274847, 0.093844399080804539,
-    0.091173878695763905, 0.087652093004403742, 0.083311924226946721,
-    0.078193895787070436, 0.072345794108848616, 0.065822222776361947,
-    0.058684093478535579, 0.050998059262376154, 0.042835898022226704,
-    0.034273862913021411, 0.025392065309262139, 0.016274394730905709,
-    0.0070186100094701363};
+constexpr std::array<double, 8> WEIGHTS = {
+    0.1894506104550685,
+    0.1826034150449236,
+    0.1691565193950025,
+    0.1495959888165767,
+    0.1246289712555339,
+    0.0951585116824928,
+    0.06225352393864789,
+    0.02715245941175409,
+};
 
-template<typename Function, size_t N>
-double gauss(const Function& function, double first, double last,
-             const std::array<double, N>& points, const std::array<double, N>& coefficients) {
-    const double middle = (first + last) * 0.5, half = (last - first) * 0.5;
+constexpr std::array<double, 4> COARSE_NODES = {
+    0.1834346424956498,
+    0.5255324099163290,
+    0.7966664774136267,
+    0.9602898564975363,
+};
+
+constexpr std::array<double, 4> COARSE_WEIGHTS = {
+    0.3626837833783620,
+    0.3137066458778873,
+    0.2223810344533745,
+    0.1012285362903763,
+};
+
+constexpr std::array<double, 8> K15_NODES = {
+    0.0,
+    0.20778495500789847,
+    0.40584515137739717,
+    0.58608723546769113,
+    0.74153118559939444,
+    0.86486442335976907,
+    0.94910791234275852,
+    0.99145537112081264,
+};
+
+constexpr std::array<double, 8> K15_WEIGHTS = {
+    0.20948214108472783,
+    0.20443294007529889,
+    0.19035057806478541,
+    0.16900472663926790,
+    0.14065325971552592,
+    0.10479001032225018,
+    0.063092092629978553,
+    0.022935322010529225,
+};
+
+constexpr std::array<double, 8> G7_WEIGHTS = {
+    0.41795918367346939,
+    0.0,
+    0.38183005050511894,
+    0.0,
+    0.27970539148927667,
+    0.0,
+    0.12948496616886969,
+    0.0,
+};
+
+constexpr std::array<double, 11> K21_NODES = {
+    0.0,
+    0.14887433898163121,
+    0.29439286270146020,
+    0.43339539412924719,
+    0.56275713466860468,
+    0.67940956829902441,
+    0.78081772658641690,
+    0.86506336668898451,
+    0.93015749135570823,
+    0.97390652851717172,
+    0.99565716302580808,
+};
+
+constexpr std::array<double, 11> K21_WEIGHTS = {
+    0.14944555400291691,
+    0.14773910490133849,
+    0.14277593857706008,
+    0.13470921731147333,
+    0.12349197626206585,
+    0.10938715880229764,
+    0.093125454583697606,
+    0.075039674810919953,
+    0.054755896574351996,
+    0.032558162307964727,
+    0.011694638867371874,
+};
+
+constexpr std::array<double, 11> G10_WEIGHTS = {
+    0.0,
+    0.29552422471475287,
+    0.0,
+    0.26926671930999636,
+    0.0,
+    0.21908636251598204,
+    0.0,
+    0.14945134915058059,
+    0.0,
+    0.066671344308688138,
+    0.0,
+};
+
+constexpr std::array<double, 16> HIGHER_NODES = {
+    0.04830766568773831,
+    0.14447196158279649,
+    0.23928736225213706,
+    0.33186860228212767,
+    0.42135127613063533,
+    0.50689990893222936,
+    0.5877157572407623,
+    0.66304426693021523,
+    0.73218211874028971,
+    0.79448379596794239,
+    0.84936761373256997,
+    0.89632115576605209,
+    0.93490607593773967,
+    0.96476225558750639,
+    0.98561151154526838,
+    0.99726386184948157,
+};
+
+constexpr std::array<double, 16> HIGHER_WEIGHTS = {
+    0.096540088514727854,
+    0.095638720079274847,
+    0.093844399080804539,
+    0.091173878695763905,
+    0.087652093004403742,
+    0.083311924226946721,
+    0.078193895787070436,
+    0.072345794108848616,
+    0.065822222776361947,
+    0.058684093478535579,
+    0.050998059262376154,
+    0.042835898022226704,
+    0.034273862913021411,
+    0.025392065309262139,
+    0.016274394730905709,
+    0.0070186100094701363,
+};
+
+constexpr size_t BUDGET = 5000000;
+constexpr int PATCH_ORDER = 16;
+
+/// Evaluate symmetric Gauss-Legendre quadrature rule of half-length N over [first, last].
+template <typename Function, size_t N>
+double gauss(
+    const Function& function,
+    double first,
+    double last,
+    const std::array<double, N>& points,
+    const std::array<double, N>& coefficients
+) {
+    const double middle = (first + last) * 0.5;
+    const double half = (last - first) * 0.5;
     double sum = 0.0;
     for (size_t i = 0; i < N; ++i) {
         const double below = function(middle - half * points[i]);
         const double above = function(middle + half * points[i]);
         sum += coefficients[i] * (below + above);
     }
+
     return half * sum;
 }
 
-/// A Kronrod sum and its embedded Gauss sum from the same values.
-template<typename Function, size_t N>
-std::array<double, 2> kronrod(const Function& function, double first, double last,
-    const std::array<double, N>& points, const std::array<double, N>& coefficients, const std::array<double, N>& embedded) {
-    const double middle = (first + last) * 0.5, half = (last - first) * 0.5;
+/// Evaluate paired Gauss-Kronrod and embedded Gauss sums over [first, last].
+template <typename Function, size_t N>
+std::array<double, 2> kronrod(
+    const Function& function,
+    double first,
+    double last,
+    const std::array<double, N>& points,
+    const std::array<double, N>& coefficients,
+    const std::array<double, N>& embedded
+) {
+    const double middle = (first + last) * 0.5;
+    const double half = (last - first) * 0.5;
     const double centre = function(middle);
     std::array<double, 2> sum = {coefficients[0] * centre, embedded[0] * centre};
     for (size_t i = 1; i < N; ++i) {
-        const double pair = function(middle - half * points[i]) + function(middle + half * points[i]);
+        const double pair =
+            function(middle - half * points[i]) + function(middle + half * points[i]);
         sum[0] += coefficients[i] * pair;
         sum[1] += embedded[i] * pair;
     }
+
     return {half * sum[0], half * sum[1]};
 }
 
-/// Quadrature work (Kronrod sums and polynomial coefficients) one volume may spend.
-constexpr size_t budget = 5000000;
-
+/// Quadrature and polynomial coefficient workload counters for one volume integration pass.
 struct Work {
-    size_t limit = budget;
-    size_t total = 0;
-    size_t inner = 0;
-    size_t outer = 0;
-    size_t polynomial_coefficients = 0;
-    size_t inner_subdivisions = 0;
-    size_t outer_subdivisions = 0;
-    int inner_depth = 0;
-    int outer_depth = 0;
+    size_t limit = BUDGET; // Maximum total work operations permitted.
+    size_t total = 0; // Total quadrature and polynomial operations charged.
+    size_t inner = 0; // Inner u-line quadrature evaluations charged.
+    size_t outer = 0; // Outer boundary quadrature evaluations charged.
+    size_t polynomial_coefficients = 0; // Bernstein coefficient operations charged.
+    size_t inner_subdivisions = 0; // Adaptive bisections along inner u-integrals.
+    size_t outer_subdivisions = 0; // Adaptive bisections along outer boundary curves.
+    int inner_depth = 0; // Maximum recursion depth reached on inner integrals.
+    int outer_depth = 0; // Maximum recursion depth reached on outer integrals.
 };
 
-/// A key of exact bits, hashed word by word (splitmix64).
+/// Splitmix64 hash functor over fixed-size arrays of exact 64-bit word keys.
 struct BitsHash {
-    template<std::size_t N>
+
+    /// Hash an N-word 64-bit key array into std::size_t.
+    template <std::size_t N>
     std::size_t operator()(const std::array<std::uint64_t, N>& key) const {
         std::uint64_t h = 0x9e3779b97f4a7c15ull;
         for (const std::uint64_t word : key) {
@@ -120,156 +257,334 @@ struct BitsHash {
     }
 };
 
-/// The quadrature sums of inner integrals by support, v and ends, kept across the passes of one volume: a pass at another tolerance decides on the sums an earlier pass found.
+/// Cross-pass memo of inner Kronrod sums, polynomial face primitives, and pcurve knot pieces.
 struct Sums {
-    std::unordered_map<std::array<std::uint64_t, 4>, std::array<double, 3>, BitsHash> found;
-    std::array<std::uint64_t, 2> line{}; // Support and v of the inner integrals now asked for.
-    std::map<int, std::pair<std::shared_ptr<const plane::Primitive>, double>> primitives; // Polynomial caches by face, with their gauge residuals.
-    std::map<std::pair<int, int>, std::vector<double>> pieces; // Integration pieces by pcurve and support.
+    std::unordered_map<
+        std::array<std::uint64_t, 4>,
+        std::array<double, 3>,
+        BitsHash
+    > found; // Cached inner Kronrod sums.
+    std::array<std::uint64_t, 2> line{}; // Active support index and bit-cast v coordinate.
+    std::map<int, std::pair<std::shared_ptr<const plane::Primitive>, double>> primitives; // Caches.
+    std::map<std::pair<int, int>, std::vector<double>> pieces; // Knot pieces by (pcurve, support).
 };
 
-template<typename Function>
-double integrate(const Function& function, double first, double last,
-                 double tolerance, Work& work, int depth = 0, bool inner = false, Sums* sums = nullptr) {
+/// Adaptively integrate function over [first, last] using Gauss-Kronrod rules and memoization.
+template <typename Function>
+double integrate(
+    const Function& function,
+    double first,
+    double last,
+    double tolerance,
+    Work& work,
+    int depth = 0,
+    bool inner = false,
+    Sums* sums = nullptr
+) {
     if (first == last)
         return 0.0;
-    ++(inner ? work.inner : work.outer);
-    int& maximum_depth = inner ? work.inner_depth : work.outer_depth;
-    maximum_depth = std::max(maximum_depth, depth);
-    if (++work.total > work.limit)
+
+    if (inner) {
+        ++work.inner;
+        work.inner_depth = std::max(work.inner_depth, depth);
+    } else {
+        ++work.outer;
+        work.outer_depth = std::max(work.outer_depth, depth);
+    }
+
+    ++work.total;
+    if (work.total > work.limit)
         throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
-    std::array<double, 3>* known = sums ? &sums->found.try_emplace({sums->line[0], sums->line[1], std::bit_cast<std::uint64_t>(first),
-        std::bit_cast<std::uint64_t>(last)}, std::array<double, 3>{NAN, NAN, NAN}).first->second : nullptr;
-    std::array<double, 2> pair;
-    if (known && !std::isnan((*known)[0]))
+
+    std::array<double, 3>* known = nullptr;
+    if (sums != nullptr) {
+        const std::array<std::uint64_t, 4> sum_key = {
+            sums->line[0],
+            sums->line[1],
+            std::bit_cast<std::uint64_t>(first),
+            std::bit_cast<std::uint64_t>(last),
+        };
+        const std::array<double, 3> empty_sum{NAN, NAN, NAN};
+        known = &sums->found.try_emplace(sum_key, empty_sum).first->second;
+    }
+
+    std::array<double, 2> pair{};
+    if (known != nullptr && !std::isnan((*known)[0])) {
         pair = {(*known)[0], (*known)[1]};
-    else
-        pair = inner ? kronrod(function, first, last, k21_nodes, k21_weights, g10_weights) : kronrod(function, first, last, k15_nodes, k15_weights, g7_weights);
-    if (known)
+    } else if (inner) {
+        pair = kronrod(
+            function,
+            first,
+            last,
+            K21_NODES,
+            K21_WEIGHTS,
+            G10_WEIGHTS
+        );
+    } else {
+        pair = kronrod(
+            function,
+            first,
+            last,
+            K15_NODES,
+            K15_WEIGHTS,
+            G7_WEIGHTS
+        );
+    }
+
+    if (known != nullptr)
         std::copy(pair.begin(), pair.end(), known->begin());
-    const double fine = pair[0], coarse = pair[1];
+
+    const double fine = pair[0];
+    const double coarse = pair[1];
     if (!std::isfinite(fine) || !std::isfinite(coarse))
         throw std::runtime_error("Native BRep volume encountered a nonfinite integrand");
     if (std::abs(fine - coarse) <= tolerance)
         return fine;
+
     if (inner) {
-        // This is an additional quadrature pass, not free work or a larger budget.
         ++work.inner;
-        if (++work.total > work.limit)
+        ++work.total;
+        if (work.total > work.limit)
             throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
-        const double higher = known && !std::isnan((*known)[2]) ? (*known)[2] : gauss(function, first, last, higher_nodes, higher_weights);
-        if (known)
+
+        double higher = 0.0;
+        if (known != nullptr && !std::isnan((*known)[2])) {
+            higher = (*known)[2];
+        } else {
+            higher = gauss(
+                function,
+                first,
+                last,
+                HIGHER_NODES,
+                HIGHER_WEIGHTS
+            );
+        }
+        if (known != nullptr)
             (*known)[2] = higher;
         if (!std::isfinite(higher))
             throw std::runtime_error("Native BRep volume encountered a nonfinite integrand");
         if (std::abs(higher - fine) <= tolerance)
             return higher;
     }
-    ++(inner ? work.inner_subdivisions : work.outer_subdivisions);
+
+    if (inner)
+        ++work.inner_subdivisions;
+    else
+        ++work.outer_subdivisions;
+
     const double middle = (first + last) * 0.5;
     if (depth >= 22 || middle == first || middle == last)
         throw std::runtime_error("Native BRep volume did not converge at the requested tolerance");
-    return integrate(function, first, middle, tolerance * 0.5, work, depth + 1, inner, sums) +
-        integrate(function, middle, last, tolerance * 0.5, work, depth + 1, inner, sums);
+
+    const double left = integrate(
+        function,
+        first,
+        middle,
+        tolerance * 0.5,
+        work,
+        depth + 1,
+        inner,
+        sums
+    );
+    const double right = integrate(
+        function,
+        middle,
+        last,
+        tolerance * 0.5,
+        work,
+        depth + 1,
+        inner,
+        sums
+    );
+    return left + right;
 }
 
-
-template<typename Function, size_t N>
+/// Evaluate symmetric interval-enclosed Gauss-Legendre rule of half-length N over [first, last].
+template <typename Function, size_t N>
 nurbs_interval::Interval enclosed_gauss(
-    const Function& function, double first, double last,
-    const std::array<double, N>& points, const std::array<double, N>& coefficients) {
-    const double middle = (first + last) * 0.5, half = (last - first) * 0.5;
+    const Function& function,
+    double first,
+    double last,
+    const std::array<double, N>& points,
+    const std::array<double, N>& coefficients
+) {
+    const double middle = (first + last) * 0.5;
+    const double half = (last - first) * 0.5;
     nurbs_interval::Interval sum;
     for (size_t i = 0; i < N; ++i) {
         const nurbs_interval::Interval above = function(middle + half * points[i]);
         const nurbs_interval::Interval below = function(middle - half * points[i]);
         sum = sum + nurbs_interval::Interval(coefficients[i]) * (below + above);
     }
+
     return nurbs_interval::Interval(half) * sum;
 }
 
-template<typename Function>
-double integrate_polynomial(const Function& function,
-    double first, double last, double tolerance, Work& work, int depth = 0) {
+/// Adaptively integrate interval-enclosed polynomial integrand over [first, last].
+template <typename Function>
+double integrate_polynomial(
+    const Function& function,
+    double first,
+    double last,
+    double tolerance,
+    Work& work,
+    int depth = 0
+) {
     if (first == last)
         return 0.0;
+
     ++work.outer;
     work.outer_depth = std::max(work.outer_depth, depth);
-    if (++work.total > work.limit)
+    ++work.total;
+    if (work.total > work.limit)
         throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
-    const nurbs_interval::Interval fine_box = enclosed_gauss(function, first, last, nodes, weights);
-    const nurbs_interval::Interval coarse_box = enclosed_gauss(function, first, last, coarse_nodes, coarse_weights);
+
+    const nurbs_interval::Interval fine_box = enclosed_gauss(
+        function,
+        first,
+        last,
+        NODES,
+        WEIGHTS
+    );
+    const nurbs_interval::Interval coarse_box = enclosed_gauss(
+        function,
+        first,
+        last,
+        COARSE_NODES,
+        COARSE_WEIGHTS
+    );
     if (!nurbs_interval::finite(fine_box) || !nurbs_interval::finite(coarse_box))
         throw std::runtime_error("Native BRep volume encountered a nonfinite integrand");
+
     const double fine = std::midpoint(fine_box.lo, fine_box.hi);
     if (polynomial::resolved(fine_box, coarse_box, tolerance))
         return fine;
+
     ++work.outer_subdivisions;
     const double middle = (first + last) * 0.5;
     if (depth >= 22 || middle == first || middle == last)
         throw std::runtime_error("Native BRep volume did not converge at the requested tolerance");
-    return integrate_polynomial(function, first, middle, tolerance * 0.5, work, depth + 1) +
-        integrate_polynomial(function, middle, last, tolerance * 0.5, work, depth + 1);
+
+    const double left = integrate_polynomial(
+        function,
+        first,
+        middle,
+        tolerance * 0.5,
+        work,
+        depth + 1
+    );
+    const double right = integrate_polynomial(
+        function,
+        middle,
+        last,
+        tolerance * 0.5,
+        work,
+        depth + 1
+    );
+    return left + right;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// Normalization frame and Bezier patch flux evaluator
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Control-point normalization frame centering and scaling solid coordinates to unit order.
 struct Frame {
-    Point origin;
-    double scale;
-    double reach;
+    Point origin; // Control-point bounding-box center.
+    double scale; // Control-point bounding-box diagonal length.
+    double reach; // Maximum control-point distance from the control-point mean.
 };
 
-/// The centre and diagonal of the control points' box, where faces two solids share sum alike, and the largest distance of a control
-/// point from their mean, which turns with the solid.
+/// Compute control-point normalization frame across all solid faces of brep.
 Frame frame(const BRep& brep) {
-    Point lo(std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity());
-    Point hi(-lo[0], -lo[1], -lo[2]);
+    const double inf = std::numeric_limits<double>::infinity();
+    Point lo(inf, inf, inf);
+    Point hi(-inf, -inf, -inf);
     std::vector<Point> points;
-    for (const BRepSolid& solid : brep.m_solids)
-        for (const BRepRef& shell : solid.shells)
+
+    for (const BRepSolid& solid : brep.m_solids) {
+        for (const BRepRef& shell : solid.shells) {
             for (const BRepRef& face : brep.m_shells[shell.index].faces) {
-                const NurbsSurface& surface = brep.m_surfaces[brep.m_faces[face.index].surface_index].nurbs();
-                for (int i = 0; i < surface.cv_count(0); ++i)
+                const NurbsSurface& surface =
+                    brep.m_surfaces[brep.m_faces[face.index].surface_index].nurbs();
+                for (int i = 0; i < surface.cv_count(0); ++i) {
                     for (int j = 0; j < surface.cv_count(1); ++j) {
-                        if (!(surface.weight(i, j) > 0.0))
-                            throw std::invalid_argument("Native BRep volume requires positive rational weights");
+                        if (!(surface.weight(i, j) > 0.0)) {
+                            throw std::invalid_argument(
+                                "Native BRep volume requires positive rational weights"
+                            );
+                        }
                         points.push_back(surface.get_cv(i, j));
                         for (int d = 0; d < 3; ++d) {
                             lo[d] = std::min(lo[d], points.back()[d]);
                             hi[d] = std::max(hi[d], points.back()[d]);
                         }
                     }
+                }
             }
+        }
+    }
+
     const double scale = lo.distance(hi);
     if (!std::isfinite(scale) || scale <= 0.0)
         throw std::runtime_error("Native BRep volume has degenerate bounds");
-    Point mean(0, 0, 0);
-    for (const Point& point : points)
+
+    Point mean(0.0, 0.0, 0.0);
+    for (const Point& point : points) {
         for (int d = 0; d < 3; ++d)
-            mean[d] += point[d] / points.size();
+            mean[d] += point[d] / static_cast<double>(points.size());
+    }
+
     double reach = 0.0;
     for (const Point& point : points)
         reach = std::max(reach, mean.distance(point));
+
     return {lo + (hi - lo) * 0.5, scale, reach};
 }
 
-NurbsSurface local_surface(const NurbsSurface& surface, const Frame& frame) {
+/// Transform surface homogeneous control points into normalized local frame coordinates.
+NurbsSurface local_surface(const NurbsSurface& surface, const Frame& bounds) {
     NurbsSurface result = surface;
-    for (int i = 0; i < surface.cv_count(0); ++i)
+    for (int i = 0; i < surface.cv_count(0); ++i) {
         for (int j = 0; j < surface.cv_count(1); ++j) {
-            double x, y, z, w;
-            surface.get_cv_4d(i, j, x, y, z, w);
-            result.set_cv_4d(i, j, std::fma(-frame.origin[0], w, x) / frame.scale,
-                std::fma(-frame.origin[1], w, y) / frame.scale,
-                std::fma(-frame.origin[2], w, z) / frame.scale, w);
+            double x = 0.0;
+            double y = 0.0;
+            double z = 0.0;
+            double w = 0.0;
+            const bool got = surface.get_cv_4d(
+                i,
+                j,
+                x,
+                y,
+                z,
+                w
+            );
+            const bool set =
+                got &&
+                result.set_cv_4d(
+                    i,
+                    j,
+                    std::fma(-bounds.origin[0], w, x) / bounds.scale,
+                    std::fma(-bounds.origin[1], w, y) / bounds.scale,
+                    std::fma(-bounds.origin[2], w, z) / bounds.scale,
+                    w
+                );
+            if (!set)
+                throw std::runtime_error("Native BRep volume could not transform surface control");
         }
+    }
+
     return result;
 }
 
-constexpr int patch_order = 16;
-
-/// Bernstein values and derivatives of the degree at s.
-inline void bernstein(int degree, double s, double* value, double* derivative) {
-    double lower[patch_order];
+/// Evaluate Bernstein basis polynomials and first derivatives of degree at s in [0, 1].
+inline void bernstein(
+    int degree,
+    double s,
+    double* value,
+    double* derivative
+) {
+    double lower[PATCH_ORDER] = {};
     lower[0] = 1.0;
     for (int k = 1; k < degree; ++k) {
         lower[k] = s * lower[k - 1];
@@ -277,22 +592,45 @@ inline void bernstein(int degree, double s, double* value, double* derivative) {
             lower[i] = (1.0 - s) * lower[i] + s * lower[i - 1];
         lower[0] = (1.0 - s) * lower[0];
     }
+
     for (int i = 0; i <= degree; ++i) {
-        const double before = i > 0 ? lower[i - 1] : 0.0;
-        const double here = i < degree ? lower[i] : 0.0;
+        double before = 0.0;
+        if (i > 0)
+            before = lower[i - 1];
+        double here = 0.0;
+        if (i < degree)
+            here = lower[i];
         value[i] = (1.0 - s) * here + s * before;
         derivative[i] = degree * (before - here);
     }
 }
 
-/// The rows of a Bezier patch of controls x y z w over cell, contracted along v at v: each row's point and its slope along v. Q above zero is the degree known at compile time.
+/// Contract homogeneous Bezier patch controls along v to produce u-curve rows and v-slopes.
 template <int Q>
-inline void patch_rows(const double* control, int degree_u, int degree_v, const std::array<double, 4>& cell, double v, double* rows, double* slopes) {
-    const int q = Q ? Q : degree_v;
-    double bv[patch_order], gv[patch_order];
-    bernstein(q, (v - cell[2]) / (cell[3] - cell[2]), bv, gv);
+inline void patch_rows(
+    const double* control,
+    int degree_u,
+    int degree_v,
+    const std::array<double, 4>& cell,
+    double v,
+    double* rows,
+    double* slopes
+) {
+    int q = degree_v;
+    if constexpr (Q != 0)
+        q = Q;
+
+    double bv[PATCH_ORDER] = {};
+    double gv[PATCH_ORDER] = {};
+    bernstein(
+        q,
+        (v - cell[2]) / (cell[3] - cell[2]),
+        bv,
+        gv
+    );
     for (int i = 0; i <= degree_u; ++i, rows += 4, slopes += 4) {
-        double row[4] = {0.0, 0.0, 0.0, 0.0}, slope[4] = {0.0, 0.0, 0.0, 0.0};
+        double row[4] = {0.0, 0.0, 0.0, 0.0};
+        double slope[4] = {0.0, 0.0, 0.0, 0.0};
         for (int j = 0; j <= q; ++j, control += 4) {
             for (int d = 0; d < 4; ++d)
                 row[d] += bv[j] * control[d];
@@ -304,221 +642,459 @@ inline void patch_rows(const double* control, int degree_u, int degree_v, const 
     }
 }
 
-/// r.n / 3 of the patch at (u, v) from its rows at v, the flux of the radial field; P above zero is the degree known at compile time. False where the weight vanishes.
+/// Evaluate radial flux r . (r_u x r_v) / 3 at u from pre-contracted v-rows and v-slopes.
 template <int P>
-inline bool patch_flux(const double* rows, const double* slopes, int degree_u, bool rational, const std::array<double, 4>& cell,
-    double u, double& flux) {
-    const int p = P ? P : degree_u;
-    const double du = cell[1] - cell[0], dv = cell[3] - cell[2];
-    double bu[patch_order], gu[patch_order];
-    bernstein(p, (u - cell[0]) / du, bu, gu);
-    double point[4] = {0.0, 0.0, 0.0, 0.0}, along_u[4] = {0.0, 0.0, 0.0, 0.0}, along_v[4] = {0.0, 0.0, 0.0, 0.0};
-    for (int i = 0; i <= p; ++i, rows += 4, slopes += 4)
+inline bool patch_flux(
+    const double* rows,
+    const double* slopes,
+    int degree_u,
+    bool rational,
+    const std::array<double, 4>& cell,
+    double u,
+    double& flux
+) {
+    int p = degree_u;
+    if constexpr (P != 0)
+        p = P;
+
+    const double du = cell[1] - cell[0];
+    const double dv = cell[3] - cell[2];
+    double bu[PATCH_ORDER] = {};
+    double gu[PATCH_ORDER] = {};
+    bernstein(
+        p,
+        (u - cell[0]) / du,
+        bu,
+        gu
+    );
+
+    double point[4] = {0.0, 0.0, 0.0, 0.0};
+    double along_u[4] = {0.0, 0.0, 0.0, 0.0};
+    double along_v[4] = {0.0, 0.0, 0.0, 0.0};
+    for (int i = 0; i <= p; ++i, rows += 4, slopes += 4) {
         for (int d = 0; d < 4; ++d) {
             point[d] += bu[i] * rows[d];
             along_u[d] += gu[i] * rows[d];
             along_v[d] += bu[i] * slopes[d];
         }
+    }
+
     if (!rational) {
         point[3] = 1.0;
-        along_u[3] = along_v[3] = 0.0;
+        along_u[3] = 0.0;
+        along_v[3] = 0.0;
     }
+
     const double w = point[3];
     if (w == 0.0)
         return false;
-    double r[3], ru[3], rv[3];
+
+    double r[3] = {};
+    double ru[3] = {};
+    double rv[3] = {};
     for (int d = 0; d < 3; ++d) {
         r[d] = point[d] / w;
         ru[d] = (along_u[d] - r[d] * along_u[3]) / w;
         rv[d] = (along_v[d] - r[d] * along_v[3]) / w;
     }
-    flux = (r[0] * (ru[1] * rv[2] - ru[2] * rv[1]) + r[1] * (ru[2] * rv[0] - ru[0] * rv[2]) + r[2] * (ru[0] * rv[1] - ru[1] * rv[0]))
-        / (3.0 * du * dv);
+
+    const double triple =
+        r[0] * (ru[1] * rv[2] - ru[2] * rv[1]) +
+        r[1] * (ru[2] * rv[0] - ru[0] * rv[2]) +
+        r[2] * (ru[0] * rv[1] - ru[1] * rv[0]);
+    flux = triple / (3.0 * du * dv);
     return true;
 }
 
+/// Cached Bezier control patch and domain sides for one surface knot cell.
+struct SurfaceCell {
+    bool entered = false; // True once span validity and bounds have been inspected.
+    bool usable = false; // True when local span NURBS surface is valid.
+    std::array<double, 4> sides{}; // Cell parameter rectangle {u0, u1, v0, v1}.
+    std::vector<double> patch; // Flattened homogeneous Bezier controls (x, y, z, w).
+};
+
+/// Fast span-cached radial flux evaluator over a 3D NURBS surface.
 struct SurfaceEvaluator {
-    /// One knot cell: its sides {u0, u1, v0, v1} and, where the orders allow, its Bezier controls x y z w.
-    struct Cell {
-        bool entered = false;
-        bool usable = false;
-        std::array<double, 4> sides{};
-        std::vector<double> patch;
-    };
+    const NurbsSurface& surface; // Source normalized NURBS surface.
+    NurbsSurface local; // Single-span scratch surface for fallback jet evaluation.
+    std::array<int, 2> active{-1, -1}; // Currently loaded knot-span index pair.
+    std::array<std::vector<double>, 2> knots; // Distinct span knot vectors along u and v.
+    std::vector<SurfaceCell> cells; // Per-span Bezier patch cache table.
+    const SurfaceCell* cell = nullptr; // Pointer to currently active span cell.
+    const SurfaceCell* rows_cell = nullptr; // Cell corresponding to cached v-contracted rows.
+    double rows_v = 0.0; // Parameter v at which rows and slopes were contracted.
+    std::array<double, 4 * PATCH_ORDER> rows{}; // Cached v-contracted homogeneous row points.
+    std::array<double, 4 * PATCH_ORDER> slopes{}; // Cached v-contracted homogeneous v-derivatives.
 
-    const NurbsSurface& surface;
-    NurbsSurface local;
-    std::array<int, 2> active{-1, -1};
-    std::array<std::vector<double>, 2> knots;
-    std::vector<Cell> cells;
-    const Cell* cell = nullptr;
-    const Cell* rows_cell = nullptr;
-    double rows_v = 0.0;
-    std::array<double, 4 * patch_order> rows{}, slopes{};
-
+    /// Construct span-cached surface evaluator for 3D NURBS surface source.
     explicit SurfaceEvaluator(const NurbsSurface& source)
-        : surface(source), local(3, source.is_rational(), source.order(0), source.order(1), source.order(0), source.order(1)),
+        : surface(source),
+          local(
+              3,
+              source.is_rational(),
+              source.order(0),
+              source.order(1),
+              source.order(0),
+              source.order(1)
+          ),
           knots{source.get_span_vector(0), source.get_span_vector(1)} {
         if (!source.is_valid() || source.dimension() != 3)
-            throw std::runtime_error("Native BRep volume requires a valid three-dimensional support");
-        cells.resize((source.cv_count(0) - source.order(0) + 1) * (source.cv_count(1) - source.order(1) + 1));
+            throw std::runtime_error(
+                "Native BRep volume requires a valid three-dimensional support"
+            );
+        const int spans_u = source.cv_count(0) - source.order(0) + 1;
+        const int spans_v = source.cv_count(1) - source.order(1) + 1;
+        cells.resize(static_cast<size_t>(spans_u * spans_v));
     }
 
-    /// Copy the active span into local, the surface jet evaluates.
+    /// Copy active span knots and control points from surface into local scratch surface.
     void load() {
-        for (int dir = 0; dir < 2; ++dir)
-            std::copy_n(surface.m_nurbsknot[dir].begin() + active[dir], local.m_nurbsknot[dir].size(), local.m_nurbsknot[dir].begin());
-        for (int i = 0; i < local.cv_count(0); ++i)
-            for (int j = 0; j < local.cv_count(1); ++j)
-                std::copy_n(surface.cv(active[0] + i, active[1] + j), surface.cv_size(), local.cv(i, j));
+        for (int dir = 0; dir < 2; ++dir) {
+            std::copy_n(
+                surface.m_nurbsknot[dir].begin() + active[static_cast<size_t>(dir)],
+                local.m_nurbsknot[dir].size(),
+                local.m_nurbsknot[dir].begin()
+            );
+        }
+        for (int i = 0; i < local.cv_count(0); ++i) {
+            for (int j = 0; j < local.cv_count(1); ++j) {
+                std::copy_n(
+                    surface.cv(active[0] + i, active[1] + j),
+                    surface.cv_size(),
+                    local.cv(i, j)
+                );
+            }
+        }
     }
 
+    /// Activate knot span and populate its Bezier control patch on first visit.
     void enter(const std::array<int, 2>& span) {
         active = span;
-        Cell& entered = cells[span[0] * (surface.cv_count(1) - surface.order(1) + 1) + span[1]];
+        const int stride_v = surface.cv_count(1) - surface.order(1) + 1;
+        SurfaceCell& entered = cells[static_cast<size_t>(span[0] * stride_v + span[1])];
         cell = &entered;
         if (!entered.patch.empty())
             return;
+
         load();
         if (entered.entered)
             return;
-        // Checked where the span is first copied in; nothing else writes local.
+
         entered.entered = true;
         entered.usable = local.is_valid();
         if (!entered.usable)
             return;
+
         for (int dir = 0; dir < 2; ++dir) {
-            entered.sides[2 * dir] = local.m_nurbsknot[dir][local.order(dir) - 2];
-            entered.sides[2 * dir + 1] = local.m_nurbsknot[dir][local.order(dir) - 1];
+            const size_t base = static_cast<size_t>(2 * dir);
+            entered.sides[base] =
+                local.m_nurbsknot[dir][static_cast<size_t>(local.order(dir) - 2)];
+            entered.sides[base + 1] =
+                local.m_nurbsknot[dir][static_cast<size_t>(local.order(dir) - 1)];
         }
-        if (local.order(0) > patch_order || local.order(1) > patch_order)
+        if (local.order(0) > PATCH_ORDER || local.order(1) > PATCH_ORDER)
             return;
-        // The controls come as enclosures a few roundings wide, or as the controls themselves where the span is a Bezier patch already.
-        for (const nurbs_interval::Homogeneous& control : nurbs_interval::surface_controls(local, entered.sides, {0, 0, 0}))
+
+        const std::vector<nurbs_interval::Homogeneous> controls =
+            nurbs_interval::surface_controls(local, entered.sides, {0.0, 0.0, 0.0});
+        for (const nurbs_interval::Homogeneous& control : controls) {
             for (const nurbs_interval::Interval& value : control)
                 entered.patch.push_back(std::midpoint(value.lo, value.hi));
+        }
     }
 
+    /// Evaluate radial flux integrand r . (r_u x r_v) / 3 at surface parameters (u, v).
     double integrand(double u, double v) {
-        // Strictly inside the active cell the span search would return it again.
-        if (!(cell && cell->usable && u > cell->sides[0] && u < cell->sides[1] && v > cell->sides[2] && v < cell->sides[3])) {
+        const bool inside_active =
+            cell != nullptr &&
+            cell->usable &&
+            u > cell->sides[0] &&
+            u < cell->sides[1] &&
+            v > cell->sides[2] &&
+            v < cell->sides[3];
+        if (!inside_active) {
             const std::array<int, 2> span = {
-                nurbsknot::find_span(surface.order(0), surface.cv_count(0), surface.m_nurbsknot[0], u),
-                nurbsknot::find_span(surface.order(1), surface.cv_count(1), surface.m_nurbsknot[1], v)
+                nurbsknot::find_span(
+                    surface.order(0),
+                    surface.cv_count(0),
+                    surface.m_nurbsknot[0],
+                    u
+                ),
+                nurbsknot::find_span(
+                    surface.order(1),
+                    surface.cv_count(1),
+                    surface.m_nurbsknot[1],
+                    v
+                ),
             };
             if (span != active)
                 enter(span);
         }
-        // One global divergence-one field, (r - anchor) / 3, for every face and path.
+
         if (!cell->patch.empty()) {
-            const int p = surface.m_order[0] - 1, q = surface.m_order[1] - 1;
-            // An inner integral runs along u at one v: the rows at that v serve all its points.
-            if (cell != rows_cell || std::bit_cast<std::uint64_t>(v) != std::bit_cast<std::uint64_t>(rows_v)) {
-                (q == 2 ? patch_rows<2> : q == 1 ? patch_rows<1> : patch_rows<0>)(cell->patch.data(), p, q, cell->sides, v, rows.data(), slopes.data());
+            const int p = surface.m_order[0] - 1;
+            const int q = surface.m_order[1] - 1;
+            if (cell != rows_cell ||
+                std::bit_cast<std::uint64_t>(v) != std::bit_cast<std::uint64_t>(rows_v)) {
+                if (q == 2) {
+                    patch_rows<2>(
+                        cell->patch.data(),
+                        p,
+                        q,
+                        cell->sides,
+                        v,
+                        rows.data(),
+                        slopes.data()
+                    );
+                } else if (q == 1) {
+                    patch_rows<1>(
+                        cell->patch.data(),
+                        p,
+                        q,
+                        cell->sides,
+                        v,
+                        rows.data(),
+                        slopes.data()
+                    );
+                } else {
+                    patch_rows<0>(
+                        cell->patch.data(),
+                        p,
+                        q,
+                        cell->sides,
+                        v,
+                        rows.data(),
+                        slopes.data()
+                    );
+                }
                 rows_cell = cell;
                 rows_v = v;
             }
-            double flux;
-            if ((p == 2 ? patch_flux<2> : p == 1 ? patch_flux<1> : patch_flux<0>)(rows.data(), slopes.data(), p, surface.m_is_rat, cell->sides, u, flux))
+
+            double flux = 0.0;
+            bool flux_ok = false;
+            if (p == 2) {
+                flux_ok = patch_flux<2>(
+                    rows.data(),
+                    slopes.data(),
+                    p,
+                    surface.m_is_rat,
+                    cell->sides,
+                    u,
+                    flux
+                );
+            } else if (p == 1) {
+                flux_ok = patch_flux<1>(
+                    rows.data(),
+                    slopes.data(),
+                    p,
+                    surface.m_is_rat,
+                    cell->sides,
+                    u,
+                    flux
+                );
+            } else {
+                flux_ok = patch_flux<0>(
+                    rows.data(),
+                    slopes.data(),
+                    p,
+                    surface.m_is_rat,
+                    cell->sides,
+                    u,
+                    flux
+                );
+            }
+            if (flux_ok)
                 return flux;
             load();
         }
-        std::array<xyz, 6> derivatives;
-        if (!cell->usable || !local.jet(u, v, 1, derivatives))
+
+        std::array<xyz, 6> derivatives{};
+        if (!cell->usable || !local.jet(
+                u,
+                v,
+                1,
+                derivatives
+            ))
             throw std::runtime_error("Native BRep volume could not evaluate a local surface span");
+
         return derivatives[0].dot(derivatives[2].cross(derivatives[1])) / 3.0;
     }
 };
 
-// One immutable BRep/frame and one sum_volume pass own this memo. Raw support
-// identity and exact argument bits avoid approximate geometry/key equivalence.
-using PrimitiveKey = std::array<std::uint64_t, 5>;
-using PrimitiveMemo = std::unordered_map<PrimitiveKey, double, BitsHash>;
+// ═══════════════════════════════════════════════════════════════════════════
+// Face volume integration
+// ═══════════════════════════════════════════════════════════════════════════
 
-/// The inner integral along u at v from first, the face's anchor: any constant anchor gives one flux around a closed loop, and the
-/// lowest u of the face keeps the integral to the face's own width.
-double primitive(SurfaceEvaluator& surface, double u, double v, double tolerance, Work& work,
-    int support, double first, PrimitiveMemo& memo, Sums& sums) {
-    const bool cacheable = support >= 0 && std::isfinite(u) && std::isfinite(v)
-        && std::isfinite(tolerance) && tolerance > 0;
-    PrimitiveKey key{};
+/// Functor evaluating SurfaceEvaluator::integrand along u at fixed parameter v.
+struct InnerSurfaceIntegrand {
+    SurfaceEvaluator* surface = nullptr; // Active span-cached surface evaluator.
+    double v = 0.0; // Fixed v coordinate of the inner integral.
+
+    /// Evaluate surface radial flux at (parameter, v).
+    double operator()(double parameter) const {
+        return surface->integrand(parameter, v);
+    }
+};
+
+/// Integrate surface radial flux along u from anchor first to u at fixed v with memoization.
+double primitive(
+    SurfaceEvaluator& surface,
+    double u,
+    double v,
+    double tolerance,
+    Work& work,
+    int support,
+    double first,
+    std::unordered_map<std::array<std::uint64_t, 5>, double, BitsHash>& memo,
+    Sums& sums
+) {
+    const bool cacheable =
+        support >= 0 &&
+        std::isfinite(u) &&
+        std::isfinite(v) &&
+        std::isfinite(tolerance) &&
+        tolerance > 0.0;
+    std::array<std::uint64_t, 5> key{};
     if (cacheable) {
-        key = {static_cast<std::uint64_t>(support), std::bit_cast<std::uint64_t>(first), std::bit_cast<std::uint64_t>(u), std::bit_cast<std::uint64_t>(v),
-            std::bit_cast<std::uint64_t>(tolerance)};
-        const auto found = memo.find(key);
+        key = {
+            static_cast<std::uint64_t>(support),
+            std::bit_cast<std::uint64_t>(first),
+            std::bit_cast<std::uint64_t>(u),
+            std::bit_cast<std::uint64_t>(v),
+            std::bit_cast<std::uint64_t>(tolerance),
+        };
+        const std::unordered_map<
+            std::array<std::uint64_t, 5>,
+            double,
+            BitsHash
+        >::const_iterator found = memo.find(key);
         if (found != memo.end())
             return found->second;
     }
+
     const size_t before = work.inner;
     const std::vector<double>& knots = surface.knots[0];
     sums.line = {static_cast<std::uint64_t>(support), std::bit_cast<std::uint64_t>(v)};
-    const double lo = std::min(first, u), hi = std::max(first, u);
+    const double lo = std::min(first, u);
+    const double hi = std::max(first, u);
     double value = 0.0;
-    for (size_t i = 1; i < knots.size() && knots[i - 1] < hi; ++i)
-        if (knots[i] > lo)
-            value += integrate([&](double parameter) { return surface.integrand(parameter, v); },
-                std::max(lo, knots[i - 1]), std::min(hi, knots[i]), tolerance / knots.size(), work, 0, true, cacheable ? &sums : nullptr);
-    value = u < first ? -value : value;
-    // Every stored miss performed charged inner work. Thus memo size is bounded
-    // by the unchanged work budget; zero-width/no-work requests are not stored.
+    Sums* sums_ptr = nullptr;
+    if (cacheable)
+        sums_ptr = &sums;
+
+    const InnerSurfaceIntegrand inner_fn{&surface, v};
+    for (size_t i = 1; i < knots.size() && knots[i - 1] < hi; ++i) {
+        if (knots[i] > lo) {
+            value += integrate(
+                inner_fn,
+                std::max(lo, knots[i - 1]),
+                std::min(hi, knots[i]),
+                tolerance / static_cast<double>(knots.size()),
+                work,
+                0,
+                true,
+                sums_ptr
+            );
+        }
+    }
+
+    if (u < first)
+        value = -value;
     if (cacheable && work.inner != before && std::isfinite(value))
         memo.emplace(key, value);
+
     return value;
 }
 
-/// The pcurve's knots and where it crosses a knot line of the surface, its integrand bending there: a straight pcurve's v crossings in
-/// closed form (and its u crossings where asked), a curved one's u and v crossings bisected to the last bit from sign changes between samples of each span.
-std::vector<double> boundary_parameters(const NurbsCurve& curve, const std::array<std::vector<double>, 2>& surface_knots, bool across_u = false) {
+/// Collect pcurve span knots and parameter crossings with surface knot lines.
+std::vector<double> boundary_parameters(
+    const NurbsCurve& curve,
+    const std::array<std::vector<double>, 2>& surface_knots,
+    bool across_u = false
+) {
     std::vector<double> parameters = curve.get_span_vector();
     if (curve.degree() != 1 || curve.cv_count() != 2) {
         const std::vector<double> spans = parameters;
-        for (size_t i = 1; i < spans.size(); ++i)
+        for (size_t i = 1; i < spans.size(); ++i) {
             for (int k = 0; k < 16; ++k) {
-                const double a = spans[i - 1] + (spans[i] - spans[i - 1]) * k / 16, b = k == 15 ? spans[i] : spans[i - 1] + (spans[i] - spans[i - 1]) * (k + 1) / 16;
-                const Point pa = curve.point_at(a), pb = curve.point_at(b);
-                const Point before = curve.point_at(spans[i - 1] + (spans[i] - spans[i - 1]) * (k - 1) / 16);
+                const double a = spans[i - 1] + (spans[i] - spans[i - 1]) * k / 16.0;
+                double b = spans[i - 1] + (spans[i] - spans[i - 1]) * (k + 1) / 16.0;
+                if (k == 15)
+                    b = spans[i];
+                const Point pa = curve.point_at(a);
+                const Point pb = curve.point_at(b);
+                const Point before =
+                    curve.point_at(spans[i - 1] + (spans[i] - spans[i - 1]) * (k - 1) / 16.0);
                 for (int d = 0; d < 2; ++d) {
-                    // A sample right on a knot line the curve crosses there is the crossing: the strict bounds below miss it on both sides.
-                    if (k > 0 && (before[d] - pa[d]) * (pb[d] - pa[d]) < 0.0 && std::binary_search(surface_knots[d].begin(), surface_knots[d].end(), pa[d]))
+                    const std::vector<double>& sknots = surface_knots[static_cast<size_t>(d)];
+                    if (k > 0 &&
+                        (before[d] - pa[d]) * (pb[d] - pa[d]) < 0.0 &&
+                        std::binary_search(sknots.begin(), sknots.end(), pa[d]))
                         parameters.push_back(a);
-                    for (auto knot_at = std::upper_bound(surface_knots[d].begin(), surface_knots[d].end(), std::min(pa[d], pb[d]));
-                         knot_at != surface_knots[d].end() && *knot_at < std::max(pa[d], pb[d]); ++knot_at) {
+
+                    for (std::vector<double>::const_iterator knot_at = std::upper_bound(
+                             sknots.begin(),
+                             sknots.end(),
+                             std::min(pa[d], pb[d])
+                         );
+                         knot_at != sknots.end() && *knot_at < std::max(pa[d], pb[d]);
+                         ++knot_at) {
                         const double knot = *knot_at;
-                        double lo = a, hi = b;
-                        for (double middle = 0.5 * (lo + hi); middle > lo && middle < hi; middle = 0.5 * (lo + hi))
-                            ((curve.point_at(middle)[d] - knot) * (pa[d] - knot) > 0.0 ? lo : hi) = middle;
+                        double lo = a;
+                        double hi = b;
+                        for (int step = 0; step < 128; ++step) {
+                            const double middle = 0.5 * (lo + hi);
+                            if (!(middle > lo && middle < hi))
+                                break;
+                            if ((curve.point_at(middle)[d] - knot) * (pa[d] - knot) > 0.0)
+                                lo = middle;
+                            else
+                                hi = middle;
+                        }
                         parameters.push_back(hi);
                     }
                 }
             }
+        }
         std::sort(parameters.begin(), parameters.end());
         parameters.erase(std::unique(parameters.begin(), parameters.end()), parameters.end());
         return parameters;
     }
+
     const double scale = std::max(curve.weight(0), curve.weight(1));
     const double first_weight = curve.weight(0) / scale;
     const double last_weight = curve.weight(1) / scale;
-    if (!(first_weight > 0) || !(last_weight > 0) || !std::isfinite(scale))
+    if (!(first_weight > 0.0) || !(last_weight > 0.0) || !std::isfinite(scale))
         throw std::invalid_argument("Native BRep volume requires positive finite pcurve weights");
-    for (int d = across_u ? 0 : 1; d < 2; ++d) {
+
+    int first_axis = 1;
+    if (across_u)
+        first_axis = 0;
+    for (int d = first_axis; d < 2; ++d) {
         const double first = curve.get_cv(0)[d];
         const double last = curve.get_cv(1)[d];
-        for (double knot : surface_knots[d]) {
+        for (double knot : surface_knots[static_cast<size_t>(d)]) {
             if (knot <= std::min(first, last) || knot >= std::max(first, last))
                 continue;
+
             const double a = first_weight * (first - knot);
             const double b = last_weight * (last - knot);
             const double fraction = -a / (b - a);
-            const double parameter = curve.domain_start() + fraction * (curve.domain_end() - curve.domain_start());
+            const double parameter =
+                curve.domain_start() + fraction * (curve.domain_end() - curve.domain_start());
             if (parameter > curve.domain_start() && parameter < curve.domain_end())
                 parameters.push_back(parameter);
         }
     }
+
     std::sort(parameters.begin(), parameters.end());
     parameters.erase(std::unique(parameters.begin(), parameters.end()), parameters.end());
     return parameters;
 }
 
+/// Return corner index in [0, 3] when UV point coincides with a surface domain corner, else -1.
 int rectangle_corner(const Point& point, const NurbsSurface& surface) {
     const std::pair<double, double> u = surface.domain(0);
     const std::pair<double, double> v = surface.domain(1);
@@ -530,315 +1106,688 @@ int rectangle_corner(const Point& point, const NurbsSurface& surface) {
         return 2;
     if (point[0] == u.first && point[1] == v.second)
         return 3;
+
     return -1;
 }
 
+/// Return +1 or -1 when face is bounded by the exact UV rectangle of surface, else 0.
 int rectangle_orientation(const BRep& brep, int face, const NurbsSurface& surface) {
     const BRepFace& boundary = brep.m_faces[face];
     if (boundary.wires.size() != 1)
         return 0;
+
     const std::vector<BRepRef> edges = brep.wire_edges(boundary.wires[0]);
     if (edges.size() != 4)
         return 0;
+
     int orientation = 0;
     unsigned int corners = 0;
     for (const BRepRef& edge : edges) {
-        if (edge.orientation != BRepOrientation::Forward && edge.orientation != BRepOrientation::Reversed)
+        if (edge.orientation != BRepOrientation::Forward &&
+            edge.orientation != BRepOrientation::Reversed)
             return 0;
+
         const int index = brep.pcurve_index(edge.index, face, edge.orientation);
         if (index < 0)
             return 0;
+
         const NurbsCurve& curve = brep.m_curves_2d[index].nurbs();
-        if (curve.degree() != 1 || curve.cv_count() != 2 || !(curve.weight(0) > 0) || !(curve.weight(1) > 0))
+        if (curve.degree() != 1 ||
+            curve.cv_count() != 2 ||
+            !(curve.weight(0) > 0.0) ||
+            !(curve.weight(1) > 0.0))
             return 0;
-        const bool reverse = edge.orientation == BRepOrientation::Reversed;
-        const int first = rectangle_corner(curve.get_cv(reverse ? 1 : 0), surface);
-        const int last = rectangle_corner(curve.get_cv(reverse ? 0 : 1), surface);
-        if (first < 0 || last < 0 || (corners & (1u << first)))
+
+        int cv_start = 0;
+        int cv_end = 1;
+        if (edge.orientation == BRepOrientation::Reversed) {
+            cv_start = 1;
+            cv_end = 0;
+        }
+        const int first = rectangle_corner(curve.get_cv(cv_start), surface);
+        const int last = rectangle_corner(curve.get_cv(cv_end), surface);
+        if (first < 0 || last < 0 || (corners & (1u << first)) != 0)
             return 0;
-        const int sign = last == (first + 1) % 4 ? 1 : (last == (first + 3) % 4 ? -1 : 0);
-        if (!sign || (orientation && sign != orientation))
+
+        int sign = 0;
+        if (last == (first + 1) % 4)
+            sign = 1;
+        else if (last == (first + 3) % 4)
+            sign = -1;
+        if (sign == 0 || (orientation != 0 && sign != orientation))
             return 0;
+
         orientation = sign;
         corners |= 1u << first;
     }
-    return corners == 15 ? orientation : 0;
+
+    if (corners == 15u)
+        return orientation;
+
+    return 0;
 }
 
+/// Evaluate Legendre polynomial P_degree(parameter) and its derivative.
 std::pair<double, double> legendre(int degree, double parameter) {
-    double previous = 1;
+    double previous = 1.0;
     double value = parameter;
     for (int i = 2; i <= degree; ++i) {
         const double next = ((2 * i - 1) * parameter * value - (i - 1) * previous) / i;
         previous = value;
         value = next;
     }
-    return {value, degree * (parameter * value - previous) / (parameter * parameter - 1)};
+
+    return {value, degree * (parameter * value - previous) / (parameter * parameter - 1.0)};
 }
 
+/// Build exact Gauss-Legendre rule of order ceil((3 * degree + 1) / 2) for polynomial volume.
 std::vector<std::pair<double, double>> polynomial_rule(int degree) {
     const int count = (3 * degree + 1) / 2;
-    std::vector<std::pair<double, double>> result(count);
+    std::vector<std::pair<double, double>> result(static_cast<size_t>(count));
     for (int i = 0; i < (count + 1) / 2; ++i) {
-        double point = std::cos(Tolerance::PI * (i + 0.75) / (count + 0.5));
+        double point = std::cos(std::numbers::pi * (i + 0.75) / (count + 0.5));
         bool converged = false;
         for (int step = 0; step < 24; ++step) {
             const std::pair<double, double> value = legendre(count, point);
             const double change = value.first / value.second;
             point -= change;
-            if (std::abs(change) <= 4 * std::numeric_limits<double>::epsilon()) {
+            if (std::abs(change) <= 4.0 * std::numeric_limits<double>::epsilon()) {
                 converged = true;
                 break;
             }
         }
         if (!converged)
             throw std::runtime_error("Native BRep polynomial quadrature rule did not converge");
+
         const double derivative = legendre(count, point).second;
-        const double weight = 2 / ((1 - point * point) * derivative * derivative);
-        result[i] = {-point, weight};
-        result[count - 1 - i] = {point, weight};
+        const double weight = 2.0 / ((1.0 - point * point) * derivative * derivative);
+        result[static_cast<size_t>(i)] = {-point, weight};
+        result[static_cast<size_t>(count - 1 - i)] = {point, weight};
     }
+
     return result;
 }
 
+/// Integrate untrimmed polynomial surface volume exactly across all knot cells with Kahan sum.
 double polynomial_volume(SurfaceEvaluator& surface, int orientation, Work& work) {
-    const std::vector<std::pair<double, double>> u_rule = polynomial_rule(surface.surface.degree(0));
-    const std::vector<std::pair<double, double>> v_rule = polynomial_rule(surface.surface.degree(1));
+    const std::vector<std::pair<double, double>> u_rule =
+        polynomial_rule(surface.surface.degree(0));
+    const std::vector<std::pair<double, double>> v_rule =
+        polynomial_rule(surface.surface.degree(1));
     const std::vector<double>& u = surface.knots[0];
     const std::vector<double>& v = surface.knots[1];
-    double value = 0;
-    double compensation = 0;
-    for (size_t i = 1; i < u.size(); ++i)
+    double value = 0.0;
+    double compensation = 0.0;
+
+    for (size_t i = 1; i < u.size(); ++i) {
         for (size_t j = 1; j < v.size(); ++j) {
-            if (++work.total > work.limit)
+            ++work.total;
+            if (work.total > work.limit)
                 throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
+
             const double du = (u[i] - u[i - 1]) * 0.5;
             const double dv = (v[j] - v[j - 1]) * 0.5;
             const double um = u[i - 1] + du;
             const double vm = v[j - 1] + dv;
-            double cell = 0;
-            for (const std::pair<double, double>& a : u_rule)
-                for (const std::pair<double, double>& b : v_rule)
-                    cell += a.second * b.second * surface.integrand(um + du * a.first, vm + dv * b.first);
+            double cell = 0.0;
+            for (const std::pair<double, double>& a : u_rule) {
+                for (const std::pair<double, double>& b : v_rule) {
+                    const double f_val =
+                        surface.integrand(um + du * a.first, vm + dv * b.first);
+                    cell += a.second * b.second * f_val;
+                }
+            }
             const double contribution = du * dv * cell - compensation;
             const double next = value + contribution;
             compensation = (next - value) - contribution;
             value = next;
         }
+    }
+
     return orientation * value;
 }
 
-/// The edges of a wire that bound its face: internal and external ones only lie in it (BRepGProp_Domain).
+/// Return wire edge uses excluding non-bounding Internal and External embedded edges.
 std::vector<BRepRef> bounding_edges(const BRep& brep, const BRepRef& wire) {
-    std::vector<BRepRef> edges = brep.wire_edges(wire);
-    std::erase_if(edges, [](const BRepRef& edge) { return edge.orientation == BRepOrientation::Internal || edge.orientation == BRepOrientation::External; });
-    return edges;
+    std::vector<BRepRef> result;
+    for (const BRepRef& edge : brep.wire_edges(wire)) {
+        if (edge.orientation != BRepOrientation::Internal &&
+            edge.orientation != BRepOrientation::External)
+            result.push_back(edge);
+    }
+
+    return result;
 }
 
-// Whole-gap double-integral bound for changing the primitive's U gauge.
-// The boundary may be only tolerance-closed; no cancellation is assumed exact.
-double gauge_error(const BRep& brep, int face, const NurbsSurface& surface, double anchor, Work& work) {
+/// Bound double-integral volume drift from shifting u-primitive anchor across open trim gaps.
+double gauge_error(
+    const BRep& brep,
+    int face,
+    const NurbsSurface& surface,
+    double anchor,
+    Work& work
+) {
     const double original = surface.domain(0).first;
     if (anchor == original)
-        return 0;
+        return 0.0;
+
+    const double inf = std::numeric_limits<double>::infinity();
     nurbs_interval::Interval error;
-    for (const auto& wire : brep.m_faces[face].wires) {
-        const auto edges = bounding_edges(brep, wire);
+    for (const BRepRef& wire : brep.m_faces[face].wires) {
+        const std::vector<BRepRef> edges = bounding_edges(brep, wire);
         for (size_t i = 0; i < edges.size(); ++i) {
-            const auto& previous = edges[i];
-            const auto& next = edges[(i + 1) % edges.size()];
+            const BRepRef& previous = edges[i];
+            const BRepRef& next = edges[(i + 1) % edges.size()];
             const int pi = brep.pcurve_index(previous.index, face, previous.orientation);
             const int ni = brep.pcurve_index(next.index, face, next.orientation);
             if (pi < 0 || ni < 0)
-                return INFINITY;
-            const auto& pc = brep.m_curves_2d[pi].nurbs();
-            const auto& nc = brep.m_curves_2d[ni].nurbs();
-            const double pt =
-                previous.orientation == BRepOrientation::Reversed ? pc.domain_start() : pc.domain_end();
-            const double nt =
-                next.orientation == BRepOrientation::Reversed ? nc.domain_end() : nc.domain_start();
-            nurbs_interval::CurveBounds a, b;
-            if (!nurbs_interval::curve_bounds(pc, {pt, pt}, {0, 0, 0}, a) ||
-                !nurbs_interval::curve_bounds(nc, {nt, nt}, {0, 0, 0}, b))
-                return INFINITY;
+                return inf;
+
+            const NurbsCurve& pc = brep.m_curves_2d[pi].nurbs();
+            const NurbsCurve& nc = brep.m_curves_2d[ni].nurbs();
+            double pt = pc.domain_end();
+            if (previous.orientation == BRepOrientation::Reversed)
+                pt = pc.domain_start();
+            double nt = nc.domain_start();
+            if (next.orientation == BRepOrientation::Reversed)
+                nt = nc.domain_end();
+
+            nurbs_interval::CurveBounds a{};
+            nurbs_interval::CurveBounds b{};
+            const bool has_a = nurbs_interval::curve_bounds(
+                pc,
+                {pt, pt},
+                {0.0, 0.0, 0.0},
+                a
+            );
+            const bool has_b = nurbs_interval::curve_bounds(
+                nc,
+                {nt, nt},
+                {0.0, 0.0, 0.0},
+                b
+            );
+            if (!has_a || !has_b)
+                return inf;
+
             const double lo = std::min(a.point[1].lo, b.point[1].lo);
             const double hi = std::max(a.point[1].hi, b.point[1].hi);
             if (lo == hi)
                 continue;
-            const auto vd = surface.domain(1);
+
+            const std::pair<double, double> vd = surface.domain(1);
             if (lo < vd.first || hi > vd.second || !std::isfinite(lo) || !std::isfinite(hi))
-                return INFINITY;
-            std::vector<double> u = {original}, v = {lo};
-            for (double knot : surface.get_span_vector(0))
+                return inf;
+
+            std::vector<double> u = {original};
+            for (double knot : surface.get_span_vector(0)) {
                 if (knot > original && knot < anchor)
                     u.push_back(knot);
+            }
             u.push_back(anchor);
-            for (double knot : surface.get_span_vector(1))
+
+            std::vector<double> v = {lo};
+            for (double knot : surface.get_span_vector(1)) {
                 if (knot > lo && knot < hi)
                     v.push_back(knot);
+            }
             v.push_back(hi);
-            for (size_t x = 1; x < u.size(); ++x)
+
+            const std::vector<double> full_v = surface.get_span_vector(1);
+            for (size_t x = 1; x < u.size(); ++x) {
                 for (size_t y = 1; y < v.size(); ++y) {
-                    // Charge every certified integration rectangle, as with an
-                    // adaptive integration interval; never hide new work.
                     ++work.inner;
-                    if (++work.total > work.limit)
-                        throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
-                    // Bound the flux on a FULL original V knot cell. Dividing
-                    // restricted control differences by an ULP-sized gap would
-                    // unnecessarily widen an otherwise sound certificate.
-                    const auto full_v = surface.get_span_vector(1);
-                    const size_t row = std::min(static_cast<size_t>(
-                                                    std::upper_bound(full_v.begin(), full_v.end(), v[y - 1]) -
-                                                    full_v.begin()),
-                                                full_v.size() - 1) -
-                                       1;
-                    nurbs_interval::SurfaceBounds bounds;
-                    if (!nurbs_interval::bezier_bounds(surface,
-                                                       {u[x - 1], u[x], full_v[row], full_v[row + 1]},
-                                                       {0, 0, 0}, bounds, true, false))
-                        return INFINITY;
+                    ++work.total;
+                    if (work.total > work.limit)
+                        throw std::runtime_error(
+                            "Native BRep volume exceeded its quadrature budget"
+                        );
+
+                    const size_t upper = static_cast<size_t>(
+                        std::upper_bound(full_v.begin(), full_v.end(), v[y - 1]) - full_v.begin()
+                    );
+                    const size_t row = std::min(upper, full_v.size() - 1) - 1;
+                    nurbs_interval::SurfaceBounds bounds{};
+                    const bool ok = nurbs_interval::bezier_bounds(
+                        surface,
+                        {u[x - 1], u[x], full_v[row], full_v[row + 1]},
+                        {0.0, 0.0, 0.0},
+                        bounds,
+                        true,
+                        false
+                    );
+                    if (!ok)
+                        return inf;
+
                     nurbs_interval::Interval flux;
                     for (int d = 0; d < 3; ++d) {
-                        const int a = (d + 1) % 3, b = (d + 2) % 3;
-                        flux = flux + bounds.point[d] * (bounds.derivative[0][a] * bounds.derivative[1][b] -
-                                                         bounds.derivative[0][b] * bounds.derivative[1][a]) / nurbs_interval::Interval(3);
+                        const int c1 = (d + 1) % 3;
+                        const int c2 = (d + 2) % 3;
+                        const nurbs_interval::Interval cross =
+                            bounds.derivative[0][c1] * bounds.derivative[1][c2] -
+                            bounds.derivative[0][c2] * bounds.derivative[1][c1];
+                        flux = flux + bounds.point[d] * cross / nurbs_interval::Interval(3);
                     }
-                    const auto box = flux *
-                                     (nurbs_interval::Interval(u[x]) - nurbs_interval::Interval(u[x - 1])) *
-                                     (nurbs_interval::Interval(v[y]) - nurbs_interval::Interval(v[y - 1]));
-                    if (!nurbs_interval::finite(box))
-                        return INFINITY;
-                    error = error + nurbs_interval::Interval(nurbs_interval::magnitude(box));
-                }
-        }
-    }
-    return nurbs_interval::finite(error) ? error.hi : INFINITY;
-}
 
-std::array<double, 4> trim_hull(const BRep& brep, int face, const NurbsSurface& surface) {
-    const auto u = surface.domain(0), v = surface.domain(1);
-    const std::array<double, 4> entire = {u.first, u.second, v.first, v.second};
-    std::array<double, 4> result = {INFINITY, -INFINITY, INFINITY, -INFINITY};
-    for (const auto& wire : brep.m_faces[face].wires)
-        for (const auto& edge : brep.wire_edges(wire)) {
-            const int index = brep.pcurve_index(edge.index, face, edge.orientation);
-            if (index < 0)
-                return entire;
-            const auto& curve = brep.m_curves_2d[index].nurbs();
-            for (int i = 0; i < curve.cv_count(); ++i) {
-                const double w = curve.weight(i);
-                if (!std::isfinite(w) || w <= 0)
-                    return entire;
-                for (int d = 0; d < 2; ++d) {
-                    const auto point = curve.is_rational() ? nurbs_interval::Interval(curve.cv(i)[d]) /
-                                                                 nurbs_interval::Interval(w)
-                                                           : nurbs_interval::Interval(curve.cv(i)[d]);
-                    if (!nurbs_interval::finite(point))
-                        return entire;
-                    result[2 * d] = std::min(result[2 * d], point.lo);
-                    result[2 * d + 1] = std::max(result[2 * d + 1], point.hi);
+                    const nurbs_interval::Interval du_iv =
+                        nurbs_interval::Interval(u[x]) - nurbs_interval::Interval(u[x - 1]);
+                    const nurbs_interval::Interval dv_iv =
+                        nurbs_interval::Interval(v[y]) - nurbs_interval::Interval(v[y - 1]);
+                    const nurbs_interval::Interval box = flux * du_iv * dv_iv;
+                    if (!nurbs_interval::finite(box))
+                        return inf;
+                    error = error + nurbs_interval::Interval(nurbs_interval::magnitude(box));
                 }
             }
         }
+    }
+
+    if (nurbs_interval::finite(error))
+        return error.hi;
+
+    return inf;
+}
+
+/// Compute UV control-point bounding box enclosing all pcurves of face within surface domain.
+std::array<double, 4> trim_hull(
+    const BRep& brep,
+    int face,
+    const NurbsSurface& surface
+) {
+    const std::pair<double, double> u = surface.domain(0);
+    const std::pair<double, double> v = surface.domain(1);
+    const std::array<double, 4> entire = {u.first, u.second, v.first, v.second};
+    const double inf = std::numeric_limits<double>::infinity();
+    std::array<double, 4> result = {inf, -inf, inf, -inf};
+
+    for (const BRepRef& wire : brep.m_faces[face].wires) {
+        for (const BRepRef& edge : brep.wire_edges(wire)) {
+            const int index = brep.pcurve_index(edge.index, face, edge.orientation);
+            if (index < 0)
+                return entire;
+
+            const NurbsCurve& curve = brep.m_curves_2d[index].nurbs();
+            for (int i = 0; i < curve.cv_count(); ++i) {
+                const double w = curve.weight(i);
+                if (!std::isfinite(w) || w <= 0.0)
+                    return entire;
+
+                for (int d = 0; d < 2; ++d) {
+                    nurbs_interval::Interval point(curve.cv(i)[d]);
+                    if (curve.is_rational())
+                        point = point / nurbs_interval::Interval(w);
+                    if (!nurbs_interval::finite(point))
+                        return entire;
+
+                    const size_t base = static_cast<size_t>(2 * d);
+                    result[base] = std::min(result[base], point.lo);
+                    result[base + 1] = std::max(result[base + 1], point.hi);
+                }
+            }
+        }
+    }
+
     if (result[0] < u.first || result[1] > u.second || result[2] < v.first || result[3] > v.second)
         return entire;
+
     return result;
 }
 
-/// The straight uv segment {u0, v0, u1, v1} from the end of a loop's edge to the start of the next, whole periods less across a seam
-/// and within the domain: where the loop is closed only within tolerance, the boundary runs there. Last, the periods taken off in u.
-std::array<double, 5> junction(const BRep& brep, int face, const NurbsSurface& surface, const std::vector<BRepRef>& edges, size_t i) {
+/// Compute straight UV junction segment {u0, v0, u1, v1, u_periods} closing edge i to edge i + 1.
+std::array<double, 5> junction(
+    const BRep& brep,
+    int face,
+    const NurbsSurface& surface,
+    const std::vector<BRepRef>& edges,
+    size_t i
+) {
     std::array<double, 5> gap{};
     for (size_t k = 0; k < 2; ++k) {
         const BRepRef& edge = edges[(i + k) % edges.size()];
         const int index = brep.pcurve_index(edge.index, face, edge.orientation);
         if (index < 0)
             throw std::runtime_error("Native BRep volume requires every face pcurve");
+
         const NurbsCurve& curve = brep.m_curves_2d[index].nurbs();
-        const Point point = curve.point_at((edge.orientation == BRepOrientation::Reversed) == (k == 1) ? curve.domain_end() : curve.domain_start());
+        double param = curve.domain_start();
+        if ((edge.orientation == BRepOrientation::Reversed) == (k == 1))
+            param = curve.domain_end();
+        const Point point = curve.point_at(param);
         gap[2 * k] = point[0];
         gap[2 * k + 1] = point[1];
     }
+
     for (int d = 0; d < 2; ++d) {
-        const auto domain = surface.domain(d);
+        const size_t axis = static_cast<size_t>(d);
+        const std::pair<double, double> domain = surface.domain(d);
         const double period = domain.second - domain.first;
-        const double periods = surface.is_closed(d) ? std::round((gap[2 + d] - gap[d]) / period) : 0.0;
-        gap[2 + d] = periods ? std::clamp(gap[2 + d] - period * periods, domain.first, domain.second) : gap[2 + d];
-        gap[4] = d ? gap[4] : periods;
+        double periods = 0.0;
+        if (surface.is_closed(d))
+            periods = std::round((gap[2 + axis] - gap[axis]) / period);
+        if (periods != 0.0) {
+            const double shifted = gap[2 + axis] - period * periods;
+            gap[2 + axis] = std::clamp(shifted, domain.first, domain.second);
+        }
+        if (d == 0)
+            gap[4] = periods;
     }
+
     return gap;
 }
 
-double face_volume(const BRep& brep, int face, const Frame& frame, double tolerance, Work& work, PrimitiveMemo& memo, Sums& sums, bool cached = true) {
+/// Subtract directed gauge error residual from tolerance when residual fits within tolerance / 8.
+bool reserve_gauge_tolerance(double residual, double& tolerance) {
+    if (!std::isfinite(residual) || residual > tolerance * 0.125)
+        return false;
+
+    const nurbs_interval::Interval remaining =
+        nurbs_interval::Interval(tolerance) - nurbs_interval::Interval(residual);
+    if (!nurbs_interval::finite(remaining) || remaining.lo <= 0.0)
+        return false;
+
+    tolerance = remaining.lo;
+    return true;
+}
+
+/// Work-charging callback functor for plane::Primitive coefficient construction.
+struct PlaneChargeCallback {
+    Work* work = nullptr; // Mutable workload tracker.
+
+    /// Charge one polynomial coefficient operation against work->limit.
+    void operator()() const {
+        ++work->polynomial_coefficients;
+        ++work->total;
+        if (work->total > work->limit)
+            throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
+    }
+};
+
+/// Budget and gauge-residual admission callback functor for plane::Primitive construction.
+struct PlanePermitCallback {
+    const BRep* brep = nullptr; // Owning BRep model.
+    int face = -1; // Face index being integrated.
+    const NurbsSurface* surface = nullptr; // Normalized local NURBS surface.
+    Work* work = nullptr; // Mutable workload tracker.
+    double* residual = nullptr; // Output gauge error residual.
+    double* tolerance = nullptr; // Mutable face tolerance reduced by reserved residual.
+
+    /// Verify remaining work budget and reserve gauge error residual before building cells.
+    bool operator()(double anchor, size_t required) const {
+        *residual = gauge_error(
+            *brep,
+            face,
+            *surface,
+            anchor,
+            *work
+        );
+        return work->total < work->limit &&
+               required <= work->limit - work->total &&
+               reserve_gauge_tolerance(*residual, *tolerance);
+    }
+};
+
+/// Path functor returning {u, v, dv/dt} along a 2D NURBS pcurve.
+struct PcurveBoundaryPath {
+    const NurbsCurve* curve = nullptr; // 2D UV pcurve.
+
+    /// Evaluate {u, v, dv/dt} at pcurve parameter.
+    std::array<double, 3> operator()(double parameter) const {
+        std::array<xyz, 3> d{};
+        if (!curve->jet(parameter, 1, d))
+            throw std::runtime_error("Native BRep volume could not evaluate a pcurve");
+        return {d[0][0], d[0][1], d[1][1]};
+    }
+};
+
+/// Path functor returning {u, v, dv/dt} along a straight UV junction gap segment.
+struct JunctionBoundaryPath {
+    std::array<double, 5> gap{}; // Straight UV junction {u0, v0, u1, v1, u_periods}.
+
+    /// Evaluate {u, v, dv/dt} at segment parameter t in [0, 1].
+    std::array<double, 3> operator()(double t) const {
+        return {
+            gap[0] + t * (gap[2] - gap[0]),
+            gap[1] + t * (gap[3] - gap[1]),
+            gap[3] - gap[1],
+        };
+    }
+};
+
+/// Interval-valued boundary flux integrand using a cached plane::Primitive.
+template <typename Path>
+struct CachedBoundaryIntegrand {
+    const Path* path = nullptr; // Boundary UV path functor.
+    const plane::Primitive* cache = nullptr; // Precomputed polynomial primitive cache.
+    int face = -1; // Face index for nonfinite witness diagnostics.
+
+    /// Evaluate enclosed primitive(u, v) * dv interval at path parameter.
+    nurbs_interval::Interval operator()(double parameter) const {
+        const std::array<double, 3> sample = (*path)(parameter);
+        const double u = sample[0];
+        const double v = sample[1];
+        const double dv = sample[2];
+        if (dv == 0.0)
+            return nurbs_interval::Interval();
+
+        const nurbs_interval::Interval prim = cache->at(u, v);
+        const nurbs_interval::Interval integrand = prim * nurbs_interval::Interval(dv);
+        if (!nurbs_interval::finite(integrand)) {
+            const nlohmann::ordered_json witness = {
+                {"face", face},
+                {"parameter", parameter},
+                {"uv", {u, v}},
+                {"dv_dt", dv},
+                {
+                    "cache_domain",
+                    {cache->u.front(), cache->u.back(), cache->v.front(), cache->v.back()},
+                },
+                {"primitive", {prim.lo, prim.hi}},
+            };
+            throw std::runtime_error(
+                "Native polynomial volume has a nonfinite boundary integrand; uv_witness: " +
+                witness.dump()
+            );
+        }
+
+        return integrand;
+    }
+};
+
+/// Adaptive double-valued boundary flux integrand evaluating inner u-primitives on demand.
+template <typename Path>
+struct AdaptiveBoundaryIntegrand {
+    const Path* path = nullptr; // Boundary UV path functor.
+    SurfaceEvaluator* evaluator = nullptr; // Span-cached surface flux evaluator.
+    double inner_tolerance = 0.0; // Inner u-integral tolerance (tolerance * 0.05).
+    Work* work = nullptr; // Mutable workload tracker.
+    int support = -1; // Surface index key for memoization.
+    double anchor = 0.0; // Anchor u coordinate for inner integral.
+    std::unordered_map<std::array<std::uint64_t, 5>, double, BitsHash>* memo = nullptr; // Memo.
+    Sums* sums = nullptr; // Cross-pass quadrature sum cache.
+
+    /// Evaluate primitive(u, v) * dv at path parameter.
+    double operator()(double parameter) const {
+        const std::array<double, 3> sample = (*path)(parameter);
+        if (sample[2] == 0.0)
+            return 0.0;
+
+        const double prim = primitive(
+            *evaluator,
+            sample[0],
+            sample[1],
+            inner_tolerance,
+            *work,
+            support,
+            anchor,
+            *memo,
+            *sums
+        );
+        return prim * sample[2];
+    }
+};
+
+/// Integrate boundary flux along path over [first, last] via polynomial cache or adaptive rule.
+template <typename Path>
+double integrate_boundary_path(
+    const Path& path,
+    double first,
+    double last,
+    double allowed,
+    int face,
+    const plane::Primitive* cache,
+    SurfaceEvaluator& evaluator,
+    double tolerance,
+    Work& work,
+    int support,
+    double anchor,
+    std::unordered_map<std::array<std::uint64_t, 5>, double, BitsHash>& memo,
+    Sums& sums
+) {
+    if (cache != nullptr) {
+        const CachedBoundaryIntegrand<Path> fn{&path, cache, face};
+        return integrate_polynomial(
+            fn,
+            first,
+            last,
+            allowed,
+            work
+        );
+    }
+
+    const AdaptiveBoundaryIntegrand<Path> fn{
+        &path,
+        &evaluator,
+        tolerance * 0.05,
+        &work,
+        support,
+        anchor,
+        &memo,
+        &sums,
+    };
+    return integrate(
+        fn,
+        first,
+        last,
+        allowed,
+        work
+    );
+}
+
+/// Integrand evaluating full-period u-seam inner flux at parameter v.
+struct SeamCrossingIntegrand {
+    SurfaceEvaluator* evaluator = nullptr; // Span-cached surface flux evaluator.
+    double u_start = 0.0; // Lower u-domain boundary.
+    double u_end = 0.0; // Upper u-domain boundary.
+    double inner_tolerance = 0.0; // Inner u-integral tolerance (tolerance * 0.05).
+    Work* work = nullptr; // Mutable workload tracker.
+    int support = -1; // Surface index key for memoization.
+    std::unordered_map<std::array<std::uint64_t, 5>, double, BitsHash>* memo = nullptr; // Memo.
+    Sums* sums = nullptr; // Cross-pass quadrature sum cache.
+
+    /// Evaluate full-u inner primitive from u_start to u_end at parameter v.
+    double operator()(double v) const {
+        return primitive(
+            *evaluator,
+            u_end,
+            v,
+            inner_tolerance,
+            *work,
+            support,
+            u_start,
+            *memo,
+            *sums
+        );
+    }
+};
+
+/// Build or reuse plane::Primitive cache for face when cached is true and gauge error fits.
+std::shared_ptr<const plane::Primitive> resolve_face_primitive_cache(
+    const BRep& brep,
+    int face,
+    const NurbsSurface& surface,
+    double& tolerance,
+    Work& work,
+    Sums& sums,
+    bool cached
+) {
+    std::map<int, std::pair<std::shared_ptr<const plane::Primitive>, double>>::const_iterator
+        stored = sums.primitives.end();
+    if (cached)
+        stored = sums.primitives.find(face);
+
+    if (stored != sums.primitives.end()) {
+        if (reserve_gauge_tolerance(stored->second.second, tolerance))
+            return stored->second.first;
+        return nullptr;
+    }
+
+    double residual = NAN;
+    size_t remaining = 0;
+    if (cached && work.total < work.limit)
+        remaining = work.limit - work.total;
+
+    const PlaneChargeCallback charge{&work};
+    const PlanePermitCallback permit{
+        &brep,
+        face,
+        &surface,
+        &work,
+        &residual,
+        &tolerance,
+    };
+    std::shared_ptr<const plane::Primitive> built = std::make_shared<const plane::Primitive>(
+        surface,
+        trim_hull(brep, face, surface),
+        remaining,
+        charge,
+        permit
+    );
+    if (!built->cells.empty()) {
+        if (cached)
+            sums.primitives[face] = {built, residual};
+        return built;
+    }
+
+    return nullptr;
+}
+
+/// Integrate normalized signed radial volume share of one trimmed BRep face.
+double face_volume(
+    const BRep& brep,
+    int face,
+    const Frame& bounds,
+    double tolerance,
+    Work& work,
+    std::unordered_map<std::array<std::uint64_t, 5>, double, BitsHash>& memo,
+    Sums& sums,
+    bool cached = true
+) {
     const BRepFace& boundary = brep.m_faces[face];
-    const NurbsSurface surface = local_surface(brep.m_surfaces[boundary.surface_index].nurbs(), frame);
+    const NurbsSurface surface =
+        local_surface(brep.m_surfaces[boundary.surface_index].nurbs(), bounds);
     SurfaceEvaluator evaluator(surface);
     const int rectangle = rectangle_orientation(brep, face, surface);
-    if (!surface.is_rational() && rectangle && surface.degree(0) <= 21 && surface.degree(1) <= 21)
+    if (!surface.is_rational() &&
+        rectangle != 0 &&
+        surface.degree(0) <= 21 &&
+        surface.degree(1) <= 21)
         return polynomial_volume(evaluator, rectangle, work);
-    // The gauge's residual taken out of this pass's tolerance, as a directed reservation of the full gap bound; false when it does not fit.
-    const auto reserve = [&](double residual) {
-        if (!std::isfinite(residual) || residual > tolerance * .125)
-            return false;
-        const auto remaining = nurbs_interval::Interval(tolerance) - nurbs_interval::Interval(residual);
-        if (!nurbs_interval::finite(remaining) || remaining.lo <= 0)
-            return false;
-        tolerance = remaining.lo;
-        return true;
-    };
-    // The polynomial cache is built once per face for every pass of a volume; each pass checks its gauge against its own tolerance.
-    std::shared_ptr<const plane::Primitive> cache;
-    const auto stored = cached ? sums.primitives.find(face) : sums.primitives.end();
-    if (stored != sums.primitives.end()) {
-        if (reserve(stored->second.second))
-            cache = stored->second.first;
-    } else {
-        double residual = NAN;
-        auto built = std::make_shared<const plane::Primitive>(
-            surface, trim_hull(brep, face, surface), cached && work.total < work.limit ? work.limit - work.total : 0,
-            [&]() {
-                ++work.polynomial_coefficients;
-                if (++work.total > work.limit)
-                    throw std::runtime_error("Native BRep volume exceeded its quadrature budget");
-            },
-            [&](double anchor, size_t required) {
-                // Check the gauge BEFORE spending the coefficient budget. Every
-                // certificate rectangle is charged, even if this cache is declined.
-                residual = gauge_error(brep, face, surface, anchor, work);
-                return work.total < work.limit && required <= work.limit - work.total && reserve(residual);
-            });
-        if (!built->cells.empty()) {
-            cache = built;
-            if (cached)
-                sums.primitives[face] = {built, residual};
-        }
-    }
+
+    const std::shared_ptr<const plane::Primitive> cache = resolve_face_primitive_cache(
+        brep,
+        face,
+        surface,
+        tolerance,
+        work,
+        sums,
+        cached
+    );
     const double lowest = trim_hull(brep, face, surface)[0];
-    const double anchor = std::isfinite(lowest) ? lowest : evaluator.knots[0].front();
-    // The flux along a path of parameters giving u, v and dv over [first, last].
-    const auto along = [&](const auto& path, double first, double last, double allowed) {
-        if (cache)
-            return integrate_polynomial([&](double parameter) {
-                const auto [u, v, dv] = path(parameter);
-                if (dv == 0.0)
-                    return nurbs_interval::Interval();
-                const nurbs_interval::Interval primitive = cache->at(u, v);
-                const nurbs_interval::Interval integrand = primitive * nurbs_interval::Interval(dv);
-                if (!nurbs_interval::finite(integrand)) {
-                    const nlohmann::ordered_json witness = {{"face", face}, {"parameter", parameter}, {"uv", {u, v}}, {"dv_dt", dv},
-                        {"cache_domain", {cache->u.front(), cache->u.back(), cache->v.front(), cache->v.back()}},
-                        {"primitive", {primitive.lo, primitive.hi}}};
-                    throw std::runtime_error("Native polynomial volume has a nonfinite boundary integrand; uv_witness: " + witness.dump());
-                }
-                return integrand;
-            }, first, last, allowed, work);
-        return integrate([&](double parameter) {
-            const auto [u, v, dv] = path(parameter);
-            return dv == 0.0 ? 0.0 : primitive(evaluator, u, v, tolerance * 0.05, work, boundary.surface_index, anchor, memo, sums) * dv;
-        }, first, last, allowed, work);
-    };
-    double value = 0.0, crossed = NAN;
+    double anchor = evaluator.knots[0].front();
+    if (std::isfinite(lowest))
+        anchor = lowest;
+
+    double value = 0.0;
+    double crossed = NAN;
     for (const BRepRef& wire : boundary.wires) {
         const std::vector<BRepRef> edges = bounding_edges(brep, wire);
         for (size_t e = 0; e < edges.size(); ++e) {
@@ -846,241 +1795,618 @@ double face_volume(const BRep& brep, int face, const Frame& frame, double tolera
             const int index = brep.pcurve_index(edge.index, face, edge.orientation);
             if (index < 0)
                 throw std::runtime_error("Native BRep volume requires every face pcurve");
+
             const NurbsCurve& curve = brep.m_curves_2d[index].nurbs();
-            auto known = sums.pieces.find({index, boundary.surface_index});
-            if (known == sums.pieces.end())
-                known = sums.pieces.emplace(std::pair<int, int>{index, boundary.surface_index}, boundary_parameters(curve, evaluator.knots)).first;
+            std::map<std::pair<int, int>, std::vector<double>>::iterator known =
+                sums.pieces.find({index, boundary.surface_index});
+            if (known == sums.pieces.end()) {
+                known = sums.pieces.emplace(
+                    std::pair<int, int>{index, boundary.surface_index},
+                    boundary_parameters(curve, evaluator.knots)
+                ).first;
+            }
+
             const std::vector<double>& knots = known->second;
-            const double sign = edge.orientation == BRepOrientation::Reversed ? -1.0 : 1.0;
-            const double allowed = tolerance / ((knots.size() + 1) * boundary.wires.size());
-            for (size_t i = 1; i < knots.size(); ++i)
-                value += sign * along([&](double parameter) {
-                    std::array<xyz, 3> d;
-                    curve.jet(parameter, 1, d);
-                    return std::array<double, 3>{d[0][0], d[0][1], d[1][1]};
-                }, knots[i - 1], knots[i], allowed);
-            const std::array<double, 5> gap = junction(brep, face, surface, edges, e);
-            // Where loops cross the u seam, the seam between their crossings bounds the face too: the inner integral over a whole
-            // turn, along v from the face's first crossing.
-            crossed = gap[4] != 0.0 && std::isnan(crossed) ? gap[1] : crossed;
-            if (gap[4] != 0.0)
-                value += gap[4] * integrate([&](double v) {
-                    return primitive(evaluator, surface.domain(0).second, v, tolerance * 0.05, work, boundary.surface_index, surface.domain(0).first, memo, sums);
-                }, crossed, gap[1], allowed, work);
-            if (gap[3] != gap[1])
-                value += along([&](double t) {
-                    return std::array<double, 3>{gap[0] + t * (gap[2] - gap[0]), gap[1] + t * (gap[3] - gap[1]), gap[3] - gap[1]};
-                }, 0.0, 1.0, allowed);
+            double sign = 1.0;
+            if (edge.orientation == BRepOrientation::Reversed)
+                sign = -1.0;
+            const double denom =
+                static_cast<double>((knots.size() + 1) * boundary.wires.size());
+            const double allowed = tolerance / denom;
+            const PcurveBoundaryPath pcurve_path{&curve};
+
+            for (size_t i = 1; i < knots.size(); ++i) {
+                value += sign * integrate_boundary_path(
+                    pcurve_path,
+                    knots[i - 1],
+                    knots[i],
+                    allowed,
+                    face,
+                    cache.get(),
+                    evaluator,
+                    tolerance,
+                    work,
+                    boundary.surface_index,
+                    anchor,
+                    memo,
+                    sums
+                );
+            }
+
+            const std::array<double, 5> gap = junction(
+                brep,
+                face,
+                surface,
+                edges,
+                e
+            );
+            if (gap[4] != 0.0 && std::isnan(crossed))
+                crossed = gap[1];
+            if (gap[4] != 0.0) {
+                const std::pair<double, double> u_dom = surface.domain(0);
+                const SeamCrossingIntegrand seam_fn{
+                    &evaluator,
+                    u_dom.first,
+                    u_dom.second,
+                    tolerance * 0.05,
+                    &work,
+                    boundary.surface_index,
+                    &memo,
+                    &sums,
+                };
+                value += gap[4] * integrate(
+                    seam_fn,
+                    crossed,
+                    gap[1],
+                    allowed,
+                    work
+                );
+            }
+
+            if (gap[3] != gap[1]) {
+                const JunctionBoundaryPath junction_path{gap};
+                value += integrate_boundary_path(
+                    junction_path,
+                    0.0,
+                    1.0,
+                    allowed,
+                    face,
+                    cache.get(),
+                    evaluator,
+                    tolerance,
+                    work,
+                    boundary.surface_index,
+                    anchor,
+                    memo,
+                    sums
+                );
+            }
         }
     }
+
     return value;
 }
 
-double sum_volume(const BRep& brep, const Frame& frame, double tolerance, Sums& sums, std::vector<double>* shares = nullptr) {
+/// Sum normalized signed volume contributions across all oriented solid faces of brep.
+double sum_volume(
+    const BRep& brep,
+    const Frame& bounds,
+    double tolerance,
+    Sums& sums,
+    std::vector<double>* shares = nullptr
+) {
     Work work;
-    work.limit = std::max(budget, size_t(30000) * static_cast<size_t>(std::max(0, brep.face_count())));
-    PrimitiveMemo memo;
-    double volume = 0.0;
-    for (const BRepSolid& solid : brep.m_solids)
-        for (const BRepRef& shell : solid.shells)
+    const size_t face_scaled =
+        size_t(30000) * static_cast<size_t>(std::max(0, brep.face_count()));
+    work.limit = std::max(BUDGET, face_scaled);
+    std::unordered_map<std::array<std::uint64_t, 5>, double, BitsHash> memo;
+    double total_vol = 0.0;
+
+    for (const BRepSolid& solid : brep.m_solids) {
+        for (const BRepRef& shell : solid.shells) {
             for (const BRepRef& face : brep.m_shells[shell.index].faces) {
-                const auto orientation = brep_compose(shell.orientation, face.orientation);
-                if (orientation == BRepOrientation::Internal || orientation == BRepOrientation::External)
+                const BRepOrientation orientation =
+                    brep_compose(shell.orientation, face.orientation);
+                if (orientation == BRepOrientation::Internal ||
+                    orientation == BRepOrientation::External)
                     continue;
-                const double sign = orientation == BRepOrientation::Reversed ? -1.0 : 1.0;
+
+                double sign = 1.0;
+                if (orientation == BRepOrientation::Reversed)
+                    sign = -1.0;
                 const Work before = work;
-                const double sofar = volume;
+                const double sofar = total_vol;
+                const double face_tol = tolerance / static_cast<double>(brep.face_count());
                 try {
-                    // A face whose enclosed polynomial cache cannot resolve its boundary (loose pcurves) integrates adaptively instead.
                     try {
-                        volume += sign * face_volume(brep, face.index, frame, tolerance / brep.face_count(), work, memo, sums);
+                        total_vol += sign * face_volume(
+                            brep,
+                            face.index,
+                            bounds,
+                            face_tol,
+                            work,
+                            memo,
+                            sums
+                        );
                     } catch (const std::runtime_error&) {
-                        volume += sign * face_volume(brep, face.index, frame, tolerance / brep.face_count(), work, memo, sums, false);
+                        total_vol += sign * face_volume(
+                            brep,
+                            face.index,
+                            bounds,
+                            face_tol,
+                            work,
+                            memo,
+                            sums,
+                            false
+                        );
                     }
                 } catch (const std::runtime_error& error) {
-                    throw std::runtime_error(std::string(error.what()) + "; face=" + std::to_string(face.index)
-                        + ", total_work=" + std::to_string(work.total)
-                        + ", polynomial_coefficients=" + std::to_string(work.polynomial_coefficients)
-                        + ", face_inner=" + std::to_string(work.inner - before.inner)
-                        + ", face_outer=" + std::to_string(work.outer - before.outer)
-                        + ", inner_subdivisions=" + std::to_string(work.inner_subdivisions)
-                        + ", outer_subdivisions=" + std::to_string(work.outer_subdivisions)
-                        + ", inner_max_depth=" + std::to_string(work.inner_depth)
-                        + ", outer_max_depth=" + std::to_string(work.outer_depth));
+                    const std::string detail =
+                        std::string(error.what()) + "; face=" + std::to_string(face.index) +
+                        ", total_work=" + std::to_string(work.total) +
+                        ", polynomial_coefficients=" +
+                        std::to_string(work.polynomial_coefficients) +
+                        ", face_inner=" + std::to_string(work.inner - before.inner) +
+                        ", face_outer=" + std::to_string(work.outer - before.outer) +
+                        ", inner_subdivisions=" + std::to_string(work.inner_subdivisions) +
+                        ", outer_subdivisions=" + std::to_string(work.outer_subdivisions) +
+                        ", inner_max_depth=" + std::to_string(work.inner_depth) +
+                        ", outer_max_depth=" + std::to_string(work.outer_depth);
+                    throw std::runtime_error(detail);
                 }
-                if (shares)
-                    (*shares)[face.index] += volume - sofar;
+
+                if (shares != nullptr)
+                    (*shares)[static_cast<size_t>(face.index)] += total_vol - sofar;
             }
-    return volume;
+        }
+    }
+
+    return total_vol;
 }
 
-/// Where the faces do not close, in the frame: their net vector area, half the integral of r x dr along each loop lifted from its pcurves
-/// and junctions; the volume that closes them, each lifted loop ruled to the curves of its edges and at their ends to the vertices, which
-/// faces that meet there share; and where asked the area of the ribbons between the lifts of each edge's pcurves that bound a face, apart
-/// from that of the edges that came open.
+// ═══════════════════════════════════════════════════════════════════════════
+// Ruled boundary gap closure and ribbon error bounds
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Accumulated vector area, ruled gap closure volume, and pcurve ribbon areas in normalized frame.
 struct Gaps {
-    xyz area{0.0, 0.0, 0.0};
-    double volume = 0.0;
-    double ribbon = 0.0;
-    double given = 0.0;
+    xyz area{0.0, 0.0, 0.0}; // Net boundary loop vector area in normalized coordinates.
+    double volume = 0.0; // Ruled gap volume closing lifted trims to edges and vertices.
+    double ribbon = 0.0; // Total ribbon area across unexcused edges.
+    double given = 0.0; // Ribbon area across caller-excused pre-open edges.
 };
 
-Gaps gaps(const BRep& brep, const Frame& frame, bool ribbons, const std::vector<bool>& given) {
-    Gaps result;
-    xyz& area = result.area;
-    std::vector<bool> bounding(brep.m_curves_2d.size(), false);
-    const auto local = [&](const xyz& p) { return xyz{(p[0] - frame.origin[0]) / frame.scale, (p[1] - frame.origin[1]) / frame.scale, (p[2] - frame.origin[2]) / frame.scale}; };
-    for (const BRepSolid& solid : brep.m_solids)
-        for (const BRepRef& shell : solid.shells)
-            for (const BRepRef& face : brep.m_shells[shell.index].faces) {
-                const auto orientation = brep_compose(shell.orientation, face.orientation);
-                if (orientation == BRepOrientation::Internal || orientation == BRepOrientation::External)
-                    continue;
-                const NurbsSurface surface = local_surface(brep.m_surfaces[brep.m_faces[face.index].surface_index].nurbs(), frame);
-                const std::array<std::vector<double>, 2> knots = {surface.get_span_vector(0), surface.get_span_vector(1)};
-                const auto lift = [&](double u, double v) {
-                    std::array<xyz, 6> d;
-                    if (!surface.jet(u, v, 1, d))
-                        throw std::runtime_error("Native BRep vector area could not evaluate a surface");
-                    return d;
-                };
-                // Gauss over [first, last] of the lifted path's r x dr and of the volume ruled from it to q, the path giving u, v, du, dv, q and dq.
-                const auto lifted = [&](double sign, const auto& path, double first, double last) {
-                    const double half = (last - first) * 0.5;
-                    for (size_t k = 0; k < 2 * nodes.size(); ++k) {
-                        const auto [uv, q, dq] = path(first + half * (1.0 + (k % 2 ? 1.0 : -1.0) * nodes[k / 2]));
-                        const std::array<xyz, 6> d = lift(uv[0], uv[1]);
-                        const xyz dr = d[2] * uv[2] + d[1] * uv[3];
-                        const double weight = 0.5 * sign * half * weights[k / 2];
-                        area += d[0].cross(dr) * weight;
-                        result.volume -= d[0].dot((dr + dq).cross(q - d[0])) * weight / 3.0;
+/// Transform 3D point p into normalized local frame coordinates.
+xyz to_local_point(const xyz& p, const Frame& bounds) {
+    return xyz{
+        (p[0] - bounds.origin[0]) / bounds.scale,
+        (p[1] - bounds.origin[1]) / bounds.scale,
+        (p[2] - bounds.origin[2]) / bounds.scale,
+    };
+}
+
+/// Evaluate surface point and first partial derivatives at (u, v) or throw on jet failure.
+std::array<xyz, 6> lift_surface_jet(const NurbsSurface& surface, double u, double v) {
+    std::array<xyz, 6> d{};
+    if (!surface.jet(
+            u,
+            v,
+            1,
+            d
+        ))
+        throw std::runtime_error("Native BRep vector area could not evaluate a surface");
+
+    return d;
+}
+
+/// Evaluate normalized 3D edge curve point and pcurve-rate derivative at pcurve parameter.
+std::array<xyz, 2> evaluate_shared_edge(
+    const NurbsCurve* world_curve,
+    const NurbsCurve& curve,
+    const std::array<xyz, 2>& ends,
+    const Frame& bounds,
+    double parameter
+) {
+    if (world_curve == nullptr)
+        return {ends[0], xyz{0.0, 0.0, 0.0}};
+
+    const double rate =
+        (world_curve->domain_end() - world_curve->domain_start()) /
+        (curve.domain_end() - curve.domain_start());
+    std::array<xyz, 3> d{};
+    const double t = world_curve->domain_start() + (parameter - curve.domain_start()) * rate;
+    if (!world_curve->jet(t, 1, d))
+        throw std::runtime_error("Native BRep vector area could not evaluate an edge curve");
+
+    return {to_local_point(d[0], bounds), d[1] * (rate / bounds.scale)};
+}
+
+/// Lifted boundary path sample holding UV jet {u, v, du, dv} and 3D edge {q, dq}.
+struct LiftedSample {
+    std::array<double, 4> uv{}; // Parameter position and velocity {u, v, du, dv}.
+    xyz q{0.0, 0.0, 0.0}; // Normalized 3D target point on shared edge or vertex.
+    xyz dq{0.0, 0.0, 0.0}; // Normalized 3D target derivative along parameter.
+};
+
+/// Path functor sampling a 2D pcurve paired with its 3D shared edge curve.
+struct LiftedPcurvePath {
+    const NurbsCurve* curve = nullptr; // 2D UV pcurve.
+    const NurbsCurve* world_curve = nullptr; // Optional 3D edge curve (null if degenerated).
+    const std::array<xyz, 2>* ends = nullptr; // Normalized start/end vertex positions.
+    const Frame* bounds = nullptr; // Normalization frame.
+
+    /// Sample UV jet and corresponding normalized 3D edge point and derivative at parameter.
+    LiftedSample operator()(double parameter) const {
+        std::array<xyz, 3> d{};
+        if (!curve->jet(parameter, 1, d))
+            throw std::runtime_error("Native BRep vector area could not evaluate a pcurve");
+        const std::array<xyz, 2> q_dq = evaluate_shared_edge(
+            world_curve,
+            *curve,
+            *ends,
+            *bounds,
+            parameter
+        );
+        return {{d[0][0], d[0][1], d[1][0], d[1][1]}, q_dq[0], q_dq[1]};
+    }
+};
+
+/// Path functor sampling a straight UV junction segment ruled to a fixed corner vertex.
+struct LiftedJunctionPath {
+    std::array<double, 5> gap{}; // Straight UV junction {u0, v0, u1, v1, u_periods}.
+    xyz corner{0.0, 0.0, 0.0}; // Normalized 3D corner vertex position.
+
+    /// Sample straight UV segment jet and stationary corner target at t in [0, 1].
+    LiftedSample operator()(double t) const {
+        const std::array<double, 4> uv = {
+            gap[0] + t * (gap[2] - gap[0]),
+            gap[1] + t * (gap[3] - gap[1]),
+            gap[2] - gap[0],
+            gap[3] - gap[1],
+        };
+        return {uv, corner, xyz{0.0, 0.0, 0.0}};
+    }
+};
+
+/// Integrate 16-point Gauss vector area and ruled gap closure volume along path over [first, last].
+template <typename Path>
+void accumulate_lifted_gap(
+    const NurbsSurface& surface,
+    double sign,
+    const Path& path,
+    double first,
+    double last,
+    Gaps& result
+) {
+    const double half = (last - first) * 0.5;
+    for (size_t k = 0; k < 2 * NODES.size(); ++k) {
+        double node_sign = -1.0;
+        if (k % 2 != 0)
+            node_sign = 1.0;
+        const double t = first + half * (1.0 + node_sign * NODES[k / 2]);
+        const LiftedSample sample = path(t);
+        const std::array<xyz, 6> d = lift_surface_jet(
+            surface,
+            sample.uv[0],
+            sample.uv[1]
+        );
+        const xyz dr = d[2] * sample.uv[2] + d[1] * sample.uv[3];
+        const double weight = 0.5 * sign * half * WEIGHTS[k / 2];
+        result.area += d[0].cross(dr) * weight;
+        result.volume -= d[0].dot((dr + sample.dq).cross(sample.q - d[0])) * weight / 3.0;
+    }
+}
+
+/// Accumulate pcurve-to-pcurve ribbon gap areas across all bounding multi-use edges.
+void accumulate_edge_ribbons(
+    const BRep& brep,
+    const Frame& bounds,
+    const std::vector<bool>& bounding,
+    const std::vector<bool>& given,
+    Gaps& result
+) {
+    std::map<int, NurbsSurface> surfaces;
+    for (size_t e = 0; e < brep.m_edges.size(); ++e) {
+        const BRepEdge& edge = brep.m_edges[e];
+        std::vector<std::tuple<const NurbsSurface*, const NurbsCurve*, double, double>> lifts;
+        for (const BRepCurveOnSurface& use : edge.pcurves) {
+            const std::array<std::pair<int, std::array<double, 2>>, 2> slots = {
+                std::pair<int, std::array<double, 2>>{use.curve_2d_index, use.range},
+                std::pair<int, std::array<double, 2>>{use.curve_2d_index_2, use.range_2},
+            };
+            for (const std::pair<int, std::array<double, 2>>& slot : slots) {
+                const int index = slot.first;
+                const std::array<double, 2>& range = slot.second;
+                if (index >= 0 && bounding[static_cast<size_t>(index)] && !edge.degenerated) {
+                    std::map<int, NurbsSurface>::iterator found =
+                        surfaces.find(use.surface_index);
+                    if (found == surfaces.end()) {
+                        found = surfaces.emplace(
+                            use.surface_index,
+                            local_surface(brep.m_surfaces[use.surface_index].nurbs(), bounds)
+                        ).first;
                     }
+                    const NurbsCurve& curve = brep.m_curves_2d[index].nurbs();
+                    double r0 = range[0];
+                    double r1 = range[1];
+                    if (range[0] == range[1]) {
+                        r0 = curve.domain_start();
+                        r1 = curve.domain_end();
+                    }
+                    lifts.emplace_back(&found->second, &curve, r0, r1);
+                }
+            }
+        }
+
+        for (size_t k = 0; k < 2 * NODES.size() && lifts.size() > 1; ++k) {
+            double node_sign = -1.0;
+            if (k % 2 != 0)
+                node_sign = 1.0;
+            const double fraction = 0.5 * (1.0 + node_sign * NODES[k / 2]);
+            std::vector<std::array<xyz, 6>> at(lifts.size());
+            std::vector<std::array<xyz, 3>> pc(lifts.size());
+            for (size_t i = 0; i < lifts.size(); ++i) {
+                const NurbsSurface* surf = std::get<0>(lifts[i]);
+                const NurbsCurve* crv = std::get<1>(lifts[i]);
+                const double first = std::get<2>(lifts[i]);
+                const double last = std::get<3>(lifts[i]);
+                if (!crv->jet(first + fraction * (last - first), 1, pc[i]))
+                    throw std::runtime_error("Native BRep vector area could not evaluate pcurve");
+                if (!surf->jet(
+                        pc[i][0][0],
+                        pc[i][0][1],
+                        1,
+                        at[i]
+                    ))
+                    throw std::runtime_error(
+                        "Native BRep vector area could not evaluate a surface"
+                    );
+            }
+
+            const double span_0 = std::get<3>(lifts[0]) - std::get<2>(lifts[0]);
+            const xyz along = (at[0][2] * pc[0][1][0] + at[0][1] * pc[0][1][1]) * span_0;
+            for (size_t i = 1; i < lifts.size(); ++i) {
+                const xyz apart = at[i][0] - at[0][0];
+                const double area_step =
+                    0.5 * WEIGHTS[k / 2] * std::sqrt(apart.dot(apart) * along.dot(along));
+                if (e < given.size() && given[e])
+                    result.given += area_step;
+                else
+                    result.ribbon += area_step;
+            }
+        }
+    }
+}
+
+/// Integrate boundary vector area, ruled gap closure volume, and optional edge ribbons.
+Gaps gaps(
+    const BRep& brep,
+    const Frame& bounds,
+    bool ribbons,
+    const std::vector<bool>& given
+) {
+    Gaps result;
+    std::vector<bool> bounding(brep.m_curves_2d.size(), false);
+
+    for (const BRepSolid& solid : brep.m_solids) {
+        for (const BRepRef& shell : solid.shells) {
+            for (const BRepRef& face : brep.m_shells[shell.index].faces) {
+                const BRepOrientation orientation =
+                    brep_compose(shell.orientation, face.orientation);
+                if (orientation == BRepOrientation::Internal ||
+                    orientation == BRepOrientation::External)
+                    continue;
+
+                const NurbsSurface surface = local_surface(
+                    brep.m_surfaces[brep.m_faces[face.index].surface_index].nurbs(),
+                    bounds
+                );
+                const std::array<std::vector<double>, 2> knots = {
+                    surface.get_span_vector(0),
+                    surface.get_span_vector(1),
                 };
-                const double sign = orientation == BRepOrientation::Reversed ? -1.0 : 1.0;
+                double sign = 1.0;
+                if (orientation == BRepOrientation::Reversed)
+                    sign = -1.0;
+
                 for (const BRepRef& wire : brep.m_faces[face.index].wires) {
                     const std::vector<BRepRef> edges = bounding_edges(brep, wire);
                     for (size_t e = 0; e < edges.size(); ++e) {
                         const BRepEdge& edge = brep.m_edges[edges[e].index];
-                        const bool reversed = edges[e].orientation == BRepOrientation::Reversed;
-                        const int index = brep.pcurve_index(edges[e].index, face.index, edges[e].orientation);
+                        const bool rev = edges[e].orientation == BRepOrientation::Reversed;
+                        const int index =
+                            brep.pcurve_index(edges[e].index, face.index, edges[e].orientation);
                         if (index < 0)
-                            throw std::runtime_error("Native BRep volume requires every face pcurve");
-                        bounding[index] = true;
+                            throw std::runtime_error(
+                                "Native BRep volume requires every face pcurve"
+                            );
+
+                        bounding[static_cast<size_t>(index)] = true;
                         const NurbsCurve& curve = brep.m_curves_2d[index].nurbs();
-                        const std::array<xyz, 2> ends = {local(brep.m_vertices[edge.start_vertex].point), local(brep.m_vertices[edge.end_vertex].point)};
-                        // The edge's curve and its derivative at the pcurve's parameter; a degenerated edge stays at its vertex.
-                        const NurbsCurve* world = edge.curve_3d_index < 0 ? nullptr : &brep.m_curves_3d[edge.curve_3d_index].nurbs();
-                        const auto shared = [&](double parameter) {
-                            if (!world)
-                                return std::array<xyz, 2>{ends[0], xyz{0.0, 0.0, 0.0}};
-                            const double rate = (world->domain_end() - world->domain_start()) / (curve.domain_end() - curve.domain_start());
-                            std::array<xyz, 3> d;
-                            world->jet(world->domain_start() + (parameter - curve.domain_start()) * rate, 1, d);
-                            return std::array<xyz, 2>{local(d[0]), d[1] * (rate / frame.scale)};
+                        const std::array<xyz, 2> ends = {
+                            to_local_point(brep.m_vertices[edge.start_vertex].point, bounds),
+                            to_local_point(brep.m_vertices[edge.end_vertex].point, bounds),
                         };
-                        const std::vector<double> pieces = boundary_parameters(curve, knots, true);
-                        for (size_t i = 1; i < pieces.size(); ++i)
-                            lifted(reversed ? -sign : sign, [&](double parameter) {
-                                std::array<xyz, 3> d;
-                                curve.jet(parameter, 1, d);
-                                const auto [q, dq] = shared(parameter);
-                                return std::tuple{std::array<double, 4>{d[0][0], d[0][1], d[1][0], d[1][1]}, q, dq};
-                            }, pieces[i - 1], pieces[i]);
-                        for (int end = 0; end < 2; ++end) {
-                            const double parameter = end ? curve.domain_end() : curve.domain_start();
-                            const Point at = curve.point_at(parameter);
-                            const xyz r = lift(at[0], at[1])[0], q = shared(parameter)[0];
-                            result.volume -= (reversed == (end == 1) ? -sign : sign) * r.dot((ends[end] - q).cross(q - r)) / 6.0;
+                        const NurbsCurve* world_curve = nullptr;
+                        if (edge.curve_3d_index >= 0)
+                            world_curve = &brep.m_curves_3d[edge.curve_3d_index].nurbs();
+
+                        const std::vector<double> pieces =
+                            boundary_parameters(curve, knots, true);
+                        double edge_sign = sign;
+                        if (rev)
+                            edge_sign = -sign;
+
+                        const LiftedPcurvePath pcurve_path{&curve, world_curve, &ends, &bounds};
+                        for (size_t i = 1; i < pieces.size(); ++i) {
+                            accumulate_lifted_gap(
+                                surface,
+                                edge_sign,
+                                pcurve_path,
+                                pieces[i - 1],
+                                pieces[i],
+                                result
+                            );
                         }
-                        const std::array<double, 5> gap = junction(brep, face.index, surface, edges, e);
-                        lifted(sign, [&](double t) {
-                            return std::tuple{std::array<double, 4>{gap[0] + t * (gap[2] - gap[0]), gap[1] + t * (gap[3] - gap[1]), gap[2] - gap[0], gap[3] - gap[1]},
-                                ends[reversed ? 0 : 1], xyz{0.0, 0.0, 0.0}};
-                        }, 0.0, 1.0);
+
+                        for (int end = 0; end < 2; ++end) {
+                            double parameter = curve.domain_start();
+                            if (end != 0)
+                                parameter = curve.domain_end();
+                            const Point at = curve.point_at(parameter);
+                            const xyz r = lift_surface_jet(surface, at[0], at[1])[0];
+                            const xyz q = evaluate_shared_edge(
+                                world_curve,
+                                curve,
+                                ends,
+                                bounds,
+                                parameter
+                            )[0];
+                            double cap_sign = sign;
+                            if (rev == (end == 1))
+                                cap_sign = -sign;
+                            const xyz end_pt = ends[static_cast<size_t>(end)];
+                            result.volume -= cap_sign * r.dot((end_pt - q).cross(q - r)) / 6.0;
+                        }
+
+                        const std::array<double, 5> gap = junction(
+                            brep,
+                            face.index,
+                            surface,
+                            edges,
+                            e
+                        );
+                        size_t corner_idx = 1;
+                        if (rev)
+                            corner_idx = 0;
+                        const LiftedJunctionPath junction_path{gap, ends[corner_idx]};
+                        accumulate_lifted_gap(
+                            surface,
+                            sign,
+                            junction_path,
+                            0.0,
+                            1.0,
+                            result
+                        );
                     }
                 }
             }
-    std::map<int, NurbsSurface> surfaces;
-    for (size_t e = 0; ribbons && e < brep.m_edges.size(); ++e) {
-        const BRepEdge& edge = brep.m_edges[e];
-        // Each use's lift at the same fraction of the edge, its pcurve's range or domain mapping linearly onto the edge.
-        std::vector<std::tuple<const NurbsSurface*, const NurbsCurve*, double, double>> lifts;
-        for (const BRepCurveOnSurface& use : edge.pcurves)
-            for (const auto& [index, range] : {std::pair{use.curve_2d_index, use.range}, std::pair{use.curve_2d_index_2, use.range_2}})
-                if (index >= 0 && bounding[index] && !edge.degenerated) {
-                    auto found = surfaces.find(use.surface_index);
-                    if (found == surfaces.end())
-                        found = surfaces.emplace(use.surface_index, local_surface(brep.m_surfaces[use.surface_index].nurbs(), frame)).first;
-                    const NurbsCurve& curve = brep.m_curves_2d[index].nurbs();
-                    const bool whole = range[0] == range[1];
-                    lifts.emplace_back(&found->second, &curve, whole ? curve.domain_start() : range[0], whole ? curve.domain_end() : range[1]);
-                }
-        for (size_t k = 0; k < 2 * nodes.size() && lifts.size() > 1; ++k) {
-            const double fraction = 0.5 * (1.0 + (k % 2 ? 1.0 : -1.0) * nodes[k / 2]);
-            std::vector<std::array<xyz, 6>> at(lifts.size());
-            std::vector<std::array<xyz, 3>> pc(lifts.size());
-            for (size_t i = 0; i < lifts.size(); ++i) {
-                const auto& [surface, curve, first, last] = lifts[i];
-                curve->jet(first + fraction * (last - first), 1, pc[i]);
-                if (!surface->jet(pc[i][0][0], pc[i][0][1], 1, at[i]))
-                    throw std::runtime_error("Native BRep vector area could not evaluate a surface");
-            }
-            const auto& [surface, curve, first, last] = lifts[0];
-            const xyz along = (at[0][2] * pc[0][1][0] + at[0][1] * pc[0][1][1]) * (last - first);
-            for (size_t i = 1; i < lifts.size(); ++i) {
-                const xyz apart = at[i][0] - at[0][0];
-                (e < given.size() && given[e] ? result.given : result.ribbon) += 0.5 * weights[k / 2] * std::sqrt(apart.dot(apart) * along.dot(along));
-            }
         }
     }
+
+    if (ribbons) {
+        accumulate_edge_ribbons(
+            brep,
+            bounds,
+            bounding,
+            given,
+            result
+        );
+    }
+
     return result;
 }
 
-}
+// ═══════════════════════════════════════════════════════════════════════════
+// Solid isolation and volume drivers
+// ═══════════════════════════════════════════════════════════════════════════
 
-namespace {
-
+/// Convert normalized net area and ribbon gaps into world-space volume closure uncertainty.
 double closure_error(const Gaps& open, const Frame& bounds) {
-    return (std::max(0.0, std::sqrt(open.area.dot(open.area)) - open.given) + open.ribbon) * bounds.reach / 3.0 * bounds.scale * bounds.scale;
+    const double net_area = std::max(0.0, std::sqrt(open.area.dot(open.area)) - open.given);
+    return (net_area + open.ribbon) * bounds.reach / 3.0 * bounds.scale * bounds.scale;
 }
 
-Volume measure_unchecked(const BRep& brep, double tolerance, bool ribbons, const std::vector<bool>& given = {}, bool* rough = nullptr) {
-
-    if (!brep.is_nurbs())
-        return measure_unchecked(brep.as_nurbs(), tolerance, ribbons, given, rough);
-
+/// Measure signed volume and closure error without running solid topology validation.
+Volume measure_unchecked(
+    const BRep& brep,
+    double tolerance,
+    bool ribbons,
+    const std::vector<bool>& given = {},
+    bool* rough = nullptr
+) {
+    if (!brep.is_nurbs()) {
+        return measure_unchecked(
+            brep.as_nurbs(),
+            tolerance,
+            ribbons,
+            given,
+            rough
+        );
+    }
     if (!std::isfinite(tolerance) || tolerance <= 0.0)
         throw std::invalid_argument("Native BRep volume requires positive relative tolerance");
     if (brep.face_count() == 0)
         return {0.0, 0.0};
+
     const Frame bounds = frame(brep);
     Sums sums;
-    // The estimate only sizes the requested accuracy to within a percent: coarse passes in the unit frame, each tighter one only while
-    // the estimate is under a hundred times the tolerance of the last.
     double coarse = 1e-4;
-    double estimate = sum_volume(brep, bounds, coarse, sums);
-    while (std::abs(estimate) < 100.0 * coarse && coarse > tolerance * 0.01) {
+    double estimate = sum_volume(
+        brep,
+        bounds,
+        coarse,
+        sums
+    );
+    for (int pass = 0;
+         pass < 256 && std::abs(estimate) < 100.0 * coarse && coarse > tolerance * 0.01;
+         ++pass) {
         coarse = std::max(tolerance * 0.01, std::min(coarse * 1e-2, std::abs(estimate) * 1e-2));
-        estimate = sum_volume(brep, bounds, coarse, sums);
+        estimate = sum_volume(
+            brep,
+            bounds,
+            coarse,
+            sums
+        );
     }
+
     const double cube = bounds.scale * bounds.scale * bounds.scale;
-    // Where only the sign or a factor of two is asked, a coarse pass ten of its tolerances from zero answers it.
     std::optional<Gaps> open;
-    if (rough) {
-        open = gaps(brep, bounds, ribbons, given);
-        if ((*rough = std::abs(estimate + open->volume) >= 10.0 * coarse))
+    if (rough != nullptr) {
+        open = gaps(
+            brep,
+            bounds,
+            ribbons,
+            given
+        );
+        *rough = std::abs(estimate + open->volume) >= 10.0 * coarse;
+        if (*rough)
             return {(estimate + open->volume) * cube, closure_error(*open, bounds)};
     }
+
     const double requested = tolerance * std::abs(estimate) * 0.1;
-    if (estimate != 0.0 && requested < 64 * std::numeric_limits<double>::epsilon() * std::abs(estimate))
+    const double min_res = 64.0 * std::numeric_limits<double>::epsilon() * std::abs(estimate);
+    if (estimate != 0.0 && requested < min_res)
         throw std::runtime_error("Native BRep volume tolerance is below numerical resolution");
-    const double refined = estimate == 0.0 ? 0.0 : sum_volume(brep, bounds, requested, sums);
-    if (!open)
-        open = gaps(brep, bounds, ribbons, given);
+
+    double refined = 0.0;
+    if (estimate != 0.0) {
+        refined = sum_volume(
+            brep,
+            bounds,
+            requested,
+            sums
+        );
+    }
+    if (!open) {
+        open = gaps(
+            brep,
+            bounds,
+            ribbons,
+            given
+        );
+    }
+
     return {(refined + open->volume) * cube, closure_error(*open, bounds)};
 }
 
-Volume measure(const BRep& brep, double tolerance, bool ribbons, const std::vector<bool>& given = {}) {
+/// Validate closed solid preconditions and measure signed volume and optional closure error.
+Volume measure(
+    const BRep& brep,
+    double tolerance,
+    bool ribbons,
+    const std::vector<bool>& given = {}
+) {
     const nurbs_memo::Scope memo;
     if (!std::isfinite(tolerance) || tolerance <= 0.0)
         throw std::invalid_argument("Native BRep volume requires positive relative tolerance");
@@ -1088,197 +2414,358 @@ Volume measure(const BRep& brep, double tolerance, bool ribbons, const std::vect
         return {0.0, 0.0};
     if (!brep.is_solid())
         throw std::invalid_argument("Native BRep volume requires a closed oriented solid");
-    return measure_unchecked(brep.is_nurbs() ? brep : brep.as_nurbs(), tolerance, ribbons, given);
+
+    if (brep.is_nurbs()) {
+        return measure_unchecked(
+            brep,
+            tolerance,
+            ribbons,
+            given
+        );
+    }
+
+    return measure_unchecked(
+        brep.as_nurbs(),
+        tolerance,
+        ribbons,
+        given
+    );
 }
 
-BRep single_solid(const BRep& brep, int solid_index) {
-    BRep part;
-    if (solid_index < 0 || solid_index >= static_cast<int>(brep.m_solids.size()))
-        return part;
-    std::map<int, int> surf_map, c3_map, c2_map, v_map, e_map, f_map;
-    const auto map_v = [&](int v) {
+/// Remapping workspace extracting one BRepSolid and its referenced geometry into a standalone BRep.
+struct SingleSolidExtractor {
+    const BRep& brep; // Source multi-solid BRep.
+    BRep part{}; // Output single-solid BRep.
+    std::map<int, int> surf_map{}; // Source-to-part surface index map.
+    std::map<int, int> c3_map{}; // Source-to-part 3D curve index map.
+    std::map<int, int> c2_map{}; // Source-to-part 2D pcurve index map.
+    std::map<int, int> v_map{}; // Source-to-part vertex index map.
+    std::map<int, int> e_map{}; // Source-to-part edge index map.
+    std::map<int, int> f_map{}; // Source-to-part face index map.
+
+    /// Construct extractor bound to source brep.
+    explicit SingleSolidExtractor(const BRep& source)
+        : brep(source) {
+    }
+
+    /// Map or copy vertex v into part.
+    int map_v(int v) {
         if (v < 0)
             return -1;
-        auto [it, added] = v_map.emplace(v, static_cast<int>(part.m_vertices.size()));
-        if (added)
+        const std::pair<std::map<int, int>::iterator, bool> ins =
+            v_map.emplace(v, static_cast<int>(part.m_vertices.size()));
+        if (ins.second)
             part.m_vertices.push_back(brep.m_vertices[v]);
-        return it->second;
-    };
-    const auto map_s = [&](int s) {
-        auto [it, added] = surf_map.emplace(s, static_cast<int>(part.m_surfaces.size()));
-        if (added)
+        return ins.first->second;
+    }
+
+    /// Map or copy surface s into part.
+    int map_s(int s) {
+        const std::pair<std::map<int, int>::iterator, bool> ins =
+            surf_map.emplace(s, static_cast<int>(part.m_surfaces.size()));
+        if (ins.second)
             part.m_surfaces.push_back(brep.m_surfaces[s]);
-        return it->second;
-    };
-    const auto map_c2 = [&](int c) {
+        return ins.first->second;
+    }
+
+    /// Map or copy 2D curve c into part.
+    int map_c2(int c) {
         if (c < 0)
             return -1;
-        auto [it, added] = c2_map.emplace(c, static_cast<int>(part.m_curves_2d.size()));
-        if (added)
+        const std::pair<std::map<int, int>::iterator, bool> ins =
+            c2_map.emplace(c, static_cast<int>(part.m_curves_2d.size()));
+        if (ins.second)
             part.m_curves_2d.push_back(brep.m_curves_2d[c]);
-        return it->second;
-    };
-    for (const BRepRef& shell : brep.m_solids[solid_index].shells)
+        return ins.first->second;
+    }
+
+    /// Map or copy edge edge_index and its active pcurves on mapped surfaces into part.
+    int map_edge(int edge_index) {
+        const std::pair<std::map<int, int>::iterator, bool> eit =
+            e_map.emplace(edge_index, static_cast<int>(part.m_edges.size()));
+        if (!eit.second)
+            return eit.first->second;
+
+        BRepEdge e = brep.m_edges[edge_index];
+        if (e.curve_3d_index >= 0) {
+            const std::pair<std::map<int, int>::iterator, bool> cit =
+                c3_map.emplace(e.curve_3d_index, static_cast<int>(part.m_curves_3d.size()));
+            if (cit.second)
+                part.m_curves_3d.push_back(brep.m_curves_3d[e.curve_3d_index]);
+            e.curve_3d_index = cit.first->second;
+        }
+        e.start_vertex = map_v(e.start_vertex);
+        e.end_vertex = map_v(e.end_vertex);
+
+        std::vector<BRepCurveOnSurface> pcs;
+        for (BRepCurveOnSurface pc : e.pcurves) {
+            const std::map<int, int>::const_iterator sit = surf_map.find(pc.surface_index);
+            if (sit != surf_map.end()) {
+                pc.surface_index = sit->second;
+                pc.curve_2d_index = map_c2(pc.curve_2d_index);
+                pc.curve_2d_index_2 = map_c2(pc.curve_2d_index_2);
+                pcs.push_back(pc);
+            }
+        }
+        e.pcurves = std::move(pcs);
+        part.m_edges.push_back(std::move(e));
+        return eit.first->second;
+    }
+};
+
+/// Extract solid solid_index and its referenced geometry into a standalone single-solid BRep.
+BRep single_solid(const BRep& brep, int solid_index) {
+    if (solid_index < 0 || solid_index >= static_cast<int>(brep.m_solids.size()))
+        return {};
+
+    SingleSolidExtractor ext(brep);
+    for (const BRepRef& shell : brep.m_solids[solid_index].shells) {
         for (const BRepRef& face : brep.m_shells[shell.index].faces)
-            map_s(brep.m_faces[face.index].surface_index);
+            (void)ext.map_s(brep.m_faces[face.index].surface_index);
+    }
+
     std::vector<BRepRef> shells;
     for (const BRepRef& shell : brep.m_solids[solid_index].shells) {
-        std::vector<BRepRef> faces;
+        std::vector<BRepRef> face_refs;
         for (const BRepRef& face : brep.m_shells[shell.index].faces) {
-            auto [fit, fadd] = f_map.emplace(face.index, part.face_count());
-            if (fadd) {
+            const std::pair<std::map<int, int>::iterator, bool> fit =
+                ext.f_map.emplace(face.index, ext.part.face_count());
+            if (fit.second) {
                 BRepFace copy = brep.m_faces[face.index];
-                copy.surface_index = map_s(copy.surface_index);
+                copy.surface_index = ext.map_s(copy.surface_index);
                 for (BRepRef& wire : copy.wires) {
                     BRepWire w = brep.m_wires[wire.index];
-                    for (BRepRef& use : w.edges) {
-                        auto [eit, added] = e_map.emplace(use.index, static_cast<int>(part.m_edges.size()));
-                        if (added) {
-                            BRepEdge e = brep.m_edges[use.index];
-                            if (e.curve_3d_index >= 0) {
-                                auto [cit, cadd] = c3_map.emplace(e.curve_3d_index, static_cast<int>(part.m_curves_3d.size()));
-                                if (cadd)
-                                    part.m_curves_3d.push_back(brep.m_curves_3d[e.curve_3d_index]);
-                                e.curve_3d_index = cit->second;
-                            }
-                            e.start_vertex = map_v(e.start_vertex);
-                            e.end_vertex = map_v(e.end_vertex);
-                            std::vector<BRepCurveOnSurface> pcs;
-                            for (BRepCurveOnSurface pc : e.pcurves)
-                                if (const auto sit = surf_map.find(pc.surface_index); sit != surf_map.end()) {
-                                    pc.surface_index = sit->second;
-                                    pc.curve_2d_index = map_c2(pc.curve_2d_index);
-                                    pc.curve_2d_index_2 = map_c2(pc.curve_2d_index_2);
-                                    pcs.push_back(pc);
-                                }
-                            e.pcurves = std::move(pcs);
-                            part.m_edges.push_back(std::move(e));
-                        }
-                        use.index = eit->second;
-                    }
-                    wire.index = static_cast<int>(part.m_wires.size());
-                    part.m_wires.push_back(std::move(w));
+                    for (BRepRef& use : w.edges)
+                        use.index = ext.map_edge(use.index);
+                    wire.index = static_cast<int>(ext.part.m_wires.size());
+                    ext.part.m_wires.push_back(std::move(w));
                 }
-                part.m_faces.push_back(std::move(copy));
+                ext.part.m_faces.push_back(std::move(copy));
             }
-            faces.push_back({fit->second, face.orientation});
+            face_refs.push_back({fit.first->second, face.orientation});
         }
-        shells.push_back({part.add_shell(faces), shell.orientation});
+        shells.push_back({ext.part.add_shell(face_refs), shell.orientation});
     }
-    part.add_solid(shells);
-    return part;
+
+    ext.part.add_solid(shells);
+    return std::move(ext.part);
 }
 
+/// Return arriving or departing 3D curve endpoint offset from its topological BRep vertex.
+std::pair<int, Vector> edge_vertex_arm(const BRep& brep, const BRepRef& use, bool arrives) {
+    const BRepEdge& edge = brep.m_edges[use.index];
+    const bool last = arrives == (use.orientation != BRepOrientation::Reversed);
+    int vtx = edge.start_vertex;
+    if (last)
+        vtx = edge.end_vertex;
+    if (edge.curve_3d_index < 0)
+        return {vtx, Vector(0.0, 0.0, 0.0)};
+
+    const Curve& curve = brep.m_curves_3d[edge.curve_3d_index];
+    std::pair<double, double> range = {edge.range[0], edge.range[1]};
+    if (edge.range[0] == edge.range[1])
+        range = curve.domain();
+
+    double t = range.first;
+    if (last)
+        t = range.second;
+    return {vtx, curve.point_at(t) - brep.m_vertices[vtx].point};
 }
 
+/// Return true when every shell reference in shells indexes a closed shell in brep.
+bool all_shells_closed(const BRep& brep, const std::vector<BRepRef>& shells) {
+    for (const BRepRef& shell : shells) {
+        if (!brep.is_closed(shell.index))
+            return false;
+    }
+
+    return true;
+}
+
+} // namespace
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Public API
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Integrate signed trimmed NURBS solid volume to relative tolerance without tessellation.
 double volume(const BRep& brep, double tolerance) {
     return measure(brep, tolerance, false).value;
 }
 
-Volume volume_closure(const BRep& brep, double tolerance, const std::vector<bool>& given) {
-    return measure(brep, tolerance, true, given);
+/// Compute signed volume and boundary closure error bound, excluding pre-open edges in given.
+Volume volume_closure(
+    const BRep& brep,
+    double tolerance,
+    const std::vector<bool>& given
+) {
+    return measure(
+        brep,
+        tolerance,
+        true,
+        given
+    );
 }
 
+/// Compute the boundary closure error bound of volume_closure without integrating face volume.
 double closure(const BRep& brep, const std::vector<bool>& given) {
     const nurbs_memo::Scope memo;
     if (brep.face_count() == 0)
         return 0.0;
     if (!brep.is_solid())
         throw std::invalid_argument("Native BRep volume requires a closed oriented solid");
-    const BRep nurbs = brep.is_nurbs() ? BRep() : brep.as_nurbs();
-    const BRep& body = brep.is_nurbs() ? brep : nurbs;
-    const Frame bounds = frame(body);
-    return closure_error(gaps(body, bounds, true, given), bounds);
+
+    BRep converted;
+    const BRep* body = &brep;
+    if (!brep.is_nurbs()) {
+        converted = brep.as_nurbs();
+        body = &converted;
+    }
+
+    const Frame bounds = frame(*body);
+    const Gaps open = gaps(
+        *body,
+        bounds,
+        true,
+        given
+    );
+    return closure_error(open, bounds);
 }
 
+/// Compute signed volume and closure error of a single solid in brep without brep_check.
 Volume solid_volume_closure(const BRep& brep, int solid_index, double tolerance) {
     const nurbs_memo::Scope memo;
     return measure_unchecked(single_solid(brep, solid_index), tolerance, true);
 }
 
-double solid_volume(const BRep& brep, int solid_index, double tolerance, bool* rough) {
+/// Compute signed volume of one solid, returning early on a clear coarse pass when rough is set.
+double solid_volume(
+    const BRep& brep,
+    int solid_index,
+    double tolerance,
+    bool* rough
+) {
     const nurbs_memo::Scope memo;
-    return measure_unchecked(single_solid(brep, solid_index), tolerance, false, {}, rough).value;
+    return measure_unchecked(
+        single_solid(brep, solid_index),
+        tolerance,
+        false,
+        {},
+        rough
+    ).value;
 }
 
+/// Compute per-vertex gap polygon area magnitudes spanned by incident 3D edge endpoints.
 std::vector<double> vertex_gaps(const BRep& brep) {
-    std::vector<Vector> open(brep.m_vertices.size(), Vector(0, 0, 0));
-    // Where an edge's curve ends at the vertex a use of it comes to, or leaves, from that vertex.
-    const auto arm = [&](const BRepRef& use, bool arrives) {
-        const BRepEdge& edge = brep.m_edges[use.index];
-        const bool last = arrives == (use.orientation != BRepOrientation::Reversed);
-        const int vertex = last ? edge.end_vertex : edge.start_vertex;
-        if (edge.curve_3d_index < 0)
-            return std::pair{vertex, Vector(0, 0, 0)};
-        const Curve& curve = brep.m_curves_3d[edge.curve_3d_index];
-        const auto [first, second] = edge.range[0] == edge.range[1] ? curve.domain() : std::pair{edge.range[0], edge.range[1]};
-        return std::pair{vertex, curve.point_at(last ? second : first) - brep.m_vertices[vertex].point};
-    };
-    for (const BRepSolid& solid : brep.m_solids)
-        for (const BRepRef& shell : solid.shells)
+    std::vector<Vector> open(brep.m_vertices.size(), Vector(0.0, 0.0, 0.0));
+    for (const BRepSolid& solid : brep.m_solids) {
+        for (const BRepRef& shell : solid.shells) {
             for (const BRepRef& face : brep.m_shells[shell.index].faces) {
-                const BRepOrientation orientation = brep_compose(shell.orientation, face.orientation);
-                if (orientation == BRepOrientation::Internal || orientation == BRepOrientation::External)
+                const BRepOrientation orientation =
+                    brep_compose(shell.orientation, face.orientation);
+                if (orientation == BRepOrientation::Internal ||
+                    orientation == BRepOrientation::External)
                     continue;
+
+                double half_sign = 0.5;
+                if (orientation == BRepOrientation::Reversed)
+                    half_sign = -0.5;
                 for (const BRepRef& wire : brep.m_faces[face.index].wires) {
                     const std::vector<BRepRef> edges = bounding_edges(brep, wire);
                     for (size_t i = 0; i < edges.size(); ++i) {
-                        const auto [vertex, in] = arm(edges[i], true);
-                        open[vertex] += in.cross(arm(edges[(i + 1) % edges.size()], false).second) * (orientation == BRepOrientation::Reversed ? -0.5 : 0.5);
+                        const std::pair<int, Vector> incoming =
+                            edge_vertex_arm(brep, edges[i], true);
+                        const std::pair<int, Vector> outgoing =
+                            edge_vertex_arm(brep, edges[(i + 1) % edges.size()], false);
+                        open[static_cast<size_t>(incoming.first)] +=
+                            incoming.second.cross(outgoing.second) * half_sign;
                     }
                 }
             }
+        }
+    }
+
     std::vector<double> areas;
     for (const Vector& area : open)
         areas.push_back(area.magnitude());
     return areas;
 }
 
-std::optional<BRep> outward(const BRep& brep, double* volume) {
+/// Flip closed solids with negative enclosed volume outward, or return nullopt if none flip.
+std::optional<BRep> outward(const BRep& brep, double* volume_out) {
     std::optional<BRep> turned;
-    double total = brep.m_solids.empty() ? std::nan("") : 0.0;
+    double total = 0.0;
+    if (brep.m_solids.empty())
+        total = std::nan("");
+
     for (int i = 0; i < brep.solid_count(); ++i) {
         const std::vector<BRepRef>& shells = brep.m_solids[i].shells;
         double gross = 0.0;
-        const double fast = brep.solid_count() == 1 ? brep_check::solid_volume(brep, &gross) : brep_check::solid_volume(single_solid(brep, i), &gross);
+        double fast = 0.0;
+        if (brep.solid_count() == 1)
+            fast = brep_check::solid_volume(brep, &gross);
+        else
+            fast = brep_check::solid_volume(single_solid(brep, i), &gross);
         total += fast;
-        // The fast volume is good to a hundredth of its faces' shares and clears a solid that stands out of that; only the exact one turns a solid over.
-        if (fast > 0.02 * gross || !std::all_of(shells.begin(), shells.end(), [&](const BRepRef& shell) { return brep.is_closed(shell.index); }))
+
+        if (fast > 0.02 * gross || !all_shells_closed(brep, shells))
             continue;
+
         try {
             if (!(solid_volume(brep, i, 1e-2) < 0.0))
                 continue;
         } catch (const std::exception&) {
             continue;
         }
+
         if (!turned)
             turned = brep;
-        for (const BRepRef& shell : shells)
+        for (const BRepRef& shell : shells) {
             for (BRepRef& face : turned->m_shells[shell.index].faces)
                 face.orientation = brep_reverse(face.orientation);
+        }
     }
-    if (volume)
-        *volume = total;
+
+    if (volume_out != nullptr)
+        *volume_out = total;
     return turned;
 }
 
+/// Compute per-face tessellated surface area and signed volume contribution pairs.
 std::vector<std::array<double, 2>> faces(const BRep& brep, double tolerance) {
     const nurbs_memo::Scope memo;
     if (!brep.is_nurbs())
         return faces(brep.as_nurbs(), tolerance);
-
     if (!brep.is_solid())
         throw std::invalid_argument("Native BRep face measures require a closed oriented solid");
+
     const Frame bounds = frame(brep);
     Sums sums;
-    const double estimate = sum_volume(brep, bounds, 1e-4, sums);
-    std::vector<double> shares(brep.face_count(), 0.0);
-    sum_volume(brep, bounds, std::max(tolerance * std::abs(estimate) * 0.1, 1e-12), sums, &shares);
+    const double estimate = sum_volume(
+        brep,
+        bounds,
+        1e-4,
+        sums
+    );
+    std::vector<double> shares(static_cast<size_t>(brep.face_count()), 0.0);
+    const double refined = sum_volume(
+        brep,
+        bounds,
+        std::max(tolerance * std::abs(estimate) * 0.1, 1e-12),
+        sums,
+        &shares
+    );
+    (void)refined;
+
     const std::vector<Mesh> meshes = brep.face_meshes();
+    const double cube = bounds.scale * bounds.scale * bounds.scale;
     std::vector<std::array<double, 2>> result;
-    for (int i = 0; i < brep.face_count(); ++i)
-        result.push_back({meshes[i].area(), shares[i] * bounds.scale * bounds.scale * bounds.scale});
+    for (int i = 0; i < brep.face_count(); ++i) {
+        const size_t idx = static_cast<size_t>(i);
+        result.push_back({meshes[idx].area(), shares[idx] * cube});
+    }
+
     return result;
 }
 
-}
+} // namespace laika_cpp::brep_measure
