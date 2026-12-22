@@ -230,6 +230,28 @@ struct Filler {
     void join_pieces(int ia, int ib, size_t first);
     bool beside_pave(size_t first, int v) const;
     std::vector<int> missed_sections(int ia, int ib, size_t first);
+    int same_domain_state(
+        const Face& target,
+        const Surface& target_surface,
+        const Surface& source_surface,
+        const Point& point,
+        double edge_tolerance
+    ) const;
+    bool find_bound_crossing(
+        const Face& f,
+        const Surface& s,
+        const Surface& own,
+        const Curve& c,
+        double edge_tolerance,
+        const PaveBlock& block,
+        Point& crossing
+    ) const;
+    void cut_at_bound(
+        int target,
+        int source,
+        int e,
+        int b
+    );
     void same_domain_in_blocks(int target, int source);
     std::vector<int> loops(const std::vector<bop_ff::Curve>& curves) const;
     bool loop_origin(int ia, int ib, const std::vector<bop_ff::Curve>& curves, const std::vector<int>& loop, int chain, Point& origin) const;

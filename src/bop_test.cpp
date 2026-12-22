@@ -2541,6 +2541,116 @@ MINI_TEST("BRep BOP", "Loose Mouths Crossing Twice") {
     MINI_CHECK(lost_mouths(0.195229, 0.041835, 90, 10, 1e-4) == 0);
 }
 
+MINI_TEST("BRep BOP", "Bore Ending On A Saddle That Stands Off It") {
+    const double held = 1e-4;
+    const double lift = 2.3e-4;
+    const BRep block = brep_sweep::extrude(
+        brep_sweep::face({
+            Curve::line(Point(-1.5, -1.5, 0), Point(1.5, -1.5, 0)),
+            Curve::line(Point(1.5, -1.5, 0), Point(1.5, 1.5, 0)),
+            Curve::line(Point(1.5, 1.5, 0), Point(-1.5, 1.5, 0)),
+            Curve::line(Point(-1.5, 1.5, 0), Point(-1.5, -1.5, 0))
+        }),
+        Vector(0, 0, 6)
+    );
+    const BRep bore = brep_sweep::extrude(
+        brep_sweep::face({
+            brep_sweep::arc(Point(0, 0.5, 2.5), Point(0.5, 0, 2.5), Point(0, -0.5, 2.5)),
+            brep_sweep::arc(Point(0, -0.5, 2.5), Point(-0.5, 0, 2.5), Point(0, 0.5, 2.5))
+        }),
+        Vector(0, 0, 4.5)
+    );
+    const BRep cross = BRep::create_cylinder(0.75, 4).transformed(Xform::translation(-2, 0, 3) * Xform::rotation_y(90, true));
+    const BRep bored = bop::apply(block, bore, bop::Operation::Difference);
+    const BRep tight = bop::apply(bored, cross, bop::Operation::Difference);
+    BRep loose = tight;
+    int saddles = 0;
+
+    for (int e = 0; e < loose.edge_count(); ++e) {
+        BRepEdge& edge = loose.m_edges[e];
+        const Curve saddle = loose.m_curves_3d[edge.curve_3d_index];
+        const std::pair<double, double> range = loose.edge_range(e);
+        const Point middle = saddle.point_at(0.5 * (range.first + range.second));
+
+        if (saddle.kind() != Curve::Kind::Nurbs || std::abs(std::hypot(middle[0], middle[1]) - 0.5) > 1e-4)
+            continue;
+
+        std::vector<Point> through;
+
+        for (int k = 0; k <= 64; ++k)
+            through.push_back(saddle.point_at(range.first + (range.second - range.first) * k / 64));
+
+        NurbsCurve fitted = NurbsCurve::create_interpolated(through, CurveNurbsKnotStyle::Uniform);
+
+        for (int i = 1; i + 1 < fitted.cv_count(); ++i) {
+            if (i > 4 && i + 5 < fitted.cv_count())
+                continue;
+
+            const Point cv = fitted.get_cv(i);
+            const double scale = (std::hypot(cv[0], cv[1]) + lift) / std::hypot(cv[0], cv[1]);
+            fitted.set_cv(i, Point(cv[0] * scale, cv[1] * scale, cv[2]));
+        }
+
+        double off = 0.0;
+        double middle_off = 0.0;
+        const std::pair<double, double> dom = fitted.domain();
+
+        for (int k = 0; k <= 256; ++k) {
+            const Point p = fitted.point_at(dom.first + (dom.second - dom.first) * k / 256);
+            off = std::max(off, std::abs(std::hypot(p[0], p[1]) - 0.5));
+
+            if (k >= 64 && k <= 192)
+                middle_off = std::max(middle_off, std::abs(std::hypot(p[0], p[1]) - 0.5));
+        }
+
+        MINI_CHECK(off > 2 * held);
+        MINI_CHECK(off < 4 * held);
+        MINI_CHECK(middle_off < 0.1 * held);
+
+        edge.curve_3d_index = static_cast<int>(loose.m_curves_3d.size());
+        loose.m_curves_3d.push_back(Curve(fitted));
+        edge.range = {dom.first, dom.second};
+        edge.tolerance = held;
+        loose.m_vertices[edge.start_vertex].tolerance = held;
+        loose.m_vertices[edge.end_vertex].tolerance = held;
+        ++saddles;
+    }
+
+    MINI_CHECK(saddles == 2);
+
+    const Xform turned = Xform::rotation_z(5, true);
+    const std::array<bop::Operation, 5> ops = {
+        bop::Operation::Intersection,
+        bop::Operation::Union,
+        bop::Operation::Difference,
+        bop::Operation::ReverseDifference,
+        bop::Operation::Xor
+    };
+
+    for (bop::Operation operation : ops) {
+        bop::Report report;
+        const BRep result = bop::apply(
+            loose,
+            loose.transformed(turned),
+            operation,
+            1e-7,
+            &report
+        );
+        const BRep expected_solid = bop::apply(
+            tight,
+            tight.transformed(turned),
+            operation,
+            1e-7
+        );
+        const double volume = expected_solid.volume_exact(1e-7);
+
+        MINI_CHECK(report.solid);
+        MINI_CHECK(report.failure.empty());
+        MINI_CHECK(report.log.empty());
+        MINI_CHECK(std::abs(result.volume_exact(1e-7) - volume) < 1e-3 * volume);
+    }
+}
+
 MINI_TEST("BRep BOP", "Cuts Of A Symmetric Difference That Touch At A Flat Angle") {
     // A rod stands 1e-4 proud of a thicker one, 0.04 wide: seen from as far as that, its two cuts change places around the edges they touch along.
     const BRep rod = BRep::create_cylinder(1, 100), thick = BRep::create_cylinder(2, 100).transformed(Xform::translation(-1.0001, 0, 0));

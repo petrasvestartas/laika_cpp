@@ -247,24 +247,219 @@ std::vector<int> Filler::missed_sections(int ia, int ib, size_t first) {
     return missed;
 }
 
-/// The edges of a face lying inside a face on the same surface are In edges of it, whatever EF found
+/// Classify a 3D point against a same-domain target face, returning -1 when off its surface.
+int Filler::same_domain_state(
+    const Face& target,
+    const Surface& target_surface,
+    const Surface& source_surface,
+    const Point& point,
+    double edge_tolerance
+) const {
+    const std::pair<double, double> uv = target_surface.closest_parameters(point);
+    const std::pair<double, double> own_uv = source_surface.closest_parameters(point);
+    const double target_gap = target_surface.point_at(uv.first, uv.second).distance(point);
+    const double own_gap = source_surface.point_at(own_uv.first, own_uv.second).distance(point);
+
+    if (target_gap > own_gap + edge_tolerance + target.tolerance + ds.fuzzy)
+        return -1;
+
+    return target.region.state(Point(uv.first, uv.second, 0));
+}
+
+/// Bisect where an edge block on a same-domain surface crosses the target face boundary.
+bool Filler::find_bound_crossing(
+    const Face& f,
+    const Surface& s,
+    const Surface& own,
+    const Curve& c,
+    double edge_tolerance,
+    const PaveBlock& block,
+    Point& crossing
+) const {
+    const int n = 8;
+    double in = 0.0;
+    double out = 0.0;
+    bool crossed = false;
+    int previous = same_domain_state(
+        f,
+        s,
+        own,
+        c.point_at(block.first.t),
+        edge_tolerance
+    );
+
+    for (int i = 1; i <= n && !crossed; ++i) {
+        const double before = block.first.t + (block.last.t - block.first.t) * (i - 1) / n;
+        const double t = block.first.t + (block.last.t - block.first.t) * i / n;
+        const int current = same_domain_state(
+            f,
+            s,
+            own,
+            c.point_at(t),
+            edge_tolerance
+        );
+        crossed = previous * current < 0 || (current == 0 && previous != 0);
+        if (current == 0) {
+            in = t;
+            out = t;
+        } else if (current > 0) {
+            in = t;
+            out = before;
+        } else {
+            in = before;
+            out = t;
+        }
+
+        previous = current;
+    }
+
+    if (!crossed)
+        return false;
+
+    for (int k = 0; k < 50 && in != out; ++k) {
+        const double m = 0.5 * (in + out);
+        const int middle_state = same_domain_state(
+            f,
+            s,
+            own,
+            c.point_at(m),
+            edge_tolerance
+        );
+
+        if (middle_state == 0) {
+            in = m;
+            out = m;
+        } else if (middle_state > 0)
+            in = m;
+        else
+            out = m;
+    }
+
+    crossing = c.point_at(0.5 * (in + out));
+
+    return true;
+}
+
+/// Cut an edge block on a same-domain surface where it crosses the target face boundary.
+void Filler::cut_at_bound(
+    int target,
+    int source,
+    int e,
+    int b
+) {
+    const Face& f = ds.faces[target];
+    const Surface& s = ds.surface_of(f);
+    const Surface& own = ds.surface_of(ds.faces[source]);
+    const Curve& c = ds.curve_of(ds.edges[e]);
+    const PaveBlock block = ds.blocks[b];
+    Point p;
+
+    if (!find_bound_crossing(
+            f,
+            s,
+            own,
+            c,
+            ds.edges[e].tolerance,
+            block,
+            p
+        ))
+        return;
+
+    int bound = -1;
+    double nearest_off = 1e300;
+
+    for (int fe : f.edges)
+        for (int k : ds.edges[fe].blocks) {
+            const double off = off_block(ds.blocks[k], p, nearest_off);
+
+            if (off < nearest_off) {
+                nearest_off = off;
+                bound = k;
+            }
+        }
+
+    if (bound < 0)
+        return;
+
+    const Edge& bedge = ds.edges[ds.blocks[bound].edge];
+    const Point q = nearest(bedge, p);
+    const std::pair<double, double> own_uv = own.closest_parameters(p);
+    const std::pair<double, double> bound_uv = s.closest_parameters(q);
+    const double own_gap = own.point_at(own_uv.first, own_uv.second).distance(p);
+    const double bound_gap = s.point_at(bound_uv.first, bound_uv.second).distance(q);
+    const double reach = own_gap + bound_gap + ds.edges[e].tolerance + bedge.tolerance
+        + f.tolerance + ds.faces[source].tolerance + ds.fuzzy;
+
+    if (p.distance(q) > 2.0 * reach)
+        return;
+
+    const Point middle = p + (q - p) * 0.5;
+    const double tolerance = 0.5 * p.distance(q) + std::max(ds.edges[e].tolerance, bedge.tolerance) + ds.fuzzy;
+    std::vector<int> candidates = face_vertices(f);
+    const std::vector<int> own_vertices = edge_vertices(e);
+    candidates.insert(candidates.end(), own_vertices.begin(), own_vertices.end());
+    int v = find_vertex(candidates, middle, tolerance);
+
+    if (v < 0)
+        v = ds.add_vertex(middle, tolerance);
+    else
+        grow(v, std::max(at(v).distance(p), at(v).distance(q)) + ds.fuzzy);
+
+    for (int k : {b, bound}) {
+        const PaveBlock& x = ds.blocks[k];
+
+        if (ds.real(x.first.vertex) == v || ds.real(x.last.vertex) == v)
+            continue;
+
+        if (at(v).distance(at(x.first.vertex)) <= tol(v) + tol(x.first.vertex) || at(v).distance(at(x.last.vertex)) <= tol(v) + tol(x.last.vertex))
+            continue;
+
+        split_block(k, v);
+    }
+}
+
+/// Register same-domain edge blocks lying inside target face after cutting across its bounds.
 void Filler::same_domain_in_blocks(int target, int source) {
     Face& f = ds.faces[target];
     const Surface& s = ds.surface_of(f);
+    const Surface& own = ds.surface_of(ds.faces[source]);
+
     for (int e : ds.faces[source].edges) {
-        const Edge& edge = ds.edges[e];
-        if (edge.degenerated)
+        if (ds.edges[e].degenerated)
             continue;
-        for (int b : edge.blocks) {
+
+        for (size_t i = 0; i < ds.edges[e].blocks.size(); ++i) {
+            const int b = ds.edges[e].blocks[i];
+
             if (face_has(f, b))
                 continue;
+
+            cut_at_bound(
+                target,
+                source,
+                e,
+                b
+            );
+            const Edge& edge = ds.edges[e];
             const PaveBlock& block = ds.blocks[b];
             const Point mid = ds.block_point(block, 0.5);
-            const auto [u, v] = s.closest_parameters(mid);
-            if (s.point_at(u, v).distance(mid) > edge.tolerance + f.tolerance + ds.fuzzy || f.region.state(Point(u, v, 0)) != 1)
+
+            if (same_domain_state(
+                    f,
+                    s,
+                    own,
+                    mid,
+                    edge.tolerance
+                ) != 1)
                 continue;
+
             f.in_blocks.push_back(b);
-            ds.pcurves[{b, target}] = owned(project(ds.curve_of(edge), block.first.t, block.last.t, s));
+            ds.pcurves[{b, target}] = owned(project(
+                ds.curve_of(edge),
+                block.first.t,
+                block.last.t,
+                s
+            ));
         }
     }
 }
