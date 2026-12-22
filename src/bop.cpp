@@ -14,6 +14,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <numeric>
 #include <optional>
 #include <tuple>
@@ -110,7 +111,7 @@ struct Builder {
                 continue;
             const Edge& e = ds.edges[b.edge];
             const int v0 = ds.vertex_offset[e.operand] + brep.m_edges[e.local].start_vertex, v1 = ds.vertex_offset[e.operand] + brep.m_edges[e.local].end_vertex;
-            changed = e.blocks.size() > 1 || b.common >= 0 || ds.real(v0) != v0 || ds.real(v1) != v1 || ds.block_key(b) != std::minmax(v0, v1);
+            changed = e.blocks.size() > 1 || b.common >= 0 || ds.real(v0) != v0 || ds.real(v1) != v1 || ds.block_key(b) != std::minmax({v0, v1});
         }
         if (!changed)
             return true;
