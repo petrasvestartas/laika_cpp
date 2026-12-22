@@ -5658,6 +5658,49 @@ MINI_TEST("BRep BOP", "Rippled Dome Between Loose Bounds") {
     ));
 }
 
+MINI_TEST("BRep BOP", "Rippled Dome Held Looser By Its Own Conversion") {
+    BRep body = rippled_dome(3e-5, 1e-7, 5e-10);
+
+    for (Surface& surface : body.m_surfaces) {
+        if (surface.kind() == Surface::Kind::Nurbs) {
+            surface = surface.transformed(Xform::translation(0, 0, 5e-5));
+        }
+    }
+
+    double converted = 0.0;
+
+    for (const BRepEdge& edge : body.as_nurbs(false).m_edges) {
+        converted = std::max(converted, edge.tolerance);
+    }
+
+    MINI_CHECK(converted > 4.5e-5);
+
+    const BRep turned = body.transformed(Xform::rotation_z(45, true));
+    const double lost = 1.125 * 5e-10 / 2.7e-7;
+    const double volume = body.volume_exact();
+    MINI_CHECK(honest(
+        body,
+        turned,
+        bop::Operation::Intersection,
+        volume - lost,
+        0.5 * lost
+    ));
+    MINI_CHECK(honest(
+        body,
+        turned,
+        bop::Operation::Union,
+        volume + lost,
+        0.5 * lost
+    ));
+    MINI_CHECK(honest(
+        body,
+        turned,
+        bop::Operation::Difference,
+        lost,
+        0.5 * lost
+    ));
+}
+
 /// A slab stays of arches that run too close to intersect: nothing at all is no result.
 MINI_TEST("BRep BOP", "Arch Raised By A Hair") {
     MINI_CHECK(honest(

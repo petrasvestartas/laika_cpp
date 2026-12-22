@@ -414,10 +414,18 @@ struct Operands {
 // ═══════════════════════════════════════════════════════════════════════════
 // Builder
 // ═══════════════════════════════════════════════════════════════════════════
+
+/// The operands whose NURBS copies are combined, null where they stand for themselves.
+struct Origins {
+    const BRep* a = nullptr; // First operand as it was given.
+    const BRep* b = nullptr; // Second operand as it was given.
+};
+
 /// Splits the faces of both operands, sorts the pieces and builds what an operation keeps.
 struct Builder {
     const DS& ds; // Filled data structure.
     Report& report; // Report of what fails on the way.
+    Origins origins{}; // Operands the tolerances of the edges are read from.
     std::vector<std::vector<EdgeUse>> uses; // Uses of each DS face.
     std::vector<Piece> pieces; // Split faces.
     BRep result; // Shape being built.
@@ -432,7 +440,26 @@ struct Builder {
     bool parted = false; // Whether two faces with the same bounds meet and lie apart elsewhere.
 
     /// Start from a filled data structure.
-    Builder(const DS& source, Report& out) : ds(source), report(out) {
+    Builder(const DS& source, Report& out, const Origins& given = {})
+        : ds(source),
+        report(out),
+        origins(given) {
+    }
+
+    /// An operand as it was given, not the copy its conversion to NURBS left looser.
+    const BRep& given_operand(int operand) const {
+
+        const BRep* origin = origins.a;
+
+        if (operand == 1) {
+            origin = origins.b;
+        }
+
+        if (!origin) {
+            return ds.brep(operand);
+        }
+
+        return *origin;
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -1353,7 +1380,8 @@ struct Builder {
                 if (block.edge < 0 || ds.edges[block.edge].operand != face.operand)
                     continue;
 
-                const BRepEdge& edge = ds.brep(face.operand).m_edges[ds.edges[block.edge].local];
+                const BRep& origin = given_operand(face.operand);
+                const BRepEdge& edge = origin.m_edges[ds.edges[block.edge].local];
                 result = std::max(result, edge.tolerance);
             }
 
@@ -4332,6 +4360,16 @@ BRep finished(const Builder& builder, double fuzzy, Report& out) {
     return result;
 }
 
+/// Forward declaration for recursive normalization and NURBS retry.
+BRep apply_from(
+    const Origins& origins,
+    const BRep& a,
+    const BRep& b,
+    Operation operation,
+    double fuzzy,
+    Report* report
+);
+
 /// The boolean of the operands' NURBS where that succeeds, else the result there is.
 BRep retried(
     const BRep& a,
@@ -4343,7 +4381,8 @@ BRep retried(
 ) {
 
     Report plain;
-    const BRep through = apply(
+    const BRep through = apply_from(
+        Origins{&a, &b},
         a.as_nurbs(false),
         b.as_nurbs(false),
         operation,
@@ -4351,8 +4390,9 @@ BRep retried(
         &plain
     );
 
-    if (!plain.failure.empty())
+    if (!plain.failure.empty()) {
         return result;
+    }
 
     plain.log.insert(
         plain.log.begin(),
@@ -4365,6 +4405,7 @@ BRep retried(
 
 /// The boolean of two outward solids of given volumes, judged and tried again as NURBS.
 BRep combined(
+    const Origins& origins,
     const BRep& a,
     const BRep& b,
     bool same,
@@ -4381,12 +4422,13 @@ BRep combined(
         out
     );
 
-    if (whole)
+    if (whole) {
         return *whole;
+    }
 
     const DS ds = fill(a, b, fuzzy);
     out.log.insert(out.log.end(), ds.log.begin(), ds.log.end());
-    Builder builder(ds, out);
+    Builder builder(ds, out, origins);
     builder.split_faces();
     builder.same_domain();
     builder.classify();
@@ -4401,11 +4443,13 @@ BRep combined(
             b,
             ds,
             out
-        ))
+        )) {
         return result;
+    }
 
-    if ((a.is_freeform() && b.is_freeform()) || a.face_count() + b.face_count() > 256)
+    if ((a.is_freeform() && b.is_freeform()) || a.face_count() + b.face_count() > 256) {
         return result;
+    }
 
     return retried(
         a,
@@ -4413,6 +4457,100 @@ BRep combined(
         operation,
         fuzzy,
         result,
+        out
+    );
+}
+
+/// Orient both operands outward, integrating once when they are identical.
+bool orient_outward(
+    const BRep& a,
+    const BRep& b,
+    bool same,
+    std::array<double, 2>& volumes,
+    std::array<std::optional<BRep>, 2>& oriented
+) {
+
+    oriented[0] = brep_measure::outward(a, &volumes[0]);
+
+    if (same) {
+        oriented[1] = oriented[0];
+        volumes[1] = volumes[0];
+    } else {
+        oriented[1] = brep_measure::outward(b, &volumes[1]);
+    }
+
+    return oriented[0].has_value() || oriented[1].has_value();
+}
+
+/// The boolean of two operands or of the NURBS copies of their origins.
+BRep apply_from(
+    const Origins& origins,
+    const BRep& a,
+    const BRep& b,
+    Operation operation,
+    double fuzzy,
+    Report* report
+) {
+
+    const nurbs_memo::Scope memo_scope;
+    const bool same = identical(a, b);
+    std::array<double, 2> volumes{0.0, 0.0};
+    std::array<std::optional<BRep>, 2> oriented;
+
+    if (orient_outward(
+        a,
+        b,
+        same,
+        volumes,
+        oriented
+    )) {
+        return apply_from(
+            origins,
+            either(oriented[0], a),
+            either(oriented[1], b),
+            operation,
+            fuzzy,
+            report
+        );
+    }
+
+    Report local;
+
+    if (!report) {
+        report = &local;
+    }
+
+    Report& out = *report;
+
+    if (a.m_faces.empty() || b.m_faces.empty()) {
+        return lone_operand(a, b, operation);
+    }
+
+    const double size = std::min(extent(a), extent(b));
+    const std::optional<BRep> tight_a = as_it_runs(a, size);
+    const std::optional<BRep> tight_b = as_it_runs(b, size);
+
+    if (tight_a || tight_b) {
+        out.log.push_back("an operand is taken as it runs, not as loosely as it is held");
+
+        return apply_from(
+            origins,
+            either(tight_a, a),
+            either(tight_b, b),
+            operation,
+            fuzzy,
+            report
+        );
+    }
+
+    return combined(
+        origins,
+        a,
+        b,
+        same,
+        operation,
+        fuzzy,
+        volumes,
         out
     );
 }
@@ -4426,64 +4564,13 @@ BRep apply(
     double fuzzy,
     Report* report
 ) {
-
-    const nurbs_memo::Scope memo_scope;
-    const bool same = identical(a, b);
-    std::array<double, 2> volumes{0.0, 0.0};
-    const std::optional<BRep> out_a = brep_measure::outward(a, &volumes[0]);
-    std::optional<BRep> out_b;
-
-    if (same) {
-        out_b = out_a;
-        volumes[1] = volumes[0];
-    } else {
-        out_b = brep_measure::outward(b, &volumes[1]);
-    }
-
-    if (out_a || out_b) {
-        return apply(
-            either(out_a, a),
-            either(out_b, b),
-            operation,
-            fuzzy,
-            report
-        );
-    }
-
-    Report local;
-
-    if (!report)
-        report = &local;
-
-    Report& out = *report;
-
-    if (a.m_faces.empty() || b.m_faces.empty())
-        return lone_operand(a, b, operation);
-
-    const double size = std::min(extent(a), extent(b));
-    const std::optional<BRep> tight_a = as_it_runs(a, size);
-    const std::optional<BRep> tight_b = as_it_runs(b, size);
-
-    if (tight_a || tight_b) {
-        out.log.push_back("an operand is taken as it runs, not as loosely as it is held");
-
-        return apply(
-            either(tight_a, a),
-            either(tight_b, b),
-            operation,
-            fuzzy,
-            report
-        );
-    }
-
-    return combined(
+    return apply_from(
+        Origins{},
         a,
         b,
-        same,
         operation,
         fuzzy,
-        volumes,
-        out
+        report
     );
 }
 
