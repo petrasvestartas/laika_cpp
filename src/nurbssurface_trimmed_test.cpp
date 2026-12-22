@@ -53,7 +53,8 @@ MINI_TEST("NurbsSurfaceTrimmed", "Singular Planar Normal") {
     for (const std::pair<const size_t, VertexData>& entry : mesh.vertex) {
         const std::array<double, 3> normal = entry.second.normal().value();
 
-        MINI_CHECK(std::abs(normal[0]) < 1e-12 && std::abs(normal[2]) < 1e-12);
+        MINI_CHECK(std::abs(normal[0]) < 1e-12);
+        MINI_CHECK(std::abs(normal[2]) < 1e-12);
         MINI_CHECK(std::abs(std::abs(normal[1]) - 1.0) < 1e-12);
 
         apex = apex || entry.second.z == 1.0;
@@ -94,7 +95,8 @@ MINI_TEST("NurbsSurfaceTrimmed", "Crease Loops") {
     };
     Mesh mesh = ts.mesh_loops(loops, 20.0, 0.005);
 
-    MINI_CHECK(mesh.vertex.size() == 16 && mesh.face.size() == 12);
+    MINI_CHECK(mesh.vertex.size() == 16);
+    MINI_CHECK(mesh.face.size() == 12);
 
     int flat = 0;
     int tilted = 0;
@@ -111,7 +113,8 @@ MINI_TEST("NurbsSurfaceTrimmed", "Crease Loops") {
             if (attribute.first.starts_with("boundary_interval/"))
                 interval = true;
 
-        MINI_CHECK(interval && vd.z == 0.0);
+        MINI_CHECK(interval);
+        MINI_CHECK(vd.z == 0.0);
 
         const std::array<double, 3> normal = vd.normal().value();
 
@@ -122,7 +125,8 @@ MINI_TEST("NurbsSurfaceTrimmed", "Crease Loops") {
             ++tilted;
     }
 
-    MINI_CHECK(flat == 4 && tilted == 4);
+    MINI_CHECK(flat == 4);
+    MINI_CHECK(tilted == 4);
 
     for (const std::pair<const size_t, std::vector<size_t>>& entry : mesh.face) {
         double low = INFINITY;
@@ -176,12 +180,14 @@ MINI_TEST("NurbsSurfaceTrimmed", "Mesh Loops") {
         ts.m_surface = surface;
         TrimLoops loops;
 
-        for (const std::pair<double, double>& range : {std::pair<double, double>{0.0, 1.0}, {0.25, 0.75}}) {
+        for (const std::pair<double, double>& range :
+            {std::pair<double, double>{0.0, 1.0}, {0.25, 0.75}}) {
             const double low = range.first;
             const double high = range.second;
             std::vector<Point> uv;
             std::vector<Point> xyz;
-            std::vector<std::pair<double, double>> corners = {{low, low}, {high, low}, {high, high}, {low, high}};
+            std::vector<std::pair<double, double>> corners =
+                {{low, low}, {high, low}, {high, high}, {low, high}};
 
             for (size_t side = 0; side < 4; ++side) {
                 const std::pair<double, double> a = corners[side];
@@ -189,7 +195,11 @@ MINI_TEST("NurbsSurfaceTrimmed", "Mesh Loops") {
 
                 for (int sample = 0; sample < 8; ++sample) {
                     double t = sample / 8.0;
-                    uv.push_back(Point(a.first + t * (b.first - a.first), a.second + t * (b.second - a.second), 0.0));
+                    uv.push_back(Point(
+                        a.first + t * (b.first - a.first),
+                        a.second + t * (b.second - a.second),
+                        0.0
+                    ));
                 }
             }
 
@@ -216,7 +226,9 @@ MINI_TEST("NurbsSurfaceTrimmed", "Mesh Loops") {
                     const VertexData& vd = entry.second;
 
                     if (vd.attributes.count(key)) {
-                        MINI_CHECK(vd.x == p[0] && vd.y == p[1] && vd.z == p[2]);
+                        MINI_CHECK(vd.x == p[0]);
+                        MINI_CHECK(vd.y == p[1]);
+                        MINI_CHECK(vd.z == p[2]);
 
                         found = true;
                         break;
@@ -255,7 +267,14 @@ MINI_TEST("NurbsSurfaceTrimmed", "Constructor") {
     // using laika_cpp::Point;
     // using laika_cpp::NurbsSurfaceTrimmed;
 
-    NurbsSurface srf(3, false, 2, 2, 2, 2);
+    NurbsSurface srf(
+        3,
+        false,
+        2,
+        2,
+        2,
+        2
+    );
     srf.set_cv(0, 0, Point(0.0, 0.0, 0.0));
     srf.set_cv(1, 0, Point(6.0, 0.0, 0.0));
     srf.set_cv(0, 1, Point(0.0, 6.0, 0.0));
@@ -420,11 +439,20 @@ MINI_TEST("NurbsSurfaceTrimmed", "Constructor Hole") {
             double x = i;
             double y = j;
             double r2 = (x - 1.5) * (x - 1.5) + (y - 1.5) * (y - 1.5);
-            double z = 5.0 * exp(-r2 / 1.0) + 0.3 * sin(Tolerance::PI * x / 7) * sin(Tolerance::PI * y / 7);
+            double z = 5.0 * exp(-r2 / 1.0) +
+                0.3 * sin(Tolerance::PI * x / 7) * sin(Tolerance::PI * y / 7);
             pts.push_back(Point(x, y, z));
         }
 
-    const NurbsSurface srf = NurbsSurface::create(false, false, 3, 3, n, n, pts);
+    const NurbsSurface srf = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        n,
+        n,
+        pts
+    );
 
     const NurbsCurve outer = NurbsCurve::create(
         true,
@@ -439,7 +467,12 @@ MINI_TEST("NurbsSurfaceTrimmed", "Constructor Hole") {
 
     NurbsSurfaceTrimmed ts = NurbsSurfaceTrimmed::create(srf, outer);
 
-    const NurbsCurve hole = Primitives::circle(3.5, 3.5, 0, 1.0);
+    const NurbsCurve hole = Primitives::circle(
+        3.5,
+        3.5,
+        0,
+        1.0
+    );
     ts.add_hole(hole);
 
     MINI_CHECK(ts.is_valid());
@@ -453,7 +486,14 @@ MINI_TEST("NurbsSurfaceTrimmed", "Accessors") {
     // using laika_cpp::Point;
     // using laika_cpp::NurbsSurfaceTrimmed;
 
-    NurbsSurface srf(3, false, 2, 2, 2, 2);
+    NurbsSurface srf(
+        3,
+        false,
+        2,
+        2,
+        2,
+        2
+    );
     srf.set_cv(0, 0, Point(0, 0, 0));
     srf.set_cv(1, 0, Point(5, 0, 0));
     srf.set_cv(0, 1, Point(0, 5, 0));
@@ -492,7 +532,14 @@ MINI_TEST("NurbsSurfaceTrimmed", "Add Inner Loop") {
     // using laika_cpp::Point;
     // using laika_cpp::NurbsSurfaceTrimmed;
 
-    NurbsSurface srf(3, false, 2, 2, 2, 2);
+    NurbsSurface srf(
+        3,
+        false,
+        2,
+        2,
+        2,
+        2
+    );
     srf.set_cv(0, 0, Point(0, 0, 0));
     srf.set_cv(1, 0, Point(10, 0, 0));
     srf.set_cv(0, 1, Point(0, 10, 0));
@@ -552,7 +599,14 @@ MINI_TEST("NurbsSurfaceTrimmed", "Point At") {
     // using laika_cpp::NurbsSurfaceTrimmed;
     // using laika_cpp::Vector;
 
-    NurbsSurface srf(3, false, 2, 2, 2, 2);
+    NurbsSurface srf(
+        3,
+        false,
+        2,
+        2,
+        2,
+        2
+    );
     srf.set_cv(0, 0, Point(0, 0, 0));
     srf.set_cv(1, 0, Point(4, 0, 0));
     srf.set_cv(0, 1, Point(0, 4, 0));
@@ -593,7 +647,14 @@ MINI_TEST("NurbsSurfaceTrimmed", "Mesh") {
     // using laika_cpp::Mesh;
     // using laika_cpp::VertexData;
 
-    NurbsSurface srf(3, false, 2, 2, 2, 2);
+    NurbsSurface srf(
+        3,
+        false,
+        2,
+        2,
+        2,
+        2
+    );
     srf.set_cv(0, 0, Point(0, 0, 0));
     srf.set_cv(1, 0, Point(6, 0, 0));
     srf.set_cv(0, 1, Point(0, 6, 0));
@@ -638,11 +699,22 @@ MINI_TEST("NurbsSurfaceTrimmed", "Mesh") {
     double ccx[9] = {1, 1, 0, -1, -1, -1, 0, 1, 1};
     double ccy[9] = {0, 1, 1, 1, 0, -1, -1, -1, 0};
     double cwt[9] = {1, cw, 1, cw, 1, cw, 1, cw, 1};
-    NurbsCurve circle_loop(3, true, 3, 9);
+    NurbsCurve circle_loop(
+        3,
+        true,
+        3,
+        9
+    );
     circle_loop.m_nurbsknot = {0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0};
 
     for (int i = 0; i < 9; ++i)
-        circle_loop.set_cv_4d(i, (0.5 + 0.5 * ccx[i]) * cwt[i], (0.5 + 0.5 * ccy[i]) * cwt[i], 0.0, cwt[i]);
+        circle_loop.set_cv_4d(
+            i,
+            (0.5 + 0.5 * ccx[i]) * cwt[i],
+            (0.5 + 0.5 * ccy[i]) * cwt[i],
+            0.0,
+            cwt[i]
+        );
 
     NurbsSurfaceTrimmed ts_circ = NurbsSurfaceTrimmed::create(srf, circle_loop);
     const Mesh mc = ts_circ.mesh();
@@ -653,9 +725,26 @@ MINI_TEST("NurbsSurfaceTrimmed", "Mesh") {
 
     for (const std::pair<const size_t, VertexData>& entry : mc.vertex) {
         const VertexData& vd = entry.second;
-        const double nx = vd.attributes.count("nx") ? vd.attributes.at("nx") : 0.0;
-        const double ny = vd.attributes.count("ny") ? vd.attributes.at("ny") : 0.0;
-        const double nz = vd.attributes.count("nz") ? vd.attributes.at("nz") : 0.0;
+        double nx;
+
+        if (vd.attributes.count("nx"))
+            nx = vd.attributes.at("nx");
+        else
+            nx = 0.0;
+
+        double ny;
+
+        if (vd.attributes.count("ny"))
+            ny = vd.attributes.at("ny");
+        else
+            ny = 0.0;
+
+        double nz;
+
+        if (vd.attributes.count("nz"))
+            nz = vd.attributes.at("nz");
+        else
+            nz = 0.0;
 
         MINI_CHECK(std::sqrt(nx * nx + ny * ny + nz * nz) > 0.5);
     }
@@ -675,25 +764,46 @@ MINI_TEST("NurbsSurfaceTrimmed", "Split By UV Curves") {
     const double u1 = dom_u.second;
     const double v0 = dom_v.first;
     const double v1 = dom_v.second;
-    std::vector<Point> pts = {Point(u0 + (u1 - u0) * 0.4, v0, 0.0), Point(u0 + (u1 - u0) * 0.6, v1, 0.0)};
+    std::vector<Point> pts = {
+        Point(u0 + (u1 - u0) * 0.4, v0, 0.0),
+        Point(u0 + (u1 - u0) * 0.6, v1, 0.0)
+    };
     const NurbsCurve line = NurbsCurve::create(false, 1, pts);
 
-    const std::vector<NurbsSurfaceTrimmed> parts = NurbsSurfaceTrimmed::split_by_uv_curves(srf, {line});
+    const std::vector<NurbsSurfaceTrimmed> parts = NurbsSurfaceTrimmed::split_by_uv_curves(
+        srf,
+        {line}
+    );
 
     MINI_CHECK(parts.size() == 2);
     MINI_CHECK(parts[0].is_trimmed());
     MINI_CHECK(parts[1].is_trimmed());
 
-    const NurbsCurve circle = Primitives::circle((u0 + u1) * 0.5, (v0 + v1) * 0.5, 0.0, (u1 - u0) * 0.2);
+    const NurbsCurve circle = Primitives::circle(
+        (u0 + u1) * 0.5,
+        (v0 + v1) * 0.5,
+        0.0,
+        (u1 - u0) * 0.2
+    );
 
-    const std::vector<NurbsSurfaceTrimmed> ring = NurbsSurfaceTrimmed::split_by_uv_curves(srf, {circle});
+    const std::vector<NurbsSurfaceTrimmed> ring = NurbsSurfaceTrimmed::split_by_uv_curves(
+        srf,
+        {circle}
+    );
 
     MINI_CHECK(ring.size() == 2);
     MINI_CHECK(ring[0].inner_loop_count() + ring[1].inner_loop_count() == 1);
 
-    const NurbsCurve dangling = NurbsCurve::create(false, 1, {Point(3.0, 3.0, 0.0), Point(5.0, 5.0, 0.0)});
+    const NurbsCurve dangling = NurbsCurve::create(
+        false,
+        1,
+        {Point(3.0, 3.0, 0.0), Point(5.0, 5.0, 0.0)}
+    );
 
-    const std::vector<NurbsSurfaceTrimmed> whole = NurbsSurfaceTrimmed::split_by_uv_curves(srf, {dangling});
+    const std::vector<NurbsSurfaceTrimmed> whole = NurbsSurfaceTrimmed::split_by_uv_curves(
+        srf,
+        {dangling}
+    );
 
     MINI_CHECK(whole.size() == 1);
 }
@@ -705,7 +815,14 @@ MINI_TEST("NurbsSurfaceTrimmed", "Transformation") {
     // using laika_cpp::Xform;
     // using laika_cpp::NurbsSurfaceTrimmed;
 
-    NurbsSurface srf(3, false, 2, 2, 2, 2);
+    NurbsSurface srf(
+        3,
+        false,
+        2,
+        2,
+        2,
+        2
+    );
     srf.set_cv(0, 0, Point(0, 0, 0));
     srf.set_cv(1, 0, Point(1, 0, 0));
     srf.set_cv(0, 1, Point(0, 1, 0));
@@ -742,7 +859,14 @@ MINI_TEST("NurbsSurfaceTrimmed", "Json Roundtrip") {
     // using laika_cpp::Color;
     // using laika_cpp::NurbsSurfaceTrimmed;
 
-    NurbsSurface srf(3, false, 2, 2, 2, 2);
+    NurbsSurface srf(
+        3,
+        false,
+        2,
+        2,
+        2,
+        2
+    );
     srf.set_cv(0, 0, Point(0, 0, 0));
     srf.set_cv(1, 0, Point(5, 0, 0));
     srf.set_cv(0, 1, Point(0, 5, 0));
@@ -762,17 +886,24 @@ MINI_TEST("NurbsSurfaceTrimmed", "Json Roundtrip") {
     NurbsSurfaceTrimmed ts = NurbsSurfaceTrimmed::create(srf, outer);
     ts.name = "test_nurbssurface_trimmed";
     ts.width = 2.0;
-    ts.surfacecolor = Color(1.0f, 0.5f, 0.25f, 1.0f);
+    ts.surfacecolor = Color(
+        1.0f,
+        0.5f,
+        0.25f,
+        1.0f
+    );
 
     const nlohmann::ordered_json json = ts.jsondump();
     const NurbsSurfaceTrimmed loaded_json = NurbsSurfaceTrimmed::jsonload(json);
 
     const std::string json_string = ts.file_json_dumps();
-    const NurbsSurfaceTrimmed loaded_json_string = NurbsSurfaceTrimmed::file_json_loads(json_string);
+    const NurbsSurfaceTrimmed loaded_json_string = NurbsSurfaceTrimmed::file_json_loads(
+        json_string
+    );
 
-    const std::string filename = (std::filesystem::path(__FILE__).parent_path().parent_path() / "serialization" /
-                            "test_nurbssurface_trimmed.json")
-                               .string();
+    const std::string filename = (std::filesystem::path(__FILE__).parent_path().parent_path() /
+        "serialization" / "test_nurbssurface_trimmed.json")
+        .string();
 
     ts.file_json_dump(filename);
     const NurbsSurfaceTrimmed loaded_from_file = NurbsSurfaceTrimmed::file_json_load(filename);
@@ -789,7 +920,14 @@ MINI_TEST("NurbsSurfaceTrimmed", "Protobuf Roundtrip") {
     // using laika_cpp::Color;
     // using laika_cpp::NurbsSurfaceTrimmed;
 
-    NurbsSurface srf(3, false, 2, 2, 2, 2);
+    NurbsSurface srf(
+        3,
+        false,
+        2,
+        2,
+        2,
+        2
+    );
     srf.set_cv(0, 0, Point(0, 0, 0));
     srf.set_cv(1, 0, Point(5, 0, 0));
     srf.set_cv(0, 1, Point(0, 5, 0));
@@ -809,16 +947,21 @@ MINI_TEST("NurbsSurfaceTrimmed", "Protobuf Roundtrip") {
     NurbsSurfaceTrimmed ts = NurbsSurfaceTrimmed::create(srf, outer);
     ts.name = "test_nurbssurface_trimmed";
     ts.width = 2.0;
-    ts.surfacecolor = Color(1.0f, 0.5f, 0.25f, 1.0f);
+    ts.surfacecolor = Color(
+        1.0f,
+        0.5f,
+        0.25f,
+        1.0f
+    );
 
     const std::string guid = ts.guid();
     const std::string proto_string = ts.pb_dumps();
     const NurbsSurfaceTrimmed loaded_proto_string = NurbsSurfaceTrimmed::pb_loads(proto_string);
     const NurbsSurfaceTrimmed converted = NurbsSurfaceTrimmed::from_proto(ts.to_proto());
 
-    const std::string filename = (std::filesystem::path(__FILE__).parent_path().parent_path() / "serialization" /
-                                  "test_nurbssurface_trimmed.bin")
-                                     .string();
+    const std::string filename = (std::filesystem::path(__FILE__).parent_path().parent_path() /
+        "serialization" / "test_nurbssurface_trimmed.bin")
+        .string();
 
     ts.pb_dump(filename);
     const NurbsSurfaceTrimmed loaded = NurbsSurfaceTrimmed::pb_load(filename);
@@ -834,33 +977,53 @@ MINI_TEST("NurbsSurfaceTrimmed", "Protobuf Roundtrip") {
 
 MINI_TEST("NurbsSurfaceTrimmed", "Anisotropic Torus Strip") {
     const double pi = std::acos(-1.0);
-    const double R = 4927.6, r = 152.4;
+    const double R = 4927.6;
+    const double r = 152.4;
     const double exact = pi * r * (0.5 * pi * R + r);
-    NurbsSurface srf = Surface::torus(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), R, r, {0.0, pi, 0.0, 0.5 * pi}).nurbs();
+    NurbsSurface srf = Surface::torus(
+        Point(0, 0, 0),
+        Vector(0, 0, 1),
+        Vector(1, 0, 0),
+        R,
+        r,
+        {0.0, pi, 0.0, 0.5 * pi}
+    )
+        .nurbs();
+
     for (double& k : srf.m_nurbsknot[0])
         k *= R / r;
-    const double u1 = srf.domain(0).second, v1 = srf.domain(1).second;
+
+    const double u1 = srf.domain(0).second;
+    const double v1 = srf.domain(1).second;
 
     TrimLoops seeded;
+
     for (int i = 1; i < 24; ++i)
         for (int j = 1; j < 6; ++j)
             seeded.interior_uv.push_back(Point(u1 * i / 24.0, v1 * j / 6.0, 0.0));
+
     std::vector<Point> ring;
+
     for (int i = 0; i < 24; ++i)
         ring.push_back(Point(u1 * i / 24.0, 0.0, 0.0));
+
     for (int i = 0; i < 6; ++i)
         ring.push_back(Point(u1, v1 * i / 6.0, 0.0));
+
     for (int i = 24; i > 0; --i)
         ring.push_back(Point(u1 * i / 24.0, v1, 0.0));
+
     for (int i = 6; i > 0; --i)
         ring.push_back(Point(0.0, v1 * i / 6.0, 0.0));
+
     seeded.uv = {ring};
 
     NurbsSurfaceTrimmed ts;
     ts.m_surface = srf;
     const Mesh m = ts.mesh_loops(seeded, 20.0, 0.005);
+
     MINI_CHECK(m.face.size() == 288);
     MINI_CHECK(std::abs(m.area() - exact) / exact < 0.005);
 }
 
-} // namespace laika_cpp
+}

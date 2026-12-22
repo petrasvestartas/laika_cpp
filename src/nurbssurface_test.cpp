@@ -20,7 +20,6 @@
 #include <cmath>
 #include <fstream>
 #include <filesystem>
-#include <filesystem>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -29,67 +28,120 @@ using namespace laika_cpp::mini_test;
 
 namespace laika_cpp {
 
-    MINI_TEST("NurbsSurface", "Homogeneous Weight Scaling") {
-        const NurbsSurface original = Primitives::sphere_surface(3, -4, 5, 2);
-        for (double factor : {1e-100, 1e100}) {
-            NurbsSurface surface = original;
-            for (double& value : surface.m_cv)
-                value *= factor;
-            MINI_CHECK(surface.is_valid());
-            for (int i = 0; i < surface.cv_count(0); ++i)
-                for (int j = 0; j < surface.cv_count(1); ++j)
-                    MINI_CHECK(surface.get_cv(i, j).distance(original.get_cv(i, j)) < 1e-13);
-            for (int i = 0; i <= 4; ++i)
-                for (int j = 0; j <= 4; ++j) {
-                    const auto u = original.domain(0), v = original.domain(1);
-                    const double a = u.first + (u.second - u.first) * i / 4.0;
-                    const double b = v.first + (v.second - v.first) * j / 4.0;
-                    MINI_CHECK(surface.point_at(a, b).distance(original.point_at(a, b)) < 1e-13);
-                    const auto da = surface.evaluate(a, b, 2);
-                    const auto db = original.evaluate(a, b, 2);
-                    for (size_t k = 0; k < da.size(); ++k)
-                        MINI_CHECK((da[k] - db[k]).magnitude() < 1e-10);
-                }
-            surface.mesh();
-            MINI_CHECK(!surface.m_mesh.vertex.empty());
-            const Point moved = surface.get_cv(0, 0) + Vector(0.1, 0.2, 0.3);
-            const double weight = surface.weight(0, 0);
-            MINI_CHECK(surface.set_cv(0, 0, moved));
-            MINI_CHECK(surface.weight(0, 0) == weight);
-            MINI_CHECK(surface.get_cv(0, 0).distance(moved) < 1e-13);
-            MINI_CHECK(surface.m_mesh.vertex.empty());
-        }
-    }
+MINI_TEST("NurbsSurface", "Homogeneous Weight Scaling") {
+    const NurbsSurface original = Primitives::sphere_surface(
+        3,
+        -4,
+        5,
+        2
+    );
 
-    MINI_TEST("NurbsSurface", "Offset") {
-        std::vector<Point> points;
-        for (int i = 0; i < 4; ++i)
-            for (int j = 0; j < 4; ++j)
-                points.push_back({(double)i, (double)j, 0.15 * (i - 1.5) * (j - 1.5)});
-        const NurbsSurface surface = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
-        const std::filesystem::path folder = std::filesystem::path("build") / "geometry-tests";
-        std::filesystem::create_directories(folder);
-        for (double distance : {-0.1, 0.1}) {
-            const NurbsSurface offset = surface.offset(distance, 1e-6);
-            MINI_CHECK(offset.is_valid());
-            nlohmann::ordered_json data = {
-                {"group", "NurbsSurface"}, {"test", "Offset"}, {"kind", "surface"}, {"distance", distance},
-                {"original", surface.jsondump()}, {"offset", offset.jsondump()}, {"samples", nlohmann::ordered_json::array()}
-            };
-            for (int i = 0; i <= 20; ++i)
-                for (int j = 0; j <= 20; ++j) {
-                    const double u = surface.domain(0).first + (surface.domain(0).second - surface.domain(0).first) * i / 20.0;
-                    const double v = surface.domain(1).first + (surface.domain(1).second - surface.domain(1).first) * j / 20.0;
-                    const Point expected = surface.point_at(u, v) + surface.normal_at(u, v) * distance;
-                    MINI_CHECK(offset.point_at(u, v).distance(expected) < 5e-6);
-                    const Point point = surface.point_at(u, v);
-                    const Point displaced = offset.point_at(u, v);
-                    data["samples"].push_back({point[0], point[1], point[2], displaced[0], displaced[1], displaced[2]});
-                }
-            const std::string name = distance < 0 ? "surface_offset_negative" : "surface_offset_positive";
-            std::ofstream(folder / (name + ".offset.json")) << data.dump(2);
-        }
+    for (double factor : {1e-100, 1e100}) {
+        NurbsSurface surface = original;
+
+        for (double& value : surface.m_cv)
+            value *= factor;
+
+        MINI_CHECK(surface.is_valid());
+
+        for (int i = 0; i < surface.cv_count(0); ++i)
+            for (int j = 0; j < surface.cv_count(1); ++j)
+                MINI_CHECK(surface.get_cv(i, j).distance(original.get_cv(i, j)) < 1e-13);
+
+        for (int i = 0; i <= 4; ++i)
+            for (int j = 0; j <= 4; ++j) {
+                const std::pair<double, double> u = original.domain(0);
+                const std::pair<double, double> v = original.domain(1);
+                const double a = u.first + (u.second - u.first) * i / 4.0;
+                const double b = v.first + (v.second - v.first) * j / 4.0;
+
+                MINI_CHECK(surface.point_at(a, b).distance(original.point_at(a, b)) < 1e-13);
+
+                const std::vector<Vector> da = surface.evaluate(a, b, 2);
+                const std::vector<Vector> db = original.evaluate(a, b, 2);
+
+                for (size_t k = 0; k < da.size(); ++k)
+                    MINI_CHECK((da[k] - db[k]).magnitude() < 1e-10);
+            }
+
+        surface.mesh();
+
+        MINI_CHECK(!surface.m_mesh.vertex.empty());
+
+        const Point moved = surface.get_cv(0, 0) + Vector(0.1, 0.2, 0.3);
+        const double weight = surface.weight(0, 0);
+
+        MINI_CHECK(surface.set_cv(0, 0, moved));
+        MINI_CHECK(surface.weight(0, 0) == weight);
+        MINI_CHECK(surface.get_cv(0, 0).distance(moved) < 1e-13);
+        MINI_CHECK(surface.m_mesh.vertex.empty());
     }
+}
+
+MINI_TEST("NurbsSurface", "Offset") {
+    std::vector<Point> points;
+
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            points.push_back({(double)i, (double)j, 0.15 * (i - 1.5) * (j - 1.5)});
+
+    const NurbsSurface surface = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
+    const std::filesystem::path folder = std::filesystem::path("build") / "geometry-tests";
+    std::filesystem::create_directories(folder);
+
+    for (double distance : {-0.1, 0.1}) {
+        const NurbsSurface offset = surface.offset(distance, 1e-6);
+
+        MINI_CHECK(offset.is_valid());
+
+        nlohmann::ordered_json data = {
+            {"group", "NurbsSurface"},
+            {"test", "Offset"},
+            {"kind", "surface"},
+            {"distance", distance},
+            {"original", surface.jsondump()},
+            {"offset", offset.jsondump()},
+            {"samples", nlohmann::ordered_json::array()}
+        };
+
+        for (int i = 0; i <= 20; ++i)
+            for (int j = 0; j <= 20; ++j) {
+                const double u = surface.domain(0).first +
+                    (surface.domain(0).second - surface.domain(0).first) * i / 20.0;
+                const double v = surface.domain(1).first +
+                    (surface.domain(1).second - surface.domain(1).first) * j / 20.0;
+                const Point expected = surface.point_at(u, v) + surface.normal_at(u, v) * distance;
+
+                MINI_CHECK(offset.point_at(u, v).distance(expected) < 5e-6);
+
+                const Point point = surface.point_at(u, v);
+                const Point displaced = offset.point_at(u, v);
+                nlohmann::ordered_json sample = {point[0], point[1], point[2]};
+
+                for (int d = 0; d < 3; ++d)
+                    sample.push_back(displaced[d]);
+
+                data["samples"].push_back(sample);
+            }
+
+        std::string name;
+
+        if (distance < 0)
+            name = "surface_offset_negative";
+        else
+            name = "surface_offset_positive";
+
+        std::ofstream(folder / (name + ".offset.json")) << data.dump(2);
+    }
+}
 
 MINI_TEST("NurbsSurface", "Constructor") {
     // using laika_cpp::NurbsSurface;
@@ -115,7 +167,15 @@ MINI_TEST("NurbsSurface", "Constructor") {
         Point(5.0, 5.0, 0.0),
     };
 
-    const NurbsSurface s = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    const NurbsSurface s = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
 
     std::vector<std::vector<Point>> p;
     std::vector<std::vector<Vector>> v;
@@ -126,7 +186,15 @@ MINI_TEST("NurbsSurface", "Constructor") {
     const std::string srepr = s.repr();
 
     const NurbsSurface scopy = s;
-    const NurbsSurface sother = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    const NurbsSurface sother = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
 
     MINI_CHECK(s.is_valid());
     MINI_CHECK(s.cv_count(0) == 4);
@@ -145,50 +213,175 @@ MINI_TEST("NurbsSurface", "Constructor") {
     MINI_CHECK(sstr == "NurbsSurface(name=my_nurbssurface, degree=(3,3), cvs=(4,4))");
     MINI_CHECK(
         srepr ==
-        "NurbsSurface(\n  name=my_nurbssurface,\n  degree=(3,3),\n  cvs=(4,4),\n  rational=false,\n  "
-        "control_points=[\n    0, 0, 0\n    -1, 0.75, 2\n    -1, 4.25, 2\n    0, 5, 0\n    0.75, -1, 2\n    1.25, "
-        "1.25, 4\n    1.25, 3.75, 4\n    0.75, 6, 2\n    4.25, -1, 2\n    3.75, 1.25, 4\n    3.75, 3.75, 4\n    4.25, "
-        "6, 2\n    5, 0, 0\n    6, 0.75, 2\n    6, 4.25, 2\n    5, 5, 0\n  ]\n)"
+            "NurbsSurface(\n"
+            "  name=my_nurbssurface,\n"
+            "  degree=(3,3),\n"
+            "  cvs=(4,4),\n"
+            "  rational=false,\n"
+            "  control_points=[\n"
+            "    0, 0, 0\n"
+            "    -1, 0.75, 2\n"
+            "    -1, 4.25, 2\n"
+            "    0, 5, 0\n"
+            "    0.75, -1, 2\n"
+            "    1.25, 1.25, 4\n"
+            "    1.25, 3.75, 4\n"
+            "    0.75, 6, 2\n"
+            "    4.25, -1, 2\n"
+            "    3.75, 1.25, 4\n"
+            "    3.75, 3.75, 4\n"
+            "    4.25, 6, 2\n"
+            "    5, 0, 0\n"
+            "    6, 0.75, 2\n"
+            "    6, 4.25, 2\n"
+            "    5, 5, 0\n"
+            "  ]\n"
+            ")"
     );
     MINI_CHECK(scopy.cv_count() == s.cv_count());
     MINI_CHECK(scopy.guid() != s.guid());
     MINI_CHECK(s == sother);
     MINI_CHECK(!(s != sother));
-    MINI_CHECK(TOLERANCE.is_point_close(p[0][0], Point(0.000000000000000, 0.000000000000000, 0.000000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[0][1], Point(-0.416666666666667, 0.578703703703704, 0.833333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[0][2], Point(-0.666666666666667, 1.462962962962963, 1.333333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[0][3], Point(-0.750000000000000, 2.500000000000000, 1.500000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[0][4], Point(-0.666666666666667, 3.537037037037037, 1.333333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[0][5], Point(-0.416666666666667, 4.421296296296297, 0.833333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[0][6], Point(0.000000000000000, 5.000000000000000, 0.000000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[1][0], Point(0.992187500000000, -0.562500000000000, 1.125000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[1][1], Point(0.881510416666667, 0.333912037037037, 1.958333333333334)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[1][2], Point(0.815104166666667, 1.379629629629630, 2.458333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[1][3], Point(0.792968750000000, 2.500000000000000, 2.625000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[1][4], Point(0.815104166666667, 3.620370370370370, 2.458333333333334)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[1][5], Point(0.881510416666667, 4.666087962962964, 1.958333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[1][6], Point(0.992187500000000, 5.562500000000000, 1.125000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[2][0], Point(2.500000000000000, -0.750000000000000, 1.500000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[2][1], Point(2.500000000000000, 0.252314814814815, 2.333333333333334)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[2][2], Point(2.500000000000000, 1.351851851851852, 2.833333333333334)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[2][3], Point(2.500000000000000, 2.500000000000000, 3.000000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[2][4], Point(2.500000000000000, 3.648148148148148, 2.833333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[2][5], Point(2.500000000000000, 4.747685185185186, 2.333333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[2][6], Point(2.500000000000000, 5.750000000000000, 1.500000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[3][0], Point(4.007812500000000, -0.562500000000000, 1.125000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[3][1], Point(4.118489583333334, 0.333912037037037, 1.958333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[3][2], Point(4.184895833333334, 1.379629629629630, 2.458333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[3][3], Point(4.207031250000000, 2.500000000000000, 2.625000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[3][4], Point(4.184895833333333, 3.620370370370370, 2.458333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[3][5], Point(4.118489583333333, 4.666087962962964, 1.958333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[3][6], Point(4.007812500000000, 5.562500000000000, 1.125000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[4][0], Point(5.000000000000000, 0.000000000000000, 0.000000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[4][1], Point(5.416666666666668, 0.578703703703704, 0.833333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[4][2], Point(5.666666666666668, 1.462962962962963, 1.333333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[4][3], Point(5.750000000000000, 2.500000000000000, 1.500000000000000)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[4][4], Point(5.666666666666666, 3.537037037037037, 1.333333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[4][5], Point(5.416666666666667, 4.421296296296297, 0.833333333333333)));
-    MINI_CHECK(TOLERANCE.is_point_close(p[4][6], Point(5.000000000000000, 5.000000000000000, 0.000000000000000)));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[0][0],
+        Point(0.000000000000000, 0.000000000000000, 0.000000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[0][1],
+        Point(-0.416666666666667, 0.578703703703704, 0.833333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[0][2],
+        Point(-0.666666666666667, 1.462962962962963, 1.333333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[0][3],
+        Point(-0.750000000000000, 2.500000000000000, 1.500000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[0][4],
+        Point(-0.666666666666667, 3.537037037037037, 1.333333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[0][5],
+        Point(-0.416666666666667, 4.421296296296297, 0.833333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[0][6],
+        Point(0.000000000000000, 5.000000000000000, 0.000000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[1][0],
+        Point(0.992187500000000, -0.562500000000000, 1.125000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[1][1],
+        Point(0.881510416666667, 0.333912037037037, 1.958333333333334)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[1][2],
+        Point(0.815104166666667, 1.379629629629630, 2.458333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[1][3],
+        Point(0.792968750000000, 2.500000000000000, 2.625000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[1][4],
+        Point(0.815104166666667, 3.620370370370370, 2.458333333333334)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[1][5],
+        Point(0.881510416666667, 4.666087962962964, 1.958333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[1][6],
+        Point(0.992187500000000, 5.562500000000000, 1.125000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[2][0],
+        Point(2.500000000000000, -0.750000000000000, 1.500000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[2][1],
+        Point(2.500000000000000, 0.252314814814815, 2.333333333333334)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[2][2],
+        Point(2.500000000000000, 1.351851851851852, 2.833333333333334)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[2][3],
+        Point(2.500000000000000, 2.500000000000000, 3.000000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[2][4],
+        Point(2.500000000000000, 3.648148148148148, 2.833333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[2][5],
+        Point(2.500000000000000, 4.747685185185186, 2.333333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[2][6],
+        Point(2.500000000000000, 5.750000000000000, 1.500000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[3][0],
+        Point(4.007812500000000, -0.562500000000000, 1.125000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[3][1],
+        Point(4.118489583333334, 0.333912037037037, 1.958333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[3][2],
+        Point(4.184895833333334, 1.379629629629630, 2.458333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[3][3],
+        Point(4.207031250000000, 2.500000000000000, 2.625000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[3][4],
+        Point(4.184895833333333, 3.620370370370370, 2.458333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[3][5],
+        Point(4.118489583333333, 4.666087962962964, 1.958333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[3][6],
+        Point(4.007812500000000, 5.562500000000000, 1.125000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[4][0],
+        Point(5.000000000000000, 0.000000000000000, 0.000000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[4][1],
+        Point(5.416666666666668, 0.578703703703704, 0.833333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[4][2],
+        Point(5.666666666666668, 1.462962962962963, 1.333333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[4][3],
+        Point(5.750000000000000, 2.500000000000000, 1.500000000000000)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[4][4],
+        Point(5.666666666666666, 3.537037037037037, 1.333333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[4][5],
+        Point(5.416666666666667, 4.421296296296297, 0.833333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        p[4][6],
+        Point(5.000000000000000, 5.000000000000000, 0.000000000000000)
+    ));
 }
 
 MINI_TEST("NurbsSurface", "Create From Parameters") {
@@ -205,11 +398,22 @@ MINI_TEST("NurbsSurface", "Create From Parameters") {
         {Point(0, 3, 0), Point(1, 3, 0), Point(2, 3, 0), Point(3, 3, 0)},
     };
     const std::vector<std::vector<double>> w(4, std::vector<double>(4, 1.0));
-    const NurbsSurface s = NurbsSurface::create_from_parameters(grid, w, {0.0, 1.0}, {0.0, 1.0}, {4, 4}, {4, 4}, 3, 3);
+    const NurbsSurface s = NurbsSurface::create_from_parameters(
+        grid,
+        w,
+        {0.0, 1.0},
+        {0.0, 1.0},
+        {4, 4},
+        {4, 4},
+        3,
+        3
+    );
 
     MINI_CHECK(s.is_valid());
-    MINI_CHECK(s.degree(0) == 3 && s.degree(1) == 3);
-    MINI_CHECK(s.cv_count(0) == 4 && s.cv_count(1) == 4);
+    MINI_CHECK(s.degree(0) == 3);
+    MINI_CHECK(s.degree(1) == 3);
+    MINI_CHECK(s.cv_count(0) == 4);
+    MINI_CHECK(s.cv_count(1) == 4);
     MINI_CHECK(!s.is_rational());
 
     double u0;
@@ -219,8 +423,10 @@ MINI_TEST("NurbsSurface", "Create From Parameters") {
     std::tie(u0, u1) = s.domain(0);
     std::tie(v0, v1) = s.domain(1);
 
-    MINI_CHECK(std::abs(u0) < 1e-12 && std::abs(u1 - 1.0) < 1e-12);
-    MINI_CHECK(std::abs(v0) < 1e-12 && std::abs(v1 - 1.0) < 1e-12);
+    MINI_CHECK(std::abs(u0) < 1e-12);
+    MINI_CHECK(std::abs(u1 - 1.0) < 1e-12);
+    MINI_CHECK(std::abs(v0) < 1e-12);
+    MINI_CHECK(std::abs(v1 - 1.0) < 1e-12);
     MINI_CHECK(TOLERANCE.is_point_close(s.point_at(0.0, 0.0), Point(0, 0, 0)));
     MINI_CHECK(TOLERANCE.is_point_close(s.point_at(1.0, 1.0), Point(3, 3, 0)));
     MINI_CHECK(TOLERANCE.is_point_close(s.point_at(0.5, 0.5), Point(1.5, 1.5, 1.125)));
@@ -232,12 +438,18 @@ MINI_TEST("NurbsSurface", "Create From Parameters") {
 
     const Vector n = s.normal_at(0.3, 0.4);
 
-    MINI_CHECK(
-        std::abs(fr.z_axis()[0] - n[0]) < 1e-9 && std::abs(fr.z_axis()[1] - n[1]) < 1e-9 &&
-        std::abs(fr.z_axis()[2] - n[2]) < 1e-9
-    );
+    MINI_CHECK(std::abs(fr.z_axis()[0] - n[0]) < 1e-9);
+    MINI_CHECK(std::abs(fr.z_axis()[1] - n[1]) < 1e-9);
+    MINI_CHECK(std::abs(fr.z_axis()[2] - n[2]) < 1e-9);
 
-    const std::vector<Point> hits = s.intersections_with_line(Line(1.5, 1.5, -5, 1.5, 1.5, 5));
+    const std::vector<Point> hits = s.intersections_with_line(Line(
+        1.5,
+        1.5,
+        -5,
+        1.5,
+        1.5,
+        5
+    ));
 
     MINI_CHECK(hits.size() == 1);
     MINI_CHECK(TOLERANCE.is_point_close(hits[0], Point(1.5, 1.5, 1.125)));
@@ -248,10 +460,16 @@ MINI_TEST("NurbsSurface", "Booleans Queries") {
     // using laika_cpp::Primitives;
     // using laika_cpp::NurbsSurface;
 
-    const NurbsSurface s = Primitives::sphere_surface(0, 0, 0, 5.0);
+    const NurbsSurface s = Primitives::sphere_surface(
+        0,
+        0,
+        0,
+        5.0
+    );
 
     const bool is_valid = s.is_valid();
-    const bool are_nurbsknots_valid = s.is_valid_nurbsknot_vector(0) && s.is_valid_nurbsknot_vector(1);
+    const bool are_nurbsknots_valid = s.is_valid_nurbsknot_vector(0) &&
+        s.is_valid_nurbsknot_vector(1);
 
     const bool is_rational = s.is_rational();
 
@@ -262,7 +480,8 @@ MINI_TEST("NurbsSurface", "Booleans Queries") {
     Plane plane = Plane::xy_plane();
     const bool is_planar = s.is_planar(&plane);
 
-    const bool is_point = s.is_singular(0) && s.is_singular(1) && s.is_singular(2) && s.is_singular(3);
+    const bool is_point = s.is_singular(0) && s.is_singular(1) && s.is_singular(2) &&
+        s.is_singular(3);
 
     const bool is_clamped = s.is_clamped(0, 2) && s.is_clamped(1, 2);
 
@@ -299,7 +518,15 @@ MINI_TEST("NurbsSurface", "Attributes") {
         Point(5.0, 5.0, 0.0),
     };
 
-    const NurbsSurface s = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    const NurbsSurface s = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
 
     const int dimensions = s.dimension();
 
@@ -343,10 +570,26 @@ MINI_TEST("NurbsSurface", "Is Planar") {
         Point(1.0, 10.0, 0.0),
         Point(2.0, 10.0, 0.0),
     };
-    const NurbsSurface flat = NurbsSurface::create(false, false, 1, 2, 2, 3, points);
+    const NurbsSurface flat = NurbsSurface::create(
+        false,
+        false,
+        1,
+        2,
+        2,
+        3,
+        points
+    );
     std::vector<Point> lifted = points;
     lifted[4] = Point(1.0, 10.0, 0.5);
-    const NurbsSurface bent = NurbsSurface::create(false, false, 1, 2, 2, 3, lifted);
+    const NurbsSurface bent = NurbsSurface::create(
+        false,
+        false,
+        1,
+        2,
+        2,
+        3,
+        lifted
+    );
     Plane plane = Plane::xy_plane();
 
     MINI_CHECK(flat.is_planar(&plane, 1e-6));
@@ -377,7 +620,15 @@ MINI_TEST("NurbsSurface", "Control Vertices Access") {
         Point(5.0, 5.0, 0.0),
     };
 
-    NurbsSurface s = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    NurbsSurface s = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
     s.to_rational();
 
     const double* const_pointer_cv = s.cv(0, 0);
@@ -397,15 +648,32 @@ MINI_TEST("NurbsSurface", "Control Vertices Access") {
     double y;
     double z;
     double w;
-    s.get_cv_4d(0, 0, x, y, z, w);
+    s.get_cv_4d(
+        0,
+        0,
+        x,
+        y,
+        z,
+        w
+    );
 
-    MINI_CHECK(x == 0 && y == 0 && z == 10 && w == 1);
+    MINI_CHECK(x == 0);
+    MINI_CHECK(y == 0);
+    MINI_CHECK(z == 10);
+    MINI_CHECK(w == 1);
 
     s.set_cv(0, 0, Point(0, 0, 5));
 
     MINI_CHECK(s.get_cv(0, 0) == Point(0, 0, 5));
 
-    s.set_cv_4d(0, 0, 0, 0, 4, 0.5);
+    s.set_cv_4d(
+        0,
+        0,
+        0,
+        0,
+        4,
+        0.5
+    );
 
     MINI_CHECK(s.get_cv(0, 0) == Point(0, 0, 8));
     MINI_CHECK(s.cv(0, 0)[2] == 4);
@@ -440,7 +708,15 @@ MINI_TEST("NurbsSurface", "NurbsKnot Access") {
         Point(5.0, 5.0, 0.0),
     };
 
-    NurbsSurface s = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    NurbsSurface s = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
 
     const std::vector<double> nurbsknots_u = s.get_nurbsknots(0);
 
@@ -503,7 +779,15 @@ MINI_TEST("NurbsSurface", "Domain") {
         Point(5.0, 5.0, 0.0),
     };
 
-    NurbsSurface s = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    NurbsSurface s = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
 
     const std::pair<double, double> domain_u = s.domain(0);
     const std::pair<double, double> domain_v = s.domain(1);
@@ -516,8 +800,10 @@ MINI_TEST("NurbsSurface", "Domain") {
     const bool is_set_u = s.set_domain(0, -1.1, 2.3);
     const bool is_set_v = s.set_domain(1, -5.1, 1.3);
 
-    MINI_CHECK(is_set_u && TOLERANCE.is_close(s.domain(1).first, -5.1));
-    MINI_CHECK(is_set_v && TOLERANCE.is_close(s.domain(1).second, 1.3));
+    MINI_CHECK(is_set_u);
+    MINI_CHECK(TOLERANCE.is_close(s.domain(1).first, -5.1));
+    MINI_CHECK(is_set_v);
+    MINI_CHECK(TOLERANCE.is_close(s.domain(1).second, 1.3));
 
     const std::vector<double> span_vector = s.get_span_vector(0);
     const double first_item = span_vector.front();
@@ -552,7 +838,15 @@ MINI_TEST("NurbsSurface", "Division") {
         Point(5.0, 5.0, 0.0),
     };
 
-    const NurbsSurface s = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    const NurbsSurface s = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
 
     std::vector<std::vector<Point>> division_points;
     std::vector<std::vector<Vector>> vectors;
@@ -564,93 +858,121 @@ MINI_TEST("NurbsSurface", "Division") {
     std::tie(planes, uvs1) = s.divide_by_count_planes(3, 3);
 
     MINI_CHECK(TOLERANCE.is_point_close(division_points[0][0], Point(0, 0, 0)));
-    MINI_CHECK(
-        TOLERANCE.is_point_close(division_points[0][1], Point(-0.666666666666667, 1.46296296296296, 1.33333333333333))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_point_close(division_points[0][2], Point(-0.666666666666667, 3.53703703703704, 1.33333333333333))
-    );
+    MINI_CHECK(TOLERANCE.is_point_close(
+        division_points[0][1],
+        Point(-0.666666666666667, 1.46296296296296, 1.33333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        division_points[0][2],
+        Point(-0.666666666666667, 3.53703703703704, 1.33333333333333)
+    ));
     MINI_CHECK(TOLERANCE.is_point_close(division_points[0][3], Point(0, 5, 0)));
-    MINI_CHECK(
-        TOLERANCE.is_point_close(division_points[1][0], Point(1.46296296296296, -0.666666666666667, 1.33333333333333))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_point_close(division_points[1][1], Point(1.3641975308642, 1.3641975308642, 2.66666666666667))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_point_close(division_points[1][2], Point(1.3641975308642, 3.6358024691358, 2.66666666666667))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_point_close(division_points[1][3], Point(1.46296296296296, 5.66666666666667, 1.33333333333333))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_point_close(division_points[2][0], Point(3.53703703703704, -0.666666666666667, 1.33333333333333))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_point_close(division_points[2][1], Point(3.6358024691358, 1.3641975308642, 2.66666666666667))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_point_close(division_points[2][2], Point(3.6358024691358, 3.6358024691358, 2.66666666666667))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_point_close(division_points[2][3], Point(3.53703703703704, 5.66666666666667, 1.33333333333333))
-    );
+    MINI_CHECK(TOLERANCE.is_point_close(
+        division_points[1][0],
+        Point(1.46296296296296, -0.666666666666667, 1.33333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        division_points[1][1],
+        Point(1.3641975308642, 1.3641975308642, 2.66666666666667)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        division_points[1][2],
+        Point(1.3641975308642, 3.6358024691358, 2.66666666666667)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        division_points[1][3],
+        Point(1.46296296296296, 5.66666666666667, 1.33333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        division_points[2][0],
+        Point(3.53703703703704, -0.666666666666667, 1.33333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        division_points[2][1],
+        Point(3.6358024691358, 1.3641975308642, 2.66666666666667)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        division_points[2][2],
+        Point(3.6358024691358, 3.6358024691358, 2.66666666666667)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        division_points[2][3],
+        Point(3.53703703703704, 5.66666666666667, 1.33333333333333)
+    ));
     MINI_CHECK(TOLERANCE.is_point_close(division_points[3][0], Point(5, 0, 0)));
-    MINI_CHECK(
-        TOLERANCE.is_point_close(division_points[3][1], Point(5.66666666666667, 1.46296296296296, 1.33333333333333))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_point_close(division_points[3][2], Point(5.66666666666667, 3.53703703703704, 1.33333333333333))
-    );
+    MINI_CHECK(TOLERANCE.is_point_close(
+        division_points[3][1],
+        Point(5.66666666666667, 1.46296296296296, 1.33333333333333)
+    ));
+    MINI_CHECK(TOLERANCE.is_point_close(
+        division_points[3][2],
+        Point(5.66666666666667, 3.53703703703704, 1.33333333333333)
+    ));
     MINI_CHECK(TOLERANCE.is_point_close(division_points[3][3], Point(5, 5, 0)));
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[0][0], Vector(-0.704360725060499, -0.704360725060499, -0.0880450906325624))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[0][1], Vector(-0.722897836195991, -0.327787263130091, 0.608255068661856))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[0][2], Vector(-0.722897836195991, 0.327787263130091, 0.608255068661856))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[0][3], Vector(-0.704360725060499, 0.704360725060499, -0.0880450906325624))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[1][0], Vector(-0.327787263130091, -0.722897836195991, 0.608255068661856))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[1][1], Vector(-0.280457757277237, -0.280457757277237, 0.917979788865771))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[1][2], Vector(-0.280457757277237, 0.280457757277237, 0.917979788865771))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[1][3], Vector(-0.327787263130091, 0.722897836195991, 0.608255068661856))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[2][0], Vector(0.327787263130091, -0.722897836195991, 0.608255068661856))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[2][1], Vector(0.280457757277237, -0.280457757277237, 0.917979788865771))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[2][2], Vector(0.280457757277237, 0.280457757277237, 0.917979788865771))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[2][3], Vector(0.327787263130091, 0.722897836195991, 0.608255068661856))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[3][0], Vector(0.704360725060499, -0.704360725060499, -0.0880450906325624))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[3][1], Vector(0.722897836195991, -0.327787263130091, 0.608255068661856))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[3][2], Vector(0.722897836195991, 0.327787263130091, 0.608255068661856))
-    );
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(vectors[3][3], Vector(0.704360725060499, 0.704360725060499, -0.0880450906325624))
-    );
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[0][0],
+        Vector(-0.704360725060499, -0.704360725060499, -0.0880450906325624)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[0][1],
+        Vector(-0.722897836195991, -0.327787263130091, 0.608255068661856)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[0][2],
+        Vector(-0.722897836195991, 0.327787263130091, 0.608255068661856)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[0][3],
+        Vector(-0.704360725060499, 0.704360725060499, -0.0880450906325624)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[1][0],
+        Vector(-0.327787263130091, -0.722897836195991, 0.608255068661856)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[1][1],
+        Vector(-0.280457757277237, -0.280457757277237, 0.917979788865771)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[1][2],
+        Vector(-0.280457757277237, 0.280457757277237, 0.917979788865771)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[1][3],
+        Vector(-0.327787263130091, 0.722897836195991, 0.608255068661856)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[2][0],
+        Vector(0.327787263130091, -0.722897836195991, 0.608255068661856)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[2][1],
+        Vector(0.280457757277237, -0.280457757277237, 0.917979788865771)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[2][2],
+        Vector(0.280457757277237, 0.280457757277237, 0.917979788865771)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[2][3],
+        Vector(0.327787263130091, 0.722897836195991, 0.608255068661856)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[3][0],
+        Vector(0.704360725060499, -0.704360725060499, -0.0880450906325624)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[3][1],
+        Vector(0.722897836195991, -0.327787263130091, 0.608255068661856)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[3][2],
+        Vector(0.722897836195991, 0.327787263130091, 0.608255068661856)
+    ));
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        vectors[3][3],
+        Vector(0.704360725060499, 0.704360725060499, -0.0880450906325624)
+    ));
     MINI_CHECK(TOLERANCE.is_close(uvs0[0][0].first, 0.0));
     MINI_CHECK(TOLERANCE.is_close(uvs0[0][0].second, 0.0));
     MINI_CHECK(TOLERANCE.is_close(uvs0[0][1].first, 0.0));
@@ -718,9 +1040,10 @@ MINI_TEST("NurbsSurface", "Division") {
         Vector(0.957938608304167, 0.0211991946512677, 0.286189127792116)
     ));
 
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(planes[1][3].x_axis(), Vector(0.93542594448836, 0.158100159631835, 0.316200319263671))
-    );
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        planes[1][3].x_axis(),
+        Vector(0.93542594448836, 0.158100159631835, 0.316200319263671)
+    ));
     MINI_CHECK(TOLERANCE.is_vector_close(
         planes[2][0].x_axis(),
         Vector(0.93542594448836, 0.158100159631835, -0.316200319263671)
@@ -826,9 +1149,10 @@ MINI_TEST("NurbsSurface", "Division") {
         Vector(0.423999152002544, 0.317999364001908, 0.847998304005088)
     ));
 
-    MINI_CHECK(
-        TOLERANCE.is_vector_close(planes[3][1].y_axis(), Vector(0.158100159631835, 0.93542594448836, 0.316200319263671))
-    );
+    MINI_CHECK(TOLERANCE.is_vector_close(
+        planes[3][1].y_axis(),
+        Vector(0.158100159631835, 0.93542594448836, 0.316200319263671)
+    ));
     MINI_CHECK(TOLERANCE.is_vector_close(
         planes[3][2].y_axis(),
         Vector(-0.158100159631836, 0.93542594448836, -0.316200319263671)
@@ -865,7 +1189,15 @@ MINI_TEST("NurbsSurface", "Evaluation") {
         Point(5.0, 5.0, 0.0),
     };
 
-    const NurbsSurface s = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    const NurbsSurface s = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
 
     const double u = 0.5;
     const double v = 0.5;
@@ -918,7 +1250,15 @@ MINI_TEST("NurbsSurface", "Modification") {
         Point(5.0, 5.0, 0.0),
     };
 
-    const NurbsSurface s = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    const NurbsSurface s = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
 
     NurbsSurface s_rev = s;
     s_rev.reverse(0);
@@ -974,8 +1314,10 @@ MINI_TEST("NurbsSurface", "Modification") {
     s_deg.increase_degree(0, 6);
     s_deg.increase_degree(1, 6);
 
-    MINI_CHECK(s.cv_count(0) == 4 && s.cv_count(1) == 4);
-    MINI_CHECK(s_deg.cv_count(0) == 7 && s_deg.cv_count(1) == 7);
+    MINI_CHECK(s.cv_count(0) == 4);
+    MINI_CHECK(s.cv_count(1) == 4);
+    MINI_CHECK(s_deg.cv_count(0) == 7);
+    MINI_CHECK(s_deg.cv_count(1) == 7);
 }
 
 MINI_TEST("NurbsSurface", "Transformations") {
@@ -1002,25 +1344,57 @@ MINI_TEST("NurbsSurface", "Transformations") {
         Point(5.0, 5.0, 0.0),
     };
 
-    NurbsSurface surface1 = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    NurbsSurface surface1 = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
     const Xform surface1_xf = Xform::translation(0.0, 0.0, 1.0);
     surface1.transform(surface1_xf);
 
     MINI_CHECK(surface1.cv(0, 0)[2] == 1.0);
 
-    NurbsSurface surface2 = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    NurbsSurface surface2 = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
     Xform x = Xform::translation(0.0, 0.0, 1.0);
     surface2.transform(x);
 
     MINI_CHECK(surface2.cv(0, 0)[2] == 1.0);
 
-    const NurbsSurface surface3 = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    const NurbsSurface surface3 = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
     const Xform surface3_xf = Xform::translation(0.0, 0.0, 10.0);
     const NurbsSurface surface3_transformed = surface3.transformed(surface3_xf);
 
     MINI_CHECK(surface3_transformed.cv(0, 0)[2] == 10.0);
 
-    const NurbsSurface surface4 = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    const NurbsSurface surface4 = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
     x = Xform::translation(0.0, 0.0, 10.0);
     const NurbsSurface surface4_transformed = surface4.transformed(x);
 
@@ -1035,21 +1409,38 @@ MINI_TEST("NurbsSurface", "Meshing") {
     // using laika_cpp::NurbsSurface;
     // using laika_cpp::Mesh;
 
-    const NurbsSurface sphere = Primitives::sphere_surface(0, 0, 0, 3.0);
+    const NurbsSurface sphere = Primitives::sphere_surface(
+        0,
+        0,
+        0,
+        3.0
+    );
     const Mesh mesh_sphere = sphere.mesh();
     const Mesh mesh_sphere_adaptive = sphere.mesh_adaptive(45.0);
 
     MINI_CHECK(mesh_sphere.is_valid());
     MINI_CHECK(mesh_sphere_adaptive.is_valid());
 
-    const NurbsSurface cone = Primitives::cone_surface(0, 12, 0, 2.0, 6.0);
+    const NurbsSurface cone = Primitives::cone_surface(
+        0,
+        12,
+        0,
+        2.0,
+        6.0
+    );
     const Mesh mesh_cone = cone.mesh();
     const Mesh mesh_cone_adaptive = cone.mesh_adaptive(45.0);
 
     MINI_CHECK(mesh_cone.is_valid());
     MINI_CHECK(mesh_cone_adaptive.is_valid());
 
-    const NurbsSurface torus = Primitives::torus_surface(0, 24, 0, 4.0, 1.5);
+    const NurbsSurface torus = Primitives::torus_surface(
+        0,
+        24,
+        0,
+        4.0,
+        1.5
+    );
     const Mesh mesh_torus = torus.mesh();
     const Mesh mesh_torus_adaptive = torus.mesh_adaptive(45.0);
 
@@ -1057,10 +1448,32 @@ MINI_TEST("NurbsSurface", "Meshing") {
     MINI_CHECK(mesh_torus_adaptive.is_valid());
 
     const NurbsSurface loft = Primitives::create_loft(
-        {Primitives::circle(0, 38, 0, 2.0),
-         Primitives::circle(0, 38, 2, 1.0),
-         Primitives::circle(0, 38, 4, 1.5),
-         Primitives::circle(0, 38, 6, 0.8)},
+        {
+            Primitives::circle(
+                0,
+                38,
+                0,
+                2.0
+            ),
+            Primitives::circle(
+                0,
+                38,
+                2,
+                1.0
+            ),
+            Primitives::circle(
+                0,
+                38,
+                4,
+                1.5
+            ),
+            Primitives::circle(
+                0,
+                38,
+                6,
+                0.8
+            )
+        },
         3
     );
     const Mesh mesh_loft = loft.mesh();
@@ -1070,7 +1483,15 @@ MINI_TEST("NurbsSurface", "Meshing") {
     MINI_CHECK(mesh_loft_adaptive.is_valid());
 
     const Vector ext_dir(0, 0, 5);
-    const NurbsSurface cylinder = Primitives::create_extrusion(Primitives::circle(0, 52, 0, 3.0), ext_dir);
+    const NurbsSurface cylinder = Primitives::create_extrusion(
+        Primitives::circle(
+            0,
+            52,
+            0,
+            3.0
+        ),
+        ext_dir
+    );
     const Mesh mesh_cylinder = cylinder.mesh();
     const Mesh mesh_cylinder_adaptive = cylinder.mesh_adaptive(45.0);
 
@@ -1086,8 +1507,17 @@ MINI_TEST("NurbsSurface", "Meshing") {
     MINI_CHECK(mesh_hypar.is_valid());
     MINI_CHECK(mesh_hypar_adaptive.is_valid());
 
-    const NurbsCurve profile = Primitives::circle(0, 0, 0, 1.0);
-    const NurbsCurve rail = NurbsCurve::create(false, 2, {Point(0, 76, 0), Point(0, 81, 0), Point(2, 85, 0)});
+    const NurbsCurve profile = Primitives::circle(
+        0,
+        0,
+        0,
+        1.0
+    );
+    const NurbsCurve rail = NurbsCurve::create(
+        false,
+        2,
+        {Point(0, 76, 0), Point(0, 81, 0), Point(2, 85, 0)}
+    );
     const NurbsSurface sweep1 = Primitives::create_sweep1(rail, profile);
     const Mesh mesh_sweep1 = sweep1.mesh();
     const Mesh mesh_sweep1_adaptive = sweep1.mesh_adaptive(45.0);
@@ -1095,10 +1525,26 @@ MINI_TEST("NurbsSurface", "Meshing") {
     MINI_CHECK(mesh_sweep1.is_valid());
     MINI_CHECK(mesh_sweep1_adaptive.is_valid());
 
-    const NurbsCurve r1 = NurbsCurve::create(false, 2, {Point(0, 90 - 1, 0), Point(1, 90 + 3, 0), Point(2, 90 + 4, 0)});
-    const NurbsCurve r2 = NurbsCurve::create(false, 2, {Point(4, 90 - 1, 0), Point(4, 90 + 3, 0), Point(3, 90 + 4, 0)});
-    const NurbsCurve sh1 = NurbsCurve::create(false, 2, {Point(0, 90 - 1, 0), Point(2, 90 - 1, 2), Point(4, 90 - 1, 0)});
-    const NurbsCurve sh2 = NurbsCurve::create(false, 2, {Point(2, 90 + 4, 0), Point(2.5, 90 + 4, 1.5), Point(3, 90 + 4, 0)});
+    const NurbsCurve r1 = NurbsCurve::create(
+        false,
+        2,
+        {Point(0, 90 - 1, 0), Point(1, 90 + 3, 0), Point(2, 90 + 4, 0)}
+    );
+    const NurbsCurve r2 = NurbsCurve::create(
+        false,
+        2,
+        {Point(4, 90 - 1, 0), Point(4, 90 + 3, 0), Point(3, 90 + 4, 0)}
+    );
+    const NurbsCurve sh1 = NurbsCurve::create(
+        false,
+        2,
+        {Point(0, 90 - 1, 0), Point(2, 90 - 1, 2), Point(4, 90 - 1, 0)}
+    );
+    const NurbsCurve sh2 = NurbsCurve::create(
+        false,
+        2,
+        {Point(2, 90 + 4, 0), Point(2.5, 90 + 4, 1.5), Point(3, 90 + 4, 0)}
+    );
     const NurbsSurface sweep2 = Primitives::create_sweep2(r1, r2, {sh1, sh2});
     const Mesh mesh_sweep2 = sweep2.mesh();
     const Mesh mesh_sweep2_adaptive = sweep2.mesh_adaptive(45.0);
@@ -1111,14 +1557,27 @@ MINI_TEST("NurbsSurface", "Meshing") {
         3,
         {Point(1, 104, 0), Point(1, 104 + 2, 3), Point(1, 104 + 5, 3), Point(1, 104 + 7, 0)}
     );
-    const NurbsCurve west = NurbsCurve::create(false, 2, {Point(10, 104, 0), Point(5.5, 104, 3.5), Point(1, 104, 0)});
+    const NurbsCurve west = NurbsCurve::create(
+        false,
+        2,
+        {Point(10, 104, 0), Point(5.5, 104, 3.5), Point(1, 104, 0)}
+    );
     const NurbsCurve north = NurbsCurve::create(
         false,
         3,
         {Point(10, 104, 0), Point(10, 104 + 2, 3), Point(10, 104 + 5, 3), Point(10, 104 + 7, 0)}
     );
-    const NurbsCurve east = NurbsCurve::create(false, 2, {Point(10, 104 + 7, 0), Point(5.5, 104 + 7, 3.5), Point(1, 104 + 7, 0)});
-    const NurbsSurface arched = Primitives::create_edge(south, west, north, east);
+    const NurbsCurve east = NurbsCurve::create(
+        false,
+        2,
+        {Point(10, 104 + 7, 0), Point(5.5, 104 + 7, 3.5), Point(1, 104 + 7, 0)}
+    );
+    const NurbsSurface arched = Primitives::create_edge(
+        south,
+        west,
+        north,
+        east
+    );
     const Mesh mesh_arched = arched.mesh();
     const Mesh mesh_arched_adaptive = arched.mesh_adaptive(45.0);
 
@@ -1154,8 +1613,16 @@ MINI_TEST("NurbsSurface", "Mesh Planar Curved Boundary") {
     // using laika_cpp::Tolerance::PI;
 
     const double c = std::sqrt(0.5);
-    const NurbsCurve outer = Primitives::arc(Point(2.0, 0.0, 0.0), Point(2.0 * c, 0.0, 2.0 * c), Point(0.0, 0.0, 2.0));
-    const NurbsCurve inner = Primitives::arc(Point(1.0, 0.0, 0.0), Point(c, 0.0, c), Point(0.0, 0.0, 1.0));
+    const NurbsCurve outer = Primitives::arc(
+        Point(2.0, 0.0, 0.0),
+        Point(2.0 * c, 0.0, 2.0 * c),
+        Point(0.0, 0.0, 2.0)
+    );
+    const NurbsCurve inner = Primitives::arc(
+        Point(1.0, 0.0, 0.0),
+        Point(c, 0.0, c),
+        Point(0.0, 0.0, 1.0)
+    );
     const NurbsSurface side = Primitives::create_ruled(outer, inner);
     const Mesh mesh = side.mesh();
     const double ref = Tolerance::PI / 4.0 * (2.0 * 2.0 - 1.0 * 1.0);
@@ -1175,7 +1642,13 @@ MINI_TEST("NurbsSurface", "Split By Plane") {
     // using laika_cpp::NurbsSurfaceTrimmed;
     // using laika_cpp::Mesh;
 
-    const NurbsSurface cyl = Primitives::cylinder_surface(0.0, 0.0, 0.0, 1.0, 4.0);
+    const NurbsSurface cyl = Primitives::cylinder_surface(
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        4.0
+    );
     const Point plane_origin(0.0, 0.0, 2.0);
     const Vector plane_normal(0.3, 0.0, 1.0);
     const Plane plane = Plane::from_point_normal(plane_origin, plane_normal);
@@ -1191,7 +1664,12 @@ MINI_TEST("NurbsSurface", "Split By Plane") {
         MINI_CHECK(m.number_of_faces() > 0);
     }
 
-    const NurbsSurface sphere = Primitives::sphere_surface(0.0, 0.0, 0.0, 1.0);
+    const NurbsSurface sphere = Primitives::sphere_surface(
+        0.0,
+        0.0,
+        0.0,
+        1.0
+    );
     const Point plane2_origin(0.0, 0.0, 0.3);
     const Vector plane2_normal(0.0, 0.0, 1.0);
     const Plane plane2 = Plane::from_point_normal(plane2_origin, plane2_normal);
@@ -1230,7 +1708,11 @@ MINI_TEST("NurbsSurface", "Split By Curves") {
     MINI_CHECK(parts[0].is_trimmed());
     MINI_CHECK(parts[1].is_trimmed());
 
-    const NurbsCurve off = NurbsCurve::create(false, 1, {Point(50.0, 50.0, 50.0), Point(60.0, 60.0, 60.0)});
+    const NurbsCurve off = NurbsCurve::create(
+        false,
+        1,
+        {Point(50.0, 50.0, 50.0), Point(60.0, 60.0, 60.0)}
+    );
 
     const std::vector<NurbsSurfaceTrimmed> whole = wave.split_by_curves({off});
 
@@ -1261,7 +1743,13 @@ MINI_TEST("NurbsSurface", "Split By Surface") {
     // using laika_cpp::NurbsSurfaceTrimmed;
     // using laika_cpp::Mesh;
 
-    const NurbsSurface cyl = Primitives::cylinder_surface(0.0, 0.0, -2.0, 1.0, 4.0);
+    const NurbsSurface cyl = Primitives::cylinder_surface(
+        0.0,
+        0.0,
+        -2.0,
+        1.0,
+        4.0
+    );
     const NurbsSurface flat = NurbsSurface::create(
         false,
         false,
@@ -1346,7 +1834,15 @@ MINI_TEST("NurbsSurface", "Json Roundtrip") {
         Point(6.0, 4.25, 2.0),
         Point(5.0, 5.0, 0.0),
     };
-    const NurbsSurface surface = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    const NurbsSurface surface = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
 
     const nlohmann::ordered_json json = surface.jsondump();
     const NurbsSurface loaded_json = NurbsSurface::jsonload(json);
@@ -1354,9 +1850,9 @@ MINI_TEST("NurbsSurface", "Json Roundtrip") {
     const std::string json_string = surface.file_json_dumps();
     const NurbsSurface loaded_json_string = NurbsSurface::file_json_loads(json_string);
 
-    const std::string filename =
-        (std::filesystem::path(__FILE__).parent_path().parent_path() / "serialization" / "test_nurbssurface.json")
-            .string();
+    const std::string filename = (std::filesystem::path(__FILE__).parent_path().parent_path() /
+        "serialization" / "test_nurbssurface.json")
+        .string();
 
     surface.file_json_dump(filename);
     const NurbsSurface loaded_from_file = NurbsSurface::file_json_load(filename);
@@ -1388,11 +1884,19 @@ MINI_TEST("NurbsSurface", "Protobuf Roundtrip") {
         Point(6.0, 4.25, 2.0),
         Point(5.0, 5.0, 0.0),
     };
-    const NurbsSurface surface = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+    const NurbsSurface surface = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
     const std::string guid = surface.guid();
-    const std::string filename =
-        (std::filesystem::path(__FILE__).parent_path().parent_path() / "serialization" / "test_nurbssurface.bin")
-            .string();
+    const std::string filename = (std::filesystem::path(__FILE__).parent_path().parent_path() /
+        "serialization" / "test_nurbssurface.bin")
+        .string();
     surface.pb_dump(filename);
 
     const NurbsSurface loaded_proto_string = NurbsSurface::pb_loads(surface.pb_dumps());
@@ -1411,7 +1915,12 @@ MINI_TEST("NurbsSurface", "Mesh Not Serialized") {
     // using laika_cpp::NurbsSurface;
     // using laika_cpp::Primitives;
 
-    const NurbsSurface sphere = Primitives::sphere_surface(0, 0, 0, 2.0);
+    const NurbsSurface sphere = Primitives::sphere_surface(
+        0,
+        0,
+        0,
+        2.0
+    );
     const std::string json_before = sphere.file_json_dumps();
     const std::string proto_before = sphere.pb_dumps();
     const Mesh mesh = sphere.mesh();
@@ -1426,10 +1935,17 @@ MINI_TEST("NurbsSurface", "Closest Point") {
     // using laika_cpp::Point;
     // using laika_cpp::NurbsSurface;
 
-    const NurbsSurface sphere = Primitives::sphere_surface(0, 0, 0, 2.0);
+    const NurbsSurface sphere = Primitives::sphere_surface(
+        0,
+        0,
+        0,
+        2.0
+    );
     const Point cp = sphere.closest_point(Point(5, 0, 0));
 
-    MINI_CHECK(std::abs(cp[0] - 2.0) < 1e-4 && std::abs(cp[1]) < 1e-4 && std::abs(cp[2]) < 1e-4);
+    MINI_CHECK(std::abs(cp[0] - 2.0) < 1e-4);
+    MINI_CHECK(std::abs(cp[1]) < 1e-4);
+    MINI_CHECK(std::abs(cp[2]) < 1e-4);
 }
 
 MINI_TEST("NurbsSurface", "Curvature") {
@@ -1437,7 +1953,12 @@ MINI_TEST("NurbsSurface", "Curvature") {
     // using laika_cpp::NurbsSurface;
 
     const double R = 2.0;
-    const NurbsSurface sphere = Primitives::sphere_surface(0, 0, 0, R);
+    const NurbsSurface sphere = Primitives::sphere_surface(
+        0,
+        0,
+        0,
+        R
+    );
 
     double u0;
     double u1;
@@ -1456,8 +1977,17 @@ MINI_TEST("NurbsSurface", "Is Visible Round Trip") {
     // using laika_cpp::NurbsSurface;
     // using laika_cpp::Point;
 
-    const std::vector<Point> points = {Point(0.0, 0.0, 0.0), Point(1.0, 0.0, 0.0), Point(0.0, 1.0, 0.0), Point(1.0, 1.0, 0.0)};
-    NurbsSurface hidden = NurbsSurface::create(false, false, 1, 1, 2, 2, points);
+    const std::vector<Point> points =
+        {Point(0.0, 0.0, 0.0), Point(1.0, 0.0, 0.0), Point(0.0, 1.0, 0.0), Point(1.0, 1.0, 0.0)};
+    NurbsSurface hidden = NurbsSurface::create(
+        false,
+        false,
+        1,
+        1,
+        2,
+        2,
+        points
+    );
 
     MINI_CHECK(hidden.is_visible);
 
@@ -1473,8 +2003,17 @@ MINI_TEST("NurbsSurface", "Is Locked Round Trip") {
     // using laika_cpp::NurbsSurface;
     // using laika_cpp::Point;
 
-    const std::vector<Point> points = {Point(0.0, 0.0, 0.0), Point(1.0, 0.0, 0.0), Point(0.0, 1.0, 0.0), Point(1.0, 1.0, 0.0)};
-    NurbsSurface locked = NurbsSurface::create(false, false, 1, 1, 2, 2, points);
+    const std::vector<Point> points =
+        {Point(0.0, 0.0, 0.0), Point(1.0, 0.0, 0.0), Point(0.0, 1.0, 0.0), Point(1.0, 1.0, 0.0)};
+    NurbsSurface locked = NurbsSurface::create(
+        false,
+        false,
+        1,
+        1,
+        2,
+        2,
+        points
+    );
 
     MINI_CHECK(!locked.is_locked);
 
@@ -1486,52 +2025,74 @@ MINI_TEST("NurbsSurface", "Is Locked Round Trip") {
     MINI_CHECK(proto.is_locked);
 }
 
-} // namespace laika_cpp
-
-namespace laika_cpp {
 MINI_TEST("NurbsSurface", "Preserved Split Surface Crease Incidence") {
     const std::filesystem::path root = std::filesystem::path(__FILE__).parent_path().parent_path();
+
     for (const std::string platform : {"macos", "linux"}) {
-        std::ifstream input(root / "tests" / "fixtures" /
-            ("native_split_surface_" + platform + "_crease_failure.json"));
+        std::ifstream input(
+            root / "tests" / "fixtures" /
+                ("native_split_surface_" + platform + "_crease_failure.json")
+        );
+
         MINI_CHECK(input.good());
+
         nlohmann::json fixture;
         input >> fixture;
         const NurbsSurface surface = NurbsSurface::jsonload(fixture.at("surface"));
         const NurbsCurve outer = NurbsCurve::jsonload(fixture.at("outer"));
         const NurbsSurfaceTrimmed trimmed = NurbsSurfaceTrimmed::create(surface, outer);
+
         MINI_CHECK(trimmed.is_trimmed());
+
         const Mesh mesh = trimmed.mesh_q(20, .005);
+
         MINI_CHECK(mesh.number_of_faces() > 0);
         MINI_CHECK(trimmed.m_outer_loop.m_cv == outer.m_cv);
         MINI_CHECK(trimmed.m_outer_loop.m_nurbsknot == outer.m_nurbsknot);
+
         TrimLoops loops;
+
         for (const nlohmann::json& loop : fixture.at("loops")) {
             std::vector<Point> points;
+
             for (const nlohmann::json& point : loop)
                 points.push_back({point[0].get<double>(), point[1].get<double>(), 0});
+
             loops.uv.push_back(std::move(points));
         }
+
         const Mesh preserved = trimmed.mesh_loops(loops, 20, .005);
+
         MINI_CHECK(preserved.number_of_faces() > 0);
+
         for (size_t li = 0; li < loops.uv.size(); ++li)
             for (size_t i = 0; i < loops.uv[li].size(); ++i) {
                 MINI_CHECK(loops.uv[li][i][0] == fixture["loops"][li][i][0].get<double>());
                 MINI_CHECK(loops.uv[li][i][1] == fixture["loops"][li][i][1].get<double>());
             }
+
         MINI_CHECK(trimmed.m_outer_loop.m_cv == outer.m_cv);
         MINI_CHECK(trimmed.m_outer_loop.m_nurbsknot == outer.m_nurbsknot);
     }
 }
-} // namespace laika_cpp
 
-namespace laika_cpp {
+/// An evaluation keeps the validity only until the surface changes, and a copy asks again.
 MINI_TEST("NurbsSurface", "Validation At Entry") {
     std::vector<Point> points;
+
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 4; ++j)
             points.push_back(Point(i, j, (i * j) % 3));
-    const NurbsSurface surface = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
+
+    const NurbsSurface surface = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        4,
+        4,
+        points
+    );
     NurbsSurface checked = surface;
     NurbsSurface unchecked = surface;
     surface.mesh();
@@ -1544,13 +2105,22 @@ MINI_TEST("NurbsSurface", "Validation At Entry") {
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 4; ++j)
             MINI_CHECK(Point(surface.control(i, j)) == surface.get_cv(i, j));
-    MINI_CHECK(checked.trim(0, {0.25, 0.75}) && unchecked.trim_valid(0, {0.25, 0.75}));
-    MINI_CHECK(checked.m_cv == unchecked.m_cv && checked.m_nurbsknot[0] == unchecked.m_nurbsknot[0]);
-    MINI_CHECK(checked.m_cv_count[0] == unchecked.m_cv_count[0] && checked.m_cv_stride[0] == unchecked.m_cv_stride[0]);
-    MINI_CHECK(copy.name == surface.name && copy.m_cv == surface.m_cv && copy.m_mesh_key == surface.m_mesh_key);
-    MINI_CHECK(copy.m_mesh.number_of_vertices() > 0 && copy.m_mesh == surface.m_mesh);
+
+    MINI_CHECK(checked.trim(0, {0.25, 0.75}));
+    MINI_CHECK(unchecked.trim_valid(0, {0.25, 0.75}));
+    MINI_CHECK(checked.m_cv == unchecked.m_cv);
+    MINI_CHECK(checked.m_nurbsknot[0] == unchecked.m_nurbsknot[0]);
+    MINI_CHECK(checked.m_cv_count[0] == unchecked.m_cv_count[0]);
+    MINI_CHECK(checked.m_cv_stride[0] == unchecked.m_cv_stride[0]);
+    MINI_CHECK(copy.name == surface.name);
+    MINI_CHECK(copy.m_cv == surface.m_cv);
+    MINI_CHECK(copy.m_mesh_key == surface.m_mesh_key);
+    MINI_CHECK(copy.m_mesh.number_of_vertices() > 0);
+    MINI_CHECK(copy.m_mesh == surface.m_mesh);
+
     for (const NurbsSurface& bad : {not_finite, unsorted}) {
         NurbsSurface trimmed = bad;
+
         MINI_CHECK(!bad.is_valid());
         MINI_CHECK(bad.point_at(0.5, 0.5) == Point(0, 0, 0));
         MINI_CHECK(bad.evaluate(0.5, 0.5, 1).empty());
@@ -1558,26 +2128,52 @@ MINI_TEST("NurbsSurface", "Validation At Entry") {
         MINI_CHECK(!bad.split(0, 0.5).first.is_valid());
         MINI_CHECK(!trimmed.trim(0, {0.25, 0.75}));
     }
-    // An evaluation keeps the validity it found only until the surface changes, and a copy asks again.
+
     NurbsSurface changed = surface;
     const Point before = changed.point_at(0.5, 0.5);
-    MINI_CHECK(!(before == Point(0, 0, 0)) && changed.evaluate(0.5, 0.5, 1).size() == 3);
+
+    MINI_CHECK(!(before == Point(0, 0, 0)));
+    MINI_CHECK(changed.evaluate(0.5, 0.5, 1).size() == 3);
+
     changed.set_cv(1, 1, Point(std::numeric_limits<double>::quiet_NaN(), 0, 0));
-    MINI_CHECK(changed.point_at(0.5, 0.5) == Point(0, 0, 0) && changed.evaluate(0.5, 0.5, 1).empty());
+
+    MINI_CHECK(changed.point_at(0.5, 0.5) == Point(0, 0, 0));
+    MINI_CHECK(changed.evaluate(0.5, 0.5, 1).empty());
+
     changed.set_cv(1, 1, surface.get_cv(1, 1));
-    MINI_CHECK(changed.point_at(0.5, 0.5) == before && !changed.is_closed(0));
-    changed.set_nurbsknot(1, 0, 9.0);
-    MINI_CHECK(changed.point_at(0.5, 0.5) == Point(0, 0, 0) && changed.get_span_vector(1).empty());
-    changed = surface;
+
     MINI_CHECK(changed.point_at(0.5, 0.5) == before);
+    MINI_CHECK(!changed.is_closed(0));
+
+    changed.set_nurbsknot(1, 0, 9.0);
+
+    MINI_CHECK(changed.point_at(0.5, 0.5) == Point(0, 0, 0));
+    MINI_CHECK(changed.get_span_vector(1).empty());
+
+    changed = surface;
+
+    MINI_CHECK(changed.point_at(0.5, 0.5) == before);
+
     NurbsSurface poked = changed;
     poked.m_cv[5] = std::numeric_limits<double>::quiet_NaN();
-    MINI_CHECK(poked.point_at(0.5, 0.5) == Point(0, 0, 0) && changed.point_at(0.5, 0.5) == before);
+
+    MINI_CHECK(poked.point_at(0.5, 0.5) == Point(0, 0, 0));
+    MINI_CHECK(changed.point_at(0.5, 0.5) == before);
+
     changed = poked;
+
     MINI_CHECK(changed.point_at(0.5, 0.5) == Point(0, 0, 0));
+
     changed = NurbsSurface(surface);
-    MINI_CHECK(changed.point_at(0.5, 0.5) == before && changed.reverse(0) && changed.transpose() && changed.point_at(0.5, 0.5) == before);
+
+    MINI_CHECK(changed.point_at(0.5, 0.5) == before);
+    MINI_CHECK(changed.reverse(0));
+    MINI_CHECK(changed.transpose());
+    MINI_CHECK(changed.point_at(0.5, 0.5) == before);
+
     changed = NurbsSurface(unsorted);
-    MINI_CHECK(changed.point_at(0.5, 0.5) == Point(0, 0, 0) && changed.evaluate(0.5, 0.5, 1).empty());
+
+    MINI_CHECK(changed.point_at(0.5, 0.5) == Point(0, 0, 0));
+    MINI_CHECK(changed.evaluate(0.5, 0.5, 1).empty());
 }
-} // namespace laika_cpp
+}
