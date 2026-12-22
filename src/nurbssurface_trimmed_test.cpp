@@ -1028,6 +1028,41 @@ MINI_TEST("NurbsSurfaceTrimmed", "Comb Of Many Teeth With Holes") {
     MINI_CHECK(std::abs(mesh.area() - (exact - teeth * 0.2 * w * 0.2)) < 1e-12);
 }
 
+MINI_TEST("NurbsSurfaceTrimmed", "Disc Of Many Points On One Circle") {
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::NurbsSurfaceTrimmed;
+    // using laika_cpp::Point;
+    // using laika_cpp::TrimLoops;
+    // using laika_cpp::Mesh;
+
+    const int count = 3000;
+    NurbsSurfaceTrimmed disc;
+    disc.m_surface = NurbsSurface::create(
+        false,
+        false,
+        1,
+        1,
+        2,
+        2,
+        {{0, 0, 0}, {0, 1, 0}, {1, 0, 0}, {1, 1, 0}}
+    );
+    TrimLoops loops;
+    loops.uv.resize(1);
+    loops.interior_uv = {{0.5, 0.5, 0}};
+
+    for (int k = 0; k < count; ++k) {
+        const double angle = Tolerance::TWO_PI * k / count;
+        loops.uv[0].push_back({0.5 + 0.4 * std::cos(angle), 0.5 + 0.4 * std::sin(angle), 0});
+    }
+
+    const Mesh mesh = disc.mesh_loops(loops, 20.0, 0.005);
+    const double exact = 0.5 * count * 0.16 * std::sin(Tolerance::TWO_PI / count);
+
+    MINI_CHECK(mesh.number_of_vertices() == count + 1);
+    MINI_CHECK(mesh.number_of_faces() == count);
+    MINI_CHECK(std::abs(mesh.area() - exact) < 1e-12);
+}
+
 MINI_TEST("NurbsSurfaceTrimmed", "Anisotropic Torus Strip") {
     const double pi = std::acos(-1.0);
     const double R = 4927.6;

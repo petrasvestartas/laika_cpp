@@ -2526,6 +2526,10 @@ void Delaunay2D::collect_cavity(int start, double x, double y) {
 void Delaunay2D::cavity_polygon() {
 
     polygon_.clear();
+    ++visit_epoch_;
+
+    for (int ti : bad_)
+        visit_stamp_[ti] = visit_epoch_;
 
     for (int ti : bad_) {
         const Triangle& tri = triangles[ti];
@@ -2533,7 +2537,7 @@ void Delaunay2D::cavity_polygon() {
         for (int k = 0; k < 3; ++k) {
             const int nb = tri.adj[k];
 
-            if (nb < 0 || std::find(bad_.begin(), bad_.end(), nb) == bad_.end())
+            if (nb < 0 || visit_stamp_[nb] != visit_epoch_)
                 polygon_.push_back({tri.v[(k + 1) % 3], tri.v[(k + 2) % 3], tri.constrained[k]});
         }
     }
