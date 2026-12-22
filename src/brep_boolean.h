@@ -2,28 +2,51 @@
 
 #include "brep.h"
 #include <stdexcept>
+#include <vector>
 
 namespace laika_cpp::brep_boolean {
 
-enum class Operation { Union, Intersection, Difference, Xor };
-
-/// Preserve an unresolved classification for exact reproduction by the caller.
-struct ClassificationError : std::runtime_error {
-    BRep shape;
-    Point query;
-    int source_face;
-    bool second_operand;
-    double tolerance;
-
-    ClassificationError(const BRep& other, const Point& point, int face, bool second, double tol)
-        : std::runtime_error("Native Boolean face classification is unresolved"),
-          shape(other), query(point), source_face(face), second_operand(second), tolerance(tol) {}
+/// Boolean operation of two solids.
+enum class Operation {
+    Union, // Points in either.
+    Intersection, // Points in both.
+    Difference, // Points of the first outside the second.
+    Xor // Points in one of the two.
 };
 
-/// Keep each edge whole, as OCCT does: two edges at a vertex no other edge meets, used one after the other by the same wires and lying on the same surfaces, become one; vertices flagged in keep stay
+/// Thrown where a face lies on no known side of the other operand, with what reproduces it.
+struct ClassificationError : std::runtime_error {
+    BRep shape; // Operand the point was classified against.
+    Point query; // Point of the face.
+    int source_face; // Face of the operand it lies on.
+    bool second_operand; // Whether that is the second operand.
+    double tolerance; // Tolerance of the operation.
+
+    /// Record the operand, the point and the face it lies on.
+    ClassificationError(
+        const BRep& other,
+        const Point& point,
+        int face,
+        bool second,
+        double tol
+    )
+        : std::runtime_error("Native Boolean face classification is unresolved"),
+        shape(other),
+        query(point),
+        source_face(face),
+        second_operand(second),
+        tolerance(tol) {}
+};
+
+/// Return a BRep with two edges joined at each vertex no other edge meets, unless it is kept.
 BRep joined_edges(BRep b, double tolerance, const std::vector<bool>& keep = {});
 
-/// Build a solid from native face intersections, trimmed regions and oriented shells.
-BRep apply(const BRep& first, const BRep& second, Operation operation, double tolerance);
+/// Return the boolean of two closed solids through their NURBS forms.
+BRep apply(
+    const BRep& first,
+    const BRep& second,
+    Operation operation,
+    double tolerance
+);
 
 }
