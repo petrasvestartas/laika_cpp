@@ -1028,15 +1028,15 @@ nurbs_interval::Interval binomial_bound(int n, int k) {
 
 /// Lower bound of the product of both weight functions, false for a weight not certainly positive.
 bool least_weight_product(
-    const std::vector<std::array<nurbs_interval::Interval, 4>>& a,
-    const std::vector<std::array<nurbs_interval::Interval, 4>>& b,
+    const std::vector<nurbs_interval::Homogeneous>& a,
+    const std::vector<nurbs_interval::Homogeneous>& b,
     double& denominator
 ) {
 
     denominator = std::numeric_limits<double>::infinity();
 
-    for (const std::array<nurbs_interval::Interval, 4>& first : a)
-        for (const std::array<nurbs_interval::Interval, 4>& second : b) {
+    for (const nurbs_interval::Homogeneous& first : a)
+        for (const nurbs_interval::Homogeneous& second : b) {
             if (!(first[3].lo > 0.0 && second[3].lo > 0.0))
                 return false;
 
@@ -1053,8 +1053,8 @@ bool least_weight_product(
 
 /// Box of the Bernstein coefficients of the homogeneous difference of two curves.
 bool difference_bounds(
-    const std::vector<std::array<nurbs_interval::Interval, 4>>& a,
-    const std::vector<std::array<nurbs_interval::Interval, 4>>& b,
+    const std::vector<nurbs_interval::Homogeneous>& a,
+    const std::vector<nurbs_interval::Homogeneous>& b,
     std::array<nurbs_interval::Interval, 3>& bounds
 ) {
 
@@ -1092,12 +1092,12 @@ bool certified_parameter_range(const Pair& pair, double tolerance, bool reverse)
     const std::array<double, 3> origin = {point[0], point[1], point[2]};
     const std::array<double, 2> domain_a = {pair.a.domain_start(), pair.a.domain_end()};
     const std::array<double, 2> domain_b = {pair.b.domain_start(), pair.b.domain_end()};
-    const std::vector<std::array<nurbs_interval::Interval, 4>> a = nurbs_interval::curve_controls(
+    const std::vector<nurbs_interval::Homogeneous> a = nurbs_interval::curve_controls(
         pair.a,
         domain_a,
         origin
     );
-    std::vector<std::array<nurbs_interval::Interval, 4>> b = nurbs_interval::curve_controls(
+    std::vector<nurbs_interval::Homogeneous> b = nurbs_interval::curve_controls(
         pair.b,
         domain_b,
         origin
