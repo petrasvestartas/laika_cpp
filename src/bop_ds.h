@@ -10,254 +10,471 @@
 
 namespace laika_cpp::bop {
 
-/// Axis-aligned box grown by a tolerance (Bnd_Box)
+// ═══════════════════════════════════════════════════════════════════════════
+// Bounding box and UV region
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Axis-aligned 3D bounding box grown by a tolerance.
 struct Box {
-    std::array<double, 3> lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+    std::array<double, 3> lo{1e300, 1e300, 1e300}; // Lower corner coordinates.
+    std::array<double, 3> hi{-1e300, -1e300, -1e300}; // Upper corner coordinates.
+
+    /// Expand box to contain point p with optional padding.
     void add(const Point& p, double grow = 0.0);
+
+    /// Return true when this box overlaps other within gap.
     bool overlaps(const Box& other, double gap = 0.0) const;
 };
 
-/// Sampled loops of a face in its surface parameters: the uv classifier of the filler and builders
+/// Sampled face boundary loops in surface UV parameters for point classification.
 struct Region {
-    /// The pcurve piece a loop segment samples and how far at most it runs off the segment, as the samples about it bend
+
+    /// Sampled pcurve segment with conservative chord deviation bound.
     struct Arc {
-        const Curve* curve = nullptr;
-        double t0 = 0.0, t1 = 0.0, bulge = 0.0;
-        std::array<double, 2> turn{0.0, 0.0}; // whole periods the piece is moved by
+        const Curve* curve = nullptr; // Underlying 2D pcurve.
+        double t0 = 0.0; // Segment start parameter.
+        double t1 = 0.0; // Segment end parameter.
+        double bulge = 0.0; // Maximum chord deviation bound.
+        std::array<double, 2> turn{0.0, 0.0}; // Whole-period UV shift applied to segment.
     };
-    /// The bounds of 16 segments on end and the most any of their pieces bulges
+
+    /// Bounding box and maximum bulge over a block of 16 consecutive segments.
     struct Stretch {
-        std::array<double, 2> lo{1e300, 1e300}, hi{-1e300, -1e300};
-        double bulge = 0.0;
+        std::array<double, 2> lo{1e300, 1e300}; // Lower UV corner of 16-segment run.
+        std::array<double, 2> hi{-1e300, -1e300}; // Upper UV corner of 16-segment run.
+        double bulge = 0.0; // Largest segment bulge in run.
     };
-    std::vector<std::vector<xyz>> loops;
-    std::vector<std::vector<Arc>> arcs; // per loop, one per segment or none
-    std::vector<std::vector<Stretch>> stretches; // per loop
-    std::vector<int> winds; // per loop: -1 when it closes in uv, else the periodic direction it runs once around, its last point its first moved by the period
-    double eps = 1e-9; // uv distance that counts as on a loop
-    std::array<double, 2> period{0.0, 0.0}; // the surface's period per direction, else 0
-    bool whole = false; // an analytic surface: its parameters run on past a period, and a loop may lie in any turn
-    std::array<double, 2> lo{1e300, 1e300}, hi{-1e300, -1e300}; // of the samples: a pcurve runs on past them by up to `bulge`
-    double bulge = 0.0;
+
+    std::vector<std::vector<xyz>> loops; // Sampled UV polylines per wire.
+    std::vector<std::vector<Arc>> arcs; // Optional exact pcurve segments per loop.
+    std::vector<std::vector<Stretch>> stretches; // Grouped 16-segment bounds per loop.
+    std::vector<int> winds; // Periodic winding axis per loop, or -1 if closed.
+    double eps = 1e-9; // UV distance counted as lying on boundary.
+    std::array<double, 2> period{0.0, 0.0}; // Surface period per UV axis, or zero.
+    bool whole = false; // True when analytic parameters extend across periods.
+    std::array<double, 2> lo{1e300, 1e300}; // Lower UV bound of sampled vertices.
+    std::array<double, 2> hi{-1e300, -1e300}; // Upper UV bound of sampled vertices.
+    double bulge = 0.0; // Maximum pcurve bulge across all loops.
+
+    /// Append a sampled UV loop with winding axis and pcurve segments.
     void add_loop(std::vector<xyz> loop, int winding = -1, std::vector<Arc> pieces = {});
-    /// The periodic direction a wire runs once around, given where its uv ends against where it started; -1 when it closes
+
+    /// Return periodic axis wrapped once between endpoints, or -1 if closed.
     int winding(const xyz& from, const xyz& to) const;
-    /// The direction the loops wind around, -1 when all close: the region is then a band and is classified across it
+
+    /// Return periodic winding axis of open band loops, or -1 if all close.
     int band() const;
-    /// 1 inside, 0 on a loop, -1 outside, told from the pcurves themselves; a closed direction is tried shifted by its period
-    int state(const xyz& uv) const { return state(uv, 1.0, 1.0, eps); }
-    /// The same with lengths measured at the surface's speeds along u and v
-    int state(const xyz& uv, double su, double sv, double tolerance) const;
+
+    /// Classify UV point as 1 inside, 0 on boundary, or -1 outside.
+    int state(const xyz& uv) const {
+        return state(
+            uv,
+            1.0,
+            1.0,
+            eps
+        );
+    }
+
+    /// Classify UV point with distances scaled by surface speeds su and sv.
+    int state(
+        const xyz& uv,
+        double su,
+        double sv,
+        double tolerance
+    ) const;
+
+    /// Return signed 2D polygon area of the sampled UV loops.
     double area() const;
-    /// A point well inside: the middle of the widest inside run of a few scanlines; given `spread`, also a point of each of them, from line to line at another place along it
+
+    /// Find an interior UV point and optional spread of scanline interior points.
     bool interior(Point& uv, std::vector<Point>* spread = nullptr) const;
 };
 
-/// The parameter step after which a surface repeats itself, per direction: its span when closed, less when a patch of revolution overlaps itself, else 0
+/// Return UV repetition periods of a NURBS surface, or zero per non-periodic axis.
 std::array<double, 2> surface_period(const NurbsSurface& s);
 
-/// Surface::period of an analytic surface; of a freeform one, as above
+/// Return UV repetition periods of an analytic or NURBS surface.
 std::array<double, 2> surface_period(const Surface& s);
 
-/// Whether two points of a loop are one to rounding
+/// Return true when two UV loop endpoints coincide within rounding tolerance.
 bool met(const xyz& p, const xyz& q);
 
-/// Adds the samples of a pcurve piece moved by whole periods to a loop, and the pieces between them; where it starts beside the loop's end, a straight step to it
-void sample(const Curve& curve, double t0, double t1, const std::array<double, 2>& turn, std::vector<xyz>& loop, std::vector<Region::Arc>& pieces);
+/// Append shifted pcurve samples and segment arcs over [t0, t1] to loop.
+void sample(
+    const Curve& curve,
+    double t0,
+    double t1,
+    const std::array<double, 2>& turn,
+    std::vector<xyz>& loop,
+    std::vector<Region::Arc>& pieces
+);
 
-/// Moves a hole by whole periods to where its middle is nearest to its outer loop's (ShapeFix_Face::FixOrientation), and returns the move
-std::array<double, 2> join_turn(const std::vector<xyz>& outer, const std::array<double, 2>& period, std::vector<xyz>& hole, std::vector<Region::Arc>& pieces);
+/// Shift hole loop by whole periods nearest outer loop center and return shift.
+std::array<double, 2> join_turn(
+    const std::vector<xyz>& outer,
+    const std::array<double, 2>& period,
+    std::vector<xyz>& hole,
+    std::vector<Region::Arc>& pieces
+);
 
-/// The loops of a face in its surface parameters, uv tolerance from the face tolerance and the surface's speed
+/// Build UV classification region for a BRep face at given 3D tolerance.
 Region face_region(const BRep& brep, int face, double tolerance);
 
-/// A piece of a shared curve, as BOPDS keeps a split edge: the curve itself, never copied or refitted, with the range of the piece; run backwards when t0 > t1, and for a pcurve moved by whole periods of its surface
+// ═══════════════════════════════════════════════════════════════════════════
+// Curve spans
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Shared curve reference over a directed parameter interval with optional UV shift.
 struct Span {
-    std::shared_ptr<const Curve> curve;
-    double t0 = 0.0, t1 = 0.0;
-    std::array<double, 2> shift{0.0, 0.0};
-    /// The point at s in [0, 1] along the piece
+    std::shared_ptr<const Curve> curve; // Referenced 2D or 3D curve.
+    double t0 = 0.0; // Start parameter of directed span.
+    double t1 = 0.0; // End parameter of directed span.
+    std::array<double, 2> shift{0.0, 0.0}; // Whole-period UV translation for pcurves.
+
+    /// Evaluate span point at normalized parameter s in [0, 1].
     Point at(double s) const;
-    Span reversed() const { return {curve, t1, t0, shift}; }
-    /// The piece as a curve of its own, for a BRep whose edges carry no range: an analytic curve with the range as its domain, a freeform one trimmed
+
+    /// Return span with reversed traversal direction.
+    Span reversed() const {
+        return {curve, t1, t0, shift};
+    }
+
+    /// Extract standalone trimmed and shifted curve for this span.
     Curve copy() const;
 };
 
-/// A span over a curve that outlives it (an operand's)
+/// Create non-owning span over an operand curve that outlives the span.
 Span borrowed(const Curve& curve, double t0, double t1);
 
-/// A span over the whole of a curve it owns
+/// Create owning span covering the full domain of curve.
 Span owned(Curve curve);
 
-/// The pcurve an edge has on a face for a use of that orientation, over its range (BRep_Tool::CurveOnSurface); without a curve when the edge has none there
-Span pcurve_span(const BRep& brep, int edge, int face, BRepOrientation orientation);
+/// Return oriented pcurve span of an edge on a face, or empty span if absent.
+Span pcurve_span(
+    const BRep& brep,
+    int edge,
+    int face,
+    BRepOrientation orientation
+);
 
-/// The 3D curve of an edge over its range (BRep_Tool::Curve)
+/// Return 3D curve span of a BRep edge over its active range.
 Span edge_span(const BRep& brep, int edge);
 
-/// BOPDS_Pave
+// ═══════════════════════════════════════════════════════════════════════════
+// Boolean data structure
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Vertex placement at a parameter along an edge or section curve.
 struct Pave {
-    int vertex = -1;
-    double t = 0.0;
+    int vertex = -1; // DS vertex index.
+    double t = 0.0; // Curve parameter of vertex.
 };
 
-/// BOPDS_PaveBlock: a piece of an edge or a section curve between two paves; its image is one edge of the result
+/// Monotone edge or section-curve segment bounded by two paves.
 struct PaveBlock {
-    int edge = -1; // DS edge, or -1 for a section piece
-    int curve = -1; // DS curve of a section piece
-    Pave first, last;
-    int common = -1; // DS common block
-    double tolerance = 0.0; // its own, where it grew past its edge's or curve's
+    int edge = -1; // DS edge index, or -1 for section block.
+    int curve = -1; // DS section curve index when edge is -1.
+    Pave first; // Start pave of segment.
+    Pave last; // End pave of segment.
+    int common = -1; // CommonBlock index, or -1 if unshared.
+    double tolerance = 0.0; // Block-specific enlarged tolerance.
 };
 
-/// BOPDS_CommonBlock: pave blocks of different edges lying on each other
+/// Equivalence class of coincident pave blocks across edges or faces.
 struct CommonBlock {
-    std::vector<int> blocks;
+    std::vector<int> blocks; // Member PaveBlock indices.
 };
 
+/// Boolean DS vertex with merged tolerance ball and same-domain link.
 struct Vertex {
-    Point point;
-    double tolerance = 0.0;
-    int operand = -1; // -1 for a vertex made by an interference alone
-    int local = -1;
-    int sd = -1; // the vertex it was merged into (same domain)
-    double reach = 0.0; // how far along its edge an EE or EF vertex's common part runs (ExtendedTolerance)
-    bool joint = false; // made only where two pieces of one section curve meet: joined away in the result
+    Point point; // 3D vertex coordinates.
+    double tolerance = 0.0; // Vertex tolerance radius.
+    int operand = -1; // Source operand index, or -1 if new.
+    int local = -1; // Source vertex index in operand.
+    int sd = -1; // Merged same-domain target vertex, or -1.
+    double reach = 0.0; // Extended overlap reach along incident edge.
+    bool joint = false; // True when created solely between section pieces.
 };
 
+/// Boolean DS edge with active curve range, paves, and split blocks.
 struct Edge {
-    int operand = 0, local = 0;
-    double tolerance = 0.0;
-    bool degenerated = false;
-    double t0 = 0.0, t1 = 0.0; // its range on its curve
-    std::shared_ptr<const Curve> piece; // the curve over that range alone, when the edge shares its curve
-    std::vector<Pave> paves;
-    std::vector<int> blocks; // in parameter order
-    Box box;
+    int operand = 0; // Source operand index.
+    int local = 0; // Source edge index in operand.
+    double tolerance = 0.0; // Edge tolerance radius.
+    bool degenerated = false; // True for degenerate pole or apex edge.
+    double t0 = 0.0; // Start parameter on 3D curve.
+    double t1 = 0.0; // End parameter on 3D curve.
+    std::shared_ptr<const Curve> piece; // Trimmed curve over [t0, t1] when shared.
+    std::vector<Pave> paves; // Collected paves along edge.
+    std::vector<int> blocks; // Split PaveBlock indices in parameter order.
+    Box box; // Grown 3D bounding box of edge.
 };
 
-/// BOPDS_FaceInfo: On blocks are the blocks of the face's own edges, In blocks edges of the other operand lying in it, Sc blocks section pieces
+/// Boolean DS face with boundary edges, interior interferences, and UV region.
 struct Face {
-    int operand = 0, local = 0;
-    double tolerance = 0.0;
-    std::vector<int> edges; // DS edges of its wires
-    std::vector<int> seams; // those its wires use twice
-    std::vector<int> in_blocks, sc_blocks;
-    std::vector<int> in_vertices; // vertices of the other operand met inside it (VF, EF)
-    Region region;
-    NurbsSurface patch; // the surface over the uv box of the region
-    Box box;
+    int operand = 0; // Source operand index.
+    int local = 0; // Source face index in operand.
+    double tolerance = 0.0; // Face tolerance.
+    std::vector<int> edges; // DS edge indices on face wires.
+    std::vector<int> seams; // DS edge indices appearing twice on wires.
+    std::vector<int> in_blocks; // PaveBlocks of other operand lying inside face.
+    std::vector<int> sc_blocks; // Section PaveBlocks lying on face.
+    std::vector<int> in_vertices; // Vertices intersecting face interior.
+    Region region; // Sampled UV boundary classifier.
+    NurbsSurface patch; // NURBS patch over region UV bounds.
+    Box box; // Grown 3D bounding box of face.
 };
 
-/// BOPDS_Curve: a face/face section with its pcurves on both faces
+/// Face-face intersection curve with 3D geometry, pcurves, and paves.
 struct Section {
-    int face_a = -1, face_b = -1;
-    std::shared_ptr<const Curve> world, pcurve_a, pcurve_b; // as bop_ff returned them
-    double tolerance = 0.0;
-    std::vector<Pave> paves;
-    double reduced = 0.0; // its tolerance without the tangential one the filler works with: what its edges keep (CorrectToleranceOfSE)
+    int face_a = -1; // First intersecting DS face index.
+    int face_b = -1; // Second intersecting DS face index.
+    std::shared_ptr<const Curve> world; // 3D intersection curve.
+    std::shared_ptr<const Curve> pcurve_a; // 2D pcurve on face_a.
+    std::shared_ptr<const Curve> pcurve_b; // 2D pcurve on face_b.
+    double tolerance = 0.0; // Working section tolerance during filling.
+    std::vector<Pave> paves; // Paves collected along section curve.
+    double reduced = 0.0; // Reduced post-filler edge tolerance.
 };
 
-/// BOPDS_InterfFF: non-sectioned or partially walked face-pair relation
+/// Recorded relation between two overlapping or unwalked faces.
 struct FacePair {
-    int face_a = -1, face_b = -1;
-    bool same_domain = false, alike = false, unwalked = false;
+    int face_a = -1; // First DS face index.
+    int face_b = -1; // Second DS face index.
+    bool same_domain = false; // True when faces share surface domain.
+    bool alike = false; // True when normals align on shared domain.
+    bool unwalked = false; // True when FF marching left pair unsectioned.
 };
 
-/// BOPDS_DS over two operands: shapes with their own growing tolerance, paves, pave blocks, common blocks, face info, section curves and the interference log
+/// Complete Boolean data structure over two BRep operands.
 struct DS {
-    std::array<const BRep*, 2> operands{};
-    double fuzzy = 0.0;
-    std::vector<Vertex> vertices;
-    std::vector<Edge> edges;
-    std::vector<Face> faces;
-    std::vector<PaveBlock> blocks;
-    std::vector<CommonBlock> commons;
-    std::vector<Section> curves;
-    std::array<int, 2> vertex_offset{}, edge_offset{}, face_offset{};
-    std::vector<FacePair> face_pairs;
-    std::vector<std::array<int, 3>> ef_vertices; // DS edge, DS face and the vertex made where the edge crosses the face (BOPDS_InterfEF::IndexNew)
-    std::map<std::pair<int, int>, Span> pcurves; // (block, DS face) -> pcurve of an In or Sc block, along the block
-    std::vector<std::string> log; // interferences that were found but not used, and refused geometry
+    std::array<const BRep*, 2> operands{}; // Pointers to input BRep operands.
+    double fuzzy = 0.0; // Additional user fuzzy tolerance.
+    std::vector<Vertex> vertices; // All operand and interference vertices.
+    std::vector<Edge> edges; // All operand edges.
+    std::vector<Face> faces; // All operand faces.
+    std::vector<PaveBlock> blocks; // All split edge and section blocks.
+    std::vector<CommonBlock> commons; // Coincident block equivalence groups.
+    std::vector<Section> curves; // Face-face section curves.
+    std::array<int, 2> vertex_offset{}; // Starting DS vertex index per operand.
+    std::array<int, 2> edge_offset{}; // Starting DS edge index per operand.
+    std::array<int, 2> face_offset{}; // Starting DS face index per operand.
+    std::vector<FacePair> face_pairs; // Same-domain and unwalked face pairs.
+    std::vector<std::array<int, 3>> ef_vertices; // Triples of (edge, face, new vertex).
+    std::map<std::pair<int, int>, Span> pcurves; // Pcurve spans keyed by (block, DS face).
+    std::vector<std::string> log; // Diagnostic log of unused or refused geometry.
 
-    const BRep& brep(int operand) const { return *operands[operand]; }
-    const Curve& edge_curve(const Edge& e) const { return brep(e.operand).m_curves_3d[brep(e.operand).m_edges[e.local].curve_3d_index]; }
-    const Surface& face_surface(const Face& f) const { return brep(f.operand).m_surfaces[brep(f.operand).m_faces[f.local].surface_index]; }
-    /// The curve of an edge over its range alone, in its true parameter
-    const Curve& curve_of(const Edge& e) const { return e.piece ? *e.piece : edge_curve(e); }
-    const Surface& surface_of(const Face& f) const { return face_surface(f); }
+    /// Return reference to input BRep operand 0 or 1.
+    const BRep& brep(int operand) const {
+        return *operands[operand];
+    }
+
+    /// Return full underlying 3D curve of DS edge e.
+    const Curve& edge_curve(const Edge& e) const {
+        const BRep& op = brep(e.operand);
+        return op.m_curves_3d[op.m_edges[e.local].curve_3d_index];
+    }
+
+    /// Return underlying surface of DS face f.
+    const Surface& face_surface(const Face& f) const {
+        const BRep& op = brep(f.operand);
+        return op.m_surfaces[op.m_faces[f.local].surface_index];
+    }
+
+    /// Return trimmed piece curve of DS edge e if present, else full curve.
+    const Curve& curve_of(const Edge& e) const {
+        if (e.piece)
+            return *e.piece;
+        return edge_curve(e);
+    }
+
+    /// Return surface of DS face f.
+    const Surface& surface_of(const Face& f) const {
+        return face_surface(f);
+    }
+
+    /// Follow same-domain links to canonical DS vertex index.
     int real(int v) const {
         while (vertices[v].sd >= 0)
             v = vertices[v].sd;
         return v;
     }
-    /// The vertices merged into one new vertex whose ball holds all of theirs (BOPTools_AlgoTools::MakeVertex)
+
+    /// Merge vertex group into one bounding vertex and return its index.
     int merge(const std::vector<int>& group);
+
+    /// Append a new interference vertex and return its DS index.
     int add_vertex(const Point& p, double tolerance);
-    void record_face_pair(int face_a, int face_b, bool same_domain, bool alike, bool unwalked);
+
+    /// Record same-domain or unwalked relation between two DS faces.
+    void record_face_pair(
+        int face_a,
+        int face_b,
+        bool same_domain,
+        bool alike,
+        bool unwalked
+    );
+
+    /// Return all face pairs marked same_domain.
     std::vector<std::array<int, 2>> same_domain_pairs() const;
+
+    /// Return per-face sorted lists of unsectioned partner faces.
     std::vector<std::vector<int>> unsectioned_faces() const;
-    bool degenerated(const PaveBlock& b) const { return b.edge >= 0 && edges[b.edge].degenerated; }
-    std::pair<int, int> block_key(const PaveBlock& b) const { return std::minmax(real(b.first.vertex), real(b.last.vertex)); }
-    /// Canonical representative block of b's common-block family
+
+    /// Return true when block b comes from a degenerated edge.
+    bool degenerated(const PaveBlock& b) const {
+        return b.edge >= 0 && edges[b.edge].degenerated;
+    }
+
+    /// Return ordered canonical endpoint vertex pair of block b.
+    std::pair<int, int> block_key(const PaveBlock& b) const {
+        return std::minmax(real(b.first.vertex), real(b.last.vertex));
+    }
+
+    /// Return smallest member block index representing b's common block.
     int image(int b) const {
         if (blocks[b].common < 0)
             return b;
         const std::vector<int>& cb = commons[blocks[b].common].blocks;
         return *std::min_element(cb.begin(), cb.end());
     }
+
+    /// Return all boundary, interior, and section blocks associated with face f.
     std::vector<int> face_blocks(int f) const;
+
+    /// Return canonical vertices on wires or interior of face f.
     std::vector<int> face_vertices(int f) const;
+
+    /// Return true when block b or a common twin bounds face f.
     bool face_bounded(int f, int b) const;
+
+    /// Return true when block b lies on boundary or interior of face f.
     bool face_has(int f, int b) const;
-    /// The block's own geometry: the edge or section curve and its parameter range
-    const Curve& block_curve(const PaveBlock& b) const { return b.edge >= 0 ? curve_of(edges[b.edge]) : *curves[b.curve].world; }
-    /// The block as its curve and range
-    Span block_span(const PaveBlock& b) const { return b.edge >= 0 ? borrowed(edge_curve(edges[b.edge]), b.first.t, b.last.t) : Span{curves[b.curve].world, b.first.t, b.last.t, {}}; }
-    /// The pcurve of a piece [t0, t1] of an operand's edge on one of its faces, as the face's wire uses it: the edge's own pcurve and the matching range
-    Span edge_pcurve(const Edge& e, int local_face, BRepOrientation orientation, double t0, double t1) const;
+
+    /// Return 3D curve carrying pave block b.
+    const Curve& block_curve(const PaveBlock& b) const {
+        if (b.edge >= 0)
+            return curve_of(edges[b.edge]);
+        return *curves[b.curve].world;
+    }
+
+    /// Return directed 3D curve span of pave block b.
+    Span block_span(const PaveBlock& b) const {
+        if (b.edge >= 0)
+            return borrowed(edge_curve(edges[b.edge]), b.first.t, b.last.t);
+        return Span{curves[b.curve].world, b.first.t, b.last.t, {}};
+    }
+
+    /// Return pcurve span on local_face corresponding to [t0, t1] on edge e.
+    Span edge_pcurve(
+        const Edge& e,
+        int local_face,
+        BRepOrientation orientation,
+        double t0,
+        double t1
+    ) const;
+
+    /// Evaluate 3D point at normalized parameter s along block b.
     Point block_point(const PaveBlock& b, double s) const;
-    /// How far a point lies from a block, between its paves; above `within` when its active control hull clears the point by more
+
+    /// Return distance from point p to block b, or 1e300 if outside within.
     double off_block(const PaveBlock& b, const Point& p, double within = 1e300) const;
-    double block_tolerance(const PaveBlock& b) const { return std::max(b.tolerance, b.edge >= 0 ? edges[b.edge].tolerance : curves[b.curve].tolerance); }
-    /// A block whose ends became one vertex that covers it: no edge of the result
-    bool micro(const PaveBlock& b) const { return b.first.vertex == b.last.vertex && block_point(b, 0.5).distance(vertices[b.first.vertex].point) <= vertices[b.first.vertex].tolerance + block_tolerance(b); }
-    /// Blocks sharing the image of b: its common block or b alone
-    std::vector<int> family(int b) const { return blocks[b].common >= 0 ? commons[blocks[b].common].blocks : std::vector<int>{b}; }
+
+    /// Return effective tolerance of block b from block and carrier tolerances.
+    double block_tolerance(const PaveBlock& b) const {
+        if (b.edge >= 0)
+            return std::max(b.tolerance, edges[b.edge].tolerance);
+        return std::max(b.tolerance, curves[b.curve].tolerance);
+    }
+
+    /// Return true when block b collapsed inside a single vertex tolerance ball.
+    bool micro(const PaveBlock& b) const {
+        if (b.first.vertex != b.last.vertex)
+            return false;
+        const Vertex& v = vertices[b.first.vertex];
+        return block_point(b, 0.5).distance(v.point) <= v.tolerance + block_tolerance(b);
+    }
+
+    /// Return all blocks in b's common block, or singleton {b}.
+    std::vector<int> family(int b) const {
+        if (blocks[b].common >= 0)
+            return commons[blocks[b].common].blocks;
+        return std::vector<int>{b};
+    }
 };
 
-/// BOPAlgo_PaveFiller::PerformInternal on two solids
+/// Build and fill Boolean data structure for two BRep operands.
 DS fill(const BRep& a, const BRep& b, double fuzzy);
 
-/// Where IntAna_QuadQuadGeo starts the circle or ellipse that the plane through o with normal n cuts from a sphere (kind 2, centre c, radius size), a cylinder (3, axis through c, radius size) or, across its axis, a cone (4): the X direction DirToAx2 gives; false for any other section
-bool conic_origin(const Point& o, Vector n, int kind, const Point& c, const Vector& axis, double size, const Point& fallback, Point& origin);
+// ═══════════════════════════════════════════════════════════════════════════
+// Curve and surface projection helpers
+// ═══════════════════════════════════════════════════════════════════════════
 
-/// A flat bilinear patch S(u, v) = origin + a s + b r with s, r its normalized parameters
-bool affine_patch(const NurbsSurface& surface, Point& origin, Vector& a, Vector& b);
+/// Compute start point of a planar conic section on sphere, cylinder, or cone.
+bool conic_origin(
+    const Point& o,
+    Vector n,
+    int kind,
+    const Point& c,
+    const Vector& axis,
+    double size,
+    const Point& fallback,
+    Point& origin
+);
 
-/// The pcurve of a curve's piece [t0, t1] on a surface it lies on, its parameter affine in the curve's, in the surface's true parameters: a 2D line where the piece runs at one speed along one (a line on a plane, a ruling or a circle about the axis), a 2D circle or ellipse under one in a plane, exact on a flat bilinear patch, interpolated elsewhere
-Curve project(const Curve& curve, double t0, double t1, const Surface& surface);
+/// Decompose flat degree-1x1 non-rational patch into origin and edge vectors.
+bool affine_patch(
+    const NurbsSurface& surface,
+    Point& origin,
+    Vector& a,
+    Vector& b
+);
 
-/// The parameter in [lo, hi] of the point of a curve's piece nearest to p: by closed form on an analytic curve, on the turn of a circle or ellipse that passes the piece
-double parameter(const Curve& curve, const Point& p, double lo, double hi);
+/// Project 3D curve interval [t0, t1] onto surface UV parameter space.
+Curve project(
+    const Curve& curve,
+    double t0,
+    double t1,
+    const Surface& surface
+);
 
-/// The parameter of a curve at a parameter of its nurbs(): the angle on a circle or ellipse, whose NURBS runs rationally between its knots
+/// Find parameter in [lo, hi] of curve point nearest to p.
+double parameter(
+    const Curve& curve,
+    const Point& p,
+    double lo,
+    double hi
+);
+
+/// Convert NURBS parameter t to true analytic parameter of curve.
 double true_parameter(const Curve& curve, double t);
 
-/// The parameters of a surface under a point of its nurbs(), each angle likewise
+/// Convert NURBS parameters (u, v) to true analytic parameters of surface.
 Point true_parameters(const Surface& surface, double u, double v);
 
-/// How many pieces a curve is sampled in, and whether it is straight
+/// Return default polyline sample count for curve.
 int samples(const Curve& curve);
+
+/// Return true when curve is a line or degree-1 NURBS polyline.
 bool straight(const Curve& curve);
 
-/// The range of a pcurve under [t0, t1] of a curve whose parameter maps affinely from `domain` onto the pcurve's domain
-Span ranged(const std::shared_ptr<const Curve>& pcurve, std::pair<double, double> domain, double t0, double t1);
+/// Map interval [t0, t1] affinely from domain onto pcurve's domain.
+Span ranged(
+    const std::shared_ptr<const Curve>& pcurve,
+    std::pair<double, double> domain,
+    double t0,
+    double t1
+);
 
-/// Whether any Bezier span control-hull box of na (grown by gap) overlaps one of nb
+/// Return true when any Bezier span hull boxes of na and nb overlap within gap.
 bool nurbs_spans_overlap(const NurbsCurve& na, const NurbsCurve& nb, double gap);
 
-/// Exact 3D bounding box of an elementary analytic surface (Plane, Cylinder, Cone, Sphere, Torus) over [u0, u1] x [v0, v1]
-bool analytic_surface_box(const Surface& s, const std::array<double, 4>& uv_box, double grow, Box& out);
+/// Compute exact grown 3D box of an elementary analytic surface over uv_box.
+bool analytic_surface_box(
+    const Surface& s,
+    const std::array<double, 4>& uv_box,
+    double grow,
+    Box& out
+);
 
 }
