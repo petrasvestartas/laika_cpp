@@ -2628,6 +2628,15 @@ static int pcurve_polygon_samples(const NurbsCurve& c) {
     return std::max(16, 4 * c.span_count());
 }
 
+/// Return the farthest distance of a polygon point from the polygon's first point.
+static double polygon_size(const std::vector<Point>& polygon) {
+    double size = 0.0;
+    for (const Point& p : polygon)
+        size = std::max(size, p.distance(polygon.front()));
+
+    return size;
+}
+
 /// Append sampled UV points of pending loop lp to polygon and return twice its signed area.
 static double pending_loop_polygon(
     const std::vector<PendingEdge>& lp,
@@ -2641,23 +2650,22 @@ static double pending_loop_polygon(
             polygon.push_back(pe.c2d.point_at(t0 + span_t * k / n));
     }
 
+    if (polygon.empty())
+        return 0.0;
+
+    const Point& about = polygon.front();
     double area = 0.0;
     for (size_t k = 0; k < polygon.size(); k++) {
         const Point& pa = polygon[k];
         const Point& pb = polygon[(k + 1) % polygon.size()];
-        area += pa[0] * pb[1] - pb[0] * pa[1];
+        area += (pa[0] - about[0]) * (pb[1] - about[1]) - (pb[0] - about[0]) * (pa[1] - about[1]);
     }
 
+    const double reach = polygon_size(polygon);
+    if (std::abs(area) <= 1e-12 * reach * reach)
+        return 0.0;
+
     return area;
-}
-
-/// Return the farthest distance of a polygon point from the polygon's first point.
-static double polygon_size(const std::vector<Point>& polygon) {
-    double size = 0.0;
-    for (const Point& p : polygon)
-        size = std::max(size, p.distance(polygon.front()));
-
-    return size;
 }
 
 /// Return true when closed loop k lies outside every other loop modulo chart periods.

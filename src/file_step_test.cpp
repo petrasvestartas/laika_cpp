@@ -5179,4 +5179,21 @@ MINI_TEST("FileStep", "BRep Write Starts A Loop Where Its Surface Folds") {
 
     MINI_CHECK(step_loop_start(text) == "(4.,4.,0.))");
 }
+
+/// ShapeFix_Face::FixOrientation: a thin ring hole keeps its turn despite uneven knot density.
+MINI_TEST("FileStep", "BRep Read Thin Ring Hole Keeps Its Turn") {
+    const std::string text = step_fixture("ring_hole.step");
+    const std::vector<BRep> shapes = step_read_text(text, "ring_hole.step");
+
+    MINI_CHECK(shapes.size() == 1);
+    MINI_CHECK(shapes[0].face_count() == 1);
+
+    const BRepFace& face = shapes[0].m_faces[0];
+
+    MINI_CHECK(face.wires.size() == 2);
+
+    for (const BRepRef& wire : face.wires) {
+        MINI_CHECK(shapes[0].wire_edges(wire)[0].orientation == BRepOrientation::Forward);
+    }
+}
 }
