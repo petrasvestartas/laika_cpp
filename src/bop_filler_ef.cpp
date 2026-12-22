@@ -126,7 +126,7 @@ template <class Held> void Filler::tolerant_ef(int e, int fid, double tolerance,
     }
 }
 
-/// IntTools_BeanFaceIntersector::ComputeAroundExactIntersection: where an edge held more loosely than LOOSE crosses a face more than once, each shallow crossing is met within APART alone, so that no two become one.
+/// IntTools_BeanFaceIntersector::ComputeAroundExactIntersection: where an edge held more loosely than LOOSE crosses a face more than once within one tolerance common part, each shallow crossing is met within APART alone, so that no two become one.
 static constexpr double APART = 3e-7, LOOSE = 1e-6;
 
 static intersection_analytic::Result crossings(const Curve& curve, const Surface& surface, double tolerance) {
@@ -516,11 +516,18 @@ void Filler::perform_ef() {
                 // A hit inside a part the edge lies on, where the search outside that part began, is no crossing. Beside a rise each is looked at again in the block the others have left of the edge.
                 const auto holds = [&](double t) { return [t](const std::array<double, 2>& part) { return t > part[0] && t < part[1]; }; };
                 const auto on_face = [&](const curve_surface_intersection::Hit& hit) { return f.region.state(Point(hit.u, hit.v, 0)) >= 0; };
-                const double nearness = tolerance > LOOSE && std::count_if(r.points.begin(), r.points.end(), on_face) > 1 ? APART : tolerance;
+                const bool many = tolerance > LOOSE && std::count_if(r.points.begin(), r.points.end(), on_face) > 1;
+                const auto nearness = [&](double t) {
+                    if (!many)
+                        return tolerance;
+                    const std::array<double, 2> wide = common_part(c, edge, t, tolerance, [&](const Point& q) { return s.closest_point(q).distance(q); });
+                    const double eps = 1e-9 * (edge.t1 - edge.t0);
+                    return std::count_if(r.points.begin(), r.points.end(), [&](const curve_surface_intersection::Hit& h) { return on_face(h) && h.t >= wide[0] - eps && h.t <= wide[1] + eps; }) > 1 ? APART : tolerance;
+                };
                 for (size_t pass = 0; pass < (rises.empty() ? 1 : 2); ++pass)
                     for (const curve_surface_intersection::Hit& hit : r.points)
                         if (!on_edge(hit.t) && (std::none_of(parts.begin(), parts.end(), holds(hit.t)) || std::any_of(rises.begin(), rises.end(), holds(hit.t))))
-                            ef_point(e, fid, hit.t, Point(hit.u, hit.v, 0), nearness);
+                            ef_point(e, fid, hit.t, Point(hit.u, hit.v, 0), nearness(hit.t));
                 const auto over = [&](const curve_surface_intersection::Overlap& run, bool last) {
                     if (s.kind() == Surface::Kind::Nurbs)
                         return last ? run.pcurve.point_at_end() : run.pcurve.point_at_start();

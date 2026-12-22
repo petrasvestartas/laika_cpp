@@ -3280,3 +3280,21 @@ MINI_TEST("BRep BOP", "Many Span High Degree Edges Prune Off Block Queries") {
     MINI_CHECK(hits == 200);
     MINI_CHECK(ms < 100.0);
 }
+
+MINI_TEST("BRep BOP", "Loose Edge With Separate Shallow Crossings Keeps Common Part Reach") {
+    const Curve arc = Curve::circle(Point(0, 0, 199.9), Vector(-1, 0, 0), Vector(0, 0, -1), 200.0, 0.5 * Tolerance::PI - 0.1, 0.5 * Tolerance::PI + 0.1);
+    const Point a = arc.point_at(arc.domain().first), b = arc.point_at(arc.domain().second), c(b[0], 0, 4), d(a[0], 0, 4);
+    BRep bar = brep_sweep::extrude(brep_sweep::face({arc, Curve::line(b, c), Curve::line(c, d), Curve::line(d, a)}), Vector(0, 20, 0)).as_nurbs(false);
+    for (BRepEdge& edge : bar.m_edges) {
+        Curve& curve = bar.m_curves_3d[edge.curve_3d_index];
+        if (std::abs(curve.point_at(0.5 * (curve.domain().first + curve.domain().second))[2] + 0.1) < 1e-3) {
+            curve.transform(Xform::translation(0, 0, 2e-4));
+            edge.tolerance = 5e-4;
+        }
+    }
+    bar.update_tolerances();
+    const BRep floor = moved(BRep::create_box(60, 40, 4), 0, 10, -2);
+    bop::Report report;
+    const BRep cut = bop::apply(bar, floor, bop::Operation::Difference, 1e-7, &report);
+    MINI_CHECK(report.solid && report.failure.empty() && cut.is_valid());
+}
