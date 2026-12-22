@@ -8,6 +8,7 @@
 #include "mini_test.h"
 #include "xform.h"
 #include <cmath>
+#include <functional>
 #include <stdexcept>
 
 using namespace laika_cpp;
@@ -64,6 +65,34 @@ std::vector<brep_fillet::Edge> at_height(const BRep& b, double h, double r) {
     return edges;
 }
 
+}
+
+/// A square of half side h at height z, centred on (10, 10).
+std::vector<Curve> pocket_square(double h, double z) {
+    return brep_sweep::polygon({
+        Point(10 - h, 10 - h, z),
+        Point(10 + h, 10 - h, z),
+        Point(10 + h, 10 + h, z),
+        Point(10 - h, 10 + h, z)
+    });
+}
+
+/// The edges whose ends and middle all satisfy where, each with radius r.
+std::vector<brep_fillet::Edge> edges_where(const BRep& b, const std::function<bool(const Point&)>& where, double r) {
+    std::vector<brep_fillet::Edge> edges;
+
+    for (int e = 0; e < b.edge_count(); ++e) {
+        if (b.m_edges[e].degenerated || b.m_edges[e].curve_3d_index < 0)
+            continue;
+
+        const Curve c = b.edge_curve(e);
+        const std::pair<double, double> dom = c.domain();
+
+        if (where(c.point_at(dom.first)) && where(c.point_at(0.5 * (dom.first + dom.second))) && where(c.point_at(dom.second)))
+            edges.push_back({e, r});
+    }
+
+    return edges;
 }
 
 MINI_TEST("BRep Fillet", "Edge Between Planes") {
@@ -183,6 +212,44 @@ MINI_TEST("BRep Fillet", "Chain Rail Across A Bend In A Wall's Parameters") {
         perimeter += block.edge_curve(e.edge).nurbs().length();
     const double sliver = (1 - pi / 4) * r * r * perimeter;
     MINI_CHECK(brep_check::check(rounded).valid() && rounded.is_solid() && std::abs(block.volume_exact(1e-9) - rounded.volume_exact(1e-9) - sliver) < 0.1 * sliver);
+}
+
+MINI_TEST("BRep Fillet", "Chain Whose Contact Crosses Onto A Tangent Neighbour") {
+    bop::Report report;
+    const BRep frustum = brep_sweep::loft(pocket_square(3, 4), pocket_square(5.5, 10.5));
+    BRep pocket = bop::apply(
+        box(20, 20, 10),
+        frustum,
+        bop::Operation::Difference,
+        0.0,
+        &report
+    );
+    MINI_CHECK(report.failure.empty());
+    MINI_CHECK(pocket.is_solid());
+
+    const auto in_pocket = [](const Point& p) {
+        return p[0] > 3 && p[0] < 17 && p[1] > 3 && p[1] < 17;
+    };
+    const auto on_floor = [](const Point& p) {
+        return std::abs(p[2] - 4) < 1e-9;
+    };
+    const auto on_rim = [&](const Point& p) {
+        return std::abs(p[2] - 10) < 1e-9 && in_pocket(p);
+    };
+    const auto on_corner = [&](const Point& p) {
+        return std::abs(p[0] - p[1]) < 1e-7 && p[0] < 10 && in_pocket(p);
+    };
+    pocket = fillet(pocket, edges_where(pocket, on_floor, 1.0));
+    pocket = fillet(pocket, edges_where(pocket, on_rim, 0.5));
+    const std::vector<brep_fillet::Edge> corner = edges_where(pocket, on_corner, 0.6);
+    MINI_CHECK(corner.size() == 3);
+
+    const BRep rounded = fillet(pocket, corner);
+    const double fill = rounded.volume_exact(1e-9) - pocket.volume_exact(1e-9);
+    MINI_CHECK(brep_check::check(rounded).valid());
+    MINI_CHECK(rounded.is_solid());
+    MINI_CHECK(fill > 0.2);
+    MINI_CHECK(fill < 0.6);
 }
 
 MINI_TEST("BRep Fillet", "Radius Running Along An Edge") {

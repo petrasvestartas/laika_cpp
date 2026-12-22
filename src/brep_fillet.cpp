@@ -1240,8 +1240,8 @@ bool on_face_rim(const BRep& b, int face, int except, const Point& x, double tol
     return false;
 }
 
-/// A rail fitted through the sections of a chain keeps to its face only as closely as the fit: across a bend in the face's parameters it lags the exact contact and lies a few tolerances off. Each edge of a sewn wedge that runs on a face of the chain carries how far it lies off it, as OCCT's blends carry their approximation error.
-void hold_rails_to_faces(BRep& wedge, const std::vector<Spine>& sp, double tol) {
+/// Hold each edge of a sewn wedge to within twice its distance off the nearest of the faces a rail may run on.
+void hold_rails_to_faces(BRep& wedge, const std::vector<Surface>& faces, double tol) {
     for (int k = 0; k < wedge.edge_count(); ++k) {
         BRepEdge& e = wedge.m_edges[k];
         if (e.curve_3d_index < 0)
@@ -1256,16 +1256,16 @@ void hold_rails_to_faces(BRep& wedge, const std::vector<Spine>& sp, double tol) 
         } else
             for (int q = 1; q < 32; ++q)
                 at.push_back(c.domain().first + (c.domain().second - c.domain().first) * q / 32);
-        double best = 1e300;
-        for (const Spine& s : sp)
-            for (const Surface& face : s.surface) {
-                double worst = 0.0;
-                for (double t : at)
-                    worst = std::max(worst, face.distance(c.point_at(t)));
-                best = std::min(best, worst);
-            }
-        if (best > tol && best < 1e-3)
-            e.tolerance = std::max(e.tolerance, 2.0 * best);
+        double worst = 0.0;
+        for (double t : at) {
+            const Point x = c.point_at(t);
+            double least = 1e300;
+            for (const Surface& face : faces)
+                least = std::min(least, face.distance(x));
+            worst = std::max(worst, least);
+        }
+        if (worst > tol && worst < 1e-3)
+            e.tolerance = std::max(e.tolerance, 2.0 * worst);
     }
 }
 
@@ -2089,6 +2089,18 @@ bool try_g1_closed_loop(const BRep& solid, const brep_classify::Solid& classifie
                     }
                 }
             }
+            std::vector<Surface> rail_faces;
+            {
+                std::set<int> rail_face_ids;
+                for (size_t k = 0; k < m; ++k)
+                    for (int slot = 0; slot < 2; ++slot) {
+                        if (rail_face_ids.insert(sp[k].face[slot]).second)
+                            rail_faces.push_back(sp[k].surface[slot]);
+                        for (const Spine& alt : g1_neighbors[sp[k].face[slot]])
+                            if (rail_face_ids.insert(alt.face[0]).second)
+                                rail_faces.push_back(alt.surface[0]);
+                    }
+            }
             auto foot_on_face = [&](int fi, const Point& foot) -> bool {
                 const Surface& ns = classified.brep.m_surfaces[classified.brep.m_faces[fi].surface_index];
                 const auto [fu, fv] = ns.closest_parameters(foot);
@@ -2116,14 +2128,17 @@ bool try_g1_closed_loop(const BRep& solid, const brep_classify::Solid& classifie
                 return false;
             };
             bool used_g1_alt = false;
+            std::array<int, 2> contact_face{-1, -1}; // The face under each contact of the last ball solved, -2 for an edge.
             auto off_loop = [&](size_t k, int slot, const Point& x, const Point& e, Vector& n) -> double {
                 const double d0 = off(sp[k], slot, x, e, n);
                 const Point foot0 = x - n * d0;
+                contact_face[slot] = sp[k].face[slot];
                 if (foot_on_face(sp[k].face[slot], foot0))
                     return d0;
                 const auto it = g1_neighbors.find(sp[k].face[slot]);
                 if (it != g1_neighbors.end()) {
                     double best_fdist = 1e300, best_d = 0.0;
+                    int best_face = -1;
                     Vector best_n;
                     const double max_box_r = 3.0 * r;
                     for (const Spine& alt : it->second) {
@@ -2142,11 +2157,13 @@ bool try_g1_closed_loop(const BRep& solid, const brep_classify::Solid& classifie
                         if (fdist < best_fdist && foot_on_face(alt.face[0], foot_alt)) {
                             best_fdist = fdist;
                             best_d = d_alt;
+                            best_face = alt.face[0];
                             best_n = n_alt;
                         }
                     }
                     if (best_fdist < 1e200) {
                         used_g1_alt = true;
+                        contact_face[slot] = best_face;
                         n = best_n;
                         return best_d;
                     }
@@ -2169,6 +2186,7 @@ bool try_g1_closed_loop(const BRep& solid, const brep_classify::Solid& classifie
                         const Vector dir_to_p = (best_p - x) * (1.0 / best_d);
                         if ((convex ? dir_to_p.dot(n) : -dir_to_p.dot(n)) > 0.5) {
                             used_g1_alt = true;
+                            contact_face[slot] = -2;
                             n = convex ? dir_to_p : dir_to_p * -1.0;
                             return convex ? -best_d : best_d;
                         }
@@ -2197,8 +2215,10 @@ bool try_g1_closed_loop(const BRep& solid, const brep_classify::Solid& classifie
                     const double d1 = off(sp[k], 1, c, g_pt, n1);
                     const bool ok0 = g1_neighbors[sp[k].face[0]].empty() || foot_on_face(sp[k].face[0], c - n0 * d0);
                     const bool ok1 = ok0 && (g1_neighbors[sp[k].face[1]].empty() || foot_on_face(sp[k].face[1], c - n1 * d1));
-                    if (ok0 && ok1)
+                    if (ok0 && ok1) {
+                        contact_face = {sp[k].face[0], sp[k].face[1]};
                         return c;
+                    }
                 }
                 c = g_pt;
                 Point best_c = c;
@@ -2650,6 +2670,113 @@ bool try_g1_closed_loop(const BRep& solid, const brep_classify::Solid& classifie
             if (beyond <= 0.0)
                 return false;
 
+            const auto contact_at = [&](size_t k, double u) {
+                (void)seg_cross(k, u);
+                return contact_face;
+            };
+            const auto seam_crossing = [&](
+                size_t k,
+                int slot,
+                double ua,
+                double ub,
+                int from,
+                int to
+            ) {
+                const bool leaving = from >= 0;
+                const int face = leaving ? from : to;
+                const auto inside = [&](double u) {
+                    const Cross x = seg_cross(k, u);
+                    const Point& pt = slot == 0 ? x.p : x.q;
+                    const Surface& ns = classified.brep.m_surfaces[classified.brep.m_faces[face].surface_index];
+                    const std::pair<double, double> uv = ns.closest_parameters(pt);
+                    const brep_classify::State state = brep_classify::face_uv(
+                        classified,
+                        face,
+                        Point(uv.first, uv.second, 0.0),
+                        1e-12
+                    );
+
+                    return state == brep_classify::State::Inside;
+                };
+                double a = ua;
+                double b = ub;
+
+                if (inside(a) != leaving)
+                    a = std::max(0.0, ua - (ub - ua));
+
+                for (int i = 0; i < 48 && b - a > 1e-13; ++i) {
+                    const double mid = 0.5 * (a + b);
+
+                    if (inside(mid) == leaving)
+                        a = mid;
+                    else
+                        b = mid;
+                }
+
+                return 0.5 * (a + b);
+            };
+            const auto append_split = [&](
+                size_t k,
+                const std::function<Cross(double)>& eval,
+                double ua,
+                double ub,
+                std::vector<BRep>& sheets,
+                const bool* kink
+            ) {
+                std::vector<double> cuts;
+                if (!is_pole_seg[k]) {
+                    constexpr int N = 32;
+                    const double lo = std::max(ua, 0.0);
+                    const double hi = std::min(ub, 1.0);
+                    const auto at = [&](int i) { return std::clamp(lo + (hi - lo) * i / N, lo + 1e-9, hi - 1e-9); };
+                    std::array<int, 2> prev = contact_at(k, at(0));
+                    for (int i = 1; i <= N && hi > lo; ++i) {
+                        const std::array<int, 2> next = contact_at(k, at(i));
+                        for (int slot = 0; slot < 2; ++slot)
+                            if (next[slot] != prev[slot])
+                                cuts.push_back(seam_crossing(
+                                    k,
+                                    slot,
+                                    at(i - 1),
+                                    at(i),
+                                    prev[slot],
+                                    next[slot]
+                                ));
+                        prev = next;
+                    }
+                }
+                std::sort(cuts.begin(), cuts.end());
+                double from = ua;
+                for (double cut : cuts) {
+                    if (cut - from < 1e-4 * (ub - ua) || ub - cut < 1e-4 * (ub - ua))
+                        continue;
+                    const bool fitted = append_wedge_segment(
+                        eval,
+                        from,
+                        cut,
+                        beyond,
+                        fit_tol,
+                        sheets,
+                        0,
+                        kink
+                    );
+
+                    if (!fitted)
+                        return false;
+                    from = cut;
+                }
+                return append_wedge_segment(
+                    eval,
+                    from,
+                    ub,
+                    beyond,
+                    fit_tol,
+                    sheets,
+                    0,
+                    kink
+                );
+            };
+
             std::vector<size_t> splits;
             for (size_t k = 0; k < m; ++k)
                 if (miter_split[k])
@@ -2661,11 +2788,20 @@ bool try_g1_closed_loop(const BRep& solid, const brep_classify::Solid& classifie
                     if (pivots[k].active && !append_wedge_segment([&](double w) { return piv_cross(k, w); }, 0.0, 1.0, beyond, fit_tol, sheets))
                         return false;
                     used_g1_alt = false;
-                    if (!append_wedge_segment([&](double u) { return seg_cross(k, u); }, 0.0, 1.0, beyond, fit_tol, sheets, 0, &used_g1_alt))
+                    const bool fitted = append_split(
+                        k,
+                        [&](double u) { return seg_cross(k, u); },
+                        0.0,
+                        1.0,
+                        sheets,
+                        &used_g1_alt
+                    );
+
+                    if (!fitted)
                         return false;
                 }
                 BRep loop_solid = brep_sew::solid(sheets, tol);
-                hold_rails_to_faces(loop_solid, sp, tol);
+                hold_rails_to_faces(loop_solid, rail_faces, tol);
                 loop_tools.push_back({std::move(loop_solid), convex, {cross_start[0], cross_start[0]}, {false, false}});
             } else {
                 struct SubChain {
@@ -2906,7 +3042,16 @@ bool try_g1_closed_loop(const BRep& solid, const brep_classify::Solid& classifie
                             return seg_cross(k, u);
                         };
                         used_g1_alt = false;
-                        if (!append_wedge_segment(eval_seg, seg_u0, seg_u1, beyond, fit_tol, chain_sheets, 0, &used_g1_alt))
+                        const bool fitted = append_split(
+                            k,
+                            eval_seg,
+                            seg_u0,
+                            seg_u1,
+                            chain_sheets,
+                            &used_g1_alt
+                        );
+
+                        if (!fitted)
                             return false;
                         if (k == k_last && sc.reent_hi && u_hi > 1.0 + 1e-9 && !append_wedge_segment([&](double u) { return seg_cross_ext(k, u, sc.chg_hi); }, 1.0, u_hi, beyond, fit_tol, chain_sheets))
                             return false;
@@ -2923,7 +3068,7 @@ bool try_g1_closed_loop(const BRep& solid, const brep_classify::Solid& classifie
                             chain_sheets.push_back(brep_sweep::face({end_conic_arc(xc), Curve::line(xc.q, ap), Curve::line(ap, xc.p)}, {}, tol));
                     }
                     BRep w_solid = brep_sew::solid(chain_sheets, tol);
-                    hold_rails_to_faces(w_solid, sp, tol);
+                    hold_rails_to_faces(w_solid, rail_faces, tol);
                     for (const BRep& clp : clippers)
                         w_solid = combined(w_solid, clp, bop::Operation::Intersection);
                     raw_wedges[si] = std::move(w_solid);
