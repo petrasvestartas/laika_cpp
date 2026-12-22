@@ -69,6 +69,65 @@ double dip() {
     return (1 + 0.0099 * 0.0099) * std::atan(0.0099) - 0.0099;
 }
 
+/// Bernstein control value of x^n over [-12, 12] in degree 5.
+double dome_power(int n, int i) {
+    const std::array<double, 6> binom = {1.0, 5.0, 10.0, 10.0, 5.0, 1.0};
+    std::array<double, 6> e{1.0};
+
+    for (int k = 0; k < 5; ++k)
+        for (int m = 5; m > 0; --m)
+            e[m] += e[m - 1] * (k < i ? 12.0 : -12.0);
+
+    return e[n] / binom[n];
+}
+
+/// A drum whose top is a dome rippled in eight sectors about its axis, with given edge and face tolerances.
+BRep rippled_dome(double loose, double held, double s = 2.7e-7) {
+    std::vector<Point> points;
+
+    for (int i = 0; i < 6; ++i)
+        for (int j = 0; j < 6; ++j) {
+            const double x1 = dome_power(1, i);
+            const double y1 = dome_power(1, j);
+            const double x2 = dome_power(2, i);
+            const double y2 = dome_power(2, j);
+            const double x3 = dome_power(3, i);
+            const double y3 = dome_power(3, j);
+            const double x5 = dome_power(5, i);
+            const double y5 = dome_power(5, j);
+            const double z = 22.0 - 0.02 * (x2 + y2) + s * (100.0 * (x3 * y1 - x1 * y3) - x5 * y1 + x1 * y5);
+            points.push_back(Point(x1, y1, z));
+        }
+
+    NurbsSurface top = NurbsSurface::create(
+        false,
+        false,
+        5,
+        5,
+        6,
+        6,
+        points
+    );
+    top.set_domain(0, -2, 22);
+    top.set_domain(1, -2, 22);
+    BRep body = BRep::create_cylinder(10, 20);
+
+    for (Surface& surface : body.m_surfaces)
+        if (surface.kind() == Surface::Kind::Plane && surface.origin()[2] > 0)
+            surface = Surface(top);
+
+    for (BRepEdge& edge : body.m_edges)
+        edge.tolerance = loose;
+
+    for (BRepVertex& vertex : body.m_vertices)
+        vertex.tolerance = loose;
+
+    for (BRepFace& face : body.m_faces)
+        face.tolerance = held;
+
+    return body;
+}
+
 /// A body whose circular edges hold 6e-5
 BRep loose_arcs(BRep body) {
     for (size_t e = 0; e < body.m_edges.size(); ++e)
@@ -2066,38 +2125,11 @@ MINI_TEST("BRep BOP", "Turned Arch Moved By A Hair") {
 
 MINI_TEST("BRep BOP", "Rippled Dome Turned On Its Axis") {
     // A dome of no revolution by a ripple that ends at the rim, turned an eighth about its axis: it crosses itself in eight sectors at a thousandth, where no section is drawn, up to 0.02 apart. Faces held that loosely make one dome of the two; faces held tighter do not, however loose their bounds.
-    const auto dome = [](double loose, double held) {
-        // The control of x^n over [-12, 12] in degree 5, and z = 20 + 0.02 (100 - x^2 - y^2) + s (x^3 y - x y^3) (100 - x^2 - y^2).
-        const auto power = [](int n, int i) {
-            std::array<double, 6> e{1.0};
-            for (int k = 0; k < 5; ++k)
-                for (int m = 5; m > 0; --m)
-                    e[m] += e[m - 1] * (k < i ? 12.0 : -12.0);
-            return e[n] / std::array{1.0, 5.0, 10.0, 10.0, 5.0, 1.0}[n];
-        };
-        const double s = 2.7e-7;
-        std::vector<Point> points;
-        for (int i = 0; i < 6; ++i)
-            for (int j = 0; j < 6; ++j)
-                points.push_back(Point(power(1, i), power(1, j), 22.0 - 0.02 * (power(2, i) + power(2, j)) + s * (100 * (power(3, i) * power(1, j) - power(1, i) * power(3, j)) - power(5, i) * power(1, j) + power(1, i) * power(5, j))));
-        NurbsSurface top = NurbsSurface::create(false, false, 5, 5, 6, 6, points);
-        top.set_domain(0, -2, 22);
-        top.set_domain(1, -2, 22);
-        BRep body = BRep::create_cylinder(10, 20);
-        for (Surface& surface : body.m_surfaces)
-            if (surface.kind() == Surface::Kind::Plane && surface.origin()[2] > 0)
-                surface = Surface(top);
-        for (BRepEdge& edge : body.m_edges)
-            edge.tolerance = loose;
-        for (BRepVertex& vertex : body.m_vertices)
-            vertex.tolerance = loose;
-        for (BRepFace& face : body.m_faces)
-            face.tolerance = held;
-        return body;
-    };
     const auto turned = [](const BRep& body) { return body.transformed(Xform::rotation_z(45, true)); };
     const double volume = Tolerance::PI * 2000 + Tolerance::PI * 100;
-    const BRep loose = dome(2e-2, 2e-2), bound = dome(4e-3, 1e-7), tight = dome(1e-7, 1e-7);
+    const BRep loose = rippled_dome(2e-2, 2e-2);
+    const BRep bound = rippled_dome(4e-3, 1e-7);
+    const BRep tight = rippled_dome(1e-7, 1e-7);
     MINI_CHECK(std::abs(tight.volume_exact() - volume) < 1e-6);
     bop::Report report;
     const BRep common = bop::apply(loose, turned(loose), bop::Operation::Intersection, 1e-7, &report);
@@ -2106,6 +2138,57 @@ MINI_TEST("BRep BOP", "Rippled Dome Turned On Its Axis") {
     MINI_CHECK(report.failure.empty() && rest.face_count() == 0);
     MINI_CHECK(honest(bound, turned(bound), bop::Operation::Intersection, volume - 1.125, 0.01));
     MINI_CHECK(honest(tight, turned(tight), bop::Operation::Intersection, volume - 1.125, 0.01));
+}
+
+MINI_TEST("BRep BOP", "Rippled Dome Between Loose Bounds") {
+    const BRep body = rippled_dome(6e-5, 1e-7, 5e-10);
+    const BRep turned = body.transformed(Xform::rotation_z(45, true));
+    const double volume = Tolerance::PI * 2000 + Tolerance::PI * 100;
+    bop::Report report;
+    const BRep common = bop::apply(
+        body,
+        turned,
+        bop::Operation::Intersection,
+        1e-7,
+        &report
+    );
+
+    MINI_CHECK(report.solid);
+    MINI_CHECK(report.failure.empty());
+    MINI_CHECK(common.face_count() == 4);
+    MINI_CHECK(std::abs(common.volume_exact() - volume) < 1e-4);
+
+    const BRep rest = bop::apply(
+        body,
+        turned,
+        bop::Operation::Difference,
+        1e-7,
+        &report
+    );
+
+    MINI_CHECK(report.failure.empty());
+    MINI_CHECK(rest.face_count() == 0);
+    MINI_CHECK(honest(
+        body,
+        moved(turned, 0, 0, 1e-5),
+        bop::Operation::Intersection,
+        volume - 4.1e-3,
+        8e-4
+    ));
+    MINI_CHECK(honest(
+        body,
+        moved(turned, 0, 0, -1e-5),
+        bop::Operation::Intersection,
+        volume - 4.1e-3,
+        8e-4
+    ));
+    MINI_CHECK(honest(
+        body,
+        moved(turned, 1e-5, 0, 0),
+        bop::Operation::Intersection,
+        volume - 6.1e-3,
+        1e-3
+    ));
 }
 
 MINI_TEST("BRep BOP", "Arch Raised By A Hair") {

@@ -58,6 +58,93 @@ struct Piece {
     mutable std::optional<Region> region;
 };
 
+/// Places of a face and how far another face lies from it at each.
+struct Gaps {
+    std::vector<Point> points; // Places of the face that lie over the other.
+    std::vector<Vector> normals; // Unit normals of the other face there.
+    std::vector<double> offs; // Signed distances along those normals.
+    std::vector<double> areas; // Shares of the face's area the places stand for, one in all.
+};
+
+/// What three shifts and three turns about the middle, each moving the face by at most one, lift its places by.
+std::array<std::vector<double>, 6> rigid_lifts(const Gaps& gaps) {
+
+    const size_t count = gaps.points.size();
+    Point centre(0, 0, 0);
+    for (size_t k = 0; k < count; ++k)
+        for (int d = 0; d < 3; ++d)
+            centre[d] += gaps.areas[k] * gaps.points[k][d];
+
+    double size = std::numeric_limits<double>::min();
+    for (const Point& p : gaps.points)
+        size = std::max(size, p.distance(centre));
+
+    std::array<std::vector<double>, 6> lifts;
+    for (size_t k = 0; k < count; ++k) {
+        const Vector turn = (gaps.points[k] - centre).cross(gaps.normals[k]) / size;
+        for (int d = 0; d < 3; ++d) {
+            lifts[d].push_back(gaps.normals[k][d]);
+            lifts[d + 3].push_back(turn[d]);
+        }
+    }
+
+    return lifts;
+}
+
+/// The most of the gaps that moving one face as a rigid body explains, leaving out motions that slide it along itself.
+double rigid_part(const Gaps& gaps) {
+    const size_t count = gaps.points.size();
+    std::array<std::vector<double>, 6> lifts = rigid_lifts(gaps);
+    std::vector<double> fit(count, 0.0);
+
+    for (int step = 0; step < 6; ++step) {
+        int best = -1;
+        double most = 1e-4;
+
+        for (int m = step; m < 6; ++m) {
+            double square = 0.0;
+
+            for (size_t k = 0; k < count; ++k)
+                square += gaps.areas[k] * lifts[m][k] * lifts[m][k];
+
+            if (square > most) {
+                most = square;
+                best = m;
+            }
+        }
+
+        if (best < 0)
+            break;
+
+        std::swap(lifts[step], lifts[best]);
+        const std::vector<double>& axis = lifts[step];
+        double share = 0.0;
+
+        for (size_t k = 0; k < count; ++k)
+            share += gaps.areas[k] * axis[k] * gaps.offs[k] / most;
+
+        for (size_t k = 0; k < count; ++k)
+            fit[k] += share * axis[k];
+
+        for (int m = step + 1; m < 6; ++m) {
+            double along = 0.0;
+
+            for (size_t k = 0; k < count; ++k)
+                along += gaps.areas[k] * axis[k] * lifts[m][k] / most;
+
+            for (size_t k = 0; k < count; ++k)
+                lifts[m][k] -= along * axis[k];
+        }
+    }
+
+    double result = 0.0;
+
+    for (double value : fit)
+        result = std::max(result, std::abs(value));
+
+    return result;
+}
+
 struct Builder {
     const DS& ds;
     Report& report;
@@ -414,7 +501,82 @@ struct Builder {
                 }
     }
 
-    /// Whether pieces with the same bounds lie apart as faces of one surface do not (what their edges grew to holds the edges together, not the faces): 1 where one lies off the other on one side only by more than their faces' own tolerances, the fuzzy value and 1e-6, and each takes the side of the other's face where it lies; 2 where they cross each other by more than that.
+    /// The gaps between a face and another over the places where both lie, on an even grid of its parameters.
+    Gaps gaps_between(const Face& face, const Face& other) const {
+
+        constexpr int n = 24;
+        const Surface& s = ds.surface_of(face);
+        const Surface& t = ds.surface_of(other);
+        const Region& region = face.region;
+        Gaps result;
+        double whole = 0.0;
+
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j) {
+                const double u = std::lerp(region.lo[0], region.hi[0], (i + 0.5) / n);
+                const double v = std::lerp(region.lo[1], region.hi[1], (j + 0.5) / n);
+                if (region.state(Point(u, v, 0)) != 1)
+                    continue;
+
+                const Point p = s.point_at(u, v);
+                const std::pair<double, double> uv = t.closest_parameters(p);
+
+                if (other.region.state(Point(uv.first, uv.second, 0)) < 0)
+                    continue;
+
+                const Vector normal = t.normal_at(uv.first, uv.second).normalized();
+                const std::vector<Vector> slopes = s.evaluate(u, v, 1);
+                result.points.push_back(p);
+                result.normals.push_back(normal);
+                result.offs.push_back((p - t.point_at(uv.first, uv.second)).dot(normal));
+                result.areas.push_back(slopes[1].cross(slopes[2]).magnitude());
+                whole += result.areas.back();
+            }
+
+        if (!(whole > 0.0))
+            return Gaps();
+
+        for (double& area : result.areas)
+            area /= whole;
+
+        return result;
+    }
+
+    /// How far off its face an operand itself holds the edges of a piece.
+    double given(const Piece& piece, const Face& face) const {
+
+        double result = face.tolerance;
+
+        for (int image : piece.images)
+            for (int k : ds.family(image)) {
+                const PaveBlock& block = ds.blocks[k];
+                if (block.edge < 0 || ds.edges[block.edge].operand != face.operand)
+                    continue;
+                const BRepEdge& edge = ds.brep(face.operand).m_edges[ds.edges[block.edge].local];
+                result = std::max(result, edge.tolerance);
+            }
+
+        return result;
+    }
+
+    /// Whether the faces of two pieces with the same bounds cross in ripples alone: nowhere further apart than either operand holds those bounds, and by no more than a tolerance through a shift or a turn.
+    bool ripples(const Piece& a, const Piece& b, double tight) const {
+
+        const Face& fa = ds.faces[a.face];
+        const Face& fb = ds.faces[b.face];
+        const double held = std::min(given(a, fa), given(b, fb));
+        const Gaps gaps = gaps_between(fa, fb);
+        if (gaps.points.size() < 64)
+            return false;
+
+        for (double off : gaps.offs)
+            if (!(std::abs(off) <= held))
+                return false;
+
+        return rigid_part(gaps) <= tight;
+    }
+
+    /// Whether pieces with the same bounds lie apart as faces of one surface do not (what their edges grew to holds the edges together, not the faces): 1 where one lies off the other on one side only by more than their faces' own tolerances, the fuzzy value and 1e-6, and each takes the side of the other's face where it lies; 2 where they cross each other by more than that, unless in ripples alone.
     int apart(Piece& a, Piece& b) {
         if (!sample(a))
             return 0;
@@ -429,6 +591,8 @@ struct Builder {
             below = below || off < -tight;
         }
         if (!above && !below)
+            return 0;
+        if (above && below && ripples(a, b, tight))
             return 0;
         if (above && below)
             return 2;
