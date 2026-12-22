@@ -694,6 +694,42 @@ Node midpoint(const Context& c, const Node& a, const Node& b, bool* on = nullptr
 bool level(const Context& c, const X& x, double sine);
 bool touch(const Context& c, Node& n);
 
+/// Minimum outward parameter slope to treat a bound crossing as an exit.
+double bound_heading(const Context& c, int i) {
+    return (i < 2 ? c.a : c.b).closed[i % 2] ? 1e-6 : 1e-2;
+}
+
+/// Whether the section at y heads back into the domain over any bound it lies on.
+bool heads_into_domain(
+    const Context& c,
+    const Node& cur,
+    const X& y,
+    double h
+) {
+    double angle = 0.0;
+    const xyz to = tangent(c, y, angle);
+
+    if (angle < c.flat)
+        return false;
+
+    xyz step = to * h;
+
+    if (to.dot(point(c, y) - cur.p) < 0.0)
+        step = -to * h;
+
+    const X on = predict(c, y, step);
+
+    for (int i = 0; i < 4; ++i)
+        for (int end = 0; end < 2; ++end) {
+            const bool inward = end != 0 ? on[i] < y[i] : on[i] > y[i];
+
+            if (inward && travel(c, y, i, y[i] - bound(c, i, end)) <= c.eps && travel(c, y, i, on[i] - y[i]) > bound_heading(c, i) * h)
+                return true;
+        }
+
+    return false;
+}
+
 // IntWalk_PWalking: march from nodes.back() along dir until a box bound, back to loop's start, or no step converges.
 Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop, int& exit, xyz& last) {
     double h = c.h0;
@@ -712,9 +748,8 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
         while (!moved && h >= c.hmin) {
             X guess = predict(c, cur.x, t * h);
             // A step along a bound stays on it: only one that heads out of the box, or at any angle over a seam, ends the line there.
-            const auto heading = [&](int i) { return (i < 2 ? c.a : c.b).closed[i % 2] ? 1e-6 : 1e-2; };
             for (int i = 0; i < 4; ++i)
-                if ((guess[i] < bound(c, i, 0) || guess[i] > bound(c, i, 1)) && travel(c, cur.x, i, guess[i] - cur.x[i]) <= heading(i) * h)
+                if ((guess[i] < bound(c, i, 0) || guess[i] > bound(c, i, 1)) && travel(c, cur.x, i, guess[i] - cur.x[i]) <= bound_heading(c, i) * h)
                     guess[i] = std::clamp(guess[i], bound(c, i, 0), bound(c, i, 1));
             // The cross product of the normals keeps its sense along a branch of the section and has the other sense on the branch that passes it where the surfaces all but touch, with no point of the section between the two. A step that landed there is cut back to the last point of its own branch, found by halving, and the section turns from it; where the two meet, the surfaces touch and the section runs on through. 0 for a step along its branch, 1 for one to retry shorter, 2 where the walk moved to the cut.
             const auto cut_back = [&](const X& y, const xyz& p) {
@@ -761,7 +796,7 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
                 X y = {cur.x[0] + f * (guess[0] - cur.x[0]), cur.x[1] + f * (guess[1] - cur.x[1]),
                        cur.x[2] + f * (guess[2] - cur.x[2]), cur.x[3] + f * (guess[3] - cur.x[3])};
                 clamp(c, y);
-                if (correct(c, y, {k, value}, gap)) {
+                if (correct(c, y, {k, value}, gap) && !heads_into_domain(c, cur, y, h)) {
                     // Next to a second bound the one the section crosses more squarely places the end: a bound it only touches leaves the end loose along it.
                     // IntWalk_PWalking::TestArret ends the line on a bound its step reaches: a point of the second bound off the way the section runs at the end is where another branch crosses it, as beside the corner of two seams where two branches cross.
                     const auto pace = [&](int i) { return travel(c, y, i, predict(c, y, t)[i] - y[i]); };
@@ -832,7 +867,7 @@ Stop walk(const Context& c, std::vector<Node>& nodes, xyz dir, const Node* loop,
             nodes.push_back({y, p});
             dir = t2, last = d / len, moved = true;
             const int kb = touched(c, cur.x, y);
-            if (kb >= 0 && travel(c, cur.x, kb, y[kb] - cur.x[kb]) > heading(kb) * len) {
+            if (kb >= 0 && travel(c, cur.x, kb, y[kb] - cur.x[kb]) > bound_heading(c, kb) * len) {
                 exit = kb;
                 return Stop::Exit;
             }

@@ -1141,6 +1141,63 @@ MINI_TEST("Bop FF", "Flat Spline Turned Is Still A Plane") {
     }
 }
 
+MINI_TEST("Bop FF", "A Section That Dips Out Of A Face Before Its Corner Ends Where It Leaves") {
+    const std::array<std::array<double, 4>, 3> cases{{
+        {2.4, 0.22, 0.2375, 1.8},
+        {2.3, 0.39, 0.26, 1.7},
+        {2.3, 0.28, 0.23, 1.7}
+    }};
+
+    for (const std::array<double, 4>& row : cases) {
+        const double l = row[0];
+        const double dip = row[1];
+        const double k = row[2];
+        const double c = row[3];
+        const double r = l - dip;
+        std::vector<Point> wall;
+
+        for (int i = 0; i < 4; ++i)
+            for (double z : {-15.0, 15.0}) {
+                const double cubic = i == 3 ? l * l * l : 0.0;
+                const double y = k * (cubic - (c + r + l) * i * (i - 1) / 6 * l * l + (c * r + c * l + r * l) * i * l / 3 - c * r * l);
+                wall.push_back(Point(i * l / 3, y, z));
+            }
+
+        const NurbsSurface wall_srf = NurbsSurface::create(
+            false,
+            false,
+            3,
+            1,
+            4,
+            2,
+            wall
+        );
+        const NurbsSurface floor_srf = NurbsSurface::create(
+            false,
+            false,
+            1,
+            1,
+            2,
+            2,
+            {{0, 0, 0}, {0, 30, 1}, {l, 0, 0}, {l, 30, -1}}
+        );
+        const BRep a = patch(wall_srf);
+        const BRep b = patch(floor_srf);
+        const bop_ff::Result found = bop_ff::intersect(
+            a,
+            0,
+            b,
+            0,
+            1e-7
+        );
+
+        MINI_CHECK(found.curves.size() == 1);
+        MINI_CHECK(found.curves[0].tolerance < 1e-6);
+        MINI_CHECK(nearest_on_curves(found, Point(r, 0, 0)) < 1e-6);
+        MINI_CHECK(nearest_on_curves(found, Point(l, 0, 0)) > 0.9 * dip);
+    }
+}
+
 MINI_TEST("Bop FF", "High Degree Multi Turn Thread Flank Runout") {
     std::vector<Point> pts;
     for (int i = 0; i < 2; ++i)
