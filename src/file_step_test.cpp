@@ -1870,13 +1870,12 @@ MINI_TEST("FileStep", "BRep Read Loose Circle On Cone Carries Its Distance") {
 /// A semi-angle turned to radians twice leaves the top circle 0.74 off its cone.
 MINI_TEST("FileStep", "BRep Read Cone Through Its Circles Where They Miss It Out Of Proportion") {
     std::string text = step_fixture("loose_cone.step");
+    const std::vector<std::pair<std::string, std::string>> changes = {
+        {"0.5001", "0.25"},
+        {"-0.4636476090008061", "-0.011231213"}
+    };
 
-    for (const std::pair<std::string, std::string>& change :
-        {
-            std::pair<std::string,
-            std::string>{"0.5001", "0.25"},
-            {"-0.4636476090008061", "-0.011231213"}
-        }) {
+    for (const std::pair<std::string, std::string>& change : changes) {
         const std::string& from = change.first;
         const std::string& to = change.second;
 
@@ -1909,15 +1908,14 @@ MINI_TEST("FileStep", "BRep Read Cone Through Its Circles Where They Miss It Out
 /// The top circle is 1e-5 off the axis, as in nist main_blocka_new.
 MINI_TEST("FileStep", "BRep Read Cone Through Its Circles A File's Scatter Off Its Axis") {
     std::string text = step_fixture("loose_cone.step");
+    const std::vector<std::pair<std::string, std::string>> changes = {
+        {"0.5001", "0.25"},
+        {"-0.4636476090008061", "-0.011231213"},
+        {"#9=CARTESIAN_POINT('',(0.25,", "#9=CARTESIAN_POINT('',(0.25001,"},
+        {"#11=CARTESIAN_POINT('',(0.0,", "#11=CARTESIAN_POINT('',(0.00001,"}
+    };
 
-    for (const std::pair<std::string, std::string>& change :
-        {
-            std::pair<std::string,
-            std::string>{"0.5001", "0.25"},
-            {"-0.4636476090008061", "-0.011231213"},
-            {"#9=CARTESIAN_POINT('',(0.25,", "#9=CARTESIAN_POINT('',(0.25001,"},
-            {"#11=CARTESIAN_POINT('',(0.0,", "#11=CARTESIAN_POINT('',(0.00001,"}
-        }) {
+    for (const std::pair<std::string, std::string>& change : changes) {
         const std::string& from = change.first;
         const std::string& to = change.second;
 

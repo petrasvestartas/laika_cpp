@@ -715,12 +715,9 @@ MINI_TEST("Split", "Paired Face Cut Identity") {
 
         for (int face : result.faces)
             for (const BRepRef& wire : result.brep.m_faces[face].wires)
-                for (const BRepRef& edge : result.brep.wire_edges(wire)) {
+                for (const BRepRef& edge : result.brep.wire_edges(wire))
                     if (edge.index == piece.edge)
-                        uses += 1;
-                    else
-                        uses += 0;
-                }
+                        ++uses;
 
         MINI_CHECK(uses == 2);
     }
@@ -814,12 +811,9 @@ MINI_TEST("Split", "Many Stretches Of One Source Curve") {
 
             for (int face : result.faces)
                 for (const BRepRef& wire : result.brep.m_faces[face].wires)
-                    for (const BRepRef& edge : result.brep.wire_edges(wire)) {
+                    for (const BRepRef& edge : result.brep.wire_edges(wire))
                         if (edge.index == piece.edge)
-                            uses += 1;
-                        else
-                            uses += 0;
-                    }
+                            ++uses;
 
             MINI_CHECK(uses == 2);
         }
@@ -858,9 +852,7 @@ MINI_TEST("Split", "Partial Reversed Common Trim Intervals") {
         MINI_CHECK(piece.section != 14);
 
         if (piece.section == 11)
-            horizontal_parts += 1;
-        else
-            horizontal_parts += 0;
+            ++horizontal_parts;
     }
 
     MINI_CHECK(horizontal_parts == 4);
@@ -907,9 +899,7 @@ MINI_TEST("Split", "Rational Common Closed Trims") {
         MINI_CHECK(piece.section != 23);
 
         if (piece.section == 21)
-            common_parts += 1;
-        else
-            common_parts += 0;
+            ++common_parts;
     }
 
     MINI_CHECK(common_parts == 4);

@@ -16,7 +16,6 @@ const Vector Z(0, 0, 1);
 
 /// Whether the result has curves of the expected kinds in order and as many points.
 bool kinds(const Result& r, std::initializer_list<Curve::Kind> expected, size_t points = 0) {
-
     if (!r.done || r.coincident || r.curves.size() != expected.size() || r.points.size() != points)
         return false;
 
@@ -31,7 +30,6 @@ bool kinds(const Result& r, std::initializer_list<Curve::Kind> expected, size_t 
 
 /// The largest distance of the sections and points from the surface points under their parameters.
 double worst(const Surface& a, const Surface& b, const Result& r) {
-
     double w = 0.0;
 
     for (const Section& s : r.curves) {
@@ -67,7 +65,6 @@ bool both(
     size_t points = 0,
     double within = 1e-9
 ) {
-
     const Xform move = Xform::translation(1.0, -4.0, 2.0) * Xform::rotation_z(0.8) *
         Xform::rotation_x(-0.3);
     const Surface ma = a.transformed(move);
@@ -89,7 +86,6 @@ bool meets(
     size_t count,
     size_t tangent = 0
 ) {
-
     for (int order = 0; order < 2; ++order) {
         const Curve2d* first = &a;
         const Curve2d* second = &b;
@@ -239,7 +235,6 @@ const Surface ribbon = Surface::extrusion(
 
 /// The plane through o with the normal z, 20 wide.
 Surface plane(const Point& o, const Vector& z) {
-
     Vector side = Y.cross(z);
 
     if (std::abs(z[0]) < 0.9)

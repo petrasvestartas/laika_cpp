@@ -23,7 +23,6 @@ namespace laika_cpp {
 
 /// The first surface when `swap` is set, else the second.
 static const NurbsSurface& pick(bool swap, const NurbsSurface& first, const NurbsSurface& second) {
-
     if (swap)
         return first;
 
@@ -32,7 +31,6 @@ static const NurbsSurface& pick(bool swap, const NurbsSurface& first, const Nurb
 
 /// The first curve when `swap` is set, else the second.
 static const NurbsCurve& pick(bool swap, const NurbsCurve& first, const NurbsCurve& second) {
-
     if (swap)
         return first;
 
@@ -41,7 +39,6 @@ static const NurbsCurve& pick(bool swap, const NurbsCurve& first, const NurbsCur
 
 /// The surface at 33 by 33 parameters of its domain.
 static nlohmann::ordered_json surface_samples(const NurbsSurface& surface) {
-
     const std::pair<double, double> u = surface.domain(0);
     const std::pair<double, double> v = surface.domain(1);
     nlohmann::ordered_json grid = nlohmann::ordered_json::array();
@@ -70,7 +67,6 @@ static void save_section_geometry(
     const NurbsSurface& b,
     const std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>>& sections
 ) {
-
     const std::filesystem::path folder = "build/native-geometry-tests";
     std::filesystem::create_directories(folder);
     nlohmann::ordered_json report;
@@ -291,7 +287,6 @@ static void save_curve_geometry(
     const NurbsCurve& curve,
     const std::vector<double>& roots
 ) {
-
     const std::filesystem::path folder = std::filesystem::path("build") / "geometry-tests";
     std::filesystem::create_directories(folder);
     nlohmann::ordered_json data;
@@ -322,7 +317,6 @@ static double lies_on_curve(
     const NurbsCurve& pcurve,
     const NurbsSurface& surface
 ) {
-
     const std::pair<double, double> domain_u = surface.domain(0);
     const double u0 = domain_u.first;
     const double u1 = domain_u.second;
@@ -358,7 +352,6 @@ static double on_both(
     double (*da)(const Point&),
     double (*db)(const Point&)
 ) {
-
     double worst = 0.0;
 
     for (int i = 0; i <= 64; i++) {
@@ -382,7 +375,6 @@ static double distance_sphere2(const Point& p) {
 }
 
 static double distance_torus(const Point& p) {
-
     double ring = std::sqrt(p[0] * p[0] + p[1] * p[1]) - 2.0;
 
     return std::abs(std::sqrt(ring * ring + p[2] * p[2]) - 0.5);
@@ -414,7 +406,6 @@ static double lifted_distance(
     const NurbsSurface& surface,
     double (*d)(const Point&)
 ) {
-
     const std::pair<double, double> domain = pcurve.domain();
     double worst = 0.0;
 
@@ -451,14 +442,12 @@ static double distance_wide_cylinder(const Point& p) {
 }
 
 static double distance_high_torus(const Point& p) {
-
     double ring = std::sqrt(p[0] * p[0] + p[1] * p[1]) - 1.0;
 
     return std::abs(std::sqrt(ring * ring + (p[2] - 1.0) * (p[2] - 1.0)) - 0.3);
 }
 
 static double distance_wide_torus(const Point& p) {
-
     double ring = std::sqrt(p[0] * p[0] + p[1] * p[1]) - 2.3;
 
     return std::abs(std::sqrt(ring * ring + (p[2] - 0.3) * (p[2] - 0.3)) - 0.5);
@@ -480,7 +469,6 @@ static double pcurve_end_gap(
     const NurbsCurve& pcurve,
     const NurbsSurface& surface
 ) {
-
     const Point uv0 = pcurve.point_at_start();
     const Point uv1 = pcurve.point_at_end();
 
@@ -495,7 +483,6 @@ static double pcurve_line_deviation(
     const NurbsCurve& pcurve,
     const NurbsSurface& surface
 ) {
-
     const std::pair<double, double> domain = pcurve.domain();
     const Point a = line.point_at_start();
     const Vector d = line.point_at_end() - a;
@@ -2647,7 +2634,6 @@ static nlohmann::ordered_json conic_sections(
     const NurbsSurface& second,
     const std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>>& result
 ) {
-
     nlohmann::ordered_json sections = nlohmann::ordered_json::array();
 
     for (const std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>& section : result) {
@@ -2688,7 +2674,6 @@ static std::filesystem::path save_conic_failure(
     const std::filesystem::path& root,
     const nlohmann::ordered_json& row
 ) {
-
     if (!root.is_absolute() || !std::filesystem::is_directory(root))
         throw std::runtime_error(
             "Exact-conic observation requires an existing absolute external directory"
@@ -2731,7 +2716,6 @@ static void observe_conic_failure(
     const NurbsSurface& second,
     const std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>>& result
 ) {
-
     if (std::getenv("LAIKA_EXACT_CONIC_FAILURE_DIR") == nullptr)
         return;
 
@@ -6451,7 +6435,6 @@ MINI_TEST("Intersection", "Marched Section Keeps Small Curves") {
 static bool section_pieces_close(
     const std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>>& sections
 ) {
-
     for (const std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>& section : sections)
         for (const Point& end :
             {std::get<0>(section).point_at_start(), std::get<0>(section).point_at_end()}) {
@@ -6472,7 +6455,6 @@ static bool section_pieces_close(
 static double section_length(
     const std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>>& sections
 ) {
-
     double length = 0.0;
 
     for (const std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>& section : sections)
@@ -6487,7 +6469,6 @@ static bool section_pieces_match(
     const NurbsSurface& b,
     double tolerance
 ) {
-
     for (const std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>& section : sections) {
         const NurbsCurve& world = std::get<0>(section);
         const NurbsCurve& on_a = std::get<1>(section);
@@ -7050,7 +7031,6 @@ MINI_TEST("Intersection", "Touching Quadrics Keep The Four Parameter Search") {
 
 /// The polynomial at (s, t), summed in long double.
 static double bernstein_at(const nurbs_implicit::Bernstein& g, double s, double t) {
-
     long double sum = 0.0L;
 
     for (int i = 0; i <= g.m; ++i)
