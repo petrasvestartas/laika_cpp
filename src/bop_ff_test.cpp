@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <ctime>
 #include <numeric>
 #include <random>
 
@@ -3696,4 +3697,57 @@ MINI_TEST("Bop FF", "A Section That Begins On A Shared Bound Cuts It") {
     MINI_CHECK(ds.edges[4].blocks.size() == 2);
     MINI_CHECK(ds.faces[0].sc_blocks.size() == 1);
     MINI_CHECK(ds.faces[1].sc_blocks.size() == 1);
+}
+
+/// A thread flank lifted off itself is told apart in far less time than a turned one is crossed.
+MINI_TEST("Bop FF", "Lifted Thread Flanks Of Many Spans Are Told Apart") {
+    std::vector<Point> points;
+
+    for (int i = 0; i < 2; ++i) {
+        for (int j = 0; j < 173; ++j) {
+            const double angle = 16.0 * Tolerance::PI * j / 172.0;
+            const double radius = 36.5 + 5.0 * i;
+            const double height = 0.32 * j + 4.0 * i;
+            points.push_back(Point(radius * std::cos(angle), radius * std::sin(angle), height));
+        }
+    }
+
+    const BRep flank = patch(
+        NurbsSurface::create(
+            false,
+            false,
+            1,
+            3,
+            2,
+            173,
+            points
+        )
+    );
+    const BRep lifted = flank.transformed(Xform::translation(0, 0, 0.08));
+    const BRep turned = flank.transformed(Xform::rotation_z(5, true));
+
+    const std::clock_t start = std::clock();
+    const bop_ff::Result crossed = bop_ff::intersect(
+        flank,
+        0,
+        turned,
+        0,
+        1e-7
+    );
+    const std::clock_t middle = std::clock();
+    const bop_ff::Result parted = bop_ff::intersect(
+        flank,
+        0,
+        lifted,
+        0,
+        1e-7
+    );
+    const std::clock_t end = std::clock();
+
+    MINI_CHECK(!crossed.curves.empty());
+    MINI_CHECK(parted.curves.empty());
+    MINI_CHECK(parted.points.empty());
+    MINI_CHECK(!parted.alike);
+    MINI_CHECK(!parted.same_domain);
+    MINI_CHECK(2 * (end - middle) < middle - start);
 }

@@ -2987,6 +2987,15 @@ bool apart(
     return true;
 }
 
+/// The halvings apart may take over two whole faces: more where knots cut them into many spans.
+int parting_budget(const NurbsSurface& a, const NurbsSurface& b) {
+
+    const double spans_a = static_cast<double>(a.span_count(0)) * a.span_count(1);
+    const double spans_b = static_cast<double>(b.span_count(0)) * b.span_count(1);
+
+    return static_cast<int>(std::clamp(8.0 * spans_a * spans_b, 6400.0, 262144.0));
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // Seeds
 // ═══════════════════════════════════════════════════════════════════════════
@@ -7924,7 +7933,7 @@ void intersect_sides(
         c.a.box,
         c.b.box,
         c.tol + 1e-9 * c.size,
-        6400
+        parting_budget(c.a.nurbs(), c.b.nurbs())
     );
 
     if (is_apart && through.empty())
