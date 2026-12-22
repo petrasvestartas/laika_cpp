@@ -3548,3 +3548,45 @@ MINI_TEST("BRep BOP", "Edge Cut By A Section Lies In The Other Face") {
 
     MINI_CHECK(results_hold(plate, other, 1010.219874, 113.709518));
 }
+
+/// CorrectWires: a vertex covers the shallow crossing of its two pcurves wherever it falls along them.
+MINI_TEST("BRep BOP", "Vertex Covering A Shallow Crossing Of Its Pcurves") {
+
+    const std::vector<Point> corners = {
+        Point(0, 0, 0),
+        Point(4, 0, 0),
+        Point(4, 4, 0),
+        Point(0, 4, 0),
+        Point(0, 0, 0)
+    };
+    const BRep square = BRep::from_polylines({Polyline(corners)});
+    const int vertex = square.m_edges[0].end_vertex;
+    const BRepCurveOnSurface& first = square.m_edges[0].pcurves[0];
+    const BRepCurveOnSurface& second = square.m_edges[1].pcurves[0];
+    const Curve2d along = square.m_curves_2d[first.curve_2d_index];
+    const Curve2d beside = square.m_curves_2d[second.curve_2d_index];
+    const Point at = beside.point_at(beside.domain().first);
+    const Vector back = along.point_at(along.domain().first) - at;
+    const Vector on = beside.point_at(beside.domain().second) - at;
+
+    for (int i = 2; i <= 200; ++i) {
+        const double bow = 2e-4 * i;
+        const double t = 2 * bow / (1 + 2 * bow);
+        const double crossing = t * (1 - t);
+        const std::vector<Point> controls = {
+            at,
+            at + back * 0.5 - on * bow,
+            at + on
+        };
+        BRep crossed = square;
+        BRepCurveOnSurface& pcurve = crossed.m_edges[1].pcurves[0];
+        pcurve.range = {0.0, 0.0};
+        pcurve.curve_2d_index = crossed.add_curve_2d(Curve2d(NurbsCurve::create(false, 2, controls)));
+
+        bop::cover_crossings(crossed);
+
+        const double expected = 1.01 * 4 * crossing;
+
+        MINI_CHECK(std::abs(crossed.m_vertices[vertex].tolerance - expected) < 1e-6);
+    }
+}

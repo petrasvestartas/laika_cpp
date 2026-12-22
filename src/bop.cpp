@@ -1226,8 +1226,25 @@ void cover_crossings(BRep& b) {
                             continue;
                         // Chords cross where curves only run close: the curves are asked.
                         Point at;
-                        if (!brep_check::crossing(*x.curve, x.t[k - 1], x.t[k], *y.curve, y.t[l - 1], y.t[l], at))
+                        bool met = false;
+
+                        for (size_t wide = 0; wide < 2 && !met; ++wide) {
+                            const size_t inner = 2 * wide + 1;
+                            const size_t last = x.t.size() - 1;
+                            met = brep_check::crossing(
+                                *x.curve,
+                                x.t[std::max(k, inner) - wide - 1],
+                                x.t[std::min(k + wide, last)],
+                                *y.curve,
+                                y.t[std::max(l, inner) - wide - 1],
+                                y.t[std::min(l + wide, last)],
+                                at
+                            );
+                        }
+
+                        if (!met)
                             continue;
+
                         const double d = s.point_at(at[0], at[1]).distance(v.point);
                         if (d > v.tolerance && d < limit)
                             v.tolerance = 1.01 * d;
