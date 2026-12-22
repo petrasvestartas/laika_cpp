@@ -1067,6 +1067,26 @@ struct Builder {
         return region_of(b).state(uv_point(uv)) < 0;
     }
 
+    /// The images of a piece without the slits it holds.
+    std::vector<int> bounds_without_slits(const Piece& piece) const {
+
+        std::vector<int> held;
+
+        for (int i : piece.internals) {
+            held.push_back(uses[piece.face][i].image);
+        }
+
+        std::vector<int> out;
+
+        for (int image : piece.images) {
+            if (std::find(held.begin(), held.end(), image) == held.end()) {
+                out.push_back(image);
+            }
+        }
+
+        return out;
+    }
+
     /// The edge images of the loops of a piece, without the edges that lie inside it.
     std::vector<int> boundary(const Piece& piece) const {
 
@@ -1086,34 +1106,65 @@ struct Builder {
         return result;
     }
 
-    /// Whether two pieces have the same edges, or in planes the same boundary.
-    bool alike(const Piece& a, const Piece& b) const {
+    /// Whether every non-slit image of each piece is in the other, or planar boundaries match.
+    bool alike(
+        const Piece& a,
+        const std::vector<int>& rim_a,
+        const Piece& b,
+        const std::vector<int>& rim_b
+    ) const {
 
-        if (a.images == b.images)
+        const bool a_in_b = std::includes(
+            b.images.begin(),
+            b.images.end(),
+            rim_a.begin(),
+            rim_a.end()
+        );
+        const bool b_in_a = std::includes(
+            a.images.begin(),
+            a.images.end(),
+            rim_b.begin(),
+            rim_b.end()
+        );
+
+        if (a_in_b && b_in_a) {
             return true;
-
-        if (a.internals.empty() && b.internals.empty())
-            return false;
+        }
 
         const Surface& first = ds.surface_of(ds.faces[a.face]);
         const Surface& second = ds.surface_of(ds.faces[b.face]);
 
-        if (first.kind() != Surface::Kind::Plane || second.kind() != Surface::Kind::Plane)
+        if (first.kind() != Surface::Kind::Plane || second.kind() != Surface::Kind::Plane) {
             return false;
+        }
 
         return boundary(a) == boundary(b);
     }
 
     /// Give a piece the first piece of a same-domain face with the same bounds as its twin.
     void twin_on_face(int i, int face) {
+
+        const std::vector<int> rim = bounds_without_slits(pieces[i]);
+
         for (size_t k = 0; k < pieces.size(); ++k) {
             const Piece& other = pieces[k];
 
-            if (other.face != face || other.twin >= 0 || !alike(pieces[i], other))
+            if (other.face != face || other.twin >= 0) {
                 continue;
+            }
 
-            if (sampled_outside(pieces[i], other))
+            if (!alike(
+                pieces[i],
+                rim,
+                other,
+                bounds_without_slits(other)
+            )) {
                 continue;
+            }
+
+            if (sampled_outside(pieces[i], other)) {
+                continue;
+            }
 
             twin(i, static_cast<int>(k));
 
@@ -1172,47 +1223,79 @@ struct Builder {
         return true;
     }
 
-    /// Make twins of two pieces with the same bounds where they lie on each other.
-    void twin_by_bounds(int i, int j) {
+    /// Make twins of two pieces with matching non-slit bounds where they lie on each other.
+    void twin_by_bounds(
+        int i,
+        const std::vector<int>& rim_a,
+        int j,
+        const std::vector<int>& rim_b
+    ) {
 
         Piece& a = pieces[i];
         Piece& b = pieces[j];
 
-        if (a.twin >= 0 || b.twin >= 0 || operand_of(i) == operand_of(j))
+        if (a.twin >= 0 || b.twin >= 0 || operand_of(i) == operand_of(j)) {
             return;
+        }
 
-        if (!on_one_surface(a, b))
+        const bool a_in_b = std::includes(
+            b.images.begin(),
+            b.images.end(),
+            rim_a.begin(),
+            rim_a.end()
+        );
+        const bool b_in_a = std::includes(
+            a.images.begin(),
+            a.images.end(),
+            rim_b.begin(),
+            rim_b.end()
+        );
+
+        if (!a_in_b || !b_in_a || !on_one_surface(a, b)) {
             return;
+        }
 
         const Parting parting = apart(a, b);
 
-        if (parting == Parting::Crossing)
+        if (parting == Parting::Crossing) {
             parted = true;
+        }
 
-        if (parting == Parting::Together)
+        if (parting == Parting::Together) {
             twin(i, j);
+        }
     }
 
     /// FillSameDomainFaces: pair the pieces of both operands that lie on each other.
     void same_domain() {
 
-        for (const std::array<int, 2>& pair : ds.same_domain_pairs())
-            for (size_t i = 0; i < pieces.size(); ++i)
-                if (pieces[i].face == pair[0] && pieces[i].twin < 0)
+        for (const std::array<int, 2>& pair : ds.same_domain_pairs()) {
+            for (size_t i = 0; i < pieces.size(); ++i) {
+                if (pieces[i].face == pair[0] && pieces[i].twin < 0) {
                     twin_on_face(static_cast<int>(i), pair[1]);
+                }
+            }
+        }
 
-        std::map<std::vector<int>, std::vector<int>> by_images;
+        std::vector<int> list;
+        std::vector<std::vector<int>> rims;
 
-        for (size_t k = 0; k < pieces.size(); ++k)
-            if (pieces[k].twin < 0 && !pieces[k].images.empty())
-                by_images[pieces[k].images].push_back(static_cast<int>(k));
+        for (size_t k = 0; k < pieces.size(); ++k) {
+            if (pieces[k].twin < 0 && !pieces[k].images.empty()) {
+                list.push_back(static_cast<int>(k));
+                rims.push_back(bounds_without_slits(pieces[k]));
+            }
+        }
 
-        for (const std::pair<const std::vector<int>, std::vector<int>>& bounds : by_images) {
-            const std::vector<int>& list = bounds.second;
-
-            for (size_t i = 0; i < list.size(); ++i)
-                for (size_t j = i + 1; j < list.size(); ++j)
-                    twin_by_bounds(list[i], list[j]);
+        for (size_t i = 0; i < list.size(); ++i) {
+            for (size_t j = i + 1; j < list.size(); ++j) {
+                twin_by_bounds(
+                    list[i],
+                    rims[i],
+                    list[j],
+                    rims[j]
+                );
+            }
         }
     }
 

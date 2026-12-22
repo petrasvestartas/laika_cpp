@@ -9237,3 +9237,92 @@ MINI_TEST("BRep BOP", "Blade Through A Bent Top Is Told By The Pcurve Of Its Sec
     MINI_CHECK(whole.face_count() == 10);
     MINI_CHECK(std::abs(whole.volume_exact() - 3604.929629) <= 1e-4);
 }
+
+/// A thick tube with three slots ending in chords tangent to the bore, which holds no edge there.
+static BRep slotted_tube() {
+
+    const BRep bore = moved(
+        BRep::create_cylinder(2, 4),
+        0,
+        0,
+        -1
+    );
+    BRep tube = bop::apply(BRep::create_cylinder(3, 2), bore, bop::Operation::Difference);
+
+    for (int k = 0; k < 3; ++k) {
+        const BRep box = moved(
+            BRep::create_box(0.4, 1.6, 1.1),
+            0.2,
+            2.8,
+            0.45
+        );
+        const BRep slot = box.transformed(Xform::rotation_z(120.0 * k, true));
+        tube = bop::apply(tube, slot, bop::Operation::Difference);
+    }
+
+    for (BRepFace& face : tube.m_faces) {
+        std::vector<BRepRef> kept;
+
+        for (const BRepRef& wire : face.wires) {
+            bool slit = true;
+
+            for (const BRepRef& use : tube.m_wires[wire.index].edges) {
+                slit = slit && use.orientation == BRepOrientation::Internal;
+            }
+
+            if (!slit) {
+                kept.push_back(wire);
+            }
+        }
+
+        face.wires = kept;
+    }
+
+    return tube;
+}
+
+/// FillSameDomainFaces: coincident bores each holding slits of the other body's slots are twinned.
+MINI_TEST("BRep BOP", "Twins Each Holding A Slit Of The Other Body") {
+    const BRep a = slotted_tube();
+    const BRep b = a.transformed(Xform::rotation_z(5, true));
+
+    MINI_CHECK(a.is_solid());
+    MINI_CHECK(a.face_count() == 18);
+
+    const double whole = a.volume_exact(1e-7);
+    const std::array<bop::Operation, 5> operations = {
+        bop::Operation::Intersection,
+        bop::Operation::Union,
+        bop::Operation::Difference,
+        bop::Operation::ReverseDifference,
+        bop::Operation::Xor
+    };
+    std::array<double, 5> volumes{};
+    std::array<size_t, 5> solids{};
+
+    for (int i = 0; i < 5; ++i) {
+        bop::Report report;
+        const BRep result = bop::apply(
+            a,
+            b,
+            operations[i],
+            1e-7,
+            &report
+        );
+
+        MINI_CHECK(report.solid);
+        MINI_CHECK(report.failure.empty());
+        MINI_CHECK(report.log.empty());
+        volumes[i] = result.volume_exact(1e-7);
+        solids[i] = result.m_solids.size();
+    }
+
+    MINI_CHECK(solids[2] == 3);
+    MINI_CHECK(solids[3] == 3);
+    MINI_CHECK(solids[4] == 6);
+    MINI_CHECK(volumes[2] > 0.6);
+    MINI_CHECK(std::abs(volumes[2] - volumes[3]) < 1e-9);
+    MINI_CHECK(std::abs(volumes[0] + volumes[2] - whole) < 1e-9);
+    MINI_CHECK(std::abs(volumes[1] - volumes[2] - whole) < 1e-9);
+    MINI_CHECK(std::abs(volumes[4] - volumes[2] - volumes[3]) < 1e-9);
+}
