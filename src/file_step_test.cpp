@@ -5066,4 +5066,117 @@ MINI_TEST("FileStep", "BRep Read One Edge Snake Hole Keeps Its Sense On The Plan
     MINI_CHECK(self.is_solid());
     MINI_CHECK(std::abs(self.volume_exact() - expected) < 1e-6);
 }
+
+MINI_TEST("FileStep", "BRep Write Closes Freeform Edges On The Vertices They Stop Short Of") {
+    BRep box = BRep::create_box(10.0, 10.0, 10.0).as_nurbs();
+    const std::pair<double, double> domain = box.edge_curve(0).domain();
+    const double cut = 1e-4 * (domain.second - domain.first);
+    box.m_edges[0].range = {domain.first + cut, domain.second - cut};
+    for (BRepCurveOnSurface& use : box.m_edges[0].pcurves) {
+        const std::pair<double, double> uv = box.pcurve(use).domain();
+        const double short_uv = 1e-4 * (uv.second - uv.first);
+        use.range = {uv.first + short_uv, uv.second - short_uv};
+    }
+    for (BRepVertex& vertex : box.m_vertices)
+        vertex.tolerance = 2e-3;
+    const Point start = box.m_vertices[box.m_edges[0].start_vertex].point;
+    const Point stop = box.edge_curve(0).point_at(domain.first + cut);
+    MINI_CHECK(std::abs(stop.distance(start) - 1e-3) < 1e-9);
+
+    const std::string path = serialization_path("test_step_short_edge_written.step");
+    MINI_CHECK(file_step::write_file_step_brep(box, path));
+    const std::vector<BRep> read = file_step::read_file_step_breps(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 1);
+    MINI_CHECK(read[0].is_valid());
+    MINI_CHECK(read[0].is_solid());
+    MINI_CHECK(read[0].edge_count() == 12);
+    MINI_CHECK(std::abs(read[0].volume_exact() - 1000.0) < 1e-9);
+
+    for (int ei = 0; ei < read[0].edge_count(); ++ei) {
+        const BRepEdge& edge = read[0].m_edges[ei];
+        const Curve curve = read[0].edge_curve(ei);
+        const Point first = curve.point_at(curve.domain().first);
+        const Point last = curve.point_at(curve.domain().second);
+        MINI_CHECK(first.distance(read[0].m_vertices[edge.start_vertex].point) < 1e-12);
+        MINI_CHECK(last.distance(read[0].m_vertices[edge.end_vertex].point) < 1e-12);
+        MINI_CHECK(edge.tolerance < 1e-6);
+    }
+}
+
+/// Point of the vertex an EDGE_LOOP of STEP text starts at, as its CARTESIAN_POINT line.
+static std::string step_loop_start(const std::string& text) {
+    const std::vector<std::string> patterns = {
+        "ORIENTED_EDGE('',*,*,#",
+        "EDGE_CURVE('',#",
+        "VERTEX_POINT('',#",
+        "CARTESIAN_POINT('',",
+    };
+    std::string id = "EDGE_LOOP('',(#";
+    for (const std::string& pattern : patterns) {
+        const size_t found = text.find(id);
+        if (found == std::string::npos)
+            return "";
+
+        const size_t at = found + id.size();
+        id = "#" + text.substr(at, text.find_first_of(",)", at) - at) + "=" + pattern;
+    }
+
+    const size_t at = text.find(id);
+    if (at == std::string::npos)
+        return "";
+    return text.substr(at + id.size(), text.find(';', at) - at - id.size());
+}
+
+MINI_TEST("FileStep", "BRep Write Starts A Loop Where Its Surface Folds") {
+    const std::vector<Point> points = {
+        Point(0, 0, 0),
+        Point(2, 4, 0),
+        Point(3, 4, 0),
+        Point(4, 4, 0),
+    };
+    const NurbsSurface patch = NurbsSurface::create(
+        false,
+        false,
+        1,
+        1,
+        2,
+        2,
+        points
+    );
+    const std::vector<Vector> jet = patch.evaluate(1.0, 1.0, 1);
+    MINI_CHECK(jet[1].cross(jet[2]).magnitude() < 1e-12);
+
+    BRep shape;
+    const int surface = shape.add_surface(Surface(patch));
+    const std::vector<Point> corners = {
+        Point(0, 0, 0),
+        Point(1, 0, 0),
+        Point(1, 1, 0),
+        Point(0, 1, 0),
+    };
+    std::vector<BRepRef> uses;
+    for (const Point& uv : corners)
+        shape.add_vertex(patch.point_at(uv[0], uv[1]), 1e-7);
+    for (int k = 0; k < 4; ++k) {
+        const int next = (k + 1) % 4;
+        const Curve side = Curve::line(shape.m_vertices[k].point, shape.m_vertices[next].point);
+        const int curve = shape.add_curve_3d(Curve(side.nurbs()));
+        const NurbsCurve image = NurbsCurve::create(false, 1, {corners[k], corners[next]});
+        const int pcurve = shape.add_curve_2d(Curve2d(image));
+        const int edge = shape.add_edge(curve, k, next);
+        shape.add_pcurve(edge, surface, pcurve);
+        uses.push_back({edge, BRepOrientation::Forward});
+    }
+    shape.add_face(surface, {{shape.add_wire(uses), BRepOrientation::Forward}}, 1e-7);
+
+    const std::string path = serialization_path("test_step_fold_loop.step");
+    MINI_CHECK(file_step::write_file_step_brep(shape, path));
+    std::ifstream in(path);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    std::filesystem::remove(path);
+
+    MINI_CHECK(step_loop_start(text) == "(4.,4.,0.))");
+}
 }

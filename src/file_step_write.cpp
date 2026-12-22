@@ -582,6 +582,123 @@ bool all_edge_uses_balanced(const std::map<int, int>& uses) {
     return true;
 }
 
+/// Return bounding-box diagonal of BRep vertices, or 1.0 when empty.
+double vertex_diagonal(const BRep& brep) {
+    if (brep.m_vertices.empty())
+        return 1.0;
+
+    Point lo(1e300, 1e300, 1e300);
+    Point hi(-1e300, -1e300, -1e300);
+    for (const BRepVertex& v : brep.m_vertices) {
+        for (int k = 0; k < 3; k++) {
+            lo[k] = std::min(lo[k], v.point[k]);
+            hi[k] = std::max(hi[k], v.point[k]);
+        }
+    }
+
+    return lo.distance(hi);
+}
+
+/// Append a straight span over step from the clamped curve end (0 start, 1 end) to target.
+bool append_line_span(
+    NurbsCurve& curve,
+    int end,
+    const Point& target,
+    double step
+) {
+    if (!(step > 0.0) || !curve.is_clamped(end))
+        return false;
+
+    const int degree = curve.degree();
+    const size_t stride = static_cast<size_t>(curve.m_cv_stride);
+    const size_t used = static_cast<size_t>(curve.m_cv_count) * stride;
+    size_t last = 0;
+    if (end == 1)
+        last = used - stride;
+
+    double w = 1.0;
+    if (curve.is_rational())
+        w = curve.m_cv[last + static_cast<size_t>(curve.m_dim)];
+
+    std::vector<double> cvs;
+    for (int k = 1; k <= degree; ++k) {
+        int row = k;
+        if (end == 0)
+            row = degree + 1 - k;
+
+        const double f = static_cast<double>(row) / degree;
+        for (size_t d = 0; d < stride; ++d) {
+            const double from = curve.m_cv[last + d];
+            double to = from;
+            if (d < static_cast<size_t>(std::min(curve.m_dim, 3)))
+                to = target[static_cast<int>(d)] * w;
+            cvs.push_back(from + (to - from) * f);
+        }
+    }
+
+    const size_t count = static_cast<size_t>(degree);
+    if (end == 1) {
+        const double knot = curve.domain_end() + step;
+        curve.m_cv.insert(curve.m_cv.begin() + static_cast<long>(used), cvs.begin(), cvs.end());
+        curve.m_nurbsknot.insert(curve.m_nurbsknot.end(), count, knot);
+    } else {
+        const double knot = curve.domain_start() - step;
+        curve.m_cv.insert(curve.m_cv.begin(), cvs.begin(), cvs.end());
+        curve.m_nurbsknot.insert(curve.m_nurbsknot.begin(), count, knot);
+    }
+
+    curve.m_cv_count += degree;
+    return true;
+}
+
+/// Return the squared sine of the angle between two surface rates, or 1.0 where one vanishes.
+double compute_square_sine(const Vector& su, const Vector& sv) {
+    const double size = su.dot(su) * sv.dot(sv);
+    if (!(size > 1e-24))
+        return 1.0;
+
+    const Vector normal = su.cross(sv);
+    return normal.dot(normal) / size;
+}
+
+/// Return uv moved by one projection step towards target, kept within the surface domain.
+Point compute_uv_towards(const Surface& s, const Point& uv, const Point& target) {
+    const std::vector<Vector> jet = s.evaluate(uv[0], uv[1], 1);
+    if (jet.size() < 3)
+        return uv;
+
+    const Vector& sv = jet[1];
+    const Vector& su = jet[2];
+    if (compute_square_sine(su, sv) < 1e-6)
+        return uv;
+
+    const Vector gap = target - s.point_at(uv[0], uv[1]);
+    const double e = su.dot(su);
+    const double f = su.dot(sv);
+    const double g = sv.dot(sv);
+    const double a = su.dot(gap);
+    const double b = sv.dot(gap);
+    const double det = e * g - f * f;
+    if (!(det > 0.0))
+        return uv;
+
+    const std::pair<double, double> du = s.domain(0);
+    const std::pair<double, double> dv = s.domain(1);
+    const double u = uv[0] + (g * a - f * b) / det;
+    const double v = uv[1] + (e * b - f * a) / det;
+    return Point(
+        std::clamp(u, du.first, du.second),
+        std::clamp(v, dv.first, dv.second),
+        0.0
+    );
+}
+
+/// Parameter lengths added to a written curve so that it reaches the vertices of its edge.
+struct EdgeReach {
+    std::array<double, 2> step = {0.0, 0.0}; // Added length at the start and the end, 0 for none.
+    std::array<Point, 2> target; // Vertex point reached at the start and the end.
+};
+
 }
 
 /// Deduplicated BRep vertex, edge, surface, wire, and face emitter over StepWriter.
@@ -593,12 +710,76 @@ class BRepEmitter {
     std::map<int, int> sid; // Emitted surface entity id by BRep surface index.
     std::map<int, bool> flipped; // True when written STEP surface normal opposes BRep normal.
     int context_2d = -1; // Shared 2D parametric representation context id.
+    double reach_gap = 0.0; // Gap between a curve end and its vertex above which it is closed.
+
+    /// Extend freeform curve of edge e by straight spans to the vertices its ends stop short of.
+    EdgeReach extend_to_vertices(const BRepEdge& e, NurbsCurve& curve) const {
+        EdgeReach reach;
+        for (int end = 0; end < 2; ++end) {
+            int vertex = e.start_vertex;
+            double t = curve.domain_start();
+            if (end == 1) {
+                vertex = e.end_vertex;
+                t = curve.domain_end();
+            }
+            if (vertex < 0)
+                continue;
+
+            const Point& target = brep.m_vertices[vertex].point;
+            const double gap = curve.point_at(t).distance(target);
+            if (!(gap > reach_gap))
+                continue;
+
+            const double length = curve.length();
+            if (!(length > 0.0))
+                continue;
+
+            const double span = curve.domain_end() - curve.domain_start();
+            const double step = span * gap / length;
+            const bool extended = append_line_span(
+                curve,
+                end,
+                target,
+                step
+            );
+            if (extended) {
+                reach.step[end] = step;
+                reach.target[end] = target;
+            }
+        }
+
+        return reach;
+    }
+
+    /// Extend pcurve on surface s over the parameter lengths its edge curve was extended by.
+    static bool extend_pcurve(const Surface& s, const EdgeReach& reach, NurbsCurve& pcurve) {
+        for (int end = 0; end < 2; ++end) {
+            if (!(reach.step[end] > 0.0))
+                continue;
+
+            double t = pcurve.domain_start();
+            if (end == 1)
+                t = pcurve.domain_end();
+
+            const Point target = compute_uv_towards(s, pcurve.point_at(t), reach.target[end]);
+            const bool extended = append_line_span(
+                pcurve,
+                end,
+                target,
+                reach.step[end]
+            );
+            if (!extended)
+                return false;
+        }
+
+        return true;
+    }
 
     /// Emit PCURVE entities for edge e across NURBS and swept surfaces.
     std::vector<int> emit_edge_pcurves(
         const BRepEdge& e,
-        const Curve& curve,
-        const NurbsCurve& world,
+        const std::pair<double, double>& domain,
+        const EdgeReach& reach,
         bool analytic,
         bool& seam
     ) {
@@ -624,17 +805,13 @@ class BRepEmitter {
                 if (!c2d.is_valid() || (analytic && c2d.degree() != 1))
                     continue;
 
-                double t0 = world.domain_start();
-                double t1 = world.domain_end();
-                if (analytic) {
-                    t0 = curve.domain().first;
-                    t1 = curve.domain().second;
-                }
-
+                const Surface& s = brep.m_surfaces[pc.surface_index];
                 const int srf = surface_id(pc.surface_index);
                 int pcc = -1;
-                if (srf >= 0 && c2d.set_domain(t0, t1))
+                if (srf >= 0 && c2d.set_domain(domain.first, domain.second) &&
+                    extend_pcurve(s, reach, c2d)) {
                     pcc = w.write_nurbs_curve(c2d, true);
+                }
                 if (pcc < 0)
                     continue;
 
@@ -704,10 +881,74 @@ class BRepEmitter {
         return sid[si];
     }
 
+    /// Return the squared sine between the surface rates where edge use er starts in its loop.
+    double compute_start_square_sine(const BRepRef& er, int surface) const {
+        const BRepCurveOnSurface* use = brep.find_pcurve(er.index, surface);
+        if (use == nullptr)
+            return 1.0;
+
+        const Curve2d pcurve = brep.pcurve(*use, use->use_second(er.orientation));
+        if (!pcurve.is_valid())
+            return 1.0;
+
+        double t = pcurve.domain().first;
+        if (er.orientation == BRepOrientation::Reversed)
+            t = pcurve.domain().second;
+
+        const Point uv = pcurve.point_at(t);
+        const std::vector<Vector> jet = brep.m_surfaces[surface].evaluate(uv[0], uv[1], 1);
+        if (jet.size() < 3)
+            return 1.0;
+
+        return compute_square_sine(jet[2], jet[1]);
+    }
+
+    /// Rotate edges to start at the use that leaves a freeform surface's fold, if one does.
+    void start_loop_at_fold(std::vector<BRepRef>& edges, int surface) const {
+        double least = 1e-6;
+        size_t first = 0;
+        for (size_t k = 0; k < edges.size(); ++k) {
+            const bool boundary = edges[k].orientation == BRepOrientation::Forward ||
+                edges[k].orientation == BRepOrientation::Reversed;
+            if (!boundary || brep.m_edges[edges[k].index].degenerated)
+                continue;
+
+            const double here = compute_start_square_sine(edges[k], surface);
+            if (here < least) {
+                least = here;
+                first = k;
+            }
+        }
+
+        std::rotate(edges.begin(), edges.begin() + static_cast<long>(first), edges.end());
+    }
+
+    /// Return the edge uses of wire in written order, from a fold of a freeform surface if any.
+    std::vector<BRepRef> compute_loop_edges(const BRepRef& wire, int surface, bool reverse) const {
+        std::vector<BRepRef> edges = brep.wire_edges(wire);
+        if (reverse) {
+            std::reverse(edges.begin(), edges.end());
+            for (BRepRef& er : edges) {
+                const bool boundary = er.orientation == BRepOrientation::Forward ||
+                    er.orientation == BRepOrientation::Reversed;
+                if (boundary)
+                    er.orientation = brep_reverse(er.orientation);
+            }
+        }
+
+        if (brep.m_surfaces[surface].kind() == Surface::Kind::Nurbs)
+            start_loop_at_fold(edges, surface);
+
+        return edges;
+    }
+
 public:
 
     /// Bind emitter to STEP writer and source BRep.
-    BRepEmitter(StepWriter& writer, const BRep& b) : w(writer), brep(b) {
+    BRepEmitter(StepWriter& writer, const BRep& b) :
+        w(writer),
+        brep(b),
+        reach_gap(vertex_diagonal(b) * 1e-6) {
     }
 
     /// Emit VERTEX_POINT once for BRep vertex vi and return its entity id.
@@ -756,10 +997,19 @@ public:
 
         const BRepEdge& e = brep.m_edges[ei];
         const Curve curve = brep.edge_curve(ei);
-        const NurbsCurve& world = curve.nurbs();
         const bool analytic = curve.kind() == Curve::Kind::Line ||
             curve.kind() == Curve::Kind::Circle || curve.kind() == Curve::Kind::Ellipse;
-        const int c = curve_id(curve);
+        std::pair<double, double> domain = curve.domain();
+        EdgeReach reach;
+        int c = -1;
+        if (analytic) {
+            c = curve_id(curve);
+        } else {
+            NurbsCurve world = curve.nurbs();
+            domain = {world.domain_start(), world.domain_end()};
+            reach = extend_to_vertices(e, world);
+            c = w.write_nurbs_curve(world);
+        }
         if (c < 0) {
             eid[ei] = -1;
             return -1;
@@ -768,8 +1018,8 @@ public:
         bool seam = false;
         const std::vector<int> pcurves = emit_edge_pcurves(
             e,
-            curve,
-            world,
+            domain,
+            reach,
             analytic,
             seam
         );
@@ -855,17 +1105,7 @@ public:
         int any_vertex = -1;
         const Surface::Kind kind = brep.m_surfaces[surface].kind();
         std::map<int, int> uses;
-        std::vector<BRepRef> edges = brep.wire_edges(wire);
-
-        if (reverse) {
-            std::reverse(edges.begin(), edges.end());
-            for (BRepRef& er : edges) {
-                const bool boundary = er.orientation == BRepOrientation::Forward ||
-                    er.orientation == BRepOrientation::Reversed;
-                if (boundary)
-                    er.orientation = brep_reverse(er.orientation);
-            }
-        }
+        const std::vector<BRepRef> edges = compute_loop_edges(wire, surface, reverse);
 
         for (const BRepRef& er : edges) {
             const bool non_boundary = er.orientation == BRepOrientation::Internal ||
@@ -1124,23 +1364,6 @@ static std::vector<EmittedBody> emit_brep_shells(StepWriter& w, const BRep& brep
         groups.push_back({std::move(free_ids), false, {}});
 
     return groups;
-}
-
-/// Return bounding-box diagonal of BRep vertices, or 1.0 when empty.
-static double vertex_diagonal(const BRep& brep) {
-    if (brep.m_vertices.empty())
-        return 1.0;
-
-    Point lo(1e300, 1e300, 1e300);
-    Point hi(-1e300, -1e300, -1e300);
-    for (const BRepVertex& v : brep.m_vertices) {
-        for (int k = 0; k < 3; k++) {
-            lo[k] = std::min(lo[k], v.point[k]);
-            hi[k] = std::max(hi[k], v.point[k]);
-        }
-    }
-
-    return lo.distance(hi);
 }
 
 /// Write STEP text string content to filepath and return true on success.
