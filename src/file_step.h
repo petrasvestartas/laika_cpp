@@ -30,12 +30,13 @@ struct StepIds {
 };
 
 /// One BRep per connected part of every shell of every MANIFOLD_SOLID_BREP, BREP_WITH_VOIDS and SHELL_BASED_SURFACE_MODEL, placed as the
-/// assembly places each instance (NEXT_ASSEMBLY_USAGE_OCCURRENCE with ITEM_DEFINED_TRANSFORMATION), else in file order; then one BRep
-/// without faces per GEOMETRIC_CURVE_SET or GEOMETRIC_SET, its points as vertices and its B-spline curves as edges;
+/// assembly places each instance (NEXT_ASSEMBLY_USAGE_OCCURRENCE with ITEM_DEFINED_TRANSFORMATION), as a MAPPED_ITEM maps it or by the
+/// AXIS2_PLACEMENT_3D of its product's representation, without an assembly in file order; then one BRep without faces per
+/// GEOMETRIC_CURVE_SET or GEOMETRIC_SET, its points as vertices and its B-spline curves as edges;
 /// throws std::runtime_error naming the first face whose geometry or topology cannot be read, so no face is dropped.
 /// Linear tolerance for pcurve certification and fitting, in input-coordinate units; edge and vertex tolerances carry larger gaps of the file.
 /// ids, when given, receives the entity ids of each BRep; parts and instances, when given, receive each part once where it was modelled
-/// and, per BRep, its part's index with the placement that moves the part there (identity outside an assembly).
+/// and, per BRep, its part's index with the placement that moves the part there (identity where nothing places it).
 std::vector<BRep> read_file_step_breps(
     const std::string& filepath,
     double tolerance = 1e-7,

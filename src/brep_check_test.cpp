@@ -1,7 +1,11 @@
 #include "bop.h"
 #include "brep_check.h"
+#include "brep_measure.h"
+#include "brep_sweep.h"
 #include "mini_test.h"
 #include "xform.h"
+#include <cmath>
+#include <tuple>
 
 using namespace laika_cpp;
 using namespace laika_cpp::mini_test;
@@ -116,6 +120,32 @@ MINI_TEST("BRep Check", "Loop Self Intersect") {
     MINI_CHECK(flags(b, Status::LoopSelfIntersect));
 }
 
+MINI_TEST("BRep Check", "Curves Under Crossing Chords") {
+    // Chords of a circle cross those of one a hundred thousandth smaller inside it; the circles do not cross. A line through the circle crosses it where it does.
+    const Curve2d outer = Curve::circle(Point(0, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), 1.0), inner = Curve::circle(Point(0, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), 0.99999);
+    Point at;
+    MINI_CHECK(!brep_check::crossing(outer, 0.0, 0.4, inner, 0.05, 0.42, at));
+    const Curve2d line = Curve2d::line(0.5, 0.0, 1.5, 1.0);
+    MINI_CHECK(brep_check::crossing(outer, 0.0, 1.0, line, line.domain().first, line.domain().second, at));
+    MINI_CHECK(at.distance(Point(0.25 * (std::sqrt(7.0) + 1.0), 0.25 * (std::sqrt(7.0) - 1.0), 0)) < 1e-9);
+}
+
+MINI_TEST("BRep Check", "Arc Through A Vertex Of Its Wire") {
+    // A half circle and two chords that meet on it: the wire touches itself at that vertex and crosses nowhere, though the chords of the arc pass under the vertex. A half ellipse a twentieth flatter is crossed by both.
+    BRep b = square({Point(2, 0, 0), Point(-2, 0, 0), Point(2 * std::cos(1.08), 2 * std::sin(1.08), 0)});
+    BRepCurveOnSurface& use = b.m_edges[0].pcurves[0];
+    const Curve2d chord = b.m_curves_2d[use.curve_2d_index], next = b.m_curves_2d[b.m_edges[1].pcurves[0].curve_2d_index];
+    const Point a = chord.point_at(chord.domain().first), z = chord.point_at(chord.domain().second), n0 = next.point_at(next.domain().first), n1 = next.point_at(next.domain().second);
+    const Point v = n0.distance(z) < n1.distance(z) ? n1 : n0, c((a[0] + z[0]) / 2, (a[1] + z[1]) / 2, 0);
+    const double r = a.distance(c);
+    const Vector x = (a - c) / r, up(-x[1], x[0], 0), y = up * (up.dot(v - c) < 0 ? -1.0 : 1.0);
+    use.range = {0.0, 0.0};
+    use.curve_2d_index = b.add_curve_2d(Curve2d(Curve::circle(c, x, y, r, 0.0, Tolerance::PI)));
+    MINI_CHECK(!flags(b, Status::LoopSelfIntersect));
+    b.m_curves_2d[use.curve_2d_index] = Curve2d(Curve::ellipse(c, x, y, r, 0.95 * r, 0.0, Tolerance::PI));
+    MINI_CHECK(flags(b, Status::LoopSelfIntersect));
+}
+
 MINI_TEST("BRep Check", "Loops Intersect") {
     const BRep b = square({Point(0, 0, 0), Point(4, 0, 0), Point(4, 4, 0), Point(0, 4, 0)}, {Point(3, 1, 0), Point(5, 1, 0), Point(5, 3, 0), Point(3, 3, 0)});
     MINI_CHECK(flags(b, Status::LoopsIntersect));
@@ -142,10 +172,32 @@ MINI_TEST("BRep Check", "Wire Open UV") {
                 }
 }
 
+MINI_TEST("BRep Check", "Wire Open UV Within Two Vertex Tolerances") {
+    // A pcurve a tenth of the parameter off its neighbours leaves the wire open in uv unless the vertices at its ends reach half the gap.
+    BRep b = BRep::create_box(2, 2, 2);
+    BRepCurveOnSurface& use = b.m_edges[0].pcurves[0];
+    const Surface& s = b.m_surfaces[use.surface_index];
+    const Point at = b.m_curves_2d[use.curve_2d_index].point_at(b.pcurve_range(use).first);
+    const double gap = s.point_at(at[0], at[1]).distance(s.point_at(at[0] + 0.1, at[1]));
+    use.curve_2d_index = b.add_curve_2d(b.m_curves_2d[use.curve_2d_index].shifted(0.1, 0.0));
+    for (double reach : {0.6, 0.4}) {
+        for (BRepVertex& v : b.m_vertices)
+            v.tolerance = reach * gap;
+        MINI_CHECK(flags(b, Status::WireOpenUV) == (reach < 0.5));
+    }
+}
+
 MINI_TEST("BRep Check", "Loop Orientation") {
     BRep b = square({Point(0, 0, 0), Point(4, 0, 0), Point(4, 4, 0), Point(0, 4, 0)});
     b.m_faces[0].wires[0].orientation = brep_reverse(b.m_faces[0].wires[0].orientation);
     MINI_CHECK(flags(b, Status::LoopOrientation) && b.is_valid());
+}
+
+MINI_TEST("BRep Check", "Loop Orientation Far Along The Parameters") {
+    // Boxes 2e4 wide share a cube 1e-4 wide at a corner: rounding outweighs the area of its faces unless that is taken about a point of their own.
+    const BRep box = BRep::create_box(2e4, 2e4, 2e4);
+    const double d = 2e4 - 1e-4;
+    MINI_CHECK(brep_check::check(bop::apply(box, moved(box, d, d, d), bop::Operation::Intersection)).valid());
 }
 
 MINI_TEST("BRep Check", "Seam Boundary") {
@@ -193,6 +245,27 @@ MINI_TEST("BRep Check", "Solid Inside Out") {
     MINI_CHECK(report.has(Status::SolidInsideOut) && report.issues.size() == 1 && b.is_solid());
 }
 
+MINI_TEST("BRep Check", "Sliver Thinner Than Its Tolerance Is Not Inside Out") {
+    // a plate 1e-8 thick turned inside out encloses -1e-8, less than its faces may be off by at 1e-7 each: no sign to its volume; ten thousand times thicker it has one
+    for (double thick : {1e-8, 1e-4}) {
+        BRep b = BRep::create_box(1, 1, thick);
+        b.m_solids[0].shells[0].orientation = brep_reverse(b.m_solids[0].shells[0].orientation);
+        MINI_CHECK(brep_check::check(b).has(Status::SolidInsideOut) == (thick > 1e-6));
+    }
+}
+
+MINI_TEST("BRep Check", "Solid Inside Out However Loose Or Round") {
+    // a plate a hundredth thick whose edges are known to a tenth, and a ring that closes both ways, which the samples of no loop weigh
+    BRep plate = BRep::create_box(2, 2, 1e-2);
+    for (BRepEdge& edge : plate.m_edges)
+        edge.tolerance = 0.1;
+    for (BRep b : {plate, BRep::create_torus(3, 1)}) {
+        MINI_CHECK(!brep_check::check(b).has(Status::SolidInsideOut));
+        b.m_solids[0].shells[0].orientation = brep_reverse(b.m_solids[0].shells[0].orientation);
+        MINI_CHECK(brep_check::check(b).has(Status::SolidInsideOut));
+    }
+}
+
 MINI_TEST("BRep Check", "Degenerated Without PCurve") {
     BRep b = BRep::create_sphere(1);
     b.m_edges[degenerated(b)].pcurves.clear();
@@ -203,4 +276,70 @@ MINI_TEST("BRep Check", "Edge Without PCurve") {
     BRep b = BRep::create_box(2, 2, 2);
     b.m_edges[0].pcurves.resize(1);
     MINI_CHECK(flags(b, Status::EdgeWithoutPCurve));
+}
+
+MINI_TEST("BRep Check", "Twenty Three Control Points") {
+    BRep b = square({Point(0, 0, 0), Point(1, 0, 0), Point(1, 1, 0), Point(0, 1, 0)});
+    BRepCurveOnSurface& use = b.m_edges[0].pcurves[0];
+    const Point a = b.m_curves_2d[use.curve_2d_index].point_at(b.pcurve_range(use).first), z = b.m_curves_2d[use.curve_2d_index].point_at(b.pcurve_range(use).second);
+    const Vector d = z - a, n(-d[1], d[0], 0);
+    NurbsCurve pc(3, false, 2, 45);
+    for (int j = 0; j <= 44; ++j) {
+        pc.m_nurbsknot[j] = j / 44.0;
+        pc.set_cv(j, a + d * (j / 44.0) + n * ((j % 2) * 0.01));
+    }
+    use.curve_2d_index = b.add_curve_2d(Curve2d(pc));
+    use.range = {0.0, 0.0};
+    MINI_CHECK(brep_check::deviation(b, 0) < 1e-13 && !flags(b, Status::EdgeOffPCurve));
+    MINI_CHECK(std::abs(brep_check::deviation(b, 0, 16) - 0.01) < 1e-12);
+}
+
+MINI_TEST("BRep Check", "Thin Curved Solid Far From Origin") {
+    const BRep far = brep_sweep::revolve(brep_sweep::face({brep_sweep::arc(Point(20, 0, -0.5), Point(20, 0.5, 0), Point(20, 0, 0.5)), Curve::line(Point(20, 0, 0.5), Point(20, 0, -0.5))}), Point(0, 0, 0), Vector(0, 0, 1), 7.0 * Tolerance::PI / 9.0);
+    MINI_CHECK(brep_check::check(far).valid());
+    const BRep pair = bop::apply(far, moved(BRep::create_box(2, 2, 2), -200, 0, 0), bop::Operation::Union, 0.0);
+    MINI_CHECK(pair.solid_count() == 2 && brep_check::check(pair).valid());
+    BRep flipped = far;
+    flipped.m_solids[0].shells[0].orientation = brep_reverse(flipped.m_solids[0].shells[0].orientation);
+    MINI_CHECK(flags(flipped, Status::SolidInsideOut));
+}
+
+MINI_TEST("BRep Check", "Trimmed Cone And Torus Volume Parity") {
+    const double sweep = 7.0 * Tolerance::PI / 9.0;
+    const BRep cone_sector = brep_sweep::revolve(brep_sweep::face({
+        Curve::line(Point(1.1, 0, 0), Point(2.3, 0, 0)),
+        Curve::line(Point(2.3, 0, 0), Point(1.6, 0, 1.9)),
+        Curve::line(Point(1.6, 0, 1.9), Point(1.1, 0, 1.9)),
+        Curve::line(Point(1.1, 0, 1.9), Point(1.1, 0, 0))
+    }), Point(0, 0, 0), Vector(0, 0, 1), sweep);
+    const double cone_ref = 0.5 * sweep * (1.9 * (2.3 * 2.3 + 2.3 * 1.6 + 1.6 * 1.6) / 3.0 - 1.9 * 1.1 * 1.1);
+    const BRep torus_sector = brep_sweep::revolve(brep_sweep::face({
+        brep_sweep::arc(Point(2.2, 0, -0.65), Point(2.85, 0, 0), Point(2.2, 0, 0.65)),
+        Curve::line(Point(2.2, 0, 0.65), Point(2.2, 0, -0.65))
+    }), Point(0, 0, 0), Vector(0, 0, 1), sweep);
+    const double torus_ref = sweep * (2.2 * 0.5 * Tolerance::PI * 0.65 * 0.65 + 2.0 * 0.65 * 0.65 * 0.65 / 3.0);
+    const Xform pose = Xform::translation(17.3, -29.1, 41.7) * Xform::rotation(Vector(2, -1, 3), 0.83);
+    const Xform mirror = pose * Xform::scale_xyz(-1.0, 1.0, 1.0);
+    for (const auto& [base, ref, expect_kind] : {
+        std::tuple{cone_sector, cone_ref, Surface::Kind::Cone},
+        std::tuple{torus_sector, torus_ref, Surface::Kind::Torus}
+    }) {
+        MINI_CHECK(brep_check::check(base).valid());
+        MINI_CHECK(std::abs(brep_check::solid_volume(base) - ref) < 1e-11);
+        MINI_CHECK(std::abs(brep_check::solid_volume(base) - brep_measure::volume(base, 1e-10)) < 1e-10);
+        const BRep posed = base.transformed(pose);
+        MINI_CHECK(brep_check::check(posed).valid());
+        MINI_CHECK(std::abs(brep_check::solid_volume(posed) - ref) < 1e-11);
+        BRep left = base.transformed(mirror);
+        for (BRepSolid& s : left.m_solids)
+            for (BRepRef& sh : s.shells)
+                sh.orientation = brep_reverse(sh.orientation);
+        bool saw_left_analytic = false;
+        for (const Surface& s : left.m_surfaces)
+            if (s.kind() == expect_kind)
+                saw_left_analytic = saw_left_analytic || !s.right_handed();
+        MINI_CHECK(saw_left_analytic);
+        MINI_CHECK(brep_check::check(left).valid());
+        MINI_CHECK(std::abs(brep_check::solid_volume(left) - ref) < 1e-11);
+    }
 }

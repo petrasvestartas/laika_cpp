@@ -1,12 +1,16 @@
+#include "bop.h"
+#include "brep_check.h"
 #include "brep_classify.h"
 #include "brep_assemble.h"
 #include "tolerance.h"
 #include "brep_measure.h"
 #include "brep_measure_polynomial.h"
 #include "brep_measure_plane.h"
+#include "brep_sweep.h"
 #include "file_step.h"
 #include "mini_test.h"
 #include "xform.h"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -515,6 +519,56 @@ MINI_TEST("BRep Native Measure", "Loop Open In UV Is Closed Along The Gap") {
     MINI_CHECK(std::abs(measured.value - 24) <= 24e-10);
 }
 
+MINI_TEST("BRep Native Measure", "Internal Slit Bounds Nothing") {
+    BRep box = BRep::create_box(2, 3, 4);
+    const int surface = box.m_faces[0].surface_index;
+    const Surface plane = box.m_surfaces[surface];
+    const auto u = plane.domain(0), v = plane.domain(1);
+    const auto at = [&](double s, double t) { return Point(u.first + s * (u.second - u.first), v.first + t * (v.second - v.first), 0); };
+    const std::vector<Point> uv = {at(0.25, 0.25), at(0.25, 0.75), at(0.75, 0.75)};
+    std::vector<Point> points;
+    for (const Point& p : uv)
+        points.push_back(plane.point_at(p[0], p[1]));
+    const int slit = box.add_edge(box.add_curve_3d(Curve(NurbsCurve::create(false, 2, points))), box.add_vertex(points[0]), box.add_vertex(points[2]));
+    box.add_pcurve(slit, surface, box.add_curve_2d(Curve2d(NurbsCurve::create(false, 2, uv))));
+    box.add_pcurve(slit, box.m_faces[1].surface_index, box.add_curve_2d(Curve2d(NurbsCurve::create(false, 2, uv))));
+    box.m_faces[0].wires.push_back({box.add_wire({{slit, BRepOrientation::Internal}}), BRepOrientation::Forward});
+    const brep_measure::Volume measured = brep_measure::volume_closure(box, 1e-10);
+    MINI_CHECK(box.is_solid() && std::abs(measured.value - 24) <= 24e-10 && measured.closure_error <= 24e-10);
+}
+
+MINI_TEST("BRep Native Measure", "Loose Face Is Closed To Its Edges") {
+    const BRep box = BRep::create_box(2, 3, 4);
+    const Point centre = box.m_vertices[0].point + (box.m_vertices[6].point - box.m_vertices[0].point) * 0.5;
+    for (int face = 0; face < 6; ++face) {
+        BRep loose = box;
+        Surface& plane = loose.m_surfaces[loose.m_faces[face].surface_index];
+        const auto u = plane.domain(0), v = plane.domain(1);
+        const Vector out = (plane.point_at(0.5 * (u.first + u.second), 0.5 * (v.first + v.second)) - centre) * 0.02;
+        plane.transform(Xform::translation(out[0], out[1], out[2]));
+        MINI_CHECK(std::abs(brep_measure::volume(loose, 1e-10) - 24 * 1.01) <= 24e-10);
+    }
+}
+
+MINI_TEST("BRep Native Measure", "Short Arc Crossing A Bound Right At Its Start") {
+    // a ring sector 1e-4 rad wide, the bottom arcs' pcurves bulging 1e-8 over their cylinders' lower bound, which they cross 5e-13 rad from the start
+    BRep sector = brep_sweep::revolve(brep_sweep::face(brep_sweep::polygon({Point(1, 0, 0), Point(2, 0, 0), Point(2, 0, 1), Point(1, 0, 1)})), Point(0, 0, 0), Vector(0, 0, 1), 1e-4);
+    int altered = 0;
+    for (const auto& edge : sector.m_edges)
+        for (const auto& use : edge.pcurves) {
+            const auto [first, last] = sector.m_curves_2d[use.curve_2d_index].domain();
+            const Point a = sector.m_curves_2d[use.curve_2d_index].point_at(first), b = sector.m_curves_2d[use.curve_2d_index].point_at(last);
+            if (sector.m_surfaces[use.surface_index].kind() != Surface::Kind::Cylinder || a[1] != 0.0 || b[1] != 0.0)
+                continue;
+            NurbsCurve bulge = NurbsCurve::create(false, 2, {Point(a[0], -2e-16, 0), Point(0.5 * (a[0] + b[0]), 2e-8, 0), Point(b[0], 0, 0)});
+            bulge.set_domain(first, last);
+            sector.m_curves_2d[use.curve_2d_index] = Curve2d(bulge);
+            altered++;
+        }
+    MINI_CHECK(altered == 2);
+    MINI_CHECK(std::abs(sector.volume_exact() - 1.5e-4) < 1.5e-11);
+}
+
 MINI_TEST("BRep Native Measure", "Volume Closure") {
     BRep shape = BRep::create_box(2, 3, 4);
     const brep_measure::Volume closed = brep_measure::volume_closure(shape, 1e-10);
@@ -534,6 +588,49 @@ MINI_TEST("BRep Native Measure", "Volume Closure") {
     const brep_measure::Volume moved = brep_measure::volume_closure(rotated, 1e-10);
     MINI_CHECK(measured.closure_error > 1e-3 && std::abs(measured.closure_error - moved.closure_error) <= measured.closure_error * 1e-9);
     MINI_CHECK(std::abs(measured.value - moved.value) <= 24e-10);
+}
+
+MINI_TEST("BRep Native Measure", "Closure Without The Volume") {
+    // The closure error alone is that of volume_closure, to the bit, whichever edges are given: of a box whose first face stands off its
+    // edges, and of a sphere, a cylinder and a torus turned off the axes. Where an edge has no pcurve on a face both throw.
+    BRep leaky = BRep::create_box(2, 3, 4);
+    const NurbsSurface original = leaky.m_surfaces[0].nurbs();
+    const auto u = original.domain(0), v = original.domain(1);
+    NurbsSurface lifted(3, false, 2, 2, 2, 2);
+    lifted.m_nurbsknot[0] = {u.first, u.second};
+    lifted.m_nurbsknot[1] = {v.first, v.second};
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j)
+            MINI_CHECK(lifted.set_cv(i, j, original.point_at(i ? u.second : u.first, j ? v.second : v.first) + Vector(.03, .02, .05) * (i * j)));
+    leaky.m_surfaces[0] = lifted;
+    const Xform turned = Xform::translation(7, -3, 2) * Xform::rotation({1, 2, 3}, .73);
+    for (const BRep& shape : {leaky, BRep::create_sphere(2).transformed(turned), BRep::create_cylinder(1, 3).transformed(turned), BRep::create_torus(3, 1).transformed(turned)})
+        for (bool all : {false, true}) {
+            const std::vector<bool> given(shape.edge_count(), all);
+            const double alone = brep_measure::closure(shape, given), with = brep_measure::volume_closure(shape, 1e-3, given).closure_error;
+            MINI_CHECK(alone == with && std::signbit(alone) == std::signbit(with));
+            MINI_CHECK(brep_measure::solid_volume(shape, 0, 1e-3) == brep_measure::solid_volume_closure(shape, 0, 1e-3).value);
+        }
+    MINI_CHECK(brep_measure::closure(leaky) > 1e-3);
+    // A coarse volume answers where it stands well clear of nothing; two layers of one face, as thin as nothing, are weighed in full.
+    bool rough = false;
+    const double coarse = brep_measure::solid_volume(leaky, 0, 1e-2, &rough), fine = brep_measure::solid_volume(leaky, 0, 1e-2);
+    MINI_CHECK(rough && std::abs(coarse - fine) <= 1e-6 * fine);
+    BRep layers = BRep::create_box(1, 1, 1e-9);
+    MINI_CHECK(!(brep_measure::solid_volume(layers, 0, 1e-2, &rough) != brep_measure::solid_volume(layers, 0, 1e-2)) && !rough);
+    BRep bare = BRep::create_box(1, 1, 1);
+    bare.m_edges[0].pcurves.clear();
+    bool both = false;
+    try {
+        brep_measure::closure(bare);
+    } catch (const std::exception&) {
+        try {
+            brep_measure::volume_closure(bare, 1e-3);
+        } catch (const std::exception&) {
+            both = true;
+        }
+    }
+    MINI_CHECK(both);
 }
 
 namespace laika_cpp {
@@ -668,4 +765,35 @@ MINI_TEST("BRep Native Measure", "Faces Area And Volume Share") {
         volume += part[1];
     }
     MINI_CHECK(parts.size() == 3 && std::abs(volume - pi * 9.0) < 1e-6 && std::abs(area - (2.0 * pi * 2.25 + 2.0 * pi * 1.5 * 4.0)) < 0.6);
+}
+
+MINI_TEST("BRep Measure", "Face Swallowed By A Vertex") {
+    // A box whose corner is cut off, and the same without the triangle of the cut, its corners one vertex that reaches over them all: the body passes for closed and keeps its volume, but the vertex covers the triangle.
+    const double leg = 0.3, area = std::sqrt(3.0) / 2 * leg * leg;
+    const BRep half = BRep::create_box(40, 40, 40).transformed(Xform::rotation_z(45, true) * Xform::rotation_y(std::atan(std::sqrt(2.0))) * Xform::translation(0, 0, 20 + (6 - leg) / std::sqrt(3.0)));
+    const BRep cut = bop::apply(BRep::create_box(4, 4, 4), half, bop::Operation::Difference);
+    const auto widest = [](const BRep& b) { return std::ranges::max(brep_measure::vertex_gaps(b)); };
+    MINI_CHECK(cut.face_count() == 7 && widest(cut) < 1e-12);
+    BRep body = cut;
+    const auto triangle = std::find_if(body.m_faces.begin(), body.m_faces.end(), [&](const BRepFace& f) { return body.m_wires[f.wires[0].index].edges.size() == 3; });
+    std::vector<int> edges, corners;
+    for (const BRepRef& use : body.m_wires[triangle->wires[0].index].edges) {
+        edges.push_back(use.index);
+        corners.push_back(use.orientation == BRepOrientation::Reversed ? body.m_edges[use.index].end_vertex : body.m_edges[use.index].start_vertex);
+    }
+    std::erase_if(body.m_shells[0].faces, [&](const BRepRef& f) { return f.index == triangle - body.m_faces.begin(); });
+    for (const BRepRef& face : body.m_shells[0].faces)
+        for (const BRepRef& wire : body.m_faces[face.index].wires)
+            std::erase_if(body.m_wires[wire.index].edges, [&](const BRepRef& use) { return std::find(edges.begin(), edges.end(), use.index) != edges.end(); });
+    for (BRepEdge& edge : body.m_edges)
+        for (int* v : {&edge.start_vertex, &edge.end_vertex})
+            if (std::find(corners.begin(), corners.end(), *v) != corners.end())
+                *v = corners[0];
+    Point mean(0, 0, 0);
+    for (int v : corners)
+        mean += (body.m_vertices[v].point - Point(0, 0, 0)) / 3.0;
+    body.m_vertices[corners[0]].point = mean;
+    body.m_vertices[corners[0]].tolerance = leg;
+    MINI_CHECK(brep_check::check(body).valid() && std::abs(body.volume_exact() - cut.volume_exact()) < 1e-9);
+    MINI_CHECK(std::abs(widest(body) - area) < 1e-9);
 }

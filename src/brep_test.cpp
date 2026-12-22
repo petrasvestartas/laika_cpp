@@ -1,8 +1,11 @@
 #include <iostream>
+#include "bop.h"
 #include "brep_assemble.h"
 #include "mini_test.h"
 #include "brep.h"
 #include "brep.pb.h"
+#include "brep_check.h"
+#include "brep_sweep.h"
 #include "file_step.h"
 #include "nurbssurface.h"
 #include "nurbscurve.h"
@@ -2117,6 +2120,174 @@ namespace laika_cpp {
         MINI_CHECK(std::abs(sector.volume() - ref) / ref < 0.01);
     }
 
+    MINI_TEST("BRep", "Face Meshes Loose Vertex") {
+        // using laika_cpp::BRep;
+        // using laika_cpp::Curve;
+        // using laika_cpp::Mesh;
+        // using laika_cpp::Point;
+
+        // A vertex far from where its edges end, inside its tolerance: the faces keep their trims.
+        BRep box = BRep::create_box(1.0, 1.0, 1.0);
+        BRepVertex& corner = box.m_vertices[0];
+        corner.point = Point(corner.point[0] * 1.2, corner.point[1] * 1.4, corner.point[2] * 1.6);
+        corner.tolerance = 0.5;
+
+        for (const Mesh& m : box.face_meshes())
+            MINI_CHECK(std::abs(m.area() - 1.0) < 1e-9);
+        MINI_CHECK(box.mesh().is_closed());
+
+        // One edge ends short of the others as well: the faces beside it close the gap to the vertex.
+        for (BRepEdge& e : box.m_edges) {
+            if (e.start_vertex != 0 && e.end_vertex != 0)
+                continue;
+            const auto shorten = [&](std::pair<double, double> d) {
+                const double cut = 0.1 * (d.second - d.first);
+                return e.start_vertex == 0 ? std::array<double, 2>{d.first + cut, d.second} : std::array<double, 2>{d.first, d.second - cut};
+            };
+            e.range = shorten(box.m_curves_3d[e.curve_3d_index].domain());
+            for (BRepCurveOnSurface& use : e.pcurves)
+                use.range = shorten(box.m_curves_2d[use.curve_2d_index].domain());
+            break;
+        }
+
+        double area = 0.0;
+        for (const Mesh& m : box.face_meshes())
+            area += m.area();
+        MINI_CHECK(area > 6.0 && area < 6.1 && box.mesh().is_closed());
+
+        // Two edges that run past each other inside their vertex's tolerance: the face turns at the crossing.
+        BRep sheet;
+        const int plane = sheet.add_surface(BRep::create_box(2.0, 2.0, 2.0).as_nurbs().m_surfaces[0]);
+        const NurbsSurface patch = sheet.m_surfaces[plane].nurbs();
+        const auto [u0, u1] = patch.domain(0);
+        const auto [v0, v1] = patch.domain(1);
+        const auto uv = [&](double x, double y) { return Point(u0 + (u1 - u0) * (0.25 + 0.5 * x), v0 + (v1 - v0) * (0.25 + 0.5 * y), 0.0); };
+        const auto at = [&](const Point& q) { return patch.point_at(q[0], q[1]); };
+        const std::array<Point, 4> vertices = {uv(0, 0), uv(1.03, -0.03), uv(1, 1), uv(0, 1)};
+        const std::array<std::array<Point, 2>, 4> lines = {{{uv(0, 0), uv(1.02, 0)}, {uv(1, -0.02), uv(1, 1)}, {uv(1, 1), uv(0, 1)}, {uv(0, 1), uv(0, 0)}}};
+        std::vector<BRepRef> wire;
+
+        for (const Point& v : vertices)
+            sheet.add_vertex(at(v), 0.05);
+        for (int k = 0; k < 4; ++k) {
+            const int edge = sheet.add_edge(sheet.add_curve_3d(Curve::line(at(lines[k][0]), at(lines[k][1]))), k, (k + 1) % 4, 1e-7);
+            sheet.add_pcurve(edge, plane, sheet.add_curve_2d(Curve2d::line(lines[k][0][0], lines[k][0][1], lines[k][1][0], lines[k][1][1])));
+            wire.push_back({edge, BRepOrientation::Forward});
+        }
+        sheet.add_face(plane, {{sheet.add_wire(wire), BRepOrientation::Forward}});
+
+        MINI_CHECK(std::abs(sheet.face_meshes()[0].area() - 1.0) < 1e-3);
+
+        const int bridge = sheet.add_edge(-1, 1, 1, 1e-7);
+        sheet.m_edges[bridge].degenerated = true;
+        sheet.add_pcurve(bridge, plane, sheet.add_curve_2d(Curve2d::line(lines[0][1][0], lines[0][1][1], lines[1][0][0], lines[1][0][1])));
+        wire.insert(wire.begin() + 1, {bridge, BRepOrientation::Forward});
+        sheet.m_wires[0].edges = wire;
+        MINI_CHECK(std::abs(sheet.face_meshes()[0].area() - 1.0) < 1e-3);
+    }
+
+    MINI_TEST("BRep", "Face Meshes Loose Edge") {
+        // using laika_cpp::BRep;
+        // using laika_cpp::Curve2d;
+        // using laika_cpp::Mesh;
+        // using laika_cpp::NurbsCurve;
+        // using laika_cpp::NurbsSurface;
+
+        // An edge that runs to and fro beside its straight pcurve on a curved face, inside its tolerance: the closest points
+        // of its samples fold back along the pcurve, their parameters do not.
+        std::vector<Point> flat, bumped;
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) {
+                flat.push_back(Point(1.5 * i - 1.0, 1.5 * j - 1.5, 0.0));
+                bumped.push_back(Point(1.5 * i - 1.0, 1.5 * j - 1.5, i == 1 && j == 1 ? 0.2 : 0.0));
+            }
+        BRep b;
+        const std::array<int, 2> surfaces = {b.add_surface(NurbsSurface::create(false, false, 2, 2, 3, 3, flat)), b.add_surface(NurbsSurface::create(false, false, 2, 2, 3, 3, bumped))};
+        const NurbsSurface surface = b.m_surfaces[surfaces[1]].nurbs();
+        const auto uv = [&](const Point& p) {
+            const auto [u0, u1] = surface.domain(0);
+            const auto [v0, v1] = surface.domain(1);
+            return Point(u0 + (u1 - u0) * (p[0] + 1.0) / 3.0, v0 + (v1 - v0) * (p[1] + 1.5) / 3.0, 0.0);
+        };
+        const std::vector<Point> wave = {Point(0, 0, 0), Point(1.5, 0.6, 0), Point(-0.5, -0.6, 0), Point(1, 0, 0)};
+        const std::vector<Point> corners = {Point(0, 0, 0), Point(1, 0, 0), Point(1, 1, 0), Point(0, 1, 0), Point(0, -1, 0), Point(1, -1, 0)};
+        for (const Point& p : corners)
+            b.add_vertex(p, 0.2);
+        const int shared = b.add_edge(b.add_curve_3d(NurbsCurve::create(false, 3, wave)), 0, 1, 0.5);
+        const std::vector<Point> wave_uv = {uv(wave[0]), uv(wave[1]), uv(wave[2]), uv(wave[3])};
+        b.add_pcurve(shared, surfaces[0], b.add_curve_2d(Curve2d(NurbsCurve::create(false, 3, wave_uv))));
+        b.add_pcurve(shared, surfaces[1], b.add_curve_2d(Curve2d::line(uv(wave[0])[0], uv(wave[0])[1], uv(wave[3])[0], uv(wave[3])[1])));
+        const std::array<std::array<int, 4>, 2> rings = {{{1, 2, 3, 0}, {0, 4, 5, 1}}};
+        for (int f = 0; f < 2; ++f) {
+            std::vector<BRepRef> wire = {{shared, f ? BRepOrientation::Reversed : BRepOrientation::Forward}};
+            for (int k = 0; k < 3; ++k) {
+                const Point &p = corners[rings[f][k]], &q = corners[rings[f][k + 1]];
+                wire.push_back({b.add_edge(b.add_curve_3d(Curve::line(p, q)), rings[f][k], rings[f][k + 1], 0.2), BRepOrientation::Forward});
+                b.add_pcurve(wire.back().index, surfaces[f], b.add_curve_2d(Curve2d::line(uv(p)[0], uv(p)[1], uv(q)[0], uv(q)[1])));
+            }
+            b.add_face(surfaces[f], {{b.add_wire(wire), BRepOrientation::Forward}});
+        }
+
+        const std::vector<Mesh> meshes = b.face_meshes();
+        MINI_CHECK(std::abs(meshes[0].area() - 1.0) < 1e-2);
+        MINI_CHECK(std::abs(meshes[1].area() - 1.0) < 0.25);
+    }
+
+    MINI_TEST("BRep", "Face Meshes Degenerated Bridge") {
+        // A degenerated edge bridging a loose-vertex gap on one face keeps that face's surface trim while the face across
+        // the gap caps its chord to the bridge.
+        BRep b;
+        const int s0 = b.add_surface(NurbsSurface::create(false, false, 2, 1, 3, 2, {
+            Point(0, 0, 0), Point(0, 1, 0), Point(0.5, -0.4, 0), Point(0.5, 1, 0), Point(1, 0, 0), Point(1, 1, 0)}));
+        const int s1 = b.add_surface(NurbsSurface::create(false, false, 1, 1, 2, 2, {
+            Point(0, 0, -1), Point(0, 0, 0), Point(1, 0, -1), Point(1, 0, 0)}));
+        const NurbsSurface &top = b.m_surfaces[s0].nurbs(), &wall = b.m_surfaces[s1].nurbs();
+        const auto [u0, u1] = top.domain(0);
+        const auto [v0, v1] = top.domain(1);
+        const auto [w0, w1] = wall.domain(0);
+        const auto [z0, z1] = wall.domain(1);
+        const double uc = u0 + 0.6 * (u1 - u0), wc = w0 + 0.6 * (w1 - w0);
+        const std::array<Point, 6> pts = {Point(0, 0, 0), Point(1, 0, 0), Point(1, 1, 0), Point(0, 1, 0), Point(0, 0, -1), Point(1, 0, -1)};
+        for (size_t i = 0; i < pts.size(); ++i)
+            b.add_vertex(pts[i], i == 0 ? 0.7 : 1e-7);
+
+        const int deg = b.add_edge(-1, 0, 0, 1e-7);
+        b.m_edges[deg].degenerated = true;
+        b.add_pcurve(deg, s0, b.add_curve_2d(Curve2d::line(u0, v0, uc, v0)));
+
+        const int shared = b.add_edge(b.add_curve_3d(Curve::line(top.point_at(uc, v0), pts[1])), 0, 1, 0.1);
+        b.add_pcurve(shared, s0, b.add_curve_2d(Curve2d::line(uc, v0, u1, v0)));
+        b.add_pcurve(shared, s1, b.add_curve_2d(Curve2d::line(wc, z1, w1, z1)));
+
+        const auto side = [&](int srf, int va, int vb, double a0, double b0, double a1, double b1) {
+            const int e = b.add_edge(b.add_curve_3d(Curve::line(pts[va], pts[vb])), va, vb, 1e-7);
+            b.add_pcurve(e, srf, b.add_curve_2d(Curve2d::line(a0, b0, a1, b1)));
+            return BRepRef{e, BRepOrientation::Forward};
+        };
+        b.add_face(s0, {{b.add_wire({{deg, BRepOrientation::Forward}, {shared, BRepOrientation::Forward},
+            side(s0, 1, 2, u1, v0, u1, v1), side(s0, 2, 3, u1, v1, u0, v1), side(s0, 3, 0, u0, v1, u0, v0)}), BRepOrientation::Forward}});
+        b.add_face(s1, {{b.add_wire({side(s1, 0, 4, w0, z1, w0, z0), side(s1, 4, 5, w0, z0, w1, z0),
+            side(s1, 5, 1, w1, z0, w1, z1), {shared, BRepOrientation::Reversed}}), BRepOrientation::Forward}});
+
+        const std::vector<Mesh> meshes = b.face_meshes();
+        MINI_CHECK(std::abs(meshes[0].area() - 17.0 / 15.0) < 5e-3);
+        const auto [vs, fs] = b.mesh().to_vertices_and_faces();
+        std::map<std::array<double, 3>, size_t> id;
+        for (const Point& p : vs)
+            id.emplace(std::array<double, 3>{p[0], p[1], p[2]}, id.size());
+        std::set<std::pair<size_t, size_t>> he;
+        for (const auto& f : fs)
+            for (size_t k = 0; k < f.size(); ++k)
+                he.insert({id[{vs[f[k]][0], vs[f[k]][1], vs[f[k]][2]}], id[{vs[f[(k + 1) % f.size()]][0], vs[f[(k + 1) % f.size()]][1], vs[f[(k + 1) % f.size()]][2]}]});
+        int open_seam = 0;
+        for (const auto& [u, v] : he)
+            if (!he.count({v, u}))
+                for (const Point& p : vs)
+                    if (id[{p[0], p[1], p[2]}] == u && p[1] < -1e-6)
+                        ++open_seam;
+        MINI_CHECK(open_seam == 0);
+    }
+
     MINI_TEST("BRep", "Face Polylines Box") {
         // using laika_cpp::BRep;
         // using laika_cpp::Polyline;
@@ -2494,6 +2665,23 @@ namespace laika_cpp {
         MINI_CHECK(std::abs(restored.volume_exact() - 8.0) < 1e-9);
     }
 
+    MINI_TEST("BRep", "As NURBS Keeps A Narrow Rise Of An Edge On A Plane") {
+        // A plane face under a cubic that rises 2.2e-5 over 0.27 % or 16 % of its edge: read through as_nurbs, its pcurve rises with the edge.
+        for (double width : {0.0005, 0.03}) {
+            NurbsCurve top = NurbsCurve::create(false, 3, {Point(5, 0, 0), Point(5, 6, 0), Point(-5, 6, 0), Point(-5, 0, 0)});
+            top.set_domain(0, 1);
+            for (int k = -2; k <= 2; ++k)
+                top.insert_nurbsknot(0.6 + width * k, 1);
+            top.set_cv(4, top.get_cv(4) + Vector(0, 3.3e-5, 0));
+            top.trim(0.15, 0.9);
+            const Point a = top.point_at_start(), b = top.point_at_end(), c(b[0], 0.5, 0), d(a[0], 0.5, 0);
+            const BRep face = brep_sweep::face({Curve(top), Curve::line(b, c), Curve::line(c, d), Curve::line(d, a)}), plain = face.as_nurbs();
+            MINI_CHECK(plain.is_nurbs() && brep_check::check(plain).valid());
+            for (int e = 0; e < plain.edge_count(); ++e)
+                MINI_CHECK(brep_check::deviation(plain, e, 4096) < 1e-9);
+        }
+    }
+
     MINI_TEST("BRep", "Analytic Primitives") {
         const double pi = 3.14159265358979323846;
         const std::vector<std::pair<BRep, double>> solids = {{BRep::create_box(2, 3, 4), 24.0}, {BRep::create_cylinder(1.5, 4), pi * 9.0}, {BRep::create_cone(1.5, 4), pi * 3.0},
@@ -2564,6 +2752,115 @@ namespace laika_cpp {
         MINI_CHECK(plain.is_nurbs() && plain.is_valid() && plain.is_solid() && gap(plain, true) < 1e-12 && std::abs(plain.volume_exact() - pi * 9.0) < 1e-8);
         MINI_CHECK(std::abs(shared.transformed(move).volume_exact() - 8.0 * pi * 9.0) < 1e-7);
         MINI_CHECK(shared.point_at(0, 0.5 * pi, 1.0).distance(Point(0, 1.5, 1)) < 1e-12 && shared.normal_at(0, 0.5 * pi, 1.0).dot(Vector(0, 1, 0)) > 1.0 - 1e-12);
+        // An arc of 1e-4 that starts 5e-9 outside its cylinder's window: the knot line it crosses there is no second start of its pcurve.
+        BRep arc;
+        const Curve ellipse = Curve::ellipse(Point(0, 0, 0), Vector(1, 0, 1e4), Vector(0, 1, 0), std::hypot(1.0, 1e4), 1.0, 0.5 * pi - 5e-5, 0.5 * pi + 5e-5);
+        const int edge = arc.add_edge(arc.add_curve_3d(ellipse), arc.add_vertex(ellipse.point_at(ellipse.domain().first)), arc.add_vertex(ellipse.point_at(ellipse.domain().second)));
+        arc.add_pcurve(edge, arc.add_surface(Surface::cylinder(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 1.0, {1.0, 2.5, -0.5, 0.5})),
+            arc.add_curve_2d(Curve2d::line(ellipse.domain().first, 0.5 + 5e-9, ellipse.domain().second, -0.5)));
+        MINI_CHECK(gap(arc.as_nurbs(), true) < 1e-7);
+        // A cone cut beside its axis: its hyperbolas run unevenly in the parameter of their NURBS, and their pcurves with them.
+        const BRep beside = bop::apply(BRep::create_cone(1.5, 4), BRep::create_box(2, 4, 10).transformed(Xform::translation(1.5, 0, 0)), bop::Operation::Intersection);
+        MINI_CHECK(beside.is_solid() && std::any_of(beside.m_curves_3d.begin(), beside.m_curves_3d.end(), [](const Curve& c) { return c.kind() == Curve::Kind::Hyperbola; }));
+        MINI_CHECK(gap(beside.as_nurbs(), true) < 1e-7);
+
+        BRep tol_solid = BRep::create_cylinder(2.0, 5.0);
+        for (BRepVertex& v : tol_solid.m_vertices) v.tolerance = 5e-4;
+        for (BRepEdge& e : tol_solid.m_edges) e.tolerance = 5e-4;
+        for (BRepFace& f : tol_solid.m_faces) f.tolerance = 5e-4;
+        for (double s : {1e-3, 1e3}) {
+            const BRep scaled = tol_solid.transformed(Xform::scale_xyz(s, s, s));
+            MINI_CHECK(scaled.is_valid() && scaled.is_solid());
+            MINI_CHECK(std::abs(scaled.m_edges[0].tolerance - 5e-4 * s) < 1e-15 * s);
+            MINI_CHECK(std::abs(scaled.volume_exact() / (s * s * s) - pi * 20.0) < 1e-6);
+        }
+    }
+
+    MINI_TEST("BRep", "Pcurve Of A Hyperbola On Its Plane") {
+        // Point by point at the parameter of the curve, as a line's, a circle's and an ellipse's are.
+        const Surface plane = Surface::plane(Point(1, 2, 3), Vector(1, 0, 0), Vector(0, 1, 0));
+        const Curve hyperbola = Curve::hyperbola(Point(1, 5, 7), Vector(0, 0.6, 0.8), Vector(0, -0.8, 0.6), 2, 1.5, -1, 2);
+        const Curve2d pcurve = plane_pcurve(plane, hyperbola);
+        for (double t : {-1.0, -0.3, 0.4, 1.1, 2.0}) {
+            const Point uv = pcurve.point_at(t);
+            MINI_CHECK(plane.point_at(uv[0], uv[1]).distance(hyperbola.point_at(t)) < 1e-13);
+        }
+    }
+
+    MINI_TEST("BRep", "Short Arc From A Quarter Turn As Nurbs") {
+        // An arc of 2e-7 rad that starts the rounding of its angle before a quarter turn, as a cut beside a seam leaves it: the knot line crossed there cuts off no piece.
+        const double start = 0.5 * Tolerance::PI - 1e-15, end = start + 2e-7;
+        const Curve arc = Curve::circle(Point(0, 0, 0.5), Vector(1, 0, 0), Vector(0, 1, 0), 10, start, end);
+        BRep b;
+        const int surface = b.add_surface(Surface::cylinder(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 10));
+        const int edge = b.add_edge(b.add_curve_3d(arc), b.add_vertex(arc.point_at(start)), b.add_vertex(arc.point_at(end)));
+        b.add_pcurve(edge, surface, b.add_curve_2d(Curve2d::line(start, 0.5, end, 0.5)));
+        const BRep n = b.as_nurbs();
+        const Curve& world = n.m_curves_3d[n.m_edges[0].curve_3d_index];
+        const Curve2d& pcurve = n.m_curves_2d[n.m_edges[0].pcurves[0].curve_2d_index];
+        double worst = 0.0;
+        for (int i = 0; i <= 20; ++i) {
+            const double t = world.domain().first + (world.domain().second - world.domain().first) * i / 20;
+            const Point uv = pcurve.point_at(t);
+            worst = std::max(worst, n.m_surfaces[0].point_at(uv[0], uv[1]).distance(world.point_at(t)));
+        }
+        MINI_CHECK(worst < 1e-12);
+    }
+
+    MINI_TEST("BRep", "Circle Beside A Pole As Nurbs") {
+        // A circle 5e-6 beside the pole of a sphere runs half a turn about it within 1e-6 of its range: the steps of its pcurve are halved on there.
+        const double right = 0.5 * Tolerance::PI;
+        const Surface ball = Surface::sphere(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 12.5);
+        const Curve circle = Curve::circle(Point(-5e-6, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1), std::sqrt(12.5 * 12.5 - 25e-12), 0.5 * right, 1.5 * right);
+        BRep b;
+        const int surface = b.add_surface(ball);
+        const int edge = b.add_edge(b.add_curve_3d(circle), b.add_vertex(circle.point_at(0.5 * right)), b.add_vertex(circle.point_at(1.5 * right)));
+        double deviation = 0.0;
+        b.add_pcurve(edge, surface, b.add_curve_2d(true_pcurve(ball, circle, [&](double t) { const auto [u, v] = ball.closest_parameters(circle.point_at(t)); return Point(u, v, 0); }, deviation)));
+        const BRep n = b.as_nurbs();
+        double worst = 0.0;
+        for (const BRep* body : std::array<const BRep*, 2>{&b, &n}) {
+            const Curve& world = body->m_curves_3d[body->m_edges[0].curve_3d_index];
+            const Curve2d& pcurve = body->m_curves_2d[body->m_edges[0].pcurves[0].curve_2d_index];
+            const auto [t0, t1] = world.domain();
+            for (double reach = 0.5 * (t1 - t0); reach > 1e-9; reach *= 0.7)
+                for (double t : {0.5 * (t0 + t1) - reach, 0.5 * (t0 + t1) + reach}) {
+                    const Point uv = pcurve.point_at(t);
+                    worst = std::max(worst, body->m_surfaces[0].point_at(uv[0], uv[1]).distance(world.point_at(t)));
+                }
+        }
+        MINI_CHECK(worst < 1e-7);
+    }
+
+    MINI_TEST("BRep", "Thin Torus Band Sharing Closed Edge With Reversed Cylinder Grid") {
+        const double pi = Tolerance::PI, two_pi = 2.0 * pi, R = 32.55, r = 0.3;
+        const double v0 = -pi + 0.024, v1 = -0.5 * pi - 0.024;
+        const double r0 = R + r * std::cos(v0), x0 = -r * std::sin(v0), r1 = R + r * std::cos(v1), x1 = -r * std::sin(v1);
+        BRep b;
+        const Surface cyl = Surface::cylinder(Point(x0, 0, 0), Vector(1, 0, 0), Vector(0, 0, 1), r0, {0.0, two_pi, -3.0, 0.0});
+        const Surface tor = Surface::torus(Point(0, 0, 0), Vector(-1, 0, 0), Vector(0, 0, 1), R, r, {0.0, two_pi, -pi, -0.5 * pi});
+        const int s_cyl = b.add_surface(cyl), s_tor = b.add_surface(tor);
+        const int vb = b.add_vertex(cyl.point_at(two_pi, -3.0)), vm = b.add_vertex(tor.point_at(0.0, v0)), vt = b.add_vertex(tor.point_at(0.0, v1));
+        const int e_bot = b.add_edge(b.add_curve_3d(Curve::circle(Point(x0 - 3.0, 0, 0), Vector(0, 0, 1), Vector(0, 1, 0), r0, 0.0, two_pi)), vb, vb);
+        const int e_cs = b.add_edge(b.add_curve_3d(Curve::line(cyl.point_at(two_pi, -3.0), cyl.point_at(two_pi, 0.0))), vb, vm);
+        const int e_mid = b.add_edge(b.add_curve_3d(Curve::circle(Point(x0, 0, 0), Vector(0, 0, 1), Vector(0, 1, 0), r0, 0.0, two_pi)), vm, vm);
+        const int e_ts = b.add_edge(b.add_curve_3d(Curve::circle(Point(0, 0, R), Vector(0, 0, 1), Vector(-1, 0, 0), r, v0, v1)), vm, vt);
+        const int e_top = b.add_edge(b.add_curve_3d(Curve::circle(Point(x1, 0, 0), Vector(0, 0, 1), Vector(0, 1, 0), r1, 0.0, two_pi)), vt, vt);
+        b.add_pcurve(e_bot, s_cyl, b.add_curve_2d(Curve2d::line(two_pi, -3.0, 0.0, -3.0)));
+        b.add_pcurve(e_cs, s_cyl, b.add_curve_2d(Curve2d::line(two_pi, -3.0, two_pi, 0.0)), b.add_curve_2d(Curve2d::line(0.0, -3.0, 0.0, 0.0)));
+        b.add_pcurve(e_mid, s_cyl, b.add_curve_2d(Curve2d::line(two_pi, 0.0, 0.0, 0.0)));
+        b.add_pcurve(e_mid, s_tor, b.add_curve_2d(Curve2d::line(0.0, v0, two_pi, v0)));
+        b.add_pcurve(e_ts, s_tor, b.add_curve_2d(Curve2d::line(two_pi, v0, two_pi, v1)), b.add_curve_2d(Curve2d::line(0.0, v0, 0.0, v1)), {0.0, v1 - v0}, {0.0, v1 - v0});
+        b.add_pcurve(e_top, s_tor, b.add_curve_2d(Curve2d::line(0.0, v1, two_pi, v1)));
+        const int f_cyl = b.add_face(s_cyl, {{b.add_wire({{e_cs, BRepOrientation::Forward}, {e_mid, BRepOrientation::Forward}, {e_cs, BRepOrientation::Reversed}, {e_bot, BRepOrientation::Reversed}}), BRepOrientation::Forward}});
+        const int f_tor = b.add_face(s_tor, {{b.add_wire({{e_mid, BRepOrientation::Forward}, {e_ts, BRepOrientation::Forward}, {e_top, BRepOrientation::Reversed}, {e_ts, BRepOrientation::Reversed}}), BRepOrientation::Forward}});
+        b.add_shell({{f_cyl, BRepOrientation::Forward}, {f_tor, BRepOrientation::Forward}});
+        b.update_tolerances();
+        MINI_CHECK(b.is_valid());
+        const double exact_area = two_pi * r * (R * (v1 - v0) + r * (std::sin(v1) - std::sin(v0)));
+        const std::vector<Mesh> fm = b.face_meshes();
+        MINI_CHECK(fm.size() == 2 && !fm[1].face.empty() && fm[1].face.size() < 8000);
+        MINI_CHECK(std::abs(fm[1].area() - exact_area) < 0.2 * exact_area);
     }
 
 } // namespace laika_cpp

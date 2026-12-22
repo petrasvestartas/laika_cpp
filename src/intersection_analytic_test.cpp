@@ -1,5 +1,6 @@
 #include "intersection_analytic.h"
 #include "mini_test.h"
+#include <algorithm>
 #include <cmath>
 
 using namespace laika_cpp;
@@ -145,6 +146,9 @@ MINI_TEST("Intersection Analytic", "Plane Torus") {
     MINI_CHECK(kinds(two, {Shape::Circle, Shape::Circle}) && worst(across, t, two) < 1e-12);
     const Result top = surface_surface(surface(Kind::Plane, Point(0, 0, 1), Z), t, 1e-7);
     MINI_CHECK(kinds(top, {Shape::Circle}) && top.curves[0].tangent && std::abs(top.curves[0].curve.radius() - 3) < 1e-9);
+    const Surface grazing = surface(Kind::Plane, Point(0, 0, 1 - 1e-11), Z);
+    const Result within = surface_surface(grazing, t, 1e-7, 1e-10);
+    MINI_CHECK(kinds(surface_surface(grazing, t, 1e-7), {Shape::Circle, Shape::Circle}) && kinds(within, {Shape::Circle}) && within.curves[0].tangent);
     const Surface through = surface(Kind::Plane, Point(0, 0, 0), X);
     const Result tubes = surface_surface(through, t, 1e-7);
     MINI_CHECK(kinds(tubes, {Shape::Circle, Shape::Circle}) && worst(through, t, tubes) < 1e-12);
@@ -202,6 +206,41 @@ MINI_TEST("Intersection Analytic", "Coaxial") {
     MINI_CHECK(four.done && four.curves.size() == 2 && worst(sphere, torus, four) < 1e-8);
     const Result rim = surface_surface(surface(Kind::Cylinder, Point(0, 0, 0), Z, 1.5), torus, 1e-7);
     MINI_CHECK(kinds(rim, {Shape::Circle}) && rim.curves[0].tangent);
+}
+
+MINI_TEST("Intersection Analytic", "Grazing Coaxial Meridians") {
+    // IntAna_QuadQuadGeo: a meridian cut inside its radius splits into two circles once their chord half-width exceeds the tolerance, even when the normal overlap is far smaller.
+    const Surface torus = surface(Kind::Torus, Point(0, 0, 0), Point(0, 9e-15, 1), 3, 1);
+    const Result split = surface_surface(Surface::plane(Point(0, 500, 1 - 1e-12), Zv, Xv, {-10, 10, -510, -490}), torus, 1e-7);
+    MINI_CHECK(kinds(split, {Shape::Circle, Shape::Circle}) && !split.curves[0].tangent && !split.curves[1].tangent);
+    MINI_CHECK(std::abs(std::abs(split.curves[1].curve.radius() - split.curves[0].curve.radius()) - 2 * std::sqrt(2e-12)) < 1e-9);
+    const Result touch = surface_surface(surface(Kind::Plane, Point(0, 0, 1 - 1e-15), Z), torus, 1e-7);
+    MINI_CHECK(kinds(touch, {Shape::Circle}) && touch.curves[0].tangent);
+    const Result pair = surface_surface(torus, surface(Kind::Torus, Point(0, 0, 2 - 1e-11), Z, 3, 1), 1e-7);
+    MINI_CHECK(kinds(pair, {Shape::Circle, Shape::Circle}) && !pair.curves[0].tangent && !pair.curves[1].tangent);
+    const Result kiss = surface_surface(torus, surface(Kind::Torus, Point(0, 0, 2), Z, 3, 1), 1e-7);
+    MINI_CHECK(kinds(kiss, {Shape::Circle}) && kiss.curves[0].tangent);
+}
+
+MINI_TEST("Intersection Analytic", "Equal Tori Moved Across Their Axes") {
+    // Tori that part by d = 2 c across their parallel axes cross about their tubes where the plane half way between takes the one to the other, at an
+    // angle of about d / R, which no walk follows, and near the tops and bottoms of their tubes, within c^2 / (2 r) of the circles of the radius at
+    // the heights of the tops and bottoms about the point half way between the centres, whichever way the second axis points.
+    const Surface torus = surface(Kind::Torus, Point(0, 0, 0), Z, 43.5, 1.5);
+    for (const Point& axis : {Point(0, 0, 1), Point(0, 0, -1)}) {
+        const Surface moved = surface(Kind::Torus, Point(1e-5, 0, 0), axis, 43.5, 1.5);
+        const Result near = surface_surface(torus, moved, 1e-7);
+        MINI_CHECK(kinds(near, {Shape::Circle, Shape::Circle, Shape::Circle, Shape::Circle}) && within(near, 1e-8) && worst(torus, moved, near) < 1e-8);
+        for (size_t i = 0; i < near.curves.size(); ++i) {
+            const Curve& s = near.curves[i].curve;
+            const Point p = s.point_at(0.3);
+            MINI_CHECK(i < 2 ? std::abs(p[0] - 5e-6) < 1e-12 && std::abs(s.radius() - 1.5) < 1e-12 : std::abs(std::abs(p[2]) - 1.5) < 1e-12 && std::abs(s.radius() - 43.5) < 1e-12);
+        }
+    }
+    const Surface border = surface(Kind::Torus, Point(1e-3, 0, 0), Z, 43.5, 1.5);
+    const Result edge = surface_surface(torus, border, 1e-7);
+    MINI_CHECK(kinds(edge, {Shape::Circle, Shape::Circle, Shape::Circle, Shape::Circle}) && within(edge, 1e-7) && worst(torus, border, edge) <= 1e-7);
+    MINI_CHECK(!surface_surface(torus, surface(Kind::Torus, Point(1.2e-3, 0, 0), Z, 43.5, 1.5), 1e-7).done);
 }
 
 MINI_TEST("Intersection Analytic", "Quadric Pairs") {
@@ -300,6 +339,31 @@ MINI_TEST("Intersection Analytic", "Light Sections") {
     MINI_CHECK(kinds(ellipse, {Shape::Ellipse}) && within(ellipse, 1e-8) && heaviest(ellipse) <= 40);
 }
 
+MINI_TEST("Intersection Analytic", "Torus Loop Through Its Start") {
+    // The loop starts inside a patch of the torus and leaves it on both sides: one piece, not two that meet at the start.
+    for (double side : {-1.0, 1.0}) {
+        const Surface patch = Surface::torus(Point(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 4.8, 0.2, {side < 0 ? -0.4 : 0.1, side < 0 ? -0.1 : 0.4, Tolerance::PI, 1.5 * Tolerance::PI});
+        const Surface plane = Surface::plane(Point(4.6, side * 1.39, -0.1), Vector(-0.17, side * 0.98, 0.09), Vector(0.98, side * 0.17, 0));
+        const Result cut = surface_surface(patch, plane, 1e-7);
+        MINI_CHECK(kinds(cut, {Shape::Nurbs}) && within(cut, 1e-8));
+    }
+}
+
+MINI_TEST("Intersection Analytic", "Touch Met With Rounding") {
+    // A plane on the outermost point of a torus, and two cylinders side by side, crossed: one point, whichever way their places are rounded.
+    const Surface torus = surface(Kind::Torus, Point(0, 0, 0), Z, 25, 5), plane = surface(Kind::Plane, Point(30, 0, 0), X);
+    const Surface post = surface(Kind::Cylinder, Point(0, 0, 0), Z, 5), bar = surface(Kind::Cylinder, Point(8, 0, 0), Point(0, 1, 0), 3);
+    for (double turn : {0.1, 0.7, 1.9, 2.6, 4.1, 5.3}) {
+        const Xform motion = Xform::translation(124 * turn, -215, 5.5) * Xform::rotation(Vector(0.3, -0.5 + turn, 0.8), turn);
+        const Result flat = surface_surface(torus.transformed(motion), plane.transformed(motion), 3e-7), round = surface_surface(post.transformed(motion), bar.transformed(motion), 3e-7);
+        MINI_CHECK(kinds(flat, {}, 1) && flat.points[0].tangent && flat.points[0].point.distance(Point(30, 0, 0).transformed(motion)) < 3e-7);
+        MINI_CHECK(kinds(round, {}, 1) && round.points[0].tangent && round.points[0].point.distance(Point(5, 0, 0).transformed(motion)) < 3e-7);
+    }
+    // Cylinders of radius 1000 that overlap by 1e-10 meet at 4e-7 all round a loop 9e-4 wide: it stays.
+    const Result loop = surface_surface(surface(Kind::Cylinder, Point(0, 0, 0), Z, 1000), surface(Kind::Cylinder, Point(2000 - 1e-10, 0, 0), Point(0, 1, 0), 1000), 3e-7);
+    MINI_CHECK(kinds(loop, {Shape::Nurbs}) && std::abs(loop.curves[0].curve.point_at(loop.curves[0].curve.domain().first).distance(Point(1000, 0, 0)) - std::sqrt(2e-7)) < 2e-6);
+}
+
 MINI_TEST("Intersection Analytic", "Exact Sections") {
     // A cylinder and a cone about one sphere meet in two ellipses.
     const double a = pi / 6;
@@ -312,13 +376,39 @@ MINI_TEST("Intersection Analytic", "Exact Sections") {
     const Vector lean(-std::sin(a), 0, std::cos(a));
     const Surface touching = Surface::cone(Point(1, 0, -2) + lean * (0.5 / std::tan(a)), lean, Yv, 0.5, a, {0, 2 * pi, -10, 10});
     const Result ruling = surface_surface(cylinder.transformed(Xform::rotation_z(0.3)), touching.transformed(Xform::rotation_z(0.3)), 1e-7);
-    MINI_CHECK(kinds(ruling, {Shape::Line, Shape::Line, Shape::Ellipse}) && ruling.curves[0].tangent && ruling.curves[1].tangent && !ruling.curves[2].tangent && within(ruling, 1e-8));
+    MINI_CHECK(kinds(ruling, {Shape::Ellipse, Shape::Line, Shape::Line}) && !ruling.curves[0].tangent && ruling.curves[1].tangent && ruling.curves[2].tangent && within(ruling, 1e-8));
     // Cones from one apex share two rulings, each cut at the apex.
     const Surface upright = surface(Kind::Cone, Point(0, 0, 0), Z, 1, 0.4);
     const Vector slant(std::sin(0.5), 0, std::cos(0.5));
     const Surface leaning = Surface::cone(Point(0, 0, -1 / std::tan(0.4)) + slant * (0.5 / std::tan(0.3)), slant, Yv, 0.5, 0.3, {0, 2 * pi, -10, 10});
     const Result rulings = surface_surface(upright, leaning, 1e-7);
     MINI_CHECK(kinds(rulings, {Shape::Line, Shape::Line, Shape::Line, Shape::Line}) && within(rulings, 1e-12) && straight(rulings.curves[0].on_a) && straight(rulings.curves[0].on_b));
+}
+
+MINI_TEST("Intersection Analytic", "Cone Against Its Copy Turned About A Point Of Its Axis") {
+    // Both touch one sphere about that point: a whole ellipse and a whole hyperbola, at any size and tolerance and also where the turned axis misses the other by a hair.
+    for (double size : {1.0, 1000.0})
+        for (double turn : {5.0, 30.0})
+            for (double miss : {0.0, 1e-10}) {
+                const Surface a = Surface::cone(Point(0, 0, 0), Zv, Yv, 2.69 * size, 0.2685, {0, 2 * pi, 0, 3.09 * size});
+                const Surface b = a.transformed(Xform::translation(miss, 0, 1.6 * size) * Xform::rotation(Xv, turn, true) * Xform::translation(0, 0, -1.6 * size));
+                for (double tolerance : {1e-7, 2e-7}) {
+                    const Result r = surface_surface(a, b, tolerance);
+                    MINI_CHECK(kinds(r, {Shape::Ellipse, Shape::Hyperbola}) && within(r, 0.5 * tolerance) && worst(a, b, r) < 0.5 * tolerance);
+                }
+            }
+}
+
+MINI_TEST("Intersection Analytic", "Cone Beside Its Copy") {
+    // Equal cones along one direction meet in one plane: in a hyperbola where one stands beside the other, not at all where one stands in the other.
+    const Surface a = Surface::cone(Point(0, 0, 0), Zv, Yv, 4.0, 0.66, {0, 2 * pi, 0, 20});
+    for (double apart : {2e-5, 2e-3, 0.5})
+        for (double turn : {0.0, 1.0}) {
+            const Surface beside = a.transformed(Xform::translation(apart, 0, 0.5 * apart) * Xform::rotation_z(turn)), within_it = a.transformed(Xform::translation(0.3 * apart, 0, 2 * apart) * Xform::rotation_z(turn));
+            const Result r = surface_surface(a, beside, 1e-7);
+            MINI_CHECK(kinds(r, {Shape::Hyperbola}) && within(r, 0.5e-7) && worst(a, beside, r) < 0.5e-7);
+            MINI_CHECK(kinds(surface_surface(a, within_it, 1e-7), {}));
+        }
 }
 
 MINI_TEST("Intersection Analytic", "Cones Along Their Rulings") {
@@ -329,6 +419,60 @@ MINI_TEST("Intersection Analytic", "Cones Along Their Rulings") {
     const Result r = surface_surface(a, b, 1e-7);
     MINI_CHECK(r.done && kinds(r, {Shape::Nurbs, Shape::Nurbs}) && within(r, 1e-8) && worst(a, b, r) < 1e-8);
     MINI_CHECK(std::abs(r.curves[0].curve.domain().second - 10.886) < 1e-3 && std::abs(r.curves[1].curve.domain().second - 10.886) < 1e-3);
+}
+
+MINI_TEST("Intersection Analytic", "Cylinders Touching Where Branches Cross") {
+    // 00089757_fillet_16 against its copy turned 30 degrees, faces 8 and 15: cylinders of radius 1 and 3 on one side of a plane both touch, along generators that cross. Four sections end where they cross, and each leaves along a direction in which the two curve alike, 3 y y = w w in the lengths across the generators: the normals are one there and give no tangent.
+    const Surface a = Surface::cylinder(Point(14.5, -4, 0.58), Vector(0, 0, -1), Vector(0, -1, 0), 1.0, {0, 0.5 * pi, 0, 6});
+    const Surface b = Surface::cylinder(Point(16.5, -19.090508075688774, -8.5545241084474721), Vector(0, 0.86602540378443871, 0.5), Vector(-1, 0, 0), 3.0, {-0.5 * pi, 0, 0, 21});
+    const Point touch(13.5, -4, -8.5545241084474721 + 0.5 * (19.090508075688774 - 4) / 0.86602540378443871);
+    const Result r = surface_surface(a, b, 1e-7);
+    int ends = 0;
+    for (const Section& s : r.curves)
+        for (int end = 0; end < 2; ++end) {
+            const auto [t0, t1] = s.curve.domain();
+            if (s.curve.point_at(end ? t1 : t0).distance(touch) > 1e-9)
+                continue;
+            ++ends;
+            for (double step : {1e-5, 1e-4}) {
+                const Point p = s.curve.point_at(end ? t1 - step : t0 + step);
+                const double y = p[1] - touch[1], w = -0.5 * y + 0.86602540378443871 * (p[2] - touch[2]);
+                MINI_CHECK(std::abs(std::sqrt(3.0) * std::abs(y) - std::abs(w)) < 1e-3 * step);
+            }
+        }
+    MINI_CHECK(r.done && ends == 4);
+}
+
+MINI_TEST("Intersection Analytic", "Cylinders Touching Where The Sweep Starts") {
+    // 00288650_chamfer_12 against its turned copy, faces 4 and 2: fillets of radius 8 and 1 under one plane touch on the line both angles start from. The sweep comes back there with another rounding.
+    for (int turn = 5; turn < 90; turn += 5) {
+        const Surface a = Surface::cylinder(Point(-3, 0, 0), Xv, Zv, 8, {-0.2, 0.2, 0, 6});
+        const Surface b = Surface::cylinder(Point(0, -3, 7), Yv, Zv, 1, {-0.5, 0.5, 0, 6}).transformed(Xform::rotation_z(turn * pi / 180));
+        const Result r = surface_surface(a, b, 1e-7);
+        int ends = 0;
+        for (const Section& s : r.curves)
+            for (double t : {s.curve.domain().first, s.curve.domain().second})
+                ends += s.curve.point_at(t).distance(Point(0, 0, 8)) < 1e-9;
+        MINI_CHECK(kinds(r, {Shape::Nurbs, Shape::Nurbs, Shape::Nurbs, Shape::Nurbs}) && ends == 4);
+    }
+}
+
+MINI_TEST("Intersection Analytic", "Torus Saddle Crossing Not Wrapped Across Cut") {
+    const Surface plane = Surface::plane(Point(0, 0, 3), Zv, Xv, {-5, 5, -5, 5});
+    const Surface torus = Surface::torus(Point(0, 0, 2.5), Yv * -1.0, Xv * -1.0, 1.0, 0.5, {-0.5 * pi, 0.0, 0.5 * pi, pi});
+    const Result r = surface_surface(plane, torus, 2e-7, 1e-13);
+    int at_saddle = 0;
+    for (const Section& s : r.curves)
+        for (double t : {s.curve.domain().first, s.curve.domain().second})
+            at_saddle += s.curve.point_at(t).distance(Point(0, 0, 3)) < 1e-9;
+    MINI_CHECK(r.done && at_saddle == 4);
+}
+
+MINI_TEST("Intersection Analytic", "Crossing Equal Cylinders Within Recognition Slack") {
+    const Surface a = Surface::cylinder(Point(0, 0, 1.5), Xv, Zv * -1.0, 1.5, {-0.5 * pi, 0.5 * pi, -2, 2});
+    const Surface b = Surface::cylinder(Point(0, 0, 1.5 + 5e-10), Vector(std::cos(0.4), std::sin(0.4), 0), Zv * -1.0, 1.5 + 5e-10, {-0.5 * pi, 0.5 * pi, -2, 2});
+    const Result r = surface_surface(a, b, 2e-7, 1e-9);
+    MINI_CHECK(kinds(r, {Shape::Ellipse, Shape::Ellipse}) && worst(a, b, r) < 1e-8);
 }
 
 MINI_TEST("Intersection Analytic", "Curve Torus Touching") {
@@ -345,6 +489,33 @@ MINI_TEST("Intersection Analytic", "Curve Torus Touching") {
         const Result crossing = curve_surface(Curve::circle(Point(5.5 - 1e-5, 0, 0), Xv * -1.0, Yv, 1.5).transformed(motion), t, 1e-7);
         MINI_CHECK(crossing.points.size() == 2 && !crossing.points[0].tangent && !crossing.points[1].tangent && crossing.points[0].point.distance(crossing.points[1].point) < 0.02);
     }
+}
+
+MINI_TEST("Intersection Analytic", "Curve Torus Crossings") {
+    // Between two samples of the distance with different signs lies one crossing, and no crossing lies elsewhere.
+    for (double minor : {1.0, 0.02})
+        for (int i = 0; i < 90; ++i) {
+            const Surface torus = surface(Kind::Torus, Point(0.2, 0.1, -0.3), Point(std::sin(i), 0.4, std::cos(i)), 3, minor);
+            const Vector x = Vector(std::sin(1.3 * i), std::cos(1.3 * i), std::sin(2.1 * i)).normalized(), y = x.cross(Vector(0.2, std::cos(0.7 * i), 0.9)).normalized();
+            const Point o(1.5 * std::sin(2.9 * i), 1.5 * std::cos(1.9 * i), 0.8 * std::sin(0.3 * i));
+            const Curve c = i % 3 == 0 ? Curve::line(o, x, -9, 9) : i % 3 == 1 ? Curve::circle(o, x, y, 2.7) : Curve::ellipse(o, x, y, 3.4, 1.2);
+            const auto outside = [&](const Point& p) {
+                const Vector d = p - torus.origin();
+                const double h = d.dot(torus.z());
+                return std::hypot((d - torus.z() * h).magnitude() - 3, h) > minor;
+            };
+            const Result r = curve_surface(c, torus, 1e-7);
+            const int n = 40000;
+            const auto [t0, t1] = c.domain();
+            size_t crossings = 0;
+            bool held = true;
+            for (int k = 0; k < n; ++k) {
+                const double a = t0 + (t1 - t0) * k / n, b = t0 + (t1 - t0) * (k + 1) / n;
+                if (outside(c.point_at(a)) != outside(c.point_at(b)))
+                    ++crossings, held = held && std::count_if(r.points.begin(), r.points.end(), [&](const auto& hit) { return hit.t >= a && hit.t <= b; }) == 1;
+            }
+            MINI_CHECK(r.done && held && r.points.size() == crossings);
+        }
 }
 
 MINI_TEST("Intersection Analytic", "Curve Surface") {
@@ -366,4 +537,20 @@ MINI_TEST("Intersection Analytic", "Curve Surface") {
     MINI_CHECK(curve_surface(ellipse, sphere, 1e-7).points.size() == 4 && curve_surface(ellipse, cylinder, 1e-7).points.size() == 2);
     MINI_CHECK(curve_surface(ellipse, cylinder, 1e-7).points[0].tangent);
     MINI_CHECK(!curve_surface(Curve(NurbsCurve::create(false, 1, {Point(0, 0, 0), Point(1, 1, 1)})), plane, 1e-7).done);
+}
+
+MINI_TEST("Intersection Analytic", "Shifted Quadric And Far Origin") {
+    const Surface cyl = surface(Kind::Cylinder, Point(0, 0, 1e7), Z, 2500.0);
+    const Result line_hits = curve_surface(Curve::line(Point(-5000, 1000, 0), Xv, -1e4, 1e4), cyl, 1e-4);
+    MINI_CHECK(line_hits.done && line_hits.points.size() == 2);
+    for (const Hit& h : line_hits.points)
+        MINI_CHECK(cyl.distance(h.point) < 1e-9);
+    const Result arc_hits = curve_surface(Curve::circle(Point(0, 0, 0), Xv, Zv, 3000.0), cyl, 1e-4);
+    MINI_CHECK(arc_hits.done && arc_hits.points.size() == 4);
+    for (const Hit& h : arc_hits.points)
+        MINI_CHECK(cyl.distance(h.point) < 1e-9);
+    const double s = std::sin(pi / 6), c = std::cos(pi / 6);
+    const Surface cone = Surface::cone(Point(0, 0, 0), Zv, Xv, 100.0, pi / 6, {0, 2 * pi, -200, 200});
+    const Result ruling = curve_surface(Curve::line(Point(100 + 1e5 * s, 0, 1e5 * c), Vector(s, 0, c), -2e5, 2e5), cone, 1e-7);
+    MINI_CHECK(ruling.done && ruling.coincident == 1);
 }

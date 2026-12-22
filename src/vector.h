@@ -146,16 +146,22 @@ public:
     Vector& operator-=(const Vector& other);
 
     /// Return a scaled copy.
-    Vector operator*(double factor) const;
+    Vector operator*(double factor) const {
+        return Vector(_x * factor, _y * factor, _z * factor);
+    }
 
     /// Return a divided copy.
     Vector operator/(double factor) const;
 
     /// Return the sum.
-    Vector operator+(const Vector& other) const;
+    Vector operator+(const Vector& other) const {
+        return Vector(_x + other._x, _y + other._y, _z + other._z);
+    }
 
     /// Return the difference.
-    Vector operator-(const Vector& other) const;
+    Vector operator-(const Vector& other) const {
+        return Vector(_x - other._x, _y - other._y, _z - other._z);
+    }
 
     /// Return the negation.
     Vector operator-() const;
@@ -191,10 +197,14 @@ public:
     Vector normalized() const;
 
     /// Return the dot product.
-    double dot(const Vector& other) const;
+    double dot(const Vector& other) const {
+        return _x * other._x + _y * other._y + _z * other._z;
+    }
 
     /// Return the cross product.
-    Vector cross(const Vector& other) const;
+    Vector cross(const Vector& other) const {
+        return Vector(_y * other._z - _z * other._y, _z * other._x - _x * other._z, _x * other._y - _y * other._x);
+    }
 
     /// Return the angle to other, negated when the cross product points down z; zero below tolerance.
     double angle(const Vector& other, bool sign_by_cross_product = true, bool degrees = true, double tolerance = Tolerance::ZERO_TOLERANCE) const;

@@ -161,7 +161,7 @@ struct Primitive {
         // De Casteljau in doubles at the midpoints of x and y: every step a convex combination, so the result lies within the largest
         // coefficient radius, three roundings of the largest coefficient per step, and the partials' bound times the widths of x and y.
         const double a = std::clamp(std::midpoint(x.lo, x.hi), 0.0, 1.0), b = std::clamp(std::midpoint(y.lo, y.hi), 0.0, 1.0);
-        double row[32], column[32];
+        double row[32], column[32] = {};
         for (int l = 0; l <= grid.v; ++l) {
             for (int k = 0; k <= grid.u; ++k)
                 column[k] = middle.values[k * (grid.v + 1) + l];

@@ -384,6 +384,24 @@ MINI_TEST("Surface Ray", "Controls Clear The Ray") {
     MINI_CHECK(through.complete && through.roots.size() == 2 && through.cells > 0);
 }
 
+MINI_TEST("Surface Ray", "Disjoint Spans Clear The Ray Without Blossoming") {
+    NurbsSurface dome = plane();
+    MINI_CHECK(dome.increase_degree(0, 3) && dome.increase_degree(1, 3));
+    for (int dir : {0, 1}) {
+        const auto [a, b] = dome.domain(dir);
+        for (int k = 1; k < 20; ++k)
+            MINI_CHECK(dome.insert_nurbsknot(dir, a + (b - a) * k / 20.0, 1));
+    }
+    for (int i = 0; i < dome.cv_count(0); ++i)
+        for (int j = 0; j < dome.cv_count(1); ++j) {
+            const Point p = dome.get_cv(i, j);
+            MINI_CHECK(dome.set_cv(i, j, Point(p[0], p[1], p[2] + 0.1 * (p[0] * p[0] + p[1] * p[1]))));
+        }
+    const auto hit = surface_ray::intersect(dome, {0.03, 0.03, -1.0}, {0.0, 0.0, 1.0}, 1e-7);
+    MINI_CHECK(hit.complete && hit.roots.size() == 1);
+    MINI_CHECK(hit.cells > 0 && hit.cells < 20);
+}
+
 MINI_TEST("Surface Ray", "Invalid Inputs") {
     for (double tolerance : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
         bool rejected = false;

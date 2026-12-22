@@ -6,6 +6,7 @@
 #include <array>
 #include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace laika_proto {
@@ -30,7 +31,12 @@ public:
     // Constructors
     // ═══════════════════════════════════════════════════════════════════════════
     /// Construct from RGBA components, each clamped to [0.0, 1.0].
-    Color(float r = 0.94f, float g = 0.94f, float b = 0.94f, float a = 1.0f, std::string name = "my_color");
+    Color(float r = 0.94f, float g = 0.94f, float b = 0.94f, float a = 1.0f, std::string name = "my_color")
+        : name(std::move(name)), r(std::clamp(r, 0.0f, 1.0f)), g(std::clamp(g, 0.0f, 1.0f)), b(std::clamp(b, 0.0f, 1.0f)), a(std::clamp(a, 0.0f, 1.0f)) {}
+
+    /// Construct from RGBA components and a literal name.
+    Color(float r, float g, float b, float a, const char* name)
+        : name(name), r(std::clamp(r, 0.0f, 1.0f)), g(std::clamp(g, 0.0f, 1.0f)), b(std::clamp(b, 0.0f, 1.0f)), a(std::clamp(a, 0.0f, 1.0f)) {}
 
     /// Copy constructor (new guid, same data).
     Color(const Color& other);
@@ -80,7 +86,7 @@ public:
     static Color white();
 
     /// Return opaque black.
-    static Color black();
+    static Color black() { return Color(0.0f, 0.0f, 0.0f, 1.0f, "black"); }
 
     /// Return opaque grey.
     static Color grey();

@@ -1,4 +1,6 @@
 #include "brep_offset.h"
+#include "brep_check.h"
+#include "brep_sweep.h"
 #include "brep_assemble.h"
 #include "brep_classify.h"
 #include "brep_measure.h"
@@ -11,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -149,11 +152,19 @@ BRep offset_saddle_solid() {
     const auto warp = [](const Point& p) { return Point(p[0], p[1], p[2] + 0.16 * p[0] * p[1]); };
     for (BRepVertex& vertex : result.m_vertices)
         vertex.point = warp(vertex.point);
-    for (Curve& curve_ : result.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
-            curve.set_cv(i, warp(curve.get_cv(i))); curve_ = curve; }
-    for (Surface& surface_ : result.m_surfaces) { NurbsSurface surface = surface_.nurbs(); for (int i = 0; i < surface.cv_count(0); ++i)
+    for (Curve& curve_ : result.m_curves_3d) {
+        NurbsCurve curve = curve_.nurbs();
+        for (int i = 0; i < curve.cv_count(); ++i)
+            curve.set_cv(i, warp(curve.get_cv(i)));
+        curve_ = curve;
+    }
+    for (Surface& surface_ : result.m_surfaces) {
+        NurbsSurface surface = surface_.nurbs();
+        for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j)
-                surface.set_cv(i, j, warp(surface.get_cv(i, j))); surface_ = surface; }
+                surface.set_cv(i, j, warp(surface.get_cv(i, j)));
+        surface_ = surface;
+    }
     return result;
 }
 
@@ -164,8 +175,12 @@ BRep inward_freeform_fixture(bool nonzero_domains) {
     };
     for (BRepVertex& vertex : result.m_vertices)
         vertex.point = warp(vertex.point);
-    for (Curve& curve_ : result.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
-            MINI_CHECK(curve.set_cv(i, warp(curve.get_cv(i)))); curve_ = curve; }
+    for (Curve& curve_ : result.m_curves_3d) {
+        NurbsCurve curve = curve_.nurbs();
+        for (int i = 0; i < curve.cv_count(); ++i)
+            MINI_CHECK(curve.set_cv(i, warp(curve.get_cv(i))));
+        curve_ = curve;
+    }
     for (size_t index = 0; index < result.m_surfaces.size(); ++index) {
         auto surface_ = edit(result.m_surfaces[index]); NurbsSurface& surface = *surface_;
         for (int i = 0; i < surface.cv_count(0); ++i)
@@ -362,6 +377,16 @@ MINI_TEST("BRepOffset", "Rounded Box Edge Tubes And Vertex Spheres") {
     save_offset("native_offset_rounded_box_result", result);
 }
 
+MINI_TEST("BRepOffset", "Rounded Box At The Default Tolerance") {
+    // The vertex patches are fitted on grids up to 129 by 129 and checked at 25 points a cell. A check evaluates the fit without validating the whole surface again: with that, one box took minutes.
+    const auto start = std::chrono::steady_clock::now();
+    const BRep result = BRep::create_box(10, 8, 6).offset(1);
+    MINI_CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < 60.0);
+    MINI_CHECK(result.is_solid() && result.face_count() == 42);
+    const double expected = 480 + 2 * 188 + 24 * Tolerance::PI + 4.0 * Tolerance::PI / 3.0;
+    MINI_CHECK(std::abs(brep_measure::volume(result, 1e-9) - expected) < 1e-6 * expected);
+}
+
 MINI_TEST("BRepOffset", "Closed Curved Sharp Edges On Cylinder") {
     const BRep source = BRep::create_cylinder(1.0, 2.0);
     const double tolerance = 2e-5;
@@ -508,7 +533,7 @@ MINI_TEST("BRepOffset", "C0 Creases And Smooth Rational Seams") {
     check_offset_surface(flat, shifted, 0.1, 1e-10);
     check_offset_boundaries(shifted, 1e-9);
     save_offset("native_offset_c0_parameter_speed_plane", shifted);
-    for (const BRep source : {BRep::create_sphere(1), BRep::create_cylinder(1, 2)}) {
+    for (const BRep& source : {BRep::create_sphere(1), BRep::create_cylinder(1, 2)}) {
         stage(source.face_count() == 1 ? "sphere_offset" : "cylinder_offset");
         const BRep result = brep_offset::shape(source, 0.1, 2e-5);
         MINI_CHECK(result.is_solid());
@@ -554,6 +579,27 @@ MINI_TEST("BRepOffset", "Active Topology Orientation And Input Validation") {
     }
     MINI_CHECK(invalid.m_curves_2d[0].nurbs().is_rational());
     MINI_CHECK(offset_rejected(invalid, 0.1));
+}
+
+MINI_TEST("BRepOffset", "Horn Torus Sharp Polyhedron And Multi-Body Split") {
+    constexpr double pi = 3.14159265358979323846;
+    const BRep horn = BRep::create_torus(3.0, 1.0).offset(2.0, 1e-7);
+    MINI_CHECK(horn.is_solid() && brep_check::check(horn).valid());
+    MINI_CHECK(std::abs(horn.volume_exact() - 54.0 * pi * pi) <= 1e-5);
+
+    const BRep sharp_box = BRep::create_box(4.0, 6.0, 8.0).offset(1.0, 1e-7, true);
+    MINI_CHECK(sharp_box.is_solid() && brep_check::check(sharp_box).valid());
+    MINI_CHECK(std::abs(sharp_box.volume_exact() - 6.0 * 8.0 * 10.0) <= 1e-6);
+
+    const std::vector<Point> poly = {
+        {0, 0, 0}, {10, 0, 0}, {10, 4, 0}, {14, 4, 0}, {14, 0, 0}, {24, 0, 0},
+        {24, 10, 0}, {14, 10, 0}, {14, 6, 0}, {10, 6, 0}, {10, 10, 0}, {0, 10, 0}
+    };
+    const BRep dumbbell = brep_sweep::extrude(brep_sweep::face(brep_sweep::polygon(poly)), Vector(0, 0, 6));
+    const BRep split = dumbbell.offset(-1.5, 1e-7);
+    MINI_CHECK(split.solid_count() == 2 && brep_check::check(split).valid());
+    const double bulge = 3.0 - 0.5 * std::sqrt(5.0) - 2.25 * std::asin(2.0 / 3.0);
+    MINI_CHECK(std::abs(split.volume_exact() - 6.0 * (49.0 + bulge)) <= 1e-4);
 }
 
 }

@@ -55,10 +55,13 @@ inline FaceResult original_face(const BRep& source, int face, double signed_dist
     const double trim_tolerance = tolerance / metric;
     if (!(trim_tolerance > 0) || !std::isfinite(trim_tolerance))
         return result;
+    const auto boundary = brep_face_boundary::extract(source, face);
+    if (!boundary.complete)
+        return result;
     result.original_trim_domain_proved = true;
     result.proof = check(surface, result.rectangle, signed_distance, max_cells,
         [&](double u, double v) {
-            return brep_classify::face_uv(source, face, {u, v, 0}, trim_tolerance)
+            return brep_classify::face_uv(boundary, {u, v, 0}, trim_tolerance)
                 == brep_classify::State::Inside;
         });
     return result;

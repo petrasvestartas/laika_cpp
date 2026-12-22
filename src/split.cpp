@@ -117,9 +117,9 @@ struct Span {
     double b; // End parameter.
     std::vector<double> cuts; // Cut parameters, span ends included.
     mutable NurbsCurve curve; // Span of the source uv curve, cut when first asked for.
-    std::vector<double> events; // Genuine intersection and overlap parameters.
-    std::vector<ArrangementPointIncidence> point_incidence; // Paired original raw point identities.
-    std::vector<double> nonpoint_events; // Self/overlap events are not boundary-point aliases.
+    std::vector<double> events{}; // Genuine intersection and overlap parameters.
+    std::vector<ArrangementPointIncidence> point_incidence{}; // Paired original raw point identities.
+    std::vector<double> nonpoint_events{}; // Self/overlap events are not boundary-point aliases.
 };
 
 /// Directed half-edge of the trim graph.

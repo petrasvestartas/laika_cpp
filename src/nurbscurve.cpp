@@ -1605,21 +1605,21 @@ Vector NurbsCurve::tangent_at(double t) const {
     const double t0 = domain_start();
     const double t1 = domain_end();
     const double h = (t1 - t0) * 1e-7;
-    Point p1;
-    Point p2;
+    xyz p1;
+    xyz p2;
 
     if (t <= t0 + h) {
-        p1 = point_at(t0);
-        p2 = point_at(t0 + h);
+        p1 = point(t0);
+        p2 = point(t0 + h);
     } else if (t >= t1 - h) {
-        p1 = point_at(t1 - h);
-        p2 = point_at(t1);
+        p1 = point(t1 - h);
+        p2 = point(t1);
     } else {
-        p1 = point_at(t - h);
-        p2 = point_at(t + h);
+        p1 = point(t - h);
+        p2 = point(t + h);
     }
 
-    Vector tan = p2 - p1;
+    Vector tan(p2 - p1);
 
     if (tan.magnitude() > 1e-14)
         tan.normalize_self();

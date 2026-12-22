@@ -1,0 +1,30 @@
+corpus	forum123416#mesh_cone	xor	forum	equal	N		stepfix: equal	results do not add up	-	equal	1
+corpus	forum163125#box_cyl_side	union	forum	equal	N		stepfix: equal	-	-	equal	1
+corpus	forum213347#lining_frame	a-b	forum	equal	N		stepfix: equal	-	-	equal	1
+corpus	github_misc__as1-ac-214#box	b-a	github	equal	N		stepfix: equal	agrees	equal	equal	1
+corpus	github_misc__nema-17-bracket#box	intersection	github	equal	N		stepfix: equal	-	-	equal	1
+corpus	github_misc__nema-17-bracket#rot5z	union	github	equal	N		stepfix: equal	results do not add up	-	equal	1
+corpus	hf_brepground__00015160_chamfer_12#box	union	BRepGround	equal	N		stepfix: equal	-	-	equal	1
+corpus	hf_brepground__00042148_fillet_11#sph	a-b	BRepGround	equal	N		stepfix: equal	-	-	equal	1
+corpus	hf_brepground__00161395_chamfer_16#cyl	xor	BRepGround	volume-only	N	counts differ, noted: check: valid	stepfix: equal	-	-	equal	0
+corpus	hf_brepmfr__0m-3623639#rot30x	intersection	BRepMFR	equal	N		stepfix: equal	-	-	equal	1
+corpus	hf_brepmfr__zip_defaultamacchina000#box	xor	BRepMFR	equal	N		stepfix: equal	SMLib's operand A differs	-	equal	1
+corpus	hf_zero_to_cad__5c6512ae-9182-fc5e-05b1-b23c3735d060#rot5z	b-a	Zero-To-CAD	equal	N		stepfix: equal	-	-	equal	1
+corpus	mcneel_rebuilt__threaded_rod_cutter#cyl	a-b	McNeel	equal	N		stepfix: equal	SMLib's operand A differs	-	equal	1
+corpus	nist_edm__DoubleCam1#box	b-a	NIST	equal	N		stepfix: equal	-	-	equal	1
+corpus	nist_edm__NC_DRIVE#sph	union	NIST	volume-only	N	counts differ, noted: check: valid	stepfix: equal	SMLib's operand A differs	-	vertices	1
+corpus	nist_edm__bellow#box	a-b	NIST	equal	N		stepfix: equal	agrees	equal	equal	1
+corpus	nist_edm__flange#box	xor	NIST	equal	N		stepfix: equal	-	-	equal	1
+corpus	nist_edm__needle-nose-inch#box	union	NIST	equal	N		stepfix: equal	-	-	equal	1
+corpus	pair#sample_round_vs_1	intersection	pair	equal	N		stepfix: equal	SMLib's operand A differs	-	equal	1
+cx	chair_pose3	union	chair	equal	N		stepfix: equal	agrees	equal	equal	1
+cx	chair_self	xor	chair	equal	N		stepfix: equal	agrees	equal	equal	1
+cx	elem04_box	intersection	timber element	equal	N		stepfix: equal	SMLib's operand A differs	-	equal	1
+cx	elem08_box	xor	timber element	equal	N		stepfix: equal	-	-	equal	1
+cx	elem12_box	b-a	timber element	equal	N		stepfix: equal	-	-	equal	1
+cx	elem21_cyl	a-b	timber element	equal	N		stepfix: equal	-	-	equal	1
+cx	elem25_self	b-a	timber element	equal	N		stepfix: equal	-	-	equal	1
+cx	joint00	intersection	timber joint	equal	N		stepfix: equal	-	-	equal	1
+cx	joint00_rot	a-b	timber joint	equal	N		stepfix: equal	-	-	equal	1
+cx	joint08_rot	b-a	timber joint	equal	N		stepfix: equal	-	-	equal	1
+cx	joint34_rot	intersection	timber joint	equal	N		stepfix: equal	-	-	equal	1

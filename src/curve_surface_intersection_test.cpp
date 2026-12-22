@@ -8,6 +8,7 @@
 #include "mini_test.h"
 #include "primitives.h"
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -155,6 +156,37 @@ MINI_TEST("Curve Surface Native", "Rational Planar Overlap Weights") {
     check_lifts(result, curve, surface, 1e-10);
     MINI_CHECK(result.points.empty() && result.overlaps.size() == 1);
     MINI_CHECK(std::abs(result.overlaps[0].pcurve.weight(1) - 0.35) < 1e-12);
+}
+
+MINI_TEST("Curve Surface Native", "Cells Kept While A Memo Lives") {
+    // Lines against a waving patch of sixteen cells: while a memo lives its cells are cut once, and every crossing is the same to the bit.
+    std::vector<Point> controls;
+    for (int i = 0; i < 7; ++i)
+        for (int j = 0; j < 7; ++j)
+            controls.push_back(Point(i, j, 0.6 * std::sin(1.7 * i) * std::cos(1.3 * j)));
+    const NurbsSurface surface = NurbsSurface::create(false, false, 3, 3, 7, 7, controls);
+    std::vector<NurbsCurve> lines;
+    for (int k = 0; k < 6; ++k)
+        lines.push_back(NurbsCurve::create(false, 1, {Point(0.2 + k, 0.3, -0.7 + 0.1 * k), Point(5.8 - k, 5.6, 0.5 - 0.1 * k)}));
+    const auto crossings = [&] {
+        std::vector<curve_surface_intersection::Result> found;
+        for (int again = 0; again < 2; ++again)
+            for (const NurbsCurve& line : lines)
+                found.push_back(curve_surface_intersection::intersect(line, surface, 1e-7));
+        return found;
+    };
+    const std::vector<curve_surface_intersection::Result> bare = crossings();
+    nurbs_memo::Scope memo;
+    const std::vector<curve_surface_intersection::Result> kept = crossings();
+    size_t points = 0;
+    bool same = true;
+    for (size_t k = 0; k < bare.size(); ++k) {
+        same = same && bare[k].complete == kept[k].complete && bare[k].points.size() == kept[k].points.size();
+        for (size_t i = 0; i < bare[k].points.size() && same; ++i)
+            same = bare[k].points[i].t == kept[k].points[i].t && bare[k].points[i].u == kept[k].points[i].u && bare[k].points[i].v == kept[k].points[i].v;
+        points += bare[k].points.size();
+    }
+    MINI_CHECK(same && points > 6 && memo.cells.size() == 1 && memo.cell_count == 16);
 }
 
 MINI_TEST("Curve Surface Native", "Freeform Multiple Roots") {
@@ -1068,6 +1100,63 @@ MINI_TEST("Curve Surface Native", "A Piece Inherits The Certificate Of Its Whole
     MINI_CHECK(spans() == inherited);
 }
 
+MINI_TEST("Curve Surface Native", "A Cached Mesh Costs Nothing") {
+    std::vector<Point> points;
+    for (int i = 0; i < 100; ++i)
+        points.push_back({double(i / 10), double(i % 10), 0.5 * std::sin(1.3 * (i / 10)) * std::cos(0.9 * (i % 10))});
+    const NurbsSurface plain = NurbsSurface::create(false, false, 3, 3, 10, 10, points), meshed = plain;
+    const NurbsCurve curve = NurbsCurve::create(false, 3, {{0.2, 0.3, 0.4}, {3, 2, -0.6}, {5, 6, 0.7}, {7, 4, -0.5}, {8.8, 8.7, 0.3}});
+    MINI_CHECK(!meshed.mesh().is_empty());
+    // The pieces the surface is cut into leave the mesh behind: they took 150 times as long with it. The best of five of each.
+    const auto seconds = [&](const NurbsSurface& surface) {
+        double best = 1e300;
+        for (int k = 0; k < 5; ++k) {
+            const auto start = std::chrono::steady_clock::now();
+            MINI_CHECK(curve_surface_intersection::intersect(curve, surface, 1e-7).points.size() == 4);
+            best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        }
+        return best;
+    };
+    MINI_CHECK(seconds(meshed) < 10 * seconds(plain));
+
+    // A cached adaptive mesh is dropped by split, trim, bare and trim_piece, and never copied across memoised intersections.
+    const NurbsSurface dense = plain;
+    MINI_CHECK(dense.mesh_adaptive(3.0).number_of_vertices() > 500);
+    MINI_CHECK(dense.bare().m_mesh.is_empty() && dense.bare().m_mesh_key.empty());
+    const auto [lo, hi] = dense.split(0, 4.5);
+    MINI_CHECK(lo.is_valid() && hi.is_valid() && lo.m_mesh.is_empty() && hi.m_mesh.is_empty() && lo.m_mesh_key.empty());
+    NurbsSurface trimmed = dense;
+    MINI_CHECK(trimmed.trim(1, {1.25, 6.75}) && trimmed.m_mesh.is_empty() && trimmed.m_mesh_key.empty());
+    for (int dir : {0, 1}) {
+        NurbsSurface rational = plain.bare();
+        MINI_CHECK(rational.to_rational());
+        for (int i = 0; i < rational.cv_count(0); ++i)
+            for (int j = 0; j < rational.cv_count(1); ++j)
+                MINI_CHECK(rational.set_weight(i, j, 1.0 + 0.1 * ((i + 2 * j) % 5)));
+        MINI_CHECK(rational.insert_nurbsknot(dir, 3.0, 2));
+        for (const std::pair<double, double>& range : {std::pair{0.0, 2.5}, {2.25, 5.75}, {3.0, 6.5}, {5.25, rational.domain(dir).second}}) {
+            NurbsSurface piece, whole = rational.bare();
+            MINI_CHECK(whole.trim(dir, range));
+            if (rational.trim_piece(dir, range, piece))
+                MINI_CHECK(piece.m_cv == whole.m_cv && piece.m_nurbsknot[0] == whole.m_nurbsknot[0] && piece.m_nurbsknot[1] == whole.m_nurbsknot[1]);
+        }
+    }
+    const auto memo_seconds = [&](const NurbsSurface& surface) {
+        nurbs_memo::Scope scope;
+        const auto first = curve_surface_intersection::intersect(curve, surface, 1e-7);
+        MINI_CHECK(first.points.size() == 4);
+        double best = 1e300;
+        for (int k = 0; k < 5; ++k) {
+            const auto start = std::chrono::steady_clock::now();
+            for (int r = 0; r < 8; ++r)
+                MINI_CHECK(curve_surface_intersection::intersect(curve, surface, 1e-7).points.size() == 4);
+            best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        }
+        return best;
+    };
+    MINI_CHECK(memo_seconds(dense) < 4 * memo_seconds(plain));
+}
+
 MINI_TEST("Curve Surface Native", "A Witness On A Knot Line Is Bounded By Both Cells") {
     using curve_surface_intersection::ParameterMatch;
     const NurbsSurface cylinder = Primitives::cylinder_surface(0, 0, 0, 100, 425);
@@ -1091,6 +1180,24 @@ MINI_TEST("Curve Surface Native", "A Witness On A Knot Line Is Bounded By Both C
         MINI_CHECK(curve_surface_intersection::same_parameter(lifted, pcurve, cylinder, 1e-7) == ParameterMatch::Mismatched);
         MINI_CHECK(curve_surface_intersection::same_parameter(lifted, pcurve, cylinder, 1e-6) == ParameterMatch::Matched);
     }
+}
+
+MINI_TEST("Curve Surface Native", "Transverse Crossing On Graph Surface Past Zero Knot Line") {
+    std::vector<Point> grid;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 2; ++j) {
+            const double u = 40.0 * i, v = 80.0 * j;
+            grid.push_back({0.005 * u * u, u, v});
+        }
+    NurbsSurface surface = NurbsSurface::create(false, false, 2, 1, 3, 2, grid);
+    MINI_CHECK(surface.set_domain(0, 0.0, 80.0) && surface.set_domain(1, 0.0, 80.0));
+    const NurbsCurve curve = NurbsCurve::create(false, 6, {
+        {-4.0, -390.13, 40.0}, {-1.5, -390.13, 40.0}, {1.0, -390.13, 40.0}, {3.5, -390.13, 40.0},
+        {6.0, -390.13, 40.0}, {8.5, -390.13, 40.0}, {11.0, 70.37, 40.0}});
+    const auto result = curve_surface_intersection::intersect(curve, surface, 1e-7);
+    MINI_CHECK(result.complete && result.overlaps.empty() && result.points.size() == 1);
+    const auto& hit = result.points[0];
+    MINI_CHECK(curve.point_at(hit.t).distance(surface.point_at(hit.u, hit.v)) < 1e-10);
 }
 
 } // namespace laika_cpp

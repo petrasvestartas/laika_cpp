@@ -795,7 +795,7 @@ MINI_TEST("BRepAssemble", "Preserved Chair Shared Edge Vertex Cap") {
 
 
 MINI_TEST("BRepAssemble", "Certified Vertex Ball Rejects Interior Excursion") {
-    for (const Point center : {Point(0, 0, 0), Point(8, -4, 2)})
+    for (const Point& center : {Point(0, 0, 0), Point(8, -4, 2)})
         for (bool rational : {false, true}) {
             NurbsCurve outside = NurbsCurve::create(false, 2,
                 {center, center + Vector(0, 4, 0), center});

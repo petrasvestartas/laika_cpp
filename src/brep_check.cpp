@@ -1,4 +1,5 @@
 #include "brep_check.h"
+#include "brep_measure.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -70,13 +71,13 @@ struct Checker {
     }
 
     UV uv(int curve, double s) const {
-        const Point p = b.m_curves_2d[curve].point_at(s);
+        const xyz p = b.m_curves_2d[curve].point(s);
         return {p[0], p[1]};
     }
 
-    Point lifted(int surface, int curve, double s) const {
+    xyz lifted(int surface, int curve, double s) const {
         const UV p = uv(curve, s);
-        return b.m_surfaces[surface].point_at(p[0], p[1]);
+        return b.m_surfaces[surface].point(p[0], p[1]);
     }
 
     bool references() {
@@ -121,15 +122,15 @@ struct Checker {
         return report.issues.size() == issues;
     }
 
-    void vertex_off(int vertex, int edge, const Point& end, const std::string& what) {
+    void vertex_off(int vertex, int edge, const xyz& end, const char* what, int pcurve = -1) {
         const BRepVertex& v = b.m_vertices[vertex];
-        const double d = v.point.distance(end, 0.0);
+        const double d = xyz(v.point).distance(end, 0.0);
         if (d > slack * tol(v.tolerance))
-            add(Status::VertexOffEdge, Entity::Vertex, vertex, d, "vertex " + std::to_string(vertex) + " off " + what + " of edge " + std::to_string(edge) + " by " + num(d) + " > " + num(tol(v.tolerance)));
+            add(Status::VertexOffEdge, Entity::Vertex, vertex, d, "vertex " + std::to_string(vertex) + " off " + what + (pcurve >= 0 ? " of pcurve " + std::to_string(pcurve) : "") + " of edge " + std::to_string(edge) + " by " + num(d) + " > " + num(tol(v.tolerance)));
     }
 
     void edges() {
-        const int n = o.samples;
+        const int n = o.control;
         edge_size.assign(b.m_edges.size(), 0.0);
         for (int i = 0; i < (int)b.m_edges.size(); ++i) {
             const BRepEdge& e = b.m_edges[i];
@@ -143,11 +144,11 @@ struct Checker {
                     add(Status::BadRange, Entity::Edge, i, t1 - t0, "edge " + std::to_string(i) + " runs over an empty range");
                 continue;
             }
-            std::vector<Point> points;
+            std::vector<xyz> points;
             if (!e.degenerated) {
                 const Curve& c = b.m_curves_3d[e.curve_3d_index];
                 for (int k = 0; k <= n; ++k)
-                    points.push_back(c.point_at(t0 + (t1 - t0) * k / n));
+                    points.push_back(c.point(t0 + (t1 - t0) * k / n));
                 for (int k = 1; k <= n; ++k)
                     edge_size[i] += points[k].distance(points[k - 1], 0.0);
                 vertex_off(e.start_vertex, i, points.front(), "the start");
@@ -166,22 +167,22 @@ struct Checker {
                         continue;
                     }
                     double worst = 0.0, apart = 0.0;
-                    std::vector<Point> lift;
+                    std::vector<xyz> lift;
                     for (int k = 0; k <= n; ++k) {
                         lift.push_back(lifted(pc.surface_index, curve, s0 + (s1 - s0) * k / n));
-                        worst = std::max(worst, e.degenerated ? b.m_vertices[e.start_vertex].point.distance(lift[k], 0.0) : points[k].distance(lift[k], 0.0));
+                        worst = std::max(worst, (e.degenerated ? xyz(b.m_vertices[e.start_vertex].point) : points[k]).distance(lift[k], 0.0));
                     }
                     const double limit = tol(e.degenerated ? std::max(e.tolerance, b.m_vertices[e.start_vertex].tolerance) : e.tolerance);
                     if (worst > slack * limit && !e.degenerated)
-                        for (const Point& q : lift)
-                            apart = std::max(apart, b.m_curves_3d[e.curve_3d_index].closest_point(q).distance(q, 0.0));
+                        for (const xyz& q : lift)
+                            apart = std::max(apart, xyz(b.m_curves_3d[e.curve_3d_index].closest_point(q)).distance(q, 0.0));
                     if (worst > slack * limit && apart <= slack * limit && !e.degenerated) {
                         add(Status::SameParameter, Entity::Edge, i, worst, "edge " + std::to_string(i) + " lies on its pcurve " + std::to_string(curve) + " but apart from it in parameter by " + num(worst) + " > " + num(limit));
                         continue;
                     }
                     if (!e.degenerated) {
-                        vertex_off(e.start_vertex, i, lift.front(), "the start of pcurve " + std::to_string(curve));
-                        vertex_off(e.end_vertex, i, lift.back(), "the end of pcurve " + std::to_string(curve));
+                        vertex_off(e.start_vertex, i, lift.front(), "the start", curve);
+                        vertex_off(e.end_vertex, i, lift.back(), "the end", curve);
                     }
                     if (worst > slack * limit)
                         add(Status::EdgeOffPCurve, Entity::Edge, i, worst, "edge " + std::to_string(i) + " off its pcurve " + std::to_string(curve) + " on surface " + std::to_string(pc.surface_index) + " by " + num(worst) + " > " + num(limit));
@@ -251,8 +252,9 @@ struct Checker {
         return complete;
     }
 
-    double integrand(const Surface& s, const Vector& centre, double u, double v) const {
-        const std::vector<Vector> d = s.evaluate(u, v, 1);
+    double integrand(const Surface& s, const xyz& centre, double u, double v) const {
+        std::array<xyz, 6> d;
+        s.jet(u, v, 1, d);
         return (d[0] - centre).dot(d[2].cross(d[1])) / 3.0;
     }
 
@@ -261,7 +263,45 @@ struct Checker {
         static const double x[8] = {-0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498, 0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363};
         static const double w[8] = {0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620, 0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763};
         const double origin = box[2 * dir], span = std::max(box[2 * dir + 1] - box[2 * dir], 1e-300);
+        const auto kind = s.kind();
+        const bool is_plane = kind == Surface::Kind::Plane;
+        const Vector w0 = s.origin() - Point(centre[0], centre[1], centre[2]), sx = s.x(), sy = s.y(), sz = s.z();
+        const double handed = sx.cross(sy).dot(sz), wx = w0.dot(sx), wy = w0.dot(sy), wz = w0.dot(sz), R = s.radius(), r = s.minor();
+        const double plane_g = is_plane ? w0.dot(sx.cross(sy)) / 3.0 : 0.0;
         auto primitive = [&](const UV& p) {
+            if (is_plane)
+                return plane_g * (p[dir] - origin);
+            if (kind == Surface::Kind::Cylinder) {
+                const double k = handed * R / 3.0;
+                return dir == 0
+                    ? k * (R * (p[0] - origin) + wx * (std::sin(p[0]) - std::sin(origin)) - wy * (std::cos(p[0]) - std::cos(origin)))
+                    : k * (R + wx * std::cos(p[0]) + wy * std::sin(p[0])) * (p[1] - origin);
+            }
+            if (kind == Surface::Kind::Cone) {
+                const double sa = std::sin(r), ca = std::cos(r), c0 = R * ca - wz * sa, k = handed / 3.0;
+                return dir == 0
+                    ? k * (R + p[1] * sa) * (c0 * (p[0] - origin) + ca * (wx * (std::sin(p[0]) - std::sin(origin)) - wy * (std::cos(p[0]) - std::cos(origin))))
+                    : k * (c0 + ca * (wx * std::cos(p[0]) + wy * std::sin(p[0]))) * (p[1] - origin) * (R + 0.5 * (p[1] + origin) * sa);
+            }
+            if (kind == Surface::Kind::Sphere) {
+                const double k = handed * R * R / 3.0;
+                if (dir == 0) {
+                    const double cv = std::cos(p[1]), sv = std::sin(p[1]);
+                    return k * ((R * cv + wz * cv * sv) * (p[0] - origin) + cv * cv * (wx * (std::sin(p[0]) - std::sin(origin)) - wy * (std::cos(p[0]) - std::cos(origin))));
+                }
+                const double sv = std::sin(p[1]), sv0 = std::sin(origin);
+                return k * (R * (sv - sv0) + (wx * std::cos(p[0]) + wy * std::sin(p[0])) * (0.5 * (p[1] - origin) + 0.25 * (std::sin(2.0 * p[1]) - std::sin(2.0 * origin))) + 0.5 * wz * (sv * sv - sv0 * sv0));
+            }
+            if (kind == Surface::Kind::Torus) {
+                const double k = handed * r / 3.0;
+                if (dir == 0) {
+                    const double cv = std::cos(p[1]), sv = std::sin(p[1]);
+                    return k * (R + r * cv) * ((r + R * cv + wz * sv) * (p[0] - origin) + cv * (wx * (std::sin(p[0]) - std::sin(origin)) - wy * (std::cos(p[0]) - std::cos(origin))));
+                }
+                const double sv = std::sin(p[1]), sv0 = std::sin(origin), rw = R + wx * std::cos(p[0]) + wy * std::sin(p[0]);
+                return k * (R * r * (p[1] - origin) + (R * rw + r * r) * (sv - sv0) + r * rw * (0.5 * (p[1] - origin) + 0.25 * (std::sin(2.0 * p[1]) - std::sin(2.0 * origin)))
+                    - R * wz * (std::cos(p[1]) - std::cos(origin)) + 0.5 * r * wz * (sv * sv - sv0 * sv0));
+            }
             const int chunks = std::max(1, (int)std::ceil(4.0 * std::abs(p[dir] - origin) / span));
             const double h = (p[dir] - origin) / chunks;
             double sum = 0.0;
@@ -273,35 +313,47 @@ struct Checker {
             return sum;
         };
         double total = 0.0;
+        const double sign = dir == 0 ? 1.0 : -1.0;
         for (const Use& use : uses) {
-            double before = primitive(use.uv[0]);
-            for (size_t k = 1; k < use.uv.size(); ++k) {
-                const double after = primitive(use.uv[k]);
-                const double step = use.uv[k][1 - dir] - use.uv[k - 1][1 - dir];
-                total += (dir == 0 ? 0.5 : -0.5) * (before + after) * step;
-                before = after;
+            const Curve2d& c = b.m_curves_2d[use.curve];
+            if (c.kind() == Curve::Kind::Line) {
+                if (c.x()[1 - dir] == 0.0)
+                    continue;
+                if (is_plane) {
+                    const Point pm = c.point_at(0.5 * (use.s0 + use.s1));
+                    total += sign * (use.s1 - use.s0) * plane_g * (pm[dir] - origin) * c.x()[1 - dir];
+                    continue;
+                }
+            }
+            const int panels = kind >= Surface::Kind::Plane && kind <= Surface::Kind::Torus ? (c.kind() == Curve::Kind::Line ? 4 : 8) : (c.kind() == Curve::Kind::Line ? 1 : 2);
+            const double h = (use.s1 - use.s0) / panels;
+            for (int k = 0; k < panels; ++k) {
+                const double a = use.s0 + k * h;
+                for (int i = 0; i < 8; ++i) {
+                    const double t = a + 0.5 * h * (1.0 + x[i]);
+                    if (c.kind() == Curve::Kind::Line) {
+                        const xyz pt = c.point(t);
+                        total += sign * 0.5 * h * w[i] * primitive({pt[0], pt[1]}) * c.x()[1 - dir];
+                    } else {
+                        std::array<xyz, 3> d;
+                        c.jet(t, 1, d);
+                        total += sign * 0.5 * h * w[i] * primitive({d[0][0], d[0][1]}) * d[1][1 - dir];
+                    }
+                }
             }
         }
         return total;
     }
 
-    // Whether the arcs of two pcurves under two crossing chords cross too, sampled sixteen times finer.
-    bool refined(const std::vector<Use>& uses, int i, int k, int j, int l) const {
-        const int m = 16;
-        auto arc = [&](const Use& u, int seg) {
-            std::vector<UV> out;
-            for (int q = 0; q <= m; ++q)
-                out.push_back(uv(u.curve, u.s0 + (u.s1 - u.s0) * (seg - 1 + (double)q / m) / o.samples));
-            return out;
-        };
-        const std::vector<UV> p = arc(uses[i], k), q = arc(uses[j], l);
-        for (int x = 1; x <= m; ++x)
-            for (int y = 1; y <= m; ++y) {
-                const double d1 = cross(p[x - 1], p[x], q[y - 1]), d2 = cross(p[x - 1], p[x], q[y]), d3 = cross(q[y - 1], q[y], p[x - 1]), d4 = cross(q[y - 1], q[y], p[x]);
-                if (d1 * d2 <= 0.0 && d3 * d4 <= 0.0 && d1 != d2 && d3 != d4)
-                    return true;
-            }
-        return false;
+    // Whether the arcs of two pcurves under two crossing chords cross too, and where.
+    bool refined(const std::vector<Use>& uses, int i, int k, int j, int l, UV& at) const {
+        const Use &u = uses[i], &w = uses[j];
+        const double du = (u.s1 - u.s0) / o.samples, dw = (w.s1 - w.s0) / o.samples;
+        Point found;
+        if (!crossing(b.m_curves_2d[u.curve], u.s0 + du * (k - 1), u.s0 + du * k, b.m_curves_2d[w.curve], w.s0 + dw * (l - 1), w.s0 + dw * l, found))
+            return false;
+        at = {found[0], found[1]};
+        return true;
     }
 
     // Pcurves of a face crossing in uv away from the tolerance of their vertices and edges, doubled for the chords (BRepCheck_Wire::SelfIntersect).
@@ -332,17 +384,22 @@ struct Checker {
                 if ((d1 > 0 && d2 > 0) || (d1 < 0 && d2 < 0) || (d3 > 0 && d4 > 0) || (d3 < 0 && d4 < 0) || d3 == d4 || d1 == d2)
                     continue;
                 const double r = d3 / (d3 - d4);
-                const UV p = {s.a[0] + r * (s.b[0] - s.a[0]), s.a[1] + r * (s.b[1] - s.a[1])};
-                auto end = [&](const Segment& g) {
-                    const int last = (int)uses[g.use].uv.size() - 1;
-                    return (g.k == 1 && std::hypot(p[0] - g.a[0], p[1] - g.a[1]) < eps) || (g.k == last && std::hypot(p[0] - g.b[0], p[1] - g.b[1]) < eps);
-                };
+                UV p = {s.a[0] + r * (s.b[0] - s.a[0]), s.a[1] + r * (s.b[1] - s.a[1])};
                 const Use &a = uses[s.use], &c = uses[t.use];
-                const Point x = surface.point_at(p[0], p[1]);
-                bool inside = false;
-                for (int v : {a.first, a.last, c.first, c.last})
-                    inside = inside || x.distance(b.m_vertices[v].point, 0.0) <= 2.0 * tol(std::max({b.m_vertices[v].tolerance, b.m_edges[a.edge].tolerance, b.m_edges[c.edge].tolerance}));
-                if (inside || end(s) || end(t) || !refined(uses, s.use, s.k, t.use, t.k))
+                // Where the chords cross, and then where the curves do, is held by a vertex or is an end of a pcurve.
+                auto held = [&]() {
+                    for (const Segment* g : {&s, &t}) {
+                        const int last = (int)uses[g->use].uv.size() - 1;
+                        if ((g->k == 1 && std::hypot(p[0] - g->a[0], p[1] - g->a[1]) < eps) || (g->k == last && std::hypot(p[0] - g->b[0], p[1] - g->b[1]) < eps))
+                            return true;
+                    }
+                    const Point x = surface.point_at(p[0], p[1]);
+                    for (int v : {a.first, a.last, c.first, c.last})
+                        if (x.distance(b.m_vertices[v].point, 0.0) <= 2.0 * tol(std::max({b.m_vertices[v].tolerance, b.m_edges[a.edge].tolerance, b.m_edges[c.edge].tolerance})))
+                            return true;
+                    return false;
+                };
+                if (held() || !refined(uses, s.use, s.k, t.use, t.k, p) || held())
                     continue;
                 const Status status = s.use == t.use ? Status::PCurveSelfIntersect : a.wire == c.wire ? Status::LoopSelfIntersect : Status::LoopsIntersect;
                 if (!found.insert(status).second)
@@ -367,6 +424,29 @@ struct Checker {
                 hi[a] = std::max(hi[a], v.point[a]);
             }
         const Vector centre = b.m_vertices.empty() ? Vector(0, 0, 0) : Vector(0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.5 * (lo[2] + hi[2]));
+        std::vector<int> owner(b.m_faces.size(), -1);
+        std::vector<Vector> solid_centre(b.m_solids.size(), centre);
+        bool distinct = true;
+        for (int i = 0; i < (int)b.m_solids.size(); ++i) {
+            Point slo(1e300, 1e300, 1e300), shi(-1e300, -1e300, -1e300);
+            bool any = false;
+            for (const BRepRef& sh : b.m_solids[i].shells)
+                for (const BRepRef& fr : b.m_shells[sh.index].faces) {
+                    if (owner[fr.index] >= 0 && owner[fr.index] != i)
+                        distinct = false;
+                    owner[fr.index] = i;
+                    for (const BRepRef& wr : b.m_faces[fr.index].wires)
+                        for (const BRepRef& er : b.wire_edges(wr))
+                            for (int vi : {b.m_edges[er.index].start_vertex, b.m_edges[er.index].end_vertex})
+                                for (int a = 0; a < 3; ++a) {
+                                    slo[a] = std::min(slo[a], b.m_vertices[vi].point[a]);
+                                    shi[a] = std::max(shi[a], b.m_vertices[vi].point[a]);
+                                    any = true;
+                                }
+                }
+            if (any)
+                solid_centre[i] = Vector(0.5 * (slo[0] + shi[0]), 0.5 * (slo[1] + shi[1]), 0.5 * (slo[2] + shi[2]));
+        }
         integral.assign(b.m_faces.size(), std::nan(""));
         for (int f = 0; f < (int)b.m_faces.size(); ++f) {
             const Surface& s = b.m_surfaces[b.m_faces[f].surface_index];
@@ -402,7 +482,7 @@ struct Checker {
                     if (du <= 0.01 * (box[1] - box[0]) && dv <= 0.01 * (box[3] - box[2]))
                         continue;
                     const std::vector<Vector> d = s.evaluate(0.5 * (x[0] + y[0]), 0.5 * (x[1] + y[1]), 1);
-                    const double limit = tol(b.m_vertices[p.last].tolerance);
+                    const double limit = 2.0 * tol(b.m_vertices[p.last].tolerance);
                     if (du * d[2].magnitude() <= limit && dv * d[1].magnitude() <= limit)
                         continue;
                     bool modulo = true;
@@ -422,13 +502,14 @@ struct Checker {
                 }
                 if (!closed || w != 0)
                     continue;
+                // About a point of the loop: the rounding of far parameters outweighs a small area.
+                const UV& o = uses[first].uv.front();
+                const auto turn = [&](const UV& x, const UV& y) { return (x[0] - o[0]) * (y[1] - o[1]) - (y[0] - o[0]) * (x[1] - o[1]); };
                 double area = 0.0;
-                for (int i = first; i < end; ++i)
-                    for (size_t k = 1; k < uses[i].uv.size(); ++k)
-                        area += uses[i].uv[k - 1][0] * uses[i].uv[k][1] - uses[i].uv[k][0] * uses[i].uv[k - 1][1];
                 for (int i = first; i < end; ++i) {
-                    const UV &x = uses[i].uv.back(), &y = uses[i + 1 < end ? i + 1 : first].uv.front();
-                    area += x[0] * y[1] - y[0] * x[1];
+                    for (size_t k = 1; k < uses[i].uv.size(); ++k)
+                        area += turn(uses[i].uv[k - 1], uses[i].uv[k]);
+                    area += turn(uses[i].uv.back(), uses[i + 1 < end ? i + 1 : first].uv.front());
                 }
                 area *= 0.5;
                 if (area < -1e-12 * (box[1] - box[0]) * (box[3] - box[2])) {
@@ -442,7 +523,7 @@ struct Checker {
                     add(Status::SeamBoundary, Entity::Face, f, use.edge, "edge " + std::to_string(use.edge) + " bounds face " + std::to_string(f) + " on both sides with one pcurve: a boundary on its own seam that is no seam pair");
             crossings(f, s, uses, box);
             if (complete && !(ring[0] && ring[1]))
-                integral[f] = face_integral(s, uses, centre, box, ring[0] ? 1 : 0);
+                integral[f] = face_integral(s, uses, distinct && owner[f] >= 0 ? solid_centre[owner[f]] : centre, box, ring[0] ? 1 : 0);
         }
     }
 
@@ -477,17 +558,37 @@ struct Checker {
             sound[s] = free == 0 && twisted == 0 && std::all_of(uses.begin(), uses.end(), [](int n) { return n % 2 == 0; });
         }
         for (int i = 0; i < (int)b.m_solids.size(); ++i) {
-            double volume = 0.0;
-            bool known = true;
+            double volume = 0.0, gross = 0.0, margin = 0.0;
+            bool closed = true;
             for (const BRepRef& shell : b.m_solids[i].shells) {
-                known = known && sound[shell.index];
+                closed = closed && sound[shell.index];
                 for (const BRepRef& face : b.m_shells[shell.index].faces) {
-                    known = known && !std::isnan(integral[face.index]);
                     volume += (brep_compose(shell.orientation, face.orientation) == BRepOrientation::Reversed ? -1.0 : 1.0) * integral[face.index];
+                    gross += std::abs(integral[face.index]);
+                    double extent = 0.0;
+                    std::array<double, 3> lo = {1e300, 1e300, 1e300}, hi = {-1e300, -1e300, -1e300};
+                    for (const BRepRef& wire : b.m_faces[face.index].wires)
+                        for (const BRepRef& edge : b.wire_edges(wire))
+                            for (int v : {b.m_edges[edge.index].start_vertex, b.m_edges[edge.index].end_vertex})
+                                for (int a = 0; a < 3; ++a) {
+                                    lo[a] = std::min(lo[a], b.m_vertices[v].point[a]);
+                                    hi[a] = std::max(hi[a], b.m_vertices[v].point[a]);
+                                }
+                    for (int a = 0; a < 3; ++a)
+                        extent += hi[a] > lo[a] ? (hi[a] - lo[a]) * (hi[a] - lo[a]) : 0.0;
+                    margin += o.min_tolerance * extent;
                 }
             }
-            if (known && volume < 0.0)
-                add(Status::SolidInsideOut, Entity::Solid, i, volume, "solid " + std::to_string(i) + " encloses a negative volume " + num(volume));
+            // The samples weigh a solid to a hundredth of its faces' shares: where that leaves its sign open, or they weigh nothing, it is weighed exactly. One thinner than points are told apart, or than its faces stand off each other, has no inside to turn out.
+            if (closed && !(volume >= 0.02 * gross)) {
+                brep_measure::Volume exact{std::nan(""), 0.0};
+                try {
+                    exact = brep_measure::solid_volume_closure(b, i, 1e-3);
+                } catch (const std::exception&) {
+                }
+                if (std::isfinite(exact.value) ? exact.value < -std::max(margin, exact.closure_error) : volume < -margin)
+                    add(Status::SolidInsideOut, Entity::Solid, i, std::isfinite(exact.value) ? exact.value : volume, "solid " + std::to_string(i) + " encloses a negative volume " + num(std::isfinite(exact.value) ? exact.value : volume));
+            }
         }
     }
 
@@ -505,8 +606,10 @@ struct Checker {
         for (int e = 0; e < (int)b.m_edges.size(); ++e) {
             const BRepEdge& edge = b.m_edges[e];
             const double size = edge.degenerated ? 0.0 : edge_size[e];
-            if (o.reference_tolerance > 0.0 && edge.tolerance > o.reference_factor * o.reference_tolerance)
+            if (o.reference_tolerance > 0.0 && edge.tolerance > o.reference_factor * o.reference_tolerance) {
                 add(Status::ToleranceOutOfProportion, Entity::Edge, e, edge.tolerance, "edge " + std::to_string(e) + " tolerance " + num(edge.tolerance) + " above " + num(o.reference_factor) + " times the reference " + num(o.reference_tolerance));
+                report.issues.back().reference = true;
+            }
             if (edge.tolerance > o.size_fraction * size && edge.tolerance > o.median_factor * median && edge.tolerance > o.min_tolerance)
                 add(Status::ToleranceOutOfProportion, Entity::Edge, e, edge.tolerance, std::string(edge.degenerated ? "degenerated edge " : "edge ") + std::to_string(e) + " tolerance " + num(edge.tolerance) + " against size " + num(size) + " and median " + num(median));
         }
@@ -534,6 +637,36 @@ std::string name(Status status) {
     return names[(int)status];
 }
 
+namespace {
+
+bool crosses(const Curve2d& p, double p0, double p1, const Curve2d& q, double q0, double q1, Point& at, int depth, int& budget) {
+    const int m = 16;
+    std::array<UV, m + 1> a, c;
+    for (int k = 0; k <= m; ++k) {
+        const Point x = p.point_at(p0 + (p1 - p0) * k / m), y = q.point_at(q0 + (q1 - q0) * k / m);
+        a[k] = {x[0], x[1]};
+        c[k] = {y[0], y[1]};
+    }
+    for (int x = 1; x <= m; ++x)
+        for (int y = 1; y <= m; ++y) {
+            const double d1 = cross(a[x - 1], a[x], c[y - 1]), d2 = cross(a[x - 1], a[x], c[y]), d3 = cross(c[y - 1], c[y], a[x - 1]), d4 = cross(c[y - 1], c[y], a[x]);
+            if (d1 * d2 > 0.0 || d3 * d4 > 0.0 || d1 == d2 || d3 == d4)
+                continue;
+            const double r = d3 / (d3 - d4);
+            at = Point(a[x - 1][0] + r * (a[x][0] - a[x - 1][0]), a[x - 1][1] + r * (a[x][1] - a[x - 1][1]), 0.0);
+            if (depth == 0 || --budget < 0 || crosses(p, p0 + (p1 - p0) * (x - 1) / m, p0 + (p1 - p0) * x / m, q, q0 + (q1 - q0) * (y - 1) / m, q0 + (q1 - q0) * y / m, at, depth - 1, budget))
+                return true;
+        }
+    return false;
+}
+
+}
+
+bool crossing(const Curve2d& p, double p0, double p1, const Curve2d& q, double q0, double q1, Point& at) {
+    int budget = 256;
+    return crosses(p, p0, p1, q, q0, q1, at, 7, budget);
+}
+
 double deviation(const BRep& b, int edge, int samples) {
     const BRepEdge& e = b.m_edges[edge];
     const auto [t0, t1] = b.edge_range(edge);
@@ -546,8 +679,8 @@ double deviation(const BRep& b, int edge, int samples) {
             if (!(s1 > s0) || bad_range(second ? pc.range_2 : pc.range))
                 continue;
             for (int k = 0; k <= samples; ++k) {
-                const Point p = b.m_curves_2d[second ? pc.curve_2d_index_2 : pc.curve_2d_index].point_at(s0 + (s1 - s0) * k / samples);
-                worst = std::max(worst, b.m_curves_3d[e.curve_3d_index].point_at(t0 + (t1 - t0) * k / samples).distance(b.m_surfaces[pc.surface_index].point_at(p[0], p[1]), 0.0));
+                const xyz p = b.m_curves_2d[second ? pc.curve_2d_index_2 : pc.curve_2d_index].point(s0 + (s1 - s0) * k / samples);
+                worst = std::max(worst, b.m_curves_3d[e.curve_3d_index].point(t0 + (t1 - t0) * k / samples).distance(b.m_surfaces[pc.surface_index].point(p[0], p[1]), 0.0));
             }
         }
     return worst;
@@ -563,6 +696,62 @@ Report check(const BRep& brep, const Options& options) {
     checker.shells();
     checker.proportions();
     return checker.report;
+}
+
+double solid_volume(const BRep& brep, double* gross) {
+    if (brep.m_solids.empty())
+        return std::nan("");
+    Checker checker{brep, {}, {}, {}, {}};
+    if (!checker.references())
+        return std::nan("");
+    Point lo(1e300, 1e300, 1e300), hi(-1e300, -1e300, -1e300);
+    for (const BRepVertex& v : brep.m_vertices)
+        for (int a = 0; a < 3; ++a)
+            lo[a] = std::min(lo[a], v.point[a]), hi[a] = std::max(hi[a], v.point[a]);
+    const Vector centre = brep.m_vertices.empty() ? Vector(0, 0, 0) : Vector(0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.5 * (lo[2] + hi[2]));
+    double total = 0.0;
+    std::vector<double> cache(brep.m_faces.size(), std::nan(""));
+    std::vector<bool> done(brep.m_faces.size(), false);
+    for (const BRepSolid& solid : brep.m_solids)
+        for (const BRepRef& shell : solid.shells)
+            for (const BRepRef& face : brep.m_shells[shell.index].faces) {
+                if (!done[face.index]) {
+                    done[face.index] = true;
+                    std::vector<Use> uses;
+                    std::vector<int> ws;
+                    std::vector<bool> broken;
+                    if (checker.sample(face.index, uses, ws, broken) && !uses.empty()) {
+                        const Surface& s = brep.m_surfaces[brep.m_faces[face.index].surface_index];
+                        std::array<double, 4> box = {1e300, -1e300, 1e300, -1e300};
+                        for (const auto& u : uses)
+                            for (const auto& p : u.uv) {
+                                box[0] = std::min(box[0], p[0]), box[1] = std::max(box[1], p[0]);
+                                box[2] = std::min(box[2], p[1]), box[3] = std::max(box[3], p[1]);
+                            }
+                        std::array<bool, 2> ring = {false, false};
+                        for (int w = 0; w + 1 < (int)ws.size(); ++w) {
+                            if (broken[w] || ws[w] == ws[w + 1])
+                                continue;
+                            std::array<double, 2> jump = {0.0, 0.0};
+                            for (int i = ws[w]; i < ws[w + 1]; ++i) {
+                                jump[0] += uses[i].uv.back()[0] - uses[i].uv.front()[0];
+                                jump[1] += uses[i].uv.back()[1] - uses[i].uv.front()[1];
+                            }
+                            for (int d = 0; d < 2; ++d)
+                                if (s.period(d) > 0.0 && std::abs(jump[d]) > 0.5 * s.period(d))
+                                    ring[d] = true;
+                        }
+                        if (!(ring[0] && ring[1]))
+                            cache[face.index] = checker.face_integral(s, uses, centre, box, ring[0] ? 1 : 0);
+                    }
+                }
+                if (std::isnan(cache[face.index]))
+                    return std::nan("");
+                total += (brep_compose(shell.orientation, face.orientation) == BRepOrientation::Reversed ? -1.0 : 1.0) * cache[face.index];
+                if (gross)
+                    *gross += std::abs(cache[face.index]);
+            }
+    return total;
 }
 
 }

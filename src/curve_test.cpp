@@ -53,6 +53,25 @@ MINI_TEST("Curve", "Evaluate") {
     }
 }
 
+MINI_TEST("Curve", "Bare Coordinates") {
+    std::vector<Curve> all = analytic_curves();
+    all.insert(all.end(), {Curve::parabola(O, X, Y, 0.6, -1.0, 2.0), Curve::hyperbola(O, X, Y, 2.0, 1.5, -1.0, 1.0), Curve(Curve::ellipse(O, X, Y, 4.0, 1.5).nurbs())});
+    for (const Curve& c : all)
+        for (double f : {0.0, 0.3, 0.8, 1.0}) {
+            const double t = c.domain().first + f * (c.domain().second - c.domain().first);
+            const std::vector<Vector> d = c.evaluate(t, 2);
+            std::array<xyz, 3> bare;
+            c.jet(t, 2, bare);
+            MINI_CHECK((c.point(t) - xyz(c.point_at(t))).length() == 0.0);
+            for (int k = 0; k < 3; ++k)
+                MINI_CHECK((bare[k] - xyz(d[k])).length() <= 1e-12 * (1.0 + d[k].magnitude()));
+        }
+    for (double t : {-20.0, -2.0 * PI, -1e-18, 0.0, 3.0, 2.0 * PI, 20.0}) {
+        const double moved = Curve::wrapped(t, 0.0, 2.0 * PI);
+        MINI_CHECK(moved >= 0.0 && moved < 2.0 * PI && std::abs(std::remainder(moved - t, 2.0 * PI)) < 1e-14);
+    }
+}
+
 MINI_TEST("Curve", "Closest Parameter") {
     for (const Curve& c : analytic_curves()) {
         const auto [t0, t1] = c.domain();
@@ -96,6 +115,18 @@ MINI_TEST("Curve", "Period") {
     MINI_CHECK(Curve::wrapped(7.0, 0.0, 2.0 * PI) == 7.0 - 2.0 * PI && Curve::wrapped(-1.0, 5.0, 2.0 * PI) == -1.0 + 2.0 * PI);
     MINI_CHECK(Curve::wrapped(5.0, 5.0, 2.0 * PI) == 5.0 && Curve::wrapped(7.0, 0.0, 0.0) == 7.0);
     MINI_CHECK(Curve::wrapped(5.0 - 1e-17, 5.0, 2.0 * PI) >= 5.0 && Curve::wrapped(5.0 + 2.0 * PI, 5.0, 2.0 * PI) < 5.0 + 2.0 * PI);
+}
+
+MINI_TEST("Curve", "Domain Snapped To A Knot Trims Again") {
+    // A section's end lands a few ulps past the knot the trim snaps it onto; a piece cut later up to the curve's own end must trim too.
+    Curve c(NurbsCurve::create(false, 3, {Point(0, 0, 0), Point(1, 2, 0), Point(2, -1, 0), Point(3, 1, 0), Point(4, 0, 0), Point(5, 2, 0)}));
+    const std::vector<double>& knots = c.nurbs().m_nurbsknot;
+    const double knot = knots[knots.size() / 2], past = knot + 3.0 * std::numeric_limits<double>::epsilon() * c.domain().second;
+    MINI_CHECK(past > knot && c.set_domain(c.domain().first, past));
+    MINI_CHECK(c.domain().second == c.nurbs().domain().second);
+    Curve piece = c;
+    const double t = 0.5 * (c.domain().first + c.domain().second);
+    MINI_CHECK(piece.set_domain(t, c.domain().second) && piece.nurbs().point_at_end().distance(c.point_at(c.domain().second)) < 1e-12);
 }
 
 MINI_TEST("Curve", "Transform") {

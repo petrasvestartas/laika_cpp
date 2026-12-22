@@ -86,8 +86,12 @@ MINI_TEST("BRep Native Section", "Coincident Support Is Explicit") {
 
     BRep remapped = sphere;
     MINI_CHECK(edit(remapped.m_surfaces[0])->set_domain(0, 10.0, 14.0));
-    for (Curve2d& pcurve_ : remapped.m_curves_2d) { NurbsCurve pcurve = pcurve_.nurbs(); for (int i = 0; i < pcurve.cv_count(); ++i)
-            pcurve.cv(i)[0] += 10.0 * pcurve.weight(i); pcurve_ = pcurve; }
+    for (Curve2d& pcurve_ : remapped.m_curves_2d) {
+        NurbsCurve pcurve = pcurve_.nurbs();
+        for (int i = 0; i < pcurve.cv_count(); ++i)
+            pcurve.cv(i)[0] += 10.0 * pcurve.weight(i);
+        pcurve_ = pcurve;
+    }
     MINI_CHECK(remapped.is_solid());
     nurbs_coincidence::ParameterMap forward, inverse;
     MINI_CHECK(nurbs_coincidence::parameter_mapping(sphere.m_surfaces[0].nurbs(), remapped.m_surfaces[0].nurbs(), 1e-7, forward));
@@ -331,9 +335,6 @@ BRep inventory_exact_face(const std::array<Point,4>& corners) {
         for (int j=0;j<2;++j)
             MINI_CHECK(support.set_cv(i,j,corners[j?(i?2:3):(i?1:0)]));
     return inventory_uv_rectangle(support,0,1,0,1);
-}
-NurbsCurve inventory_rectangle(double x0,double x1,double y0,double y1,double z) {
-    return NurbsCurve::create(false,1,{{x0,y0,z},{x1,y0,z},{x1,y1,z},{x0,y1,z},{x0,y0,z}});
 }
 }
 
@@ -897,7 +898,7 @@ MINI_TEST("BRep Native Section", "Regular Meridian Retains Unrepresented Pole UV
             south=south || node.point.distance({0,0,-2})<=1e-7;
         }
         MINI_CHECK(north && south);
-        for (const Point target:{Point(0,2,0),Point(0,-2,0),Point(0,0,2),Point(0,0,-2)}) {
+        for (const Point& target:{Point(0,2,0),Point(0,-2,0),Point(0,0,2),Point(0,0,-2)}) {
             bool represented=false;
             for (size_t index:events.curve_representatives) {
                 const auto& curve=events.curves[index].world;

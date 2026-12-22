@@ -39,6 +39,8 @@ struct Bounds {
     xyz lo;
     xyz hi;
 
+    Bounds(const xyz& first, const xyz& last) : lo(first), hi(last) {}
+
     explicit Bounds(const NurbsCurve& curve) : Bounds(curve, 0, curve.cv_count()) {}
 
     Bounds(const NurbsCurve& curve, int first, int count) : lo(curve.control(first)), hi(lo) {
@@ -262,23 +264,34 @@ std::vector<std::pair<double, double>> endpoint_matches(const Pair& pair, double
     std::vector<std::pair<double, double>> matches;
     const Bounds first(pair.a), second(pair.b);
     const double reach = tolerance + epsilon * 1024.0 * std::max(first.magnitude(), second.magnitude());
+    const double b0 = pair.b.domain_start(), b1 = pair.b.domain_end();
     for (const double ta : {pair.a.domain_start(), pair.a.domain_end()}) {
         const Point p = pair.a.point_at(ta);
         if (beyond(second, p, reach))
             continue;
-        const double tb = closest_parameter(pair.b, p);
-        if (xyz(p).distance(pair.b.point(tb)) <= tolerance)
+        double tb = closest_parameter(pair.b, p);
+        if (xyz(p).distance(pair.b.point(tb)) <= tolerance) {
+            const double eb = std::abs(tb - b0) <= std::abs(tb - b1) ? b0 : b1;
+            if (xyz(p).distance(pair.b.point(eb)) <= tolerance)
+                tb = eb;
             matches.emplace_back(ta, tb);
+        }
     }
-    for (const double tb : {pair.b.domain_start(), pair.b.domain_end()}) {
+    const double a0 = pair.a.domain_start(), a1 = pair.a.domain_end();
+    for (const double tb : {b0, b1}) {
         const Point p = pair.b.point_at(tb);
         if (beyond(first, p, reach))
             continue;
-        const double ta = closest_parameter(pair.a, p);
-        if (xyz(p).distance(pair.a.point(ta)) <= tolerance)
+        double ta = closest_parameter(pair.a, p);
+        if (xyz(p).distance(pair.a.point(ta)) <= tolerance) {
+            const double ea = std::abs(ta - a0) <= std::abs(ta - a1) ? a0 : a1;
+            if (xyz(p).distance(pair.a.point(ea)) <= tolerance)
+                ta = ea;
             matches.emplace_back(ta, tb);
+        }
     }
     std::sort(matches.begin(), matches.end());
+    matches.erase(std::unique(matches.begin(), matches.end()), matches.end());
 
     return matches;
 }
@@ -502,17 +515,130 @@ bool add_hit(const Pair& pair, const Pair& leaf, double tolerance, Result& resul
     return true;
 }
 
-bool subdivide(const Pair& pair, bool first, std::vector<Pair>& work) {
-    const NurbsCurve& curve = first ? pair.a : pair.b;
-    const double mid = curve.domain_middle();
-    if (mid <= curve.domain_start() || mid >= curve.domain_end())
-        return false;
+struct BezierSpan {
+    double t0 = 0.0;
+    double t1 = 0.0;
+    int order = 0;
+    bool rational = false;
+    std::array<std::array<double, 4>, 16> fixed{};
+    std::vector<std::array<double, 4>> extra{};
 
-    NurbsCurve left;
-    NurbsCurve right;
-    if (!curve.split(mid, left, right))
-        return false;
+    BezierSpan() = default;
 
+    explicit BezierSpan(const NurbsCurve& curve)
+        : t0(curve.domain_start()), t1(curve.domain_end()), order(curve.order()), rational(curve.is_rational()) {
+        if (order > 16)
+            extra.resize(order);
+        auto* p = data();
+        const int dim = curve.dimension();
+        for (int i = 0; i < order; ++i) {
+            const double* c = curve.cv(i);
+            p[i] = {c[0], dim > 1 ? c[1] : 0.0, dim > 2 ? c[2] : 0.0, rational ? c[dim] : 1.0};
+        }
+    }
+
+    std::array<double, 4>* data() { return order <= 16 ? fixed.data() : extra.data(); }
+    const std::array<double, 4>* data() const { return order <= 16 ? fixed.data() : extra.data(); }
+
+    xyz control(int i) const {
+        const auto& h = data()[i];
+        return rational ? xyz{h[0] / h[3], h[1] / h[3], h[2] / h[3]} : xyz{h[0], h[1], h[2]};
+    }
+
+    Bounds bounds() const {
+        Bounds box(control(0), control(0));
+        for (int i = 1; i < order; ++i) {
+            const xyz p = control(i);
+            for (int d = 0; d < 3; ++d) {
+                box.lo[d] = std::min(box.lo[d], p[d]);
+                box.hi[d] = std::max(box.hi[d], p[d]);
+            }
+        }
+        return box;
+    }
+
+    double flatness() const {
+        const xyz a = control(0);
+        const xyz chord = control(order - 1) - a;
+        const double length2 = chord.dot(chord);
+        double distance = 0.0;
+        double previous = 0.0;
+        for (int i = 0; i < order; ++i) {
+            const xyz p = control(i);
+            const double t = length2 > 0.0 ? std::clamp((p - a).dot(chord) / length2, 0.0, 1.0) : 0.0;
+            if (t + epsilon * 64.0 < previous)
+                return bounds().size();
+            previous = t;
+            distance = std::max(distance, p.distance(a + chord * t));
+        }
+        return distance;
+    }
+
+    bool split(BezierSpan& left, BezierSpan& right) const {
+        const double mid = 0.5 * (t0 + t1);
+        if (mid <= t0 || mid >= t1)
+            return false;
+        left = *this;
+        right = *this;
+        left.t1 = right.t0 = mid;
+        auto* l = left.data();
+        auto* r = right.data();
+        for (int step = 1; step < order; ++step) {
+            for (int i = 0; i < order - step; ++i)
+                for (int d = 0; d < 4; ++d)
+                    r[i][d] = 0.5 * (r[i][d] + r[i + 1][d]);
+            l[step] = r[0];
+        }
+        return true;
+    }
+
+    NurbsCurve to_curve(int dimension) const {
+        NurbsCurve out(dimension, rational, order, order);
+        std::fill_n(out.m_nurbsknot.data(), order - 1, t0);
+        std::fill_n(out.m_nurbsknot.data() + order - 1, order - 1, t1);
+        const auto* p = data();
+        for (int i = 0; i < order; ++i) {
+            double* dst = out.cv(i);
+            for (int d = 0; d < dimension; ++d)
+                dst[d] = p[i][d];
+            if (rational)
+                dst[dimension] = p[i][3];
+        }
+        return out;
+    }
+};
+
+struct BezierPair {
+    BezierSpan a;
+    BezierSpan b;
+    int depth = 0;
+};
+
+bool separated_along(const BezierSpan& a, const BezierSpan& b, const xyz& raw, double margin) {
+    const double len = std::sqrt(raw.dot(raw));
+    if (!(len > 0.0) || !std::isfinite(len))
+        return false;
+    const xyz axis = raw * (1.0 / (len * (1.0 + 8.0 * epsilon)));
+    const xyz origin = a.control(0);
+    double a_lo = 0.0, a_hi = 0.0;
+    for (int i = 1; i < a.order; ++i) {
+        const double v = (a.control(i) - origin).dot(axis);
+        a_lo = std::min(a_lo, v);
+        a_hi = std::max(a_hi, v);
+    }
+    double b_lo = (b.control(0) - origin).dot(axis), b_hi = b_lo;
+    for (int i = 1; i < b.order; ++i) {
+        const double v = (b.control(i) - origin).dot(axis);
+        b_lo = std::min(b_lo, v);
+        b_hi = std::max(b_hi, v);
+    }
+    return a_hi + margin < b_lo || b_hi + margin < a_lo;
+}
+
+bool subdivide(const BezierPair& pair, bool first, std::vector<BezierPair>& work) {
+    BezierSpan left, right;
+    if (!(first ? pair.a : pair.b).split(left, right))
+        return false;
     if (first) {
         work.push_back({std::move(left), pair.b, pair.depth + 1});
         work.push_back({std::move(right), pair.b, pair.depth + 1});
@@ -524,22 +650,33 @@ bool subdivide(const Pair& pair, bool first, std::vector<Pair>& work) {
 }
 
 bool isolated(const Pair& pair, double tolerance, size_t& budget, Result& result) {
-    std::vector<Pair> work{pair};
+    std::vector<BezierPair> work{{BezierSpan(pair.a), BezierSpan(pair.b), pair.depth}};
     while (!work.empty()) {
         if (budget++ >= work_limit)
             return false;
 
-        const Pair leaf = std::move(work.back());
+        const BezierPair leaf = std::move(work.back());
         work.pop_back();
-        const Bounds a(leaf.a);
-        const Bounds b(leaf.b);
+        const Bounds a = leaf.a.bounds();
+        const Bounds b = leaf.b.bounds();
         if (!a.overlaps(b, tolerance))
             continue;
 
-        const double fa = flatness(leaf.a);
-        const double fb = flatness(leaf.b);
+        const xyz ca = leaf.a.control(leaf.a.order - 1) - leaf.a.control(0);
+        const xyz cb = leaf.b.control(leaf.b.order - 1) - leaf.b.control(0);
+        const xyz delta = ((b.lo - a.lo) + (b.hi - a.hi)) * 0.5;
+        const double margin = tolerance + 64.0 * epsilon * std::max(a.magnitude(), b.magnitude());
+        const double ca2 = ca.dot(ca), cb2 = cb.dot(cb);
+        if (separated_along(leaf.a, leaf.b, ca2 > 0.0 ? delta - ca * (delta.dot(ca) / ca2) : delta, margin) ||
+            (cb2 > 0.0 && separated_along(leaf.a, leaf.b, delta - cb * (delta.dot(cb) / cb2), margin)) ||
+            separated_along(leaf.a, leaf.b, ca.cross(cb), margin))
+            continue;
+
+        const double fa = leaf.a.flatness();
+        const double fb = leaf.b.flatness();
         if (fa <= tolerance * 0.05 && fb <= tolerance * 0.05) {
-            if (!add_hit(pair, leaf, tolerance, result)) {
+            const Pair curves{leaf.a.to_curve(pair.a.dimension()), leaf.b.to_curve(pair.b.dimension()), leaf.depth};
+            if (!add_hit(pair, curves, tolerance, result)) {
                 result.failure = "Curve intersection encountered a nonfinite numerical result";
                 return false;
             }
@@ -655,8 +792,7 @@ bool process(const Pair& pair, double tolerance, size_t& budget, Result& result)
                     reverse ? pair.b.domain_start() : pair.b.domain_end()});
                 return true;
             }
-        const bool flat = flatness(pair.a) <= tolerance * 0.05 && flatness(pair.b) <= tolerance * 0.05;
-        if (!flat || !certified_clipped_range(pair, tolerance, shared))
+        if (!certified_clipped_range(pair, tolerance, shared))
             return isolated(pair, tolerance, budget, result);
     }
 

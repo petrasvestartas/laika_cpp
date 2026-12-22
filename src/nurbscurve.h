@@ -155,6 +155,9 @@ public:
     /// Return whether the last degree CVs repeat the first and nurbsknots are uniform.
     bool is_periodic() const;
 
+    /// True when the last degree CVs repeat the first and the nurbsknot spacing repeats every period.
+    bool is_wrapped() const;
+
     /// Return whether every CV is within tolerance of the chord.
     bool is_linear(double tolerance = Tolerance::ZERO_TOLERANCE) const;
 
@@ -638,9 +641,6 @@ private:
 
     /// clamp_end on a curve known to be valid.
     bool clamp_valid_end(int end);
-
-    /// True when the last degree CVs repeat the first and the nurbsknot spacing repeats every period.
-    bool is_wrapped() const;
 
     /// Insert one nurbsknot into a wrapped curve at every period, by Boehm on the periodic sequence.
     void insert_wrapped_nurbsknot_once(double nurbsknot_value);

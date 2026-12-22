@@ -196,9 +196,12 @@ bool Curve::set_domain(double t0, double t1) {
         NurbsCurve trimmed = *m_nurbs;
         if (!trimmed.trim(t0, t1))
             return false;
+        // The trim snaps an end within a hair of a knot onto it: the domain is the knots' own, so a later range to its end trims too.
+        m_domain = {trimmed.domain().first, trimmed.domain().second};
         m_nurbs = std::make_shared<const NurbsCurve>(std::move(trimmed));
-    } else
-        m_nurbs.reset();
+        return true;
+    }
+    m_nurbs.reset();
     m_domain = {t0, t1};
     return true;
 }
@@ -211,57 +214,72 @@ bool Curve::is_closed() const {
     return m_kind == Kind::Nurbs ? m_nurbs && m_nurbs->is_closed() : period() > 0.0 && m_domain[1] - m_domain[0] >= TWO_PI * (1.0 - 1e-15);
 }
 
-double Curve::wrapped(double t, double start, double period) {
-    if (!(period > 0.0))
-        return t;
-    t -= period * std::floor((t - start) / period);
-    return t < start ? start : t >= start + period ? t - period : t;
+xyz Curve::point(double t) const {
+    if (m_kind == Kind::Nurbs)
+        return m_nurbs->point(t);
+    const xyz o = m_origin, x = m_x, y = m_y;
+    switch (m_kind) {
+    case Kind::Line: return o + x * t;
+    case Kind::Parabola: return o + x * (t * t / (4.0 * m_radius)) + y * t;
+    case Kind::Hyperbola: return o + x * (m_radius * std::cosh(t)) + y * (m_minor * std::sinh(t));
+    default: return o + x * (m_radius * std::cos(t)) + y * (m_minor * std::sin(t));
+    }
 }
 
-Point Curve::point_at(double t) const {
+void Curve::jet(double t, int derivative_count, std::array<xyz, 3>& out) const {
+    const xyz o = m_origin, x = m_x, y = m_y;
     switch (m_kind) {
-    case Kind::Nurbs: return m_nurbs->point_at(t);
-    case Kind::Line: return m_origin + m_x * t;
-    case Kind::Parabola: return m_origin + m_x * (t * t / (4.0 * m_radius)) + m_y * t;
-    case Kind::Hyperbola: return m_origin + m_x * (m_radius * std::cosh(t)) + m_y * (m_minor * std::sinh(t));
-    default: return m_origin + m_x * (m_radius * std::cos(t)) + m_y * (m_minor * std::sin(t));
+    case Kind::Nurbs:
+        m_nurbs->jet(t, derivative_count, out);
+        return;
+    case Kind::Line:
+        out = {o + x * t, x, {0.0, 0.0, 0.0}};
+        return;
+    case Kind::Parabola:
+        out = {o + x * (t * t / (4.0 * m_radius)) + y * t, x * (t / (2.0 * m_radius)) + y, x * (1.0 / (2.0 * m_radius))};
+        return;
+    case Kind::Hyperbola: {
+        const double c = std::cosh(t), s = std::sinh(t);
+        out = {o + x * (m_radius * c) + y * (m_minor * s), x * (m_radius * s) + y * (m_minor * c), x * (m_radius * c) + y * (m_minor * s)};
+        return;
+    }
+    default: {
+        const double c = std::cos(t), s = std::sin(t);
+        out = {o + x * (m_radius * c) + y * (m_minor * s), x * (-m_radius * s) + y * (m_minor * c), x * -(m_radius * c) + y * -(m_minor * s)};
+    }
     }
 }
 
 std::vector<Vector> Curve::evaluate(double t, int derivative_count) const {
     if (m_kind == Kind::Nurbs)
         return m_nurbs->evaluate(t, derivative_count);
-    const Point p = point_at(t);
-    std::vector<Vector> result = {Vector(p[0], p[1], p[2])};
-    if (m_kind == Kind::Parabola || m_kind == Kind::Hyperbola) {
-        const bool parabola = m_kind == Kind::Parabola;
-        if (derivative_count > 0)
-            result.push_back(parabola ? m_x * (t / (2.0 * m_radius)) + m_y : m_x * (m_radius * std::sinh(t)) + m_y * (m_minor * std::cosh(t)));
-        if (derivative_count > 1)
-            result.push_back(parabola ? m_x * (1.0 / (2.0 * m_radius)) : m_x * (m_radius * std::cosh(t)) + m_y * (m_minor * std::sinh(t)));
-        return result;
-    }
-    const double c = m_radius * std::cos(t), s = m_minor * std::sin(t);
+    std::array<xyz, 3> d;
+    jet(t, derivative_count, d);
+    std::vector<Vector> result = {Vector(d[0])};
     if (derivative_count > 0)
-        result.push_back(m_kind == Kind::Line ? m_x : m_x * (-m_radius * std::sin(t)) + m_y * (m_minor * std::cos(t)));
+        result.push_back(m_kind == Kind::Line ? m_x : Vector(d[1]));
     if (derivative_count > 1)
-        result.push_back(m_kind == Kind::Line ? Vector(0, 0, 0) : m_x * -c + m_y * -s);
+        result.emplace_back(d[2]);
     return result;
 }
 
 Vector Curve::tangent_at(double t) const {
-    return m_kind == Kind::Nurbs ? m_nurbs->tangent_at(t) : unit(evaluate(t, 1)[1]);
+    if (m_kind == Kind::Nurbs || m_kind == Kind::Line)
+        return m_kind == Kind::Line ? unit(m_x) : m_nurbs->tangent_at(t);
+    std::array<xyz, 3> d;
+    jet(t, 1, d);
+    return unit(Vector(d[1]));
 }
 
-double Curve::closest_parameter(const Point& point) const {
+double Curve::closest_parameter(const xyz& point) const {
     if (m_kind == Kind::Nurbs)
-        return m_nurbs->closest_parameter(point);
-    const Vector d = point - m_origin;
+        return m_nurbs->closest_parameter(Point(point));
+    const xyz d = point - xyz(m_origin), x = m_x, y = m_y;
     if (m_kind == Kind::Line)
-        return d.dot(m_x);
+        return d.dot(x);
     if (m_kind == Kind::Parabola || m_kind == Kind::Hyperbola)
-        return open_parameter(m_radius, m_minor, d.dot(m_x), d.dot(m_y));
-    const double u = d.dot(m_x), v = d.dot(m_y);
+        return open_parameter(m_radius, m_minor, d.dot(x), d.dot(y));
+    const double u = d.dot(x), v = d.dot(y);
     double t = std::atan2(v / m_minor, u / m_radius);
     if (m_kind == Kind::Ellipse) {
         // The nearest of the feet of the normals through the point: Newton on (C(t) - point) . C'(t) from the angle of the scaled point and from each quarter turn on, as a point near the centre has up to four feet.
@@ -287,7 +305,7 @@ double Curve::closest_parameter(const Point& point) const {
     return wrapped(t, m_domain[0], TWO_PI);
 }
 
-Point Curve::closest_point(const Point& point) const {
+Point Curve::closest_point(const xyz& point) const {
     return point_at(closest_parameter(point));
 }
 

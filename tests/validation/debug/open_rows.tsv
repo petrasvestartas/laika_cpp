@@ -1,0 +1,200 @@
+corpus	hf_brepground__00015160_chamfer_12#rot30x	a-b	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00015160_chamfer_12#rot30x	b-a	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00015160_chamfer_12#rot30x	intersection	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00015160_chamfer_12#rot30x	union	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00015160_chamfer_12#rot30x	xor	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00015160_chamfer_12#sph	intersection	BRepGround	different	volume differs, noted: check: valid	
+corpus	hf_brepground__00042148_fillet_11#rot30x	a-b	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00042148_fillet_11#rot30x	b-a	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00042148_fillet_11#rot30x	intersection	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00042148_fillet_11#rot30x	union	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00042148_fillet_11#rot30x	xor	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00089757_fillet_16#rot30x	a-b	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00089757_fillet_16#rot30x	b-a	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00089757_fillet_16#rot30x	intersection	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00089757_fillet_16#rot30x	union	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00089757_fillet_16#rot30x	xor	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00161395_chamfer_16#rot5z	a-b	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00161395_chamfer_16#rot5z	b-a	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00161395_chamfer_16#rot5z	intersection	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00161395_chamfer_16#rot5z	union	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00161395_chamfer_16#rot5z	xor	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00170968_fillet_10#rot30x	xor	BRepGround	fail	timeout	
+corpus	hf_brepground__00171214_fillet_11#sph	a-b	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00171214_fillet_11#sph	union	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00171214_fillet_11#sph	xor	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00275424_fillet_17#rot30x	a-b	BRepGround	different	volume differs, noted: check: valid	
+corpus	hf_brepground__00275424_fillet_17#rot30x	b-a	BRepGround	different	volume differs, noted: check: valid	
+corpus	hf_brepground__00275424_fillet_17#rot30x	intersection	BRepGround	different	volume differs, noted: check: valid	
+corpus	hf_brepground__00275424_fillet_17#rot30x	union	BRepGround	different	volume differs, noted: check: valid	
+corpus	hf_brepground__00275424_fillet_17#rot30x	xor	BRepGround	different	volume differs, noted: check: valid	
+corpus	hf_brepground__00275424_fillet_17#rot5z	a-b	BRepGround	fail	timeout	
+corpus	hf_brepground__00275424_fillet_17#rot5z	b-a	BRepGround	fail	timeout	
+corpus	hf_brepground__00275424_fillet_17#rot5z	intersection	BRepGround	fail	timeout	
+corpus	hf_brepground__00275424_fillet_17#rot5z	union	BRepGround	fail	timeout	
+corpus	hf_brepground__00275424_fillet_17#rot5z	xor	BRepGround	fail	timeout	
+corpus	hf_brepground__00290572_chamfer_12#box	a-b	BRepGround	different	volume differs, noted: check: valid	
+corpus	hf_brepground__00290572_chamfer_12#box	union	BRepGround	different	volume differs, noted: check: valid	
+corpus	hf_brepground__00290572_chamfer_12#box	xor	BRepGround	different	volume differs, noted: check: valid	
+corpus	hf_brepground__00290572_chamfer_12#cyl	a-b	BRepGround	different	volume differs, noted: check: valid	
+corpus	hf_brepground__00290572_chamfer_12#cyl	union	BRepGround	different	volume differs, noted: check: valid	
+corpus	hf_brepground__00290572_chamfer_12#cyl	xor	BRepGround	different	volume differs, noted: check: valid	
+corpus	hf_brepground__00290572_chamfer_12#rot5z	a-b	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00290572_chamfer_12#rot5z	intersection	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepground__00290572_chamfer_12#rot5z	union	BRepGround	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__16P-03303#box	a-b	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__16P-03303#box	b-a	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__16P-03303#box	intersection	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__16P-03303#box	union	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__16P-03303#box	xor	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__16P-03303#rot30x	a-b	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__16P-03303#rot30x	xor	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__sample_round#rot30x	a-b	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__sample_round#rot30x	b-a	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__sample_round#rot30x	intersection	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__sample_round#rot30x	union	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__sample_round_2#box	a-b	BRepMFR	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	hf_brepmfr__sample_round_2#box	b-a	BRepMFR	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	hf_brepmfr__sample_round_2#box	intersection	BRepMFR	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	hf_brepmfr__sample_round_2#box	union	BRepMFR	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	hf_brepmfr__sample_round_2#box	xor	BRepMFR	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	hf_brepmfr__zip_cylinder600bore000#rot5z	a-b	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_cylinder600bore000#rot5z	b-a	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_cylinder600bore000#rot5z	intersection	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_cylinder600bore000#rot5z	union	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_cylinder600bore000#rot5z	xor	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_defaultamacchina000#rot5z	a-b	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_defaultamacchina000#rot5z	b-a	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_defaultamacchina000#rot5z	intersection	BRepMFR	different	result not valid, noted: check: valid	
+corpus	hf_brepmfr__zip_defaultamacchina000#rot5z	union	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_defaultamacchina000#rot5z	xor	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_doorlatchvonduprin0001#rot5z	b-a	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__zip_doorlatchvonduprin0001#rot5z	intersection	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__zip_doorlatchvonduprin0001#rot5z	xor	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__zip_doorlatchvonduprin0001#sph	union	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__zip_doorlatchvonduprin0001#sph	xor	BRepMFR	different	volume differs, noted: check: valid	
+corpus	hf_brepmfr__zip_dripmanifold0#rot30x	a-b	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_dripmanifold0#rot30x	b-a	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_dripmanifold0#rot30x	intersection	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_dripmanifold0#rot30x	union	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_dripmanifold0#rot30x	xor	BRepMFR	fail	bop: result is not a closed solid	
+corpus	hf_brepmfr__zip_ea0000006997revit#rot30x	xor	BRepMFR	different	volume differs, noted: check: valid	
+corpus	mcneel_rebuilt__mesh_blob_80#rot5z	a-b	McNeel	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	mcneel_rebuilt__mesh_blob_80#rot5z	b-a	McNeel	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	mcneel_rebuilt__mesh_blob_80#rot5z	intersection	McNeel	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	mcneel_rebuilt__mesh_blob_80#rot5z	union	McNeel	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	mcneel_rebuilt__mesh_blob_80#rot5z	xor	McNeel	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	mcneel_rebuilt__threaded_rod_cutter#rot5z	a-b	McNeel	fail	bop: result is not a closed solid	
+corpus	mcneel_rebuilt__threaded_rod_cutter#rot5z	b-a	McNeel	fail	bop: result is not a closed solid	
+corpus	mcneel_rebuilt__threaded_rod_cutter#rot5z	intersection	McNeel	fail	bop: result is not a closed solid	
+corpus	mcneel_rebuilt__threaded_rod_cutter#rot5z	union	McNeel	fail	bop: result is not a closed solid	
+corpus	mcneel_rebuilt__threaded_rod_cutter#rot5z	xor	McNeel	fail	bop: result is not a closed solid	
+corpus	nist_edm__260012#box	a-b	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__260012#box	b-a	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__260012#box	intersection	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__260012#box	union	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__260012#box	xor	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__260012#rot30x	a-b	NIST	different	volume differs, noted: check: valid	
+corpus	nist_edm__260012#rot30x	b-a	NIST	different	volume differs, noted: check: valid	
+corpus	nist_edm__260012#rot30x	intersection	NIST	different	volume differs, noted: check: valid	
+corpus	nist_edm__260012#rot30x	union	NIST	different	volume differs, noted: check: valid	
+corpus	nist_edm__260012#rot30x	xor	NIST	different	volume differs, noted: check: valid	
+corpus	nist_edm__KnurledKnob10#rot30x	a-b	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__KnurledKnob10#rot30x	b-a	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__KnurledKnob10#rot30x	intersection	NIST	different	result not valid, noted: check: valid	
+corpus	nist_edm__KnurledKnob10#rot30x	union	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__KnurledKnob10#rot30x	xor	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__bellow#rot30x	a-b	NIST	fail	timeout	
+corpus	nist_edm__bellow#rot30x	b-a	NIST	fail	timeout	
+corpus	nist_edm__main_block#box	a-b	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__main_block#box	b-a	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__main_block#box	intersection	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__main_block#box	union	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__main_block#box	xor	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__main_block#rot30x	a-b	NIST	fail	timeout	
+corpus	nist_edm__main_block#rot30x	intersection	NIST	fail	timeout	
+corpus	nist_edm__main_block#rot5z	b-a	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__needle-nose-inch#rot5z	a-b	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__needle-nose-inch#rot5z	b-a	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__needle-nose-inch#rot5z	intersection	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__needle-nose-inch#rot5z	xor	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__screw_driver1#rot30x	a-b	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__screw_driver1#rot30x	b-a	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__screw_driver1#rot30x	intersection	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__screw_driver1#rot30x	union	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__screw_driver1#rot5z	a-b	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__screw_driver1#rot5z	b-a	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__screw_driver1#rot5z	intersection	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__screw_driver1#rot5z	union	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__screw_driver1#rot5z	xor	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__stock#box	a-b	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__stock#box	b-a	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__stock#box	intersection	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__stock#box	union	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__stock#box	xor	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__stock#cyl	a-b	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__stock#cyl	union	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__stock#cyl	xor	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__stock#rot30x	a-b	NIST	fail	timeout	
+corpus	nist_edm__stock#rot30x	b-a	NIST	fail	timeout	
+corpus	nist_edm__stock#rot30x	intersection	NIST	fail	timeout	
+corpus	nist_edm__stock#rot30x	union	NIST	fail	timeout	
+corpus	nist_edm__stock#rot30x	xor	NIST	fail	timeout	
+corpus	nist_edm__stock#rot5z	a-b	NIST	fail	timeout	
+corpus	nist_edm__stock#rot5z	b-a	NIST	fail	timeout	
+corpus	nist_edm__stock#rot5z	intersection	NIST	fail	timeout	
+corpus	nist_edm__stock#rot5z	union	NIST	fail	timeout	
+corpus	nist_edm__stock#rot5z	xor	NIST	fail	timeout	
+corpus	nist_edm__stock#sph	a-b	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__stock#sph	union	NIST	fail	bop: result is not a closed solid	
+corpus	nist_edm__stock#sph	xor	NIST	fail	bop: result is not a closed solid	
+corpus	occt_data__Pump_Nut_from_brep#rot30x	a-b	OCCT data	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	occt_data__Pump_Nut_from_brep#rot30x	b-a	OCCT data	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	occt_data__Pump_Nut_from_brep#rot30x	intersection	OCCT data	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	occt_data__Pump_Nut_from_brep#rot30x	union	OCCT data	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	occt_data__Pump_Nut_from_brep#rot30x	xor	OCCT data	fail	bop: result fails the check: N issues: ToleranceOutOfProportion	
+corpus	occt_data__Pump_TopCover_from_brep#rot30x	a-b	OCCT data	different	volume differs, noted: check: valid	
+corpus	occt_data__Pump_TopCover_from_brep#rot30x	b-a	OCCT data	different	volume differs, noted: check: valid	
+corpus	occt_data__Pump_TopCover_from_brep#rot30x	intersection	OCCT data	different	volume differs, noted: check: valid	
+corpus	occt_data__Pump_TopCover_from_brep#rot30x	union	OCCT data	different	volume differs, noted: check: valid	
+corpus	occt_data__Pump_TopCover_from_brep#rot30x	xor	OCCT data	different	volume differs, noted: check: valid	
+corpus	occt_data__bottle_from_brep#box	a-b	OCCT data	different	volume differs, noted: check: valid	
+corpus	occt_data__bottle_from_brep#box	b-a	OCCT data	different	volume differs, noted: check: valid	
+corpus	occt_data__bottle_from_brep#box	intersection	OCCT data	different	volume differs, noted: check: valid	
+corpus	occt_data__bottle_from_brep#box	union	OCCT data	different	volume differs, noted: check: valid	
+corpus	occt_data__bottle_from_brep#box	xor	OCCT data	different	volume differs, noted: check: valid	
+corpus	occt_data__bottle_from_brep#rot30x	a-b	OCCT data	fail	bop: result is not a closed solid	
+corpus	occt_data__bottle_from_brep#rot30x	b-a	OCCT data	fail	bop: result is not a closed solid	
+corpus	occt_data__bottle_from_brep#rot30x	intersection	OCCT data	fail	bop: result is not a closed solid	
+corpus	occt_data__bottle_from_brep#rot30x	union	OCCT data	fail	bop: result is not a closed solid	
+corpus	occt_data__bottle_from_brep#rot5z	a-b	OCCT data	fail	bop: result is not a closed solid	
+corpus	occt_data__bottle_from_brep#rot5z	b-a	OCCT data	fail	bop: result is not a closed solid	
+corpus	occt_data__bottle_from_brep#rot5z	intersection	OCCT data	fail	bop: result is not a closed solid	
+corpus	occt_data__bottle_from_brep#rot5z	union	OCCT data	fail	bop: result is not a closed solid	
+corpus	occt_data__bottle_from_brep#rot5z	xor	OCCT data	fail	bop: result is not a closed solid	
+corpus	occt_data__linkrods#rot5z	a-b	OCCT data	fail	timeout	
+corpus	occt_data__linkrods#rot5z	b-a	OCCT data	fail	timeout	
+corpus	occt_data__linkrods#rot5z	intersection	OCCT data	fail	timeout	
+corpus	occt_data__linkrods#rot5z	union	OCCT data	fail	timeout	
+corpus	occt_data__linkrods#rot5z	xor	OCCT data	fail	timeout	
+cx	elem00_box	union	timber element	different	volume differs, noted: check: valid	
+cx	elem00_box	xor	timber element	different	volume differs, noted: check: valid	
+cx	elem00_cyl	a-b	timber element	different	volume differs, noted: check: valid	
+cx	elem00_cyl	union	timber element	different	volume differs, noted: check: valid	
+cx	elem00_cyl	xor	timber element	different	volume differs, noted: check: valid	
+cx	elem00_self	b-a	timber element	different	volume differs, noted: check: valid	
+cx	elem00_self	xor	timber element	different	volume differs, noted: check: valid	
+cx	elem04_self	intersection	timber element	different	volume differs, noted: check: valid	
+cx	elem16_self	a-b	timber element	different	volume differs, noted: check: valid	
+cx	elem16_self	b-a	timber element	different	volume differs, noted: check: valid	
+cx	elem16_self	intersection	timber element	different	volume differs, noted: check: valid	
+cx	elem16_self	union	timber element	different	volume differs, noted: check: valid	
+cx	elem16_self	xor	timber element	different	volume differs, noted: check: valid	
+cx	joint08	a-b	timber joint	fail	bop: result is not a closed solid	
+cx	joint08	b-a	timber joint	fail	bop: result is not a closed solid	
+cx	joint08	intersection	timber joint	fail	bop: result is not a closed solid	
+cx	joint08	union	timber joint	fail	bop: result is not a closed solid	
+cx	joint08	xor	timber joint	fail	bop: result is not a closed solid	
+cx	joint34_rot	a-b	timber joint	fail	bop: result is not a closed solid	
+cx	joint34_rot	union	timber joint	fail	bop: result is not a closed solid	
+cx	joint34_rot	xor	timber joint	fail	bop: result is not a closed solid	

@@ -108,8 +108,10 @@ struct xyz {
     /// Return the length scaled to stay finite for large coordinates, the value of Vector::magnitude.
     double length() const {
         const double scale = std::max({std::abs(x), std::abs(y), std::abs(z)});
-        if (scale > 0.0 && std::isfinite(scale))
-            return scale * std::hypot(x / scale, y / scale, z / scale);
+        if (scale > 0.0 && std::isfinite(scale)) {
+            const double a = x / scale, b = y / scale, c = z / scale;
+            return scale * std::sqrt(a * a + b * b + c * c);
+        }
         return std::hypot(x, y, z);
     }
 

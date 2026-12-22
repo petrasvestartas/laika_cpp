@@ -1,0 +1,13 @@
+equal by counts 28 / 30 (93.3 %), of which 2 within closure error, volume-only 2, different 0, fail 0
+equal by geometry 28 / 30 (93.3 %); draws correctly 29 / 30 (96.7 %, 0 not measured)
+  volume-only with equal geometry (edges and faces split differently, or validity): 1 of 2
+  of 30 measured results a face undrawn in 1, wrongly drawn in 0 (faces: 58 undrawn, 0 wrong of 1389)
+  apart, operands differ from OCCT: 0 (equal 0, volume-only 0, different 0, fail 0)
+  apart, OCCT fails, invalid or inconsistent: 0 (equal 0, volume-only 0, different 0, fail 0)
+  per family (by counts): BRepGround 2/3; BRepMFR 2/2; McNeel 1/1; NIST 4/5; Zero-To-CAD 1/1; chair 2/2; forum 3/3; github 3/3; pair 1/1; timber element 5/5; timber joint 4/4
+failure classes:
+volume-only and different, by what is wrong:
+     2  counts differ, noted: check: valid
+SMLib as second oracle on 11 of these booleans: SMLib's operand A differs 5, agrees 4, results do not add up 2
+  where OCCT and SMLib disagree or OCCT has no result (0): ours with -
+  where both oracles agree (4 counted): equal 4, volume-only 0, different 0, fail 0

@@ -2890,6 +2890,7 @@ void seat_poles(const std::vector<std::pair<int, double>>& lines, std::array<std
 /// off the chord at its middle.
 struct Barriers {
     std::vector<std::array<Point, 2>> chords;
+    std::vector<Vector> normals;
     std::vector<std::array<double, 5>> boxes;
     double cell = 1; // UV size of the grid cells the boxes are filed under.
     std::unordered_map<int64_t, std::vector<int>> cells;
@@ -2907,9 +2908,11 @@ Barriers barriers(const Delaunay2D& dt, const NurbsSurface& surface, const std::
     for (const std::pair<int, int>& side : constrained_sides(dt)) {
         const Vertex2D& a = dt.vertices[side.first];
         const Vertex2D& b = dt.vertices[side.second];
-        const double sag = surface.point_at((a.x + b.x) / 2, (a.y + b.y) / 2).distance(points[side.first] + (points[side.second] - points[side.first]) * 0.5);
+        const double mu = (a.x + b.x) / 2, mv = (a.y + b.y) / 2;
+        const double sag = surface.point_at(mu, mv).distance(points[side.first] + (points[side.second] - points[side.first]) * 0.5);
         const double reach = 0.5 * std::hypot(b.x - a.x, b.y - a.y);
         result.chords.push_back({points[side.first], points[side.second]});
+        result.normals.push_back(surface.normal_at(mu, mv));
         result.boxes.push_back({std::min(a.x, b.x) - reach, std::max(a.x, b.x) + reach, std::min(a.y, b.y) - reach, std::max(a.y, b.y) + reach, sag});
     }
 
@@ -2942,7 +2945,7 @@ Barriers barriers(const Delaunay2D& dt, const NurbsSurface& surface, const std::
 
 /// True when the point at uv lies inside the diametral sphere of a constrained side close enough for the surface's bend
 /// off that side to tilt the thin triangle it would make past the angle: a straight side, as a ruling, takes any point.
-bool blocked(const Barriers& sides, const NurbsSurface& surface, const std::array<double, 2>& uv, double slope) {
+bool blocked(const Barriers& sides, const NurbsSurface& surface, const std::array<double, 2>& uv, double slope, double cos_max_angle) {
 
     const auto filed = sides.cells.find(sides.key(uv[0], uv[1]));
 
@@ -2950,6 +2953,7 @@ bool blocked(const Barriers& sides, const NurbsSurface& surface, const std::arra
         return false;
 
     const Point point = surface.point_at(uv[0], uv[1]);
+    const Vector normal = surface.normal_at(uv[0], uv[1]);
     const std::vector<int> none;
 
     for (const std::vector<int>* list : {&sides.wide, filed == sides.cells.end() ? &none : &filed->second})
@@ -2957,12 +2961,15 @@ bool blocked(const Barriers& sides, const NurbsSurface& surface, const std::arra
             const std::array<double, 5>& box = sides.boxes[k];
 
             if (uv[0] < box[0] || uv[0] > box[1] || uv[1] < box[2] || uv[1] > box[3]
+                || std::abs(normal.dot(sides.normals[k])) <= cos_max_angle
                 || (sides.chords[k][0] - point).dot(sides.chords[k][1] - point) > 0)
                 continue;
 
             const Vector along = sides.chords[k][1] - sides.chords[k][0];
+            const double len2 = along.magnitude_squared();
+            const double t = len2 > 0.0 ? (point - sides.chords[k][0]).dot(along) / len2 : 0.5;
 
-            if (box[4] > 0.25 * slope * along.cross(point - sides.chords[k][0]).magnitude() / std::max(along.magnitude(), 1e-300))
+            if (4.0 * t * (1.0 - t) * box[4] > 0.25 * slope * along.cross(point - sides.chords[k][0]).magnitude() / std::max(std::sqrt(len2), 1e-300))
                 return true;
         }
 
@@ -3035,7 +3042,7 @@ void surface_refine(Delaunay2D& dt, const NurbsSurface& surface, const std::vect
             const std::array<double, 2> center = {(seated[0][0] + seated[1][0] + seated[2][0]) / 3, (seated[0][1] + seated[1][1] + seated[2][1]) / 3};
             const double twice_area = (seated[1][0] - seated[0][0]) * (seated[2][1] - seated[0][1]) - (seated[2][0] - seated[0][0]) * (seated[1][1] - seated[0][1]);
 
-            if (twice_area != 0 && !blocked(sides, surface, center, slope))
+            if (twice_area != 0 && !blocked(sides, surface, center, slope, cos_max_angle))
                 centroids.push_back(center);
         }
 
@@ -3972,7 +3979,7 @@ Mesh NurbsSurfaceTrimmed::triangulate(const TrimLoops& given, double max_angle_d
     const double slope = std::sqrt(1 - cos_max_angle * cos_max_angle) / cos_max_angle;
 
     for (const Point& p : loops.interior_uv)
-        if (inside_loops(p[0], p[1], loops.uv, bounds) && !blocked(sides, m_surface, {p[0], p[1]}, slope))
+        if (inside_loops(p[0], p[1], loops.uv, bounds) && !blocked(sides, m_surface, {p[0], p[1]}, slope, cos_max_angle))
             dt.insert(p[0], p[1]);
 
     surface_refine(dt, m_surface, loops.uv, bounds, deflection, cos_max_angle);

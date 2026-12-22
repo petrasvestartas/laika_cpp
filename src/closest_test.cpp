@@ -460,6 +460,23 @@ MINI_TEST("Closest", "Nurbscurves Closest") {
     MINI_CHECK(pairs[0].second == 1);
 }
 
+MINI_TEST("Closest", "Surface Of Many Turns") {
+    // A ramp of five turns: a point on it has a foot on every turn, and only a seed beside its own finds the one at no distance.
+    const double pi = 3.14159265358979323846;
+    std::vector<Point> points;
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j <= 40; ++j)
+            points.push_back(Point((4 + 2 * i) * std::cos(0.25 * pi * j), (4 + 2 * i) * std::sin(0.25 * pi * j), 0.25 * j));
+    const NurbsSurface s = NurbsSurface::create(false, false, 1, 3, 2, 41, points);
+    const std::pair<double, double> u = s.domain(0), v = s.domain(1);
+    double worst = 0.0;
+    for (int i = 1; i < 200; ++i) {
+        const Point p = s.point_at(0.5 * (u.first + u.second), v.first + (v.second - v.first) * i / 200.0);
+        worst = std::max(worst, s.closest_point(p).distance(p));
+    }
+    MINI_CHECK(worst < 1e-6);
+}
+
 MINI_TEST("Closest", "Boxes Closest") {
     // using laika_cpp::AABB;
     // using laika_cpp::Closest;
@@ -476,6 +493,70 @@ MINI_TEST("Closest", "Boxes Closest") {
     MINI_CHECK(pairs[0].first == 0);
     MINI_CHECK(pairs[0].second == 1);
     MINI_CHECK(Closest::boxes_closest(boxes, -0.01).empty());
+}
+
+MINI_TEST("Closest", "Closed Curve Near Seam End") {
+    const double pi = 3.14159265358979323846;
+    std::vector<Point> pts;
+    for (int i = 0; i <= 32; ++i) {
+        const double a = 2.0 * pi * (i % 32) / 32.0;
+        pts.push_back(Point(20.0 * std::cos(a), 18.0 * std::sin(a), 0.0));
+    }
+    const NurbsCurve c = NurbsCurve::create(false, 3, pts);
+    const double t0 = c.domain_start(), t1 = c.domain_end(), target = t1 - 0.00025 * (t1 - t0);
+    const Point p = c.point_at(target);
+    const auto [t, d] = Closest::curve_point(c, p);
+    MINI_CHECK(d < 1e-8);
+    MINI_CHECK(std::abs(t - target) < 1e-6 * (t1 - t0));
+}
+
+MINI_TEST("Closest", "Closed Curve Shifted Domain Near Seam Start") {
+    const double pi = 3.14159265358979323846;
+    std::vector<Point> pts;
+    for (int i = 0; i < 22; ++i) {
+        const double a = 2.0 * pi * i / 21.0;
+        pts.push_back(Point(160.0 * std::cos(a), 160.0 * std::sin(a), 0.0));
+    }
+    pts.back() = pts.front();
+    NurbsCurve c = NurbsCurve::create(false, 3, pts);
+    MINI_CHECK(c.set_domain(2.848630236469e-14, 1005.309649149));
+    const double target = 0.617;
+    const Point p = c.point_at(target);
+    const auto [t, d] = Closest::curve_point(c, p);
+    MINI_CHECK(d < 1e-8);
+    MINI_CHECK(std::abs(t - target) < 1e-6);
+}
+
+MINI_TEST("Closest", "Scaled Surface And Curve Curve") {
+    NurbsSurface cyl = Primitives::cylinder_surface(0.0, 0.0, 0.0, 1.0, 2.0);
+    cyl.set_domain(0, 0.0, 80.0);
+    cyl.set_domain(1, -3.0, 76.0);
+    cyl.transform(Xform::scale_uniform(Point(0, 0, 0), 1e-3));
+    const double a = 0.713;
+    const Point q(1.5e-3 * std::cos(a), 1.5e-3 * std::sin(a), 0.7e-3);
+    const auto [u, v, ds] = Closest::surface_point(cyl, q);
+    MINI_CHECK(std::abs(ds - 0.5e-3) < 1e-12);
+    MINI_CHECK(cyl.point_at(u, v).distance(Point(1e-3 * std::cos(a), 1e-3 * std::sin(a), 0.7e-3)) < 1e-11);
+
+    std::vector<Point> pts0, pts1, ref0, ref1;
+    for (int i = -4; i <= 4; ++i) {
+        const double t = 0.25 * i;
+        pts0.push_back(Point(t * 1e-3, 0.0, 0.2e-3 * t * t * t));
+        pts1.push_back(Point(0.0, t * 1e-3, 0.5e-3 + 0.2e-3 * t * t * t));
+        ref0.push_back(Point(t, 0.0, 0.2 * t * t * t));
+        ref1.push_back(Point(0.0, t, 0.5 + 0.2 * t * t * t));
+    }
+    NurbsCurve c0 = NurbsCurve::create(false, 3, pts0), c1 = NurbsCurve::create(false, 3, pts1);
+    NurbsCurve r0 = NurbsCurve::create(false, 3, ref0), r1 = NurbsCurve::create(false, 3, ref1);
+    c0.set_domain(0.0, 100.0);
+    c1.set_domain(0.0, 100.0);
+    r0.set_domain(0.0, 100.0);
+    r1.set_domain(0.0, 100.0);
+    const auto [u0, u1, dcc] = Closest::curve_curve(c0, c1);
+    const auto [ru0, ru1, rdcc] = Closest::curve_curve(r0, r1);
+    MINI_CHECK(dcc > 0.4e-3 && dcc < 0.5e-3);
+    MINI_CHECK(std::abs(dcc - 1e-3 * rdcc) < 1e-13);
+    MINI_CHECK(std::abs(u0 - ru0) < 1e-8 && std::abs(u1 - ru1) < 1e-8);
 }
 
 } // namespace laika_cpp

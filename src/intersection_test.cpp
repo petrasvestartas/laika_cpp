@@ -3358,7 +3358,7 @@ MINI_TEST("Intersection", "Strict Near Pole Pullback Reversed Chart Coverage") {
                 curve_surface_intersection::ParameterMatch::Matched);
             MINI_CHECK(curve_surface_intersection::same_parameter(world,pb,b,1e-12)==
                 curve_surface_intersection::ParameterMatch::Matched);
-            for(const auto p : {world.point_at_start(),world.point_at_end()}) {
+            for(const auto& p : {world.point_at_start(),world.point_at_end()}) {
                 if(p.distance(Point(.2,0,z))<=1e-12) ++top;
                 else if(p.distance(Point(.2,0,-z))<=1e-12) ++bottom;
                 else MINI_CHECK(false);
@@ -3819,7 +3819,7 @@ MINI_TEST("Intersection", "Original Collapsed Pole Endpoints Keep One Sided Meri
                 MINI_CHECK(curve_surface_intersection::same_parameter(world,swap?first:second,plane,tolerance)
                     == curve_surface_intersection::ParameterMatch::Matched);
             }
-            for (const Point target : {Point(0,2,0),Point(0,-2,0),Point(0,0,2),Point(0,0,-2)}) {
+            for (const Point& target : {Point(0,2,0),Point(0,-2,0),Point(0,0,2),Point(0,0,-2)}) {
                 bool found = false;
                 for (const auto& section : result) {
                     const auto& world = std::get<0>(section);

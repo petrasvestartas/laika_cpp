@@ -50,7 +50,7 @@ inline const char* coverage_name(Coverage coverage) {
 struct PointEvent {
     Point point, first, second; // UVs are incidence witnesses, not exhaustive preimages.
     surface_point_preimages::ProjectivePoint exact_witness{};
-    surface_point_preimages::Result first_preimages, second_preimages;
+    surface_point_preimages::Result first_preimages{}, second_preimages{};
 };
 struct Result {
     std::vector<std::tuple<NurbsCurve,NurbsCurve,NurbsCurve>> curves;

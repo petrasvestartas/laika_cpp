@@ -2,6 +2,7 @@
 #include "primitives.h"
 #include "surface.h"
 #include <cmath>
+#include <limits>
 
 using namespace laika_cpp::mini_test;
 
@@ -274,6 +275,32 @@ MINI_TEST("Surface", "Sweep Evaluate") {
     MINI_CHECK(turned.point_at(0.0, 0.5).distance(Point(2, 0, 0.5)) < 1e-15 && turned.point_at(0.5 * PI, 0.5).distance(Point(0, 2, 0.5)) < 1e-15 && turned.right_handed());
     const Surface moved = Surface::extrusion(Curve::line(Point(2, 0, 0), Point(2, 1, 0)), Vector(0, 0, 3));
     MINI_CHECK(moved.point_at(0.5, 2.0).distance(Point(2, 0.5, 2)) < 1e-15 && moved.z()[2] == 1.0);
+}
+
+MINI_TEST("Surface", "Bare Coordinates") {
+    std::vector<Surface> all = analytic_surfaces();
+    const std::vector<Surface> swept = sweeps();
+    all.insert(all.end(), swept.begin(), swept.end());
+    all.push_back(Surface(Primitives::cylinder_surface(0, 0, 0, 1, 2)));
+    for (const Surface& s : all)
+        for (double f : {0.1, 0.45, 0.9})
+            for (int order : {1, 2}) {
+                const double u = s.domain(0).first + f * (s.domain(0).second - s.domain(0).first), v = s.domain(1).first + (1.0 - f) * (s.domain(1).second - s.domain(1).first);
+                const std::vector<Vector> d = s.evaluate(u, v, order);
+                std::array<xyz, 6> bare;
+                s.jet(u, v, order, bare);
+                MINI_CHECK((s.point(u, v) - xyz(s.point_at(u, v))).length() == 0.0);
+                for (size_t k = 0; k < d.size(); ++k)
+                    MINI_CHECK((bare[k] - xyz(d[k])).length() <= 1e-12 * (1.0 + d[k].magnitude()));
+            }
+}
+
+MINI_TEST("Surface", "Broken Freeform Point") {
+    NurbsSurface broken = Primitives::cylinder_surface(0, 0, 0, 1, 2);
+    broken.set_cv(0, 0, Point(std::numeric_limits<double>::quiet_NaN(), 0, 0));
+    const Surface s(broken);
+    const double u = s.domain(0).first, v = s.domain(1).first;
+    MINI_CHECK(s.point(u, v).length() == 0.0 && s.point_at(u, v).distance(Point(0, 0, 0)) == 0.0);
 }
 
 MINI_TEST("Surface", "Sweep Closest Parameters") {

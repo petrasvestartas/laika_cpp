@@ -1,3 +1,4 @@
+#include "bop.h"
 #include "brep_classify.h"
 #include "brep_face_boundary.h"
 #include "nurbs_memo.h"
@@ -10,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <tuple>
 
 using namespace laika_cpp;
 using namespace laika_cpp::mini_test;
@@ -143,6 +145,27 @@ MINI_TEST("BRep Native Classification", "Bore Trims") {
     MINI_CHECK(brep_classify::point(solid, {1.5, 0, 1}, 1e-7) == brep_classify::State::Boundary);
 }
 
+MINI_TEST("BRep Native Classification", "Ray Through The Gap Of A Loose Edge") {
+    // The lid is raised a hundredth off the wall it closes, and its rim says so: a ray that leaves or enters there crosses neither face.
+    BRep can = BRep::create_cylinder(1.0, 2.0);
+    double top = -INFINITY;
+    for (const BRepVertex& v : can.m_vertices)
+        top = std::max(top, v.point[2]);
+    for (BRepEdge& edge : can.m_edges)
+        if (edge.start_vertex == edge.end_vertex && can.m_vertices[edge.start_vertex].point[2] == top)
+            edge.tolerance = can.m_vertices[edge.start_vertex].tolerance = 0.01;
+    for (Surface& surface : can.m_surfaces)
+        if (surface.kind() == Surface::Kind::Plane && std::abs(surface.origin()[2] - top) < 1e-9)
+            surface = surface.transformed(Xform::translation(0, 0, 0.01));
+    const brep_classify::Solid solid(can, 1e-7, true);
+    // The classifier's first direction, through the middle of the gap.
+    const Vector along(1.0, 0.371, 0.529);
+    const double across = std::hypot(along[0], along[1]);
+    const Point leaves(along[0] / across, along[1] / across, top + 0.005), enters(-leaves[0], -leaves[1], leaves[2]);
+    MINI_CHECK(brep_classify::point(solid, leaves + along * -0.8, 1e-7) == brep_classify::State::Inside);
+    MINI_CHECK(brep_classify::point(solid, enters + along * -0.5, 1e-7) == brep_classify::State::Outside);
+}
+
 MINI_TEST("BRep Native Classification", "Thin Torus And Cone") {
     const BRep torus = BRep::create_torus(2.0, 0.01);
     MINI_CHECK(brep_classify::point(torus, {0, 0, 0}, 1e-7) == brep_classify::State::Outside);
@@ -156,7 +179,7 @@ MINI_TEST("BRep Native Classification", "Thin Torus And Cone") {
 }
 
 MINI_TEST("BRep Native Classification", "Recognised Forms Kept On The Solid") {
-    const BRep torus = BRep::create_torus(0.8, 0.25);
+    const BRep torus = BRep::create_torus(0.8, 0.25).as_nurbs();
     const brep_classify::Solid solid(torus);
     MINI_CHECK(solid.forms.size() == 1 && !solid.forms[0]);
     MINI_CHECK(brep_classify::point(solid, {0.8, 0.1, 0.05}, 1e-7) == brep_classify::State::Inside);
@@ -169,7 +192,7 @@ MINI_TEST("BRep Native Classification", "Recognised Forms Kept On The Solid") {
 }
 
 MINI_TEST("BRep Native Classification", "Recognised Forms Laid Out Once In A Scope") {
-    const BRep sphere = BRep::create_sphere(0.8), copy = sphere;
+    const BRep sphere = BRep::create_sphere(0.8).as_nurbs(), copy = sphere;
     const nurbs_memo::Scope scope;
     const brep_classify::Solid first(sphere), second(copy);
     MINI_CHECK(brep_classify::point(first, {0.1, 0.2, 0.3}, 1e-7) == brep_classify::State::Inside);
@@ -177,6 +200,31 @@ MINI_TEST("BRep Native Classification", "Recognised Forms Laid Out Once In A Sco
     // One surface of the same bytes, one form for both models, none kept on either.
     MINI_CHECK(scope.forms.size() == 1 && scope.forms.begin()->second->form && scope.forms.begin()->second->form->implicit.kind == 2);
     MINI_CHECK(!first.forms[0] && !second.forms[0]);
+}
+
+MINI_TEST("BRep Native Classification", "Round Faces Cut At A General Angle") {
+    // What a turn of 0.4 leaves of each round solid, asked at a height where it has this radius. The angle its trims are laid in is not the parameter of the surface's NURBS.
+    const double turn = 0.4;
+    const BRep low = BRep::create_box(40, 40, 40).transformed(Xform::translation(0, -20, 0));
+    const BRep high = BRep::create_box(40, 40, 40).transformed(Xform::translation(0, 20, 0)).transformed(Xform::rotation_z(turn));
+    const std::vector<std::tuple<BRep, double, double>> rounds = {{BRep::create_cylinder(10, 4), 2, 10}, {BRep::create_cone(10, 8), 4, 5},
+        {BRep::create_sphere(10), 0, 10}, {BRep::create_torus(8, 2), 0, 10}};
+    for (const auto& [round, height, radius] : rounds) {
+        const BRep part = bop::apply(bop::apply(round, low, bop::Operation::Difference), high, bop::Operation::Difference);
+        MINI_CHECK(part.is_solid() && !part.is_nurbs());
+        const brep_classify::Solid prepared(part, false);
+        for (double angle : {0.005, 0.01, 0.1, 0.2})
+            for (double side : {0.0, turn}) {
+                const auto state = [&](double inward, double r) {
+                    const double a = side > 0.0 ? turn - inward : inward;
+                    return brep_classify::point(prepared, Point(r * std::cos(a), r * std::sin(a), height), 1e-7);
+                };
+                MINI_CHECK(state(angle, radius) == brep_classify::State::Boundary);
+                MINI_CHECK(state(-angle, radius) == brep_classify::State::Outside);
+                MINI_CHECK(state(angle, radius - 0.01) == brep_classify::State::Inside);
+                MINI_CHECK(state(angle, radius + 0.01) == brep_classify::State::Outside);
+            }
+    }
 }
 
 MINI_TEST("BRep Native Classification", "Scale And Translation") {
@@ -450,6 +498,58 @@ MINI_TEST("BRep Native Classification", "Parity Ray Crosses The Gap Between Pcur
     MINI_CHECK(brep_classify::face_uv(shape, 0, Point(-1.5, 0, 0), 1e-12) == brep_classify::State::Outside);
 }
 
+MINI_TEST("BRep Native Classification", "A Turn Within Knot Spans Between Two Even Samples") {
+    // The top edge dives to v -3.5 and back within knot spans 0.0005 wide, all between two of its even samples 0.0625 apart: the notch it cuts is outside the face.
+    BRep shape;
+    auto surface = NurbsSurface::create(false, false, 1, 1, 2, 2, {Point(-2,-12,0), Point(-2,2,0), Point(2,-12,0), Point(2,2,0)});
+    MINI_CHECK(surface.set_domain(0, -2, 2) && surface.set_domain(1, -12, 2));
+    const int support = shape.add_surface(surface);
+    const std::vector<Point> cvs = {Point(1,1,0), Point(0.8,1,0), Point(0.6,1,0), Point(0.52,1,0), Point(0.5,-5,0), Point(0.48,1,0), Point(0.3,1,0), Point(0,1,0)};
+    const std::vector<double> knots = {0, 0, 1, 1.0005, 1.001, 1.0015, 1.002, 2, 2};
+    NurbsCurve top(3, false, 3, 8);
+    for (int i = 0; i < 8; ++i)
+        top.set_cv(i, cvs[i]);
+    for (int i = 0; i < 9; ++i)
+        top.set_nurbsknot(i, knots[i]);
+    const std::vector<Point> corners = {Point(0,-10,0), Point(1,-10,0), Point(1,1,0), Point(0,1,0)};
+    for (const Point& corner : corners)
+        shape.add_vertex(corner);
+    std::vector<BRepRef> edges;
+    for (int i = 0; i < 4; ++i) {
+        const NurbsCurve curve = i == 2 ? top : NurbsCurve::create(false, 1, {corners[i], corners[(i + 1) % 4]});
+        const int edge = shape.add_edge(shape.add_curve_3d(curve), i, (i + 1) % 4);
+        shape.add_pcurve(edge, support, shape.add_curve_2d(curve));
+        edges.push_back({edge, BRepOrientation::Forward});
+    }
+    shape.add_face(support, {{shape.add_wire(edges), BRepOrientation::Forward}});
+    const brep_classify::Solid prepared(shape, 1e-7, true);
+    MINI_CHECK(brep_classify::face_uv(shape, 0, Point(0.5, -2, 0), 1e-7) == brep_classify::State::Outside);
+    for (const Point& uv : {Point(0.5, -2, 0), Point(0.5, -8, 0), Point(0.25, -2, 0)})
+        MINI_CHECK(brep_classify::face_uv(prepared, 0, uv, 1e-7) == brep_classify::face_uv(shape, 0, uv, 1e-7));
+}
+
+MINI_TEST("BRep Native Classification", "A Ray Meets A Surface Once Where Its Domain Runs More Than A Turn") {
+    // The cylinder's domain runs a turn and one more radian: the ray through the patch at u 0.5 meets it there and a turn on, at one point, which crosses once.
+    BRep shape;
+    const Surface cylinder = Surface::revolution(Point(0, 0, 0), Vector(0, 0, 1), Curve(NurbsCurve::create(false, 1, {Point(1, 0, 0), Point(1, 0, 1)})), 0.0, 2.0 * std::numbers::pi + 1.0);
+    const int support = shape.add_surface(cylinder);
+    const std::vector<Point> uv = {Point(0.2, 0.2, 0), Point(0.8, 0.2, 0), Point(0.8, 0.8, 0), Point(0.2, 0.8, 0)};
+    for (const Point& q : uv)
+        shape.add_vertex(cylinder.point_at(q[0], q[1]));
+    std::vector<BRepRef> edges;
+    for (int i = 0; i < 4; ++i) {
+        const Point& a = uv[i];
+        const Point& b = uv[(i + 1) % 4];
+        const int edge = shape.add_edge(shape.add_curve_3d(NurbsCurve::create(false, 1, {cylinder.point_at(a[0], a[1]), cylinder.point_at(b[0], b[1])})), i, (i + 1) % 4);
+        shape.add_pcurve(edge, support, shape.add_curve_2d(NurbsCurve::create(false, 1, {a, b})));
+        edges.push_back({edge, BRepOrientation::Forward});
+    }
+    shape.add_face(support, {{shape.add_wire(edges), BRepOrientation::Forward}});
+    const brep_classify::Solid prepared(shape, 1e-7, true);
+    const Point at = cylinder.point_at(0.5, 0.5);
+    const brep_classify::RayResult r = brep_classify::ray(prepared, Point(2.0 * at[0], 2.0 * at[1], 0.5), Vector(-at[0], -at[1], 0.0), 1e-7);
+    MINI_CHECK(r.complete && std::count_if(r.hits.begin(), r.hits.end(), [](const brep_classify::RayHit& h) { return h.face == 0; }) == 1);
+}
 MINI_TEST("BRep Native Classification", "Prepared Solid Answers As The Model") {
     const std::vector<BRep> shapes = {BRep::create_box(2, 2, 2), BRep::create_sphere(1.0), BRep::create_torus(1.0, 0.25),
         BRep::create_block_with_hole(2, 2, 1, 0.3).transformed(Xform::rotation(Vector(1, 2, 3), 0.7))};
@@ -577,4 +677,25 @@ MINI_TEST("BRep Native Classification", "Knot Inserted In Place As With Fresh Ar
                 MINI_CHECK(inserted.m_cv == expected.m_cv && inserted.m_nurbsknot == expected.m_nurbsknot);
                 MINI_CHECK(inserted.insert_nurbsknot(value, times) && inserted.m_cv == expected.m_cv);
             }
+}
+
+MINI_TEST("BRep Native Classification", "Duplicate NURBS Supports Share One Canonical Slot") {
+    BRep cut = BRep::create_sphere(2.0).boolean_intersection(BRep::create_box(2.4, 2.4, 2.4)).as_nurbs();
+    const int base_srf = cut.m_faces[0].surface_index;
+    int duplicated = 0;
+    for (int i = 1; i < cut.face_count(); ++i)
+        if (cut.m_faces[i].surface_index == base_srf) {
+            const int dup = cut.add_surface(cut.m_surfaces[base_srf]);
+            for (BRepEdge& e : cut.m_edges)
+                for (size_t k = 0, n = e.pcurves.size(); k < n; ++k)
+                    if (e.pcurves[k].surface_index == base_srf)
+                        e.pcurves.push_back({dup, e.pcurves[k].curve_2d_index, e.pcurves[k].curve_2d_index_2, e.pcurves[k].range, e.pcurves[k].range_2});
+            cut.m_faces[i].surface_index = dup;
+            MINI_CHECK(brep_classify::Solid(cut, 1e-7, true).canonical_support[dup] == base_srf);
+            ++duplicated;
+        }
+    MINI_CHECK(duplicated > 0);
+    const brep_classify::Solid solid(cut, 1e-7, true);
+    MINI_CHECK(brep_classify::point(solid, {0.1, -0.1, 0.2}, 1e-7) == brep_classify::State::Inside);
+    MINI_CHECK(brep_classify::point(solid, {3.0, 0.0, 0.0}, 1e-7) == brep_classify::State::Outside);
 }

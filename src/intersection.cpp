@@ -13077,8 +13077,8 @@ std::vector<SurfaceSurfaceArc> continuation_arcs(const SurfaceSurfaceField& fiel
 
 struct SectionSpan {
     double first, last;
-    std::array<SsiInterval, 3> world;
-    std::array<SsiInterval, 4> parameters;
+    std::array<SsiInterval, 3> world{};
+    std::array<SsiInterval, 4> parameters{};
 };
 
 std::array<SsiInterval, 3> curve_span_hull(const NurbsCurve& curve, double first) {

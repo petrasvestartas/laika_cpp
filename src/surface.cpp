@@ -16,10 +16,6 @@ Vector unit(const Vector& v) {
     return length > 0.0 ? v * (1.0 / length) : v;
 }
 
-Vector as_vector(const Point& p) {
-    return Vector(p[0], p[1], p[2]);
-}
-
 void vector_to_proto(const Vector& v, laika_proto::Vector* out) {
     out->set_x(v[0]);
     out->set_y(v[1]);
@@ -29,7 +25,6 @@ void vector_to_proto(const Vector& v, laika_proto::Vector* out) {
 Vector vector_from_proto(const laika_proto::Vector& v) {
     return Vector(v.x(), v.y(), v.z());
 }
-
 }
 
 Surface::Surface(const NurbsSurface& nurbs)
@@ -164,8 +159,8 @@ bool Surface::set_domain(int dir, double t0, double t1) {
     if (!(t0 < t1) || dir < 0 || dir > 1)
         return false;
     if (m_kind == Kind::Nurbs) {
-        NurbsSurface trimmed = *m_nurbs;
-        if (!trimmed.trim(dir, {t0, t1}))
+        NurbsSurface trimmed;
+        if (!m_nurbs->trimmed_bare(dir, {t0, t1}, trimmed))
             return false;
         m_nurbs = std::make_shared<const NurbsSurface>(std::move(trimmed));
     } else
@@ -217,23 +212,47 @@ int Surface::coincident(const Surface& other, double tolerance) const {
 }
 
 std::array<double, 6> Surface::profile(double v) const {
+    if (m_kind == Kind::Cylinder)
+        return {m_radius, 0, 0, v, 1, 0};
+    const double angle = m_kind == Kind::Cone ? m_minor : v, c = std::cos(angle), s = std::sin(angle);
     switch (m_kind) {
-    case Kind::Cylinder: return {m_radius, 0, 0, v, 1, 0};
-    case Kind::Cone: return {m_radius + v * std::sin(m_minor), std::sin(m_minor), 0, v * std::cos(m_minor), std::cos(m_minor), 0};
-    case Kind::Sphere: return {m_radius * std::cos(v), -m_radius * std::sin(v), -m_radius * std::cos(v), m_radius * std::sin(v), m_radius * std::cos(v), -m_radius * std::sin(v)};
-    default: return {m_radius + m_minor * std::cos(v), -m_minor * std::sin(v), -m_minor * std::cos(v), m_minor * std::sin(v), m_minor * std::cos(v), -m_minor * std::sin(v)};
+    case Kind::Cone: return {m_radius + v * s, s, 0, v * c, c, 0};
+    case Kind::Sphere: return {m_radius * c, -m_radius * s, -m_radius * c, m_radius * s, m_radius * c, -m_radius * s};
+    default: return {m_radius + m_minor * c, -m_minor * s, -m_minor * c, m_minor * s, m_minor * c, -m_minor * s};
     }
 }
 
-Point Surface::point_at(double u, double v) const {
+xyz Surface::point(double u, double v) const {
     if (m_kind == Kind::Nurbs)
         return m_nurbs->point_at(u, v);
     if (m_profile)
-        return Point(xyz(sweep_evaluate(u, v, 0)[0]));
+        return sweep_evaluate(u, v, 0)[0];
+    const xyz o = m_origin, x = m_x, y = m_y;
     if (m_kind == Kind::Plane)
-        return m_origin + m_x * u + m_y * v;
+        return o + x * u + y * v;
     const std::array<double, 6> f = profile(v);
-    return m_origin + m_x * (f[0] * std::cos(u)) + m_y * (f[0] * std::sin(u)) + m_z * f[3];
+    return o + x * (f[0] * std::cos(u)) + y * (f[0] * std::sin(u)) + xyz(m_z) * f[3];
+}
+
+void Surface::jet(double u, double v, int num_derivs, std::array<xyz, 6>& out) const {
+    if (m_kind == Kind::Nurbs) {
+        m_nurbs->jet(u, v, num_derivs, out);
+        return;
+    }
+    if (m_profile) {
+        const std::vector<Vector> d = sweep_evaluate(u, v, num_derivs);
+        std::copy(d.begin(), d.end(), out.begin());
+        return;
+    }
+    const xyz o = m_origin, x = m_x, y = m_y, z = m_z, zero{0.0, 0.0, 0.0};
+    if (m_kind == Kind::Plane) {
+        out = num_derivs > 1 ? std::array<xyz, 6>{o + x * u + y * v, y, zero, x, zero, zero} : std::array<xyz, 6>{o + x * u + y * v, y, x, zero, zero, zero};
+        return;
+    }
+    const std::array<double, 6> f = profile(v);
+    const double c = std::cos(u), s = std::sin(u);
+    const xyz p = o + x * (f[0] * c) + y * (f[0] * s) + z * f[3], e = x * c + y * s, t = x * -s + y * c;
+    out = num_derivs > 1 ? std::array<xyz, 6>{p, e * f[1] + z * f[4], e * f[2] + z * f[5], t * f[0], t * f[1], e * -f[0]} : std::array<xyz, 6>{p, e * f[1] + z * f[4], t * f[0], zero, zero, zero};
 }
 
 std::vector<Vector> Surface::evaluate(double u, double v, int num_derivs) const {
@@ -241,23 +260,15 @@ std::vector<Vector> Surface::evaluate(double u, double v, int num_derivs) const 
         return m_nurbs->evaluate(u, v, num_derivs);
     if (m_profile)
         return sweep_evaluate(u, v, num_derivs);
-    const Vector zero(0, 0, 0);
-    std::vector<Vector> result = {as_vector(point_at(u, v))};
-    if (m_kind == Kind::Plane) {
-        if (num_derivs > 0)
-            result.insert(result.end(), num_derivs > 1 ? std::initializer_list<Vector>{m_y, zero, m_x, zero, zero} : std::initializer_list<Vector>{m_y, m_x});
-        return result;
-    }
-    const std::array<double, 6> f = profile(v);
-    const Vector e = m_x * std::cos(u) + m_y * std::sin(u), t = m_x * -std::sin(u) + m_y * std::cos(u);
-    if (num_derivs > 0)
-        result.push_back(e * f[1] + m_z * f[4]);
-    if (num_derivs > 1)
-        result.push_back(e * f[2] + m_z * f[5]);
-    if (num_derivs > 0)
-        result.push_back(t * f[0]);
-    if (num_derivs > 1)
-        result.insert(result.end(), {t * f[1], e * -f[0]});
+    if (m_kind == Kind::Plane && num_derivs > 0)
+        return num_derivs > 1 ? std::vector<Vector>{Vector(point(u, v)), m_y, Vector(), m_x, Vector(), Vector()} : std::vector<Vector>{Vector(point(u, v)), m_y, m_x};
+    std::array<xyz, 6> d;
+    jet(u, v, num_derivs, d);
+    const int count = num_derivs > 1 ? 6 : num_derivs > 0 ? 3 : 1;
+    std::vector<Vector> result;
+    result.reserve(count);
+    for (int k = 0; k < count; ++k)
+        result.emplace_back(d[k]);
     return result;
 }
 
@@ -267,23 +278,26 @@ Vector Surface::normal_at(double u, double v) const {
     if (m_kind == Kind::Plane)
         return m_x.cross(m_y);
     if (m_kind == Kind::Sphere)
-        return unit(point_at(u, v) - m_origin) * (right_handed() ? 1.0 : -1.0);
-    const std::vector<Vector> d = evaluate(u, v, 1);
-    return unit(d[2].cross(d[1]));
+        return unit(Vector(point(u, v) - xyz(m_origin))) * (right_handed() ? 1.0 : -1.0);
+    std::array<xyz, 6> d;
+    jet(u, v, 1, d);
+    return unit(Vector(d[2].cross(d[1])));
 }
 
-std::pair<double, double> Surface::closest_parameters(const Point& point) const {
+std::pair<double, double> Surface::closest_parameters(const xyz& point) const {
     if (m_kind == Kind::Nurbs)
-        return m_nurbs->closest_parameters(point);
+        return m_nurbs->closest_parameters(Point(point));
     if (m_profile)
-        return sweep_parameters(point);
-    const Vector d = point - m_origin;
-    const double a = d.dot(m_x), b = d.dot(m_y), h = d.dot(m_z), rho = std::hypot(a, b);
+        return sweep_parameters(Point(point));
+    const xyz d = point - xyz(m_origin);
+    const double a = d.dot(m_x), b = d.dot(m_y);
     if (m_kind == Kind::Plane)
         return {a, b};
-    const double u = Curve::wrapped(std::atan2(b, a), m_domain[0], TWO_PI);
+    const double h = d.dot(m_z), u = Curve::wrapped(std::atan2(b, a), m_domain[0], TWO_PI);
+    if (m_kind == Kind::Cylinder)
+        return {u, h};
+    const double rho = std::hypot(a, b);
     switch (m_kind) {
-    case Kind::Cylinder: return {u, h};
     case Kind::Cone: {
         // The nearer nappe (ElSLib::ConeParameters): beyond the apex the point lies at the opposite angle, at -rho.
         const double c = std::cos(m_minor), s = std::sin(m_minor);
@@ -299,13 +313,14 @@ std::pair<double, double> Surface::closest_parameters(const Point& point) const 
     }
 }
 
-Point Surface::closest_point(const Point& point) const {
+Point Surface::closest_point(const xyz& point) const {
     const std::pair<double, double> uv = closest_parameters(point);
     return point_at(uv.first, uv.second);
 }
 
-double Surface::distance(const Point& point) const {
-    return closest_point(point).distance(point);
+double Surface::distance(const xyz& point) const {
+    const std::pair<double, double> uv = closest_parameters(point);
+    return this->point(uv.first, uv.second).distance(point);
 }
 
 AABB Surface::aabb() const {
@@ -319,7 +334,7 @@ void Surface::transform(const Xform& xform) {
     double s = Curve::similarity(xform);
     const bool flat = m_kind == Kind::Plane && std::abs(x.dot(y)) <= 1e-12 * x.magnitude() * y.magnitude() && x.magnitude() > 0.0 && y.magnitude() > 0.0;
     if (m_kind == Kind::Nurbs || (!(s > 0.0) && !flat)) {
-        NurbsSurface moved = nurbs();
+        NurbsSurface moved = nurbs().bare();
         moved.transform(xform);
         *this = Surface(moved);
         return;
@@ -349,7 +364,7 @@ Surface Surface::transformed(const Xform& xform) const {
 
 void Surface::reverse(int dir) {
     if (m_kind == Kind::Nurbs) {
-        NurbsSurface reversed = *m_nurbs;
+        NurbsSurface reversed = m_nurbs->bare();
         reversed.reverse(dir);
         m_nurbs = std::make_shared<const NurbsSurface>(std::move(reversed));
         return;

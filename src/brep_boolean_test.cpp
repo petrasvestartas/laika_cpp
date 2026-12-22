@@ -73,11 +73,19 @@ BRep saddle_box(double curvature, const Vector& translation) {
     BRep result = BRep::create_box(2, 2, 2).transformed(Xform::translation(translation[0], translation[1], translation[2]));
     for (BRepVertex& vertex : result.m_vertices)
         vertex.point = warped(vertex.point, curvature);
-    for (Curve& curve_ : result.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
-            curve.set_cv(i, warped(curve.get_cv(i), curvature)); curve_ = curve; }
-    for (Surface& surface_ : result.m_surfaces) { NurbsSurface surface = surface_.nurbs(); for (int i = 0; i < surface.cv_count(0); ++i)
+    for (Curve& curve_ : result.m_curves_3d) {
+        NurbsCurve curve = curve_.nurbs();
+        for (int i = 0; i < curve.cv_count(); ++i)
+            curve.set_cv(i, warped(curve.get_cv(i), curvature));
+        curve_ = curve;
+    }
+    for (Surface& surface_ : result.m_surfaces) {
+        NurbsSurface surface = surface_.nurbs();
+        for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j)
-                surface.set_cv(i, j, warped(surface.get_cv(i, j), curvature)); surface_ = surface; }
+                surface.set_cv(i, j, warped(surface.get_cv(i, j), curvature));
+        surface_ = surface;
+    }
     return result;
 }
 
@@ -556,7 +564,7 @@ MINI_TEST("BRep Native Boolean", "Contained Cavity And Empty") {
 
 MINI_TEST("BRep Native Boolean", "Face Edge And Vertex Contact") {
     const BRep a = BRep::create_box(2, 2, 2);
-    for (const Vector offset : {Vector(2, 0, 0), Vector(2, 2, 0), Vector(2, 2, 2)}) {
+    for (const Vector& offset : {Vector(2, 0, 0), Vector(2, 2, 0), Vector(2, 2, 2)}) {
         const BRep b = a.transformed(Xform::translation(offset[0], offset[1], offset[2]));
         check_volumes("native_boxes_contact_" + std::to_string(static_cast<int>(offset[1] + offset[2])), a, b, {16, 0, 8, 16});
     }
@@ -651,7 +659,7 @@ MINI_TEST("BRep Native Boolean", "Isolated Tangent Spheres At Interior Witness")
     check_volumes("native_tangent_spheres", first, second, {2 * volume, 0, volume, 2 * volume});
     for (brep_boolean::Operation operation : operations) {
         const BRep result = brep_boolean::apply(second, first, operation, 1e-7);
-        for (const Point center : {Point(0, 0, 0), Point(-2, 0, 0), Point(3, 0, 0)}) {
+        for (const Point& center : {Point(0, 0, 0), Point(-2, 0, 0), Point(3, 0, 0)}) {
             const bool a = center.distance({-2, 0, 0}) < 1.0;
             const bool b = center.distance({0, 0, 0}) < 1.0;
             const brep_classify::State state = brep_classify::point(result, center, 1e-7);
@@ -1126,11 +1134,19 @@ BRep void_operand_box(double size, double curvature) {
     BRep result = BRep::create_box(size, size, size);
     for (BRepVertex& vertex : result.m_vertices)
         vertex.point = warped(vertex.point, curvature);
-    for (Curve& curve_ : result.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
-            MINI_CHECK(curve.set_cv(i, warped(curve.get_cv(i), curvature))); curve_ = curve; }
-    for (Surface& surface_ : result.m_surfaces) { NurbsSurface surface = surface_.nurbs(); for (int i = 0; i < surface.cv_count(0); ++i)
+    for (Curve& curve_ : result.m_curves_3d) {
+        NurbsCurve curve = curve_.nurbs();
+        for (int i = 0; i < curve.cv_count(); ++i)
+            MINI_CHECK(curve.set_cv(i, warped(curve.get_cv(i), curvature)));
+        curve_ = curve;
+    }
+    for (Surface& surface_ : result.m_surfaces) {
+        NurbsSurface surface = surface_.nurbs();
+        for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j)
-                MINI_CHECK(surface.set_cv(i, j, warped(surface.get_cv(i, j), curvature))); surface_ = surface; }
+                MINI_CHECK(surface.set_cv(i, j, warped(surface.get_cv(i, j), curvature)));
+        surface_ = surface;
+    }
     return result;
 }
 
@@ -1397,8 +1413,12 @@ BRep event_warped_box(bool affine) {
     };
     for (BRepVertex& vertex : shape.m_vertices)
         vertex.point = warp(vertex.point);
-    for (Curve& curve_ : shape.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
-            MINI_CHECK(curve.set_cv(i, warp(curve.get_cv(i)))); curve_ = curve; }
+    for (Curve& curve_ : shape.m_curves_3d) {
+        NurbsCurve curve = curve_.nurbs();
+        for (int i = 0; i < curve.cv_count(); ++i)
+            MINI_CHECK(curve.set_cv(i, warp(curve.get_cv(i))));
+        curve_ = curve;
+    }
     for (Surface& surface_ : shape.m_surfaces) { NurbsSurface surface = surface_.nurbs();
         for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j)

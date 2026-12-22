@@ -128,20 +128,8 @@ Vector& Vector::operator-=(const Vector& other) {
     return *this;
 }
 
-Vector Vector::operator*(double factor) const {
-    return Vector(_x * factor, _y * factor, _z * factor);
-}
-
 Vector Vector::operator/(double factor) const {
     return Vector(_x / factor, _y / factor, _z / factor);
-}
-
-Vector Vector::operator+(const Vector& other) const {
-    return Vector(_x + other[0], _y + other[1], _z + other[2]);
-}
-
-Vector Vector::operator-(const Vector& other) const {
-    return Vector(_x - other[0], _y - other[1], _z - other[2]);
 }
 
 Vector Vector::operator-() const {
@@ -227,14 +215,6 @@ Vector Vector::normalized() const {
         return Vector::zero();
 
     return result;
-}
-
-double Vector::dot(const Vector& other) const {
-    return _x * other[0] + _y * other[1] + _z * other[2];
-}
-
-Vector Vector::cross(const Vector& other) const {
-    return Vector(_y * other[2] - _z * other[1], _z * other[0] - _x * other[2], _x * other[1] - _y * other[0]);
 }
 
 double Vector::angle(const Vector& other, bool sign_by_cross_product, bool degrees, double tolerance) const {

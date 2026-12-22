@@ -33,4 +33,12 @@ Result intersect(const NurbsCurve& a, const NurbsCurve& b, double tolerance = 1e
 /// The piece of a curve between two parameters exactly as NurbsCurve::trim leaves it, cut from the spans around them and not from the whole curve; false where the whole curve has to be trimmed.
 bool trim_piece(const NurbsCurve& curve, double first, double last, NurbsCurve& piece);
 
+/// Cut [first, last] via trim_piece when possible, otherwise trim a copy of the whole curve.
+inline bool trimmed_piece(const NurbsCurve& curve, double first, double last, NurbsCurve& out) {
+    if (trim_piece(curve, first, last, out))
+        return true;
+    out = curve;
+    return out.trim(first, last);
+}
+
 }
