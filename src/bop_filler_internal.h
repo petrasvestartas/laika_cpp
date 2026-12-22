@@ -84,6 +84,9 @@ struct Filler {
             for (int k = 0; k < 20 && in != out; ++k)
                 (gap(c.point_at(t + 0.5 * (in + out))) <= tolerance ? in : out) = 0.5 * (in + out);
             part[side] = t + in;
+
+            if (in == end - t)
+                part[side] = end;
         }
         return part;
     }

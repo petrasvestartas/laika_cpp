@@ -3448,3 +3448,94 @@ MINI_TEST("BRep BOP", "Loose Edge With Separate Shallow Crossings Keeps Common P
     const BRep cut = bop::apply(bar, floor, bop::Operation::Difference, 1e-7, &report);
     MINI_CHECK(report.solid && report.failure.empty() && cut.is_valid());
 }
+
+/// A copy of a body turned by five degrees about an upright line.
+static BRep turned_at(const BRep& body, double x, double y) {
+
+    const Xform there = Xform::translation(x, y, 0);
+    const Xform back = Xform::translation(-x, -y, 0);
+
+    return body.transformed(there * Xform::rotation_z(5, true) * back);
+}
+
+/// Whether the five results of two bodies of one volume are solids that hold what the common part and the rest of each make.
+static bool results_hold(const BRep& a, const BRep& b, double common, double rest) {
+
+    const std::array<bop::Operation, 5> operations = {
+        bop::Operation::Intersection,
+        bop::Operation::Union,
+        bop::Operation::Difference,
+        bop::Operation::ReverseDifference,
+        bop::Operation::Xor
+    };
+    const std::array<double, 5> volumes = {
+        common,
+        common + 2 * rest,
+        rest,
+        rest,
+        2 * rest
+    };
+
+    for (size_t i = 0; i < operations.size(); ++i) {
+        bop::Report report;
+        const BRep result = bop::apply(
+            a,
+            b,
+            operations[i],
+            1e-7,
+            &report
+        );
+
+        if (!report.solid || !report.failure.empty() || std::abs(result.volume_exact(1e-9) - volumes[i]) > 1e-5)
+            return false;
+    }
+
+    return true;
+}
+
+/// A plate whose flat top meets a round shoulder 0.005 before its tangent point, the shoulder's arc beginning at a parameter.
+static BRep shouldered(double start) {
+
+    const double radius = 50;
+    const double off = 0.005;
+    const double depth = std::sqrt(radius * radius - off * off);
+    const double lean = std::atan2(off, depth);
+    const Curve arc = Curve::circle(
+        Point(off, 0, -depth),
+        Vector(-std::sin(lean), 0, std::cos(lean)),
+        Vector(std::cos(lean), 0, std::sin(lean)),
+        radius,
+        start,
+        0.3
+    );
+    const Point a = arc.point_at(start);
+    const Point b = arc.point_at(0.3);
+    const Point c(b[0], 0, -8);
+    const Point d(-10, 0, -8);
+    const Point e(-10, 0, 0);
+    const std::vector<Curve> outline = {
+        Curve::line(e, a),
+        arc,
+        Curve::line(b, c),
+        Curve::line(c, d),
+        Curve::line(d, e)
+    };
+
+    return brep_sweep::extrude(brep_sweep::face(outline), Vector(0, 6, 0));
+}
+
+/// IntTools_CommonPrt: an arc that grazes a plane from its start on, where the start is no round number, does not cross it farther on.
+MINI_TEST("BRep BOP", "Common Part Of A Grazing Arc Ends At The Arc's Own End") {
+
+    const BRep plate = shouldered(1e-17);
+    const BRep other = turned_at(plate, 6, 3);
+    const bop::DS ds = bop::fill(plate, other, 1e-7);
+
+    for (const bop::Edge& edge : ds.edges) {
+        if (ds.curve_of(edge).kind() != Curve::Kind::Circle)
+            continue;
+
+        for (const bop::Pave& pave : edge.paves)
+            MINI_CHECK(pave.t <= edge.t0 || pave.t >= 1e-3);
+    }
+}
