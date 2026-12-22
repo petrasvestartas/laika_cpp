@@ -5,6 +5,7 @@
 #include "nurbs_hermite.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -175,13 +176,13 @@ Jet operator-(Jet a, const Jet& b) {
     return a;
 }
 
-/// Multiply two bivariate Taylor jets truncated at degree N - 1 in each variable.
-Jet operator*(const Jet& a, const Jet& b) {
+/// Multiply two bivariate Taylor jets truncated at degree order in each variable.
+Jet mul(const Jet& a, const Jet& b, int order) {
     Jet r;
-    for (int i = 0; i < N; ++i) {
-        for (int j = 0; j < N; ++j) {
-            for (int k = 0; k <= i; ++k) {
-                for (int l = 0; l <= j; ++l)
+    for (int i = 0; i <= order; ++i) {
+        for (int k = 0; k <= i; ++k) {
+            for (int l = 0; l <= order; ++l) {
+                for (int j = l; j <= order; ++j)
                     r.c[i][j] += a.c[k][l] * b.c[i - k][j - l];
             }
         }
@@ -200,31 +201,34 @@ Jet operator*(Jet a, double s) {
     return a;
 }
 
-/// Compute 3D cross product of two bivariate Taylor jet vectors.
+/// Compute 3D cross product of two bivariate Taylor jet vectors up to degree order.
 std::array<Jet, 3> cross(
     const std::array<Jet, 3>& a,
-    const std::array<Jet, 3>& b
+    const std::array<Jet, 3>& b,
+    int order
 ) {
     return {
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
+        mul(a[1], b[2], order) - mul(a[2], b[1], order),
+        mul(a[2], b[0], order) - mul(a[0], b[2], order),
+        mul(a[0], b[1], order) - mul(a[1], b[0], order),
     };
 }
 
-/// Compute dot product of two 3D bivariate Taylor jet vectors.
-Jet dot(const std::array<Jet, 3>& a, const std::array<Jet, 3>& b) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/// Compute dot product of two 3D bivariate Taylor jet vectors up to degree order.
+Jet dot(const std::array<Jet, 3>& a, const std::array<Jet, 3>& b, int order) {
+    return mul(a[0], b[0], order) + mul(a[1], b[1], order) + mul(a[2], b[2], order);
 }
 
-/// Compute reciprocal square root jet g^(-1/2) via four Newton iterations.
-Jet rsqrt(const Jet& g) {
+/// Compute reciprocal square root jet g^(-1/2) up to degree order via four Newton iterations.
+Jet rsqrt(const Jet& g, int order) {
     Jet f;
     f.c[0][0] = 1.0 / std::sqrt(g.c[0][0]);
     Jet three;
     three.c[0][0] = 3.0;
-    for (int it = 0; it < 4; ++it)
-        f = f * (three - g * f * f) * 0.5;
+    for (int it = 0; it < 4; ++it) {
+        const Jet gff = mul(mul(g, f, order), f, order);
+        f = mul(f, three - gff, order) * 0.5;
+    }
 
     return f;
 }
@@ -240,15 +244,16 @@ struct Turn {
     double rate; // Angular speed per unit roll parameter t.
 };
 
-/// Compute Taylor series matrix powers R(t) * [w]_x^n / n! up to order N for turn w.
+/// Compute Taylor series matrix powers R(t) * [w]_x^n / n! up to the given order for turn w.
 void turn_matrix_powers(
     const Turn& w,
     double t,
+    int order,
     std::array<std::array<std::array<double, 3>, 3>, N + 1>& out
 ) {
     out[0] = rotation(w.axis, w.rate * t);
     const std::array<std::array<double, 3>, 3> k = hat(w.axis * w.rate);
-    for (int n = 1; n <= N; ++n) {
+    for (int n = 1; n <= order; ++n) {
         out[n] = mul(out[n - 1], k);
         for (int i = 0; i < 3; ++i) {
             for (int j = 0; j < 3; ++j)
@@ -282,6 +287,15 @@ struct Carried {
         double k2; // Second principal curvature toward n.
     };
 
+    /// Taylor coefficients in dt of the composed rigid motion p -> l p + g at one roll parameter.
+    struct Motion {
+        std::array<std::array<std::array<double, 3>, 3>, N + 1> ra{}; // Powers of the inner turn.
+        std::array<std::array<std::array<double, 3>, 3>, N + 1> rb{}; // Powers of the outer turn.
+        std::array<std::array<std::array<double, 3>, 3>, N + 1> l{}; // Linear part by order.
+        std::array<std::array<double, 3>, N + 1> g{}; // Translation part by order.
+        std::array<std::array<double, 3>, 3> m{}; // Composed rotation.
+    };
+
     /// Evaluate carried spine point S(theta, t).
     std::array<double, 3> at(double theta, double t) const {
         const std::array<double, 3> p =
@@ -312,49 +326,109 @@ struct Carried {
         return b.origin + mul(rotation(b.axis, b.rate * t), qa - b.origin);
     }
 
-    /// Compute bivariate Taylor series coefficients of S(theta, t) up to order N each way.
-    std::array<std::array<std::array<double, 3>, N + 1>, N + 1> series(
-        double theta,
-        double t
-    ) const {
-        std::array<std::array<std::array<double, 3>, 3>, N + 1> ra{};
-        std::array<std::array<std::array<double, 3>, 3>, N + 1> rb{};
-        std::array<std::array<std::array<double, 3>, 3>, N + 1> l{};
-        std::array<std::array<double, 3>, N + 1> g{};
-        turn_matrix_powers(a, t, ra);
-        turn_matrix_powers(b, t, rb);
+    /// Compute the composed motion's Taylor coefficients at roll t up to the given order.
+    Motion motion(double t, int order = N) const {
+        Motion out;
+        turn_matrix_powers(
+            a,
+            t,
+            order,
+            out.ra
+        );
+        turn_matrix_powers(
+            b,
+            t,
+            order,
+            out.rb
+        );
 
-        for (int n = 0; n <= N; ++n) {
+        for (int n = 0; n <= order; ++n) {
             for (int k = 0; k <= n; ++k) {
-                const std::array<std::array<double, 3>, 3> m = mul(rb[k], ra[n - k]);
+                const std::array<std::array<double, 3>, 3> m = mul(out.rb[k], out.ra[n - k]);
                 for (int i = 0; i < 3; ++i) {
                     for (int j = 0; j < 3; ++j)
-                        l[n][i][j] += m[i][j];
+                        out.l[n][i][j] += m[i][j];
                 }
             }
-            g[n] = mul(rb[n], a.origin - b.origin) - mul(l[n], a.origin);
+            out.g[n] = mul(out.rb[n], a.origin - b.origin) - mul(out.l[n], a.origin);
             if (n == 0)
-                g[n] = g[n] + b.origin;
+                out.g[n] = out.g[n] + b.origin;
         }
+        out.m = mul(out.rb[0], out.ra[0]);
 
+        return out;
+    }
+
+    /// Return the i-th Taylor coefficient in dtheta of the spine circle before the motion.
+    std::array<double, 3> circle_term(double theta, int i, double fact) const {
+        const double c_ang = std::cos(theta + i * 1.5707963267948966);
+        const double sn = std::sin(theta + i * 1.5707963267948966);
+        const std::array<double, 3> p = (x * c_ang + y * sn) * (radius / fact);
+        if (i == 0)
+            return p + center;
+        return p;
+    }
+
+    /// Compute bivariate Taylor series coefficients of S(theta, t) up to the given order each way.
+    std::array<std::array<std::array<double, 3>, N + 1>, N + 1> series(
+        double theta,
+        double t,
+        int order = N
+    ) const {
+        const Motion move = motion(t, order);
         std::array<std::array<std::array<double, 3>, N + 1>, N + 1> s{};
         double fact = 1.0;
-        for (int i = 0; i <= N; ++i) {
+        for (int i = 0; i <= order; ++i) {
             if (i != 0)
                 fact *= i;
-            const double c_ang = std::cos(theta + i * 1.5707963267948966);
-            const double sn = std::sin(theta + i * 1.5707963267948966);
-            std::array<double, 3> p = (x * c_ang + y * sn) * (radius / fact);
-            if (i == 0)
-                p = p + center;
-            for (int j = 0; j <= N; ++j) {
-                s[i][j] = mul(l[j], p);
+            const std::array<double, 3> p = circle_term(theta, i, fact);
+            for (int j = 0; j <= order; ++j) {
+                s[i][j] = mul(move.l[j], p);
                 if (i == 0)
-                    s[i][j] = s[i][j] + g[j];
+                    s[i][j] = s[i][j] + move.g[j];
             }
         }
 
         return s;
+    }
+
+    /// Evaluate normal-plane velocity (er . S_t, zt . S_t) of tube axis z0 under a motion.
+    std::pair<double, double> normal_velocity(
+        double theta,
+        const Motion& move,
+        const std::array<double, 3>& z0
+    ) const {
+        const std::array<double, 3> e = x * std::cos(theta) + y * std::sin(theta);
+        const std::array<double, 3> st = mul(move.l[1], e * radius + center) + move.g[1];
+        const std::array<double, 3> er = mul(move.m, e);
+        const std::array<double, 3> zt = mul(move.m, z0);
+        return {dot(er, st), dot(zt, st)};
+    }
+
+    /// Evaluate normal_velocity and its Jacobian by (theta, t) under a second-order motion.
+    std::pair<double, double> normal_velocity(
+        double theta,
+        const Motion& move,
+        const std::array<double, 3>& z0,
+        double jab[2][2]
+    ) const {
+        const std::array<double, 3> e = x * std::cos(theta) + y * std::sin(theta);
+        const std::array<double, 3> p0 = e * radius + center;
+        const std::array<double, 3> p1 = circle_term(theta, 1, 1.0);
+        const std::array<double, 3> st = mul(move.l[1], p0) + move.g[1];
+        const std::array<double, 3> er = mul(move.m, e);
+        const std::array<double, 3> zt = mul(move.m, z0);
+        const std::array<double, 3> er_th = mul(move.l[0], p1) * (1.0 / radius);
+        const std::array<double, 3> w_tot = b.axis * b.rate + mul(move.rb[0], a.axis * a.rate);
+        const std::array<double, 3> er_t = cross(w_tot, er);
+        const std::array<double, 3> zt_t = cross(w_tot, zt);
+        const std::array<double, 3> s11 = mul(move.l[1], p1);
+        const std::array<double, 3> s02 = (mul(move.l[2], p0) + move.g[2]) * 2.0;
+        jab[0][0] = dot(er_th, st) + dot(er, s11);
+        jab[0][1] = dot(er_t, st) + dot(er, s02);
+        jab[1][0] = dot(zt, s11);
+        jab[1][1] = dot(zt_t, st) + dot(zt, s02);
+        return {dot(er, st), dot(zt, st)};
     }
 
     /// Evaluate area element and principal curvatures at theta for precomputed rotations.
@@ -409,15 +483,16 @@ struct Carried {
         );
     }
 
-    /// Build bivariate Taylor jet frame of S, unit normal n, and curvatures at (theta, t).
-    Frame frame(double theta, double t) const {
-        const std::array<std::array<std::array<double, 3>, N + 1>, N + 1> s = series(theta, t);
+    /// Build jet frame of S, unit normal n, and curvatures at (theta, t) up to degree order.
+    Frame frame(double theta, double t, int order = N - 1) const {
+        const std::array<std::array<std::array<double, 3>, N + 1>, N + 1> s =
+            series(theta, t, std::max(order + 1, 2));
         Frame f{};
         std::array<Jet, 3> st{};
         std::array<Jet, 3> sth{};
         for (int d = 0; d < 3; ++d) {
-            for (int i = 0; i < N; ++i) {
-                for (int j = 0; j < N; ++j) {
+            for (int i = 0; i <= order; ++i) {
+                for (int j = 0; j <= order; ++j) {
                     f.s[d].c[i][j] = s[i][j][d];
                     sth[d].c[i][j] = (i + 1) * s[i + 1][j][d];
                     st[d].c[i][j] = (j + 1) * s[i][j + 1][d];
@@ -425,8 +500,8 @@ struct Carried {
             }
         }
 
-        const std::array<Jet, 3> nn = cross(sth, st);
-        const Jet g = dot(nn, nn);
+        const std::array<Jet, 3> nn = cross(sth, st, order);
+        const Jet g = dot(nn, nn, order);
         f.area = std::sqrt(g.c[0][0]);
         if (!(f.area > 1e-12)) {
             f.k1 = 1e300;
@@ -434,9 +509,9 @@ struct Carried {
             return f;
         }
 
-        const Jet inv = rsqrt(g);
+        const Jet inv = rsqrt(g, order);
         for (int d = 0; d < 3; ++d)
-            f.n[d] = nn[d] * inv;
+            f.n[d] = mul(nn[d], inv, order);
 
         const std::array<double, 3> n0{f.n[0].c[0][0], f.n[1].c[0][0], f.n[2].c[0][0]};
         const double e_ff = dot(s[1][0], s[1][0]);
@@ -596,7 +671,11 @@ struct Fold {
         double t,
         std::array<std::array<double, 3>, 5>* d = nullptr
     ) const {
-        const Carried::Frame f = c.frame(theta, t);
+        int order = 0;
+        if (d != nullptr)
+            order = 2;
+
+        const Carried::Frame f = c.frame(theta, t, order);
         if (d != nullptr) {
             (*d)[0] = part(f.s, 1, 0) + part(f.n, 1, 0) * sigma;
             (*d)[1] = part(f.s, 0, 1) + part(f.n, 0, 1) * sigma;
@@ -609,7 +688,7 @@ struct Fold {
 
     /// Evaluate residual f[2] and 2x3 Jacobian j[2][3] of offset point lying on end torus at phi.
     void on_torus(const double x[3], double f[2], double j[2][3]) const {
-        const Carried::Frame fr = c.frame(x[0], x[1]);
+        const Carried::Frame fr = c.frame(x[0], x[1], 1);
         const std::array<std::array<double, 3>, 4> y = c.derivatives(x[2], at);
         const std::array<double, 3> n = value(fr.n);
         const std::array<double, 3> w = y[0] - value(fr.s);
@@ -684,7 +763,7 @@ struct Fold {
     bool crease(double rho, double x[3], double slope[3] = nullptr) const {
         for (int it = 0; it < 40; ++it) {
             const double e[2] = {std::cos(x[2]), std::sin(x[2])};
-            const Carried::Frame fm = c.frame(x[0], x[1]);
+            const Carried::Frame fm = c.frame(x[0], x[1], 1);
             std::array<std::array<double, 3>, 5> da{};
             std::array<std::array<double, 3>, 5> db{};
             const std::array<double, 3> pos_b =
@@ -848,17 +927,17 @@ std::vector<Value> second(
 std::vector<double> find_fold_rim_roots(const Carried& c, const Fold& fold) {
     constexpr int STEPS = 1440;
     std::vector<double> roots;
-    const double g0 = regular(c.frame(0.0, fold.at), fold.sigma);
+    const double g0 = regular(c.frame(0.0, fold.at, 0), fold.sigma);
     double before = g0;
 
     for (int i = 1; i <= STEPS; ++i) {
-        const double now = regular(c.frame(2.0 * PI * i / STEPS, fold.at), fold.sigma);
+        const double now = regular(c.frame(2.0 * PI * i / STEPS, fold.at, 0), fold.sigma);
         if ((before > 0.0) != (now > 0.0)) {
             double lo = 2.0 * PI * (i - 1) / STEPS;
             double hi = 2.0 * PI * i / STEPS;
             for (int k = 0; k < 60; ++k) {
                 const double mid = 0.5 * (lo + hi);
-                const double g_mid = regular(c.frame(mid, fold.at), fold.sigma);
+                const double g_mid = regular(c.frame(mid, fold.at, 0), fold.sigma);
                 if ((g_mid > 0.0) == (before > 0.0))
                     lo = mid;
                 else
@@ -895,7 +974,7 @@ double fold_torus_depth(
             break;
     }
 
-    const Carried::Frame f = c.frame(middle, t);
+    const Carried::Frame f = c.frame(middle, t, 0);
     const std::array<double, 3> w = c.derivatives(phi, fold.at)[0] - value(f.s);
     return dot(w, w) - 2.0 * fold.sigma * dot(w, value(f.n));
 }
@@ -2229,7 +2308,7 @@ int find_outer_regular_side(
         for (int i = 0; i < 96 && ok; ++i) {
             for (int j = 0; j <= 64 && ok; ++j) {
                 const Carried::Frame fr =
-                    c.frame(2.0 * PI * i / 96.0, from + (to - from) * j / 64.0);
+                    c.frame(2.0 * PI * i / 96.0, from + (to - from) * j / 64.0, 0);
                 ok = regular(fr, sigma) > 1e-2;
             }
         }
@@ -2277,7 +2356,7 @@ double lens_back_torus_depth(
             break;
     }
 
-    const Carried::Frame f = c.frame(middle, t);
+    const Carried::Frame f = c.frame(middle, t, 0);
     const std::array<double, 3> w = c.derivatives(phi, fold.at)[0] - value(f.s);
     return dot(w, w) - 2.0 * fold.sigma * dot(w, value(f.n));
 }
@@ -2372,7 +2451,7 @@ bool try_fit_lens_back_cut(
                      std::abs(x[1] - fold.at) > 1e-10;
                 if (ok && i > 0 && i < n) {
                     ok = (fold.beyond_rim(x) < 0.0) == (fold.sigma < 0.0) &&
-                         regular(c.frame(x[0], x[1]), fold.sigma) > 1e-6 &&
+                         regular(c.frame(x[0], x[1], 0), fold.sigma) > 1e-6 &&
                          x[0] > u1 &&
                          x[0] < u2;
                 }
@@ -2543,16 +2622,16 @@ LensPatch solve_end_lens(
     const Fold fold{c, sigma, at, inward};
     constexpr int STEPS = 2880;
     std::vector<double> roots;
-    const double g0 = regular(c.frame(0.0, at), sigma);
+    const double g0 = regular(c.frame(0.0, at, 0), sigma);
     double before = g0;
     for (int i = 1; i <= STEPS; ++i) {
-        const double now = regular(c.frame(2.0 * PI * i / STEPS, at), sigma);
+        const double now = regular(c.frame(2.0 * PI * i / STEPS, at, 0), sigma);
         if ((before > 0.0) != (now > 0.0)) {
             double lo = 2.0 * PI * (i - 1) / STEPS;
             double hi = 2.0 * PI * i / STEPS;
             for (int k = 0; k < 60; ++k) {
                 const double mid = 0.5 * (lo + hi);
-                if ((regular(c.frame(mid, at), sigma) > 0.0) == (before > 0.0))
+                if ((regular(c.frame(mid, at, 0), sigma) > 0.0) == (before > 0.0))
                     lo = mid;
                 else
                     hi = mid;
@@ -2840,7 +2919,7 @@ void verify_lenses_reach(
             e = 0;
         const double theta = 2.0 * PI * static_cast<double>(k / stride) / nth;
         const double t = from + (to - from) * j / nt;
-        const Carried::Frame f = c.frame(theta, t);
+        const Carried::Frame f = c.frame(theta, t, 0);
         require(f.area > 1e-6 * major * speed && regular(f, outer_sr) > 1e-3, FOLDED);
 
         double out_dir = -1.0;
@@ -6105,7 +6184,7 @@ BRep tumble_span(
     for (int i = 0; i < 256; ++i) {
         for (int e = 0; e < 2; ++e) {
             require(
-                c.frame(2.0 * PI * i / 256.0, ends[e]).area > 1e-6 * major * speed,
+                c.frame(2.0 * PI * i / 256.0, ends[e], 0).area > 1e-6 * major * speed,
                 "not built: brep_sweep::tumble: a point of the torus's center circle moves along "
                 "the circle, so the swept envelope has a singular point"
             );
@@ -6662,6 +6741,48 @@ bool spliced_samples_far_along(
     return len >= 3.5 * r;
 }
 
+/// Require the spine circle at roll t to stay farther than reach from the spine over [ta, tb].
+void require_spine_clear(
+    const Carried& c,
+    double reach,
+    double t,
+    double ta,
+    double tb
+) {
+    std::vector<std::array<double, 3>> swept;
+    for (int j = 0; j <= 48; ++j) {
+        for (int k = 0; k < 72; ++k)
+            swept.push_back(c.at(2.0 * PI * k / 72.0, ta + (tb - ta) * j / 48.0));
+    }
+
+    for (int i = 0; i < 72; ++i) {
+        const std::array<double, 3> p = c.at(2.0 * PI * i / 72.0, t);
+        for (const std::array<double, 3>& q : swept)
+            require(norm(p - q) > reach, THROUGH);
+    }
+}
+
+/// Whether an offset of the spine circle by r either way comes near a fold at roll t.
+bool is_fold_near(const Carried& c, double r, double t) {
+    const std::array<double, 3> wa = c.a.axis * c.a.rate;
+    const std::array<double, 3> wb = c.b.axis * c.b.rate;
+    const std::array<std::array<double, 3>, 3> ma = rotation(c.a.axis, c.a.rate * t);
+    const std::array<std::array<double, 3>, 3> mb = rotation(c.b.axis, c.b.rate * t);
+    for (int i = 0; i < 72; ++i) {
+        const Carried::Curv cv = c.curvatures(
+            2.0 * PI * i / 72.0,
+            ma,
+            mb,
+            wa,
+            wb
+        );
+        if (regular(cv, r) <= 1e-2 || regular(cv, -r) <= 1e-2)
+            return true;
+    }
+
+    return false;
+}
+
 /// Select safe interior roll split times (t1, t2) separating overlapping end spans.
 std::pair<double, double> find_spliced_split_times(
     const Carried& c,
@@ -6675,28 +6796,13 @@ std::pair<double, double> find_spliced_split_times(
     std::vector<std::array<double, 3>> grid(static_cast<size_t>(NSCAN_T + 1) * NSCAN_U);
     double t_left = from;
     double t_right = to;
-    const std::array<double, 3> wa = c.a.axis * c.a.rate;
-    const std::array<double, 3> wb = c.b.axis * c.b.rate;
 
     for (int j = 0; j <= NSCAN_T; ++j) {
         const double t = from + (to - from) * j / NSCAN_T;
-        const std::array<std::array<double, 3>, 3> ma = rotation(c.a.axis, c.a.rate * t);
-        const std::array<std::array<double, 3>, 3> mb = rotation(c.b.axis, c.b.rate * t);
-        bool folded = false;
-        for (int i = 0; i < NSCAN_U; ++i) {
-            const double th = 2.0 * PI * i / NSCAN_U;
-            grid[static_cast<size_t>(j) * NSCAN_U + static_cast<size_t>(i)] = c.at(th, t);
-            const Carried::Curv cv = c.curvatures(
-                th,
-                ma,
-                mb,
-                wa,
-                wb
-            );
-            if (regular(cv, r) <= 1e-2 || regular(cv, -r) <= 1e-2)
-                folded = true;
-        }
-        if (folded) {
+        for (int i = 0; i < NSCAN_U; ++i)
+            grid[static_cast<size_t>(j) * NSCAN_U + static_cast<size_t>(i)] =
+                c.at(2.0 * PI * i / NSCAN_U, t);
+        if (is_fold_near(c, r, t)) {
             if (t < 0.5 * (from + to))
                 t_left = std::max(t_left, t);
             else
@@ -6750,18 +6856,20 @@ std::pair<double, double> find_spliced_split_times(
     const double t2 = std::max(to - 0.42 * (to - from), t_right - margin);
     require(t2 - t1 > 0.1 * (to - from), THROUGH);
 
-    for (int i = 0; i < 72; ++i) {
-        const std::array<double, 3> p1 = c.at(2.0 * PI * i / 72.0, t1);
-        const std::array<double, 3> p2 = c.at(2.0 * PI * i / 72.0, t2);
-        for (int j = 0; j <= 48; ++j) {
-            for (int k = 0; k < 72; ++k) {
-                const double ang_k = 2.0 * PI * k / 72.0;
-                require(norm(p1 - c.at(ang_k, t2 + (to - t2) * j / 48.0)) > 2.2 * r, THROUGH);
-                require(norm(p2 - c.at(ang_k, from + (t1 - from) * j / 48.0)) > 2.2 * r, THROUGH);
-            }
-        }
-    }
-
+    require_spine_clear(
+        c,
+        2.2 * r,
+        t1,
+        t2,
+        to
+    );
+    require_spine_clear(
+        c,
+        2.2 * r,
+        t2,
+        from,
+        t1
+    );
     return {t1, t2};
 }
 
@@ -6989,7 +7097,7 @@ bool crease_exact(
 ) {
     for (int it = 0; it < 40; ++it) {
         const double e[2] = {std::cos(x[2]), std::sin(x[2])};
-        const Carried::Frame fm = fold.c.frame(x[0], x[1]);
+        const Carried::Frame fm = fold.c.frame(x[0], x[1], 1);
         std::array<std::array<double, 3>, 5> da{};
         std::array<std::array<double, 3>, 5> db{};
         const std::array<double, 3> gap =
@@ -7552,6 +7660,13 @@ struct CrossedSideCycleCtx {
     }
 };
 
+/// Monotone meridian angle and warped coordinate profiles of one chart column.
+struct CrossedWarpColumn {
+    bool monotone = false; // True when both profiles exist and psi increases.
+    std::array<double, 257> phis{}; // Unwrapped meridian angles.
+    std::array<double, 257> psis{}; // Warped coordinates.
+};
+
 /// Meridian-roll arc-length warp parameterization (u, psi) or (psi, t) for near-umbilic cells.
 struct CrossedWarpParams {
     const Carried* c = nullptr; // Carried major-circle trajectory.
@@ -7566,6 +7681,8 @@ struct CrossedWarpParams {
     double y0 = 0.0; // Extended roll-direction start.
     double y1 = 0.0; // Extended roll-direction end.
     std::array<double, 65> phi_base{}; // Unwrapped base meridian angles along y = y0.
+    mutable std::vector<Carried::Motion> row_motions; // First-order motion of each row, dir 0.
+    mutable std::map<double, CrossedWarpColumn> columns; // Columns built so far by coordinate.
 
     /// Evaluate normal-plane velocity (a, b) and optional 2x2 Jacobian at (th, t).
     std::pair<double, double> eval_ab_local(
@@ -7573,30 +7690,15 @@ struct CrossedWarpParams {
         double t,
         double jab[2][2] = nullptr
     ) const {
-        const std::array<std::array<std::array<double, 3>, 5>, 5> s = c->series(th, t);
-        const std::array<double, 3> sth = s[1][0];
-        const std::array<double, 3> st = s[0][1];
-        const std::array<std::array<double, 3>, 3> ma = rotation(c->a.axis, c->a.rate * t);
-        const std::array<std::array<double, 3>, 3> mb = rotation(c->b.axis, c->b.rate * t);
-        const std::array<std::array<double, 3>, 3> m = mul(mb, ma);
-        const std::array<double, 3> er = mul(m, c->x * std::cos(th) + c->y * std::sin(th));
-        const std::array<double, 3> zt = mul(m, z0);
-        const double av = dot(er, st);
-        const double bv = dot(zt, st);
-        if (jab != nullptr) {
-            const std::array<double, 3> er_th = sth * (1.0 / major);
-            const std::array<double, 3> w_tot =
-                c->b.axis * c->b.rate + mul(mb, c->a.axis * c->a.rate);
-            const std::array<double, 3> er_t = cross(w_tot, er);
-            const std::array<double, 3> zt_t = cross(w_tot, zt);
-            const std::array<double, 3> s11 = s[1][1];
-            const std::array<double, 3> s02 = s[0][2] * 2.0;
-            jab[0][0] = dot(er_th, st) + dot(er, s11);
-            jab[0][1] = dot(er_t, st) + dot(er, s02);
-            jab[1][0] = dot(zt, s11);
-            jab[1][1] = dot(zt_t, st) + dot(zt, s02);
-        }
-        return {av, bv};
+        if (jab == nullptr)
+            return c->normal_velocity(th, c->motion(t, 1), z0);
+
+        return c->normal_velocity(
+            th,
+            c->motion(t, 2),
+            z0,
+            jab
+        );
     }
 
     /// Compute raw meridian angle phi(uq, tq) on this offset side.
@@ -7623,43 +7725,65 @@ struct CrossedWarpParams {
         return base_m + std::remainder(rp - base_m, 2.0 * PI);
     }
 
+    /// Return the roll-direction coordinate of column row k.
+    double row_y(int k) const {
+        if (k == 256)
+            return y1;
+        return y0 + (y1 - y0) / 256 * k;
+    }
+
     /// Build monotone unwrapped phi and psi column profiles across [y0, y1] at fixed xq.
-    bool col_profile(
-        double xq,
-        std::array<double, 257>& phis,
-        std::array<double, 257>& psis
-    ) const {
-        phis[0] = base_phi_at(xq);
-        psis[0] = y0 + sgn_p * r * phis[0];
+    void build_column(double xq, CrossedWarpColumn& out) const {
+        if (dir == 0 && row_motions.empty()) {
+            for (int k = 0; k <= 256; ++k)
+                row_motions.push_back(c->motion(row_y(k), 1));
+        }
+
+        Carried::Motion fixed;
+        if (dir != 0)
+            fixed = c->motion(xq, 1);
+
+        out.phis[0] = base_phi_at(xq);
+        out.psis[0] = y0 + sgn_p * r * out.phis[0];
         const double hy = (y1 - y0) / 256;
         for (int k = 1; k <= 256; ++k) {
-            double yk = y0 + hy * k;
-            if (k == 256)
-                yk = y1;
-            double u_ev = yk;
-            double t_ev = xq;
-            if (dir == 0) {
-                u_ev = xq;
-                t_ev = yk;
-            }
-            const std::pair<double, double> ab = eval_ab_local(u_ev, t_ev);
+            const size_t uk = static_cast<size_t>(k);
+            const double yk = row_y(k);
+            std::pair<double, double> ab;
+            if (dir == 0)
+                ab = c->normal_velocity(xq, row_motions[uk], z0);
+            else
+                ab = c->normal_velocity(yk, fixed, z0);
             if (std::hypot(ab.first, ab.second) <= 2e-5)
-                return false;
+                return;
             double rp = 0.0;
             if (side == 0)
                 rp = std::atan2(-ab.first, ab.second);
             else
                 rp = std::atan2(ab.first, -ab.second);
-            const size_t uk = static_cast<size_t>(k);
-            const double dp = std::remainder(rp - phis[uk - 1], 2.0 * PI);
+            const double dp = std::remainder(rp - out.phis[uk - 1], 2.0 * PI);
             if (std::abs(dp) > 1.9)
-                return false;
-            phis[uk] = phis[uk - 1] + dp;
-            psis[uk] = yk + sgn_p * r * phis[uk];
-            if (psis[uk] - psis[uk - 1] <= 0.1 * hy)
-                return false;
+                return;
+            out.phis[uk] = out.phis[uk - 1] + dp;
+            out.psis[uk] = yk + sgn_p * r * out.phis[uk];
+            if (out.psis[uk] - out.psis[uk - 1] <= 0.1 * hy)
+                return;
         }
-        return true;
+        out.monotone = true;
+    }
+
+    /// Return the column at fixed xq, valid until the next call.
+    const CrossedWarpColumn& column(double xq) const {
+        const std::map<double, CrossedWarpColumn>::const_iterator found = columns.find(xq);
+        if (found != columns.end())
+            return found->second;
+
+        if (columns.size() >= 1024)
+            columns.clear();
+
+        CrossedWarpColumn& made = columns[xq];
+        build_column(xq, made);
+        return made;
     }
 
     /// Map (uq, tq) to its monotone warped coordinate psi_out.
@@ -7672,16 +7796,15 @@ struct CrossedWarpParams {
         }
         if (yq < y0 || yq > y1)
             return false;
-        std::array<double, 257> ph{};
-        std::array<double, 257> ps{};
-        if (!col_profile(xq, ph, ps))
+        const CrossedWarpColumn& col = column(xq);
+        if (!col.monotone)
             return false;
         const int k = std::clamp(
             static_cast<int>((yq - y0) / std::max(1e-12, y1 - y0) * 256),
             0,
             256
         );
-        const double ph_k = ph[static_cast<size_t>(k)];
+        const double ph_k = col.phis[static_cast<size_t>(k)];
         const double pc = ph_k + std::remainder(raw_phi(uq, tq) - ph_k, 2.0 * PI);
         psi_out = yq + sgn_p * r * pc;
         return true;
@@ -7698,10 +7821,10 @@ struct CrossedWarpParams {
 
     /// Invert psi(xq, y) == target for y_out in [y0, y1] by bracketed Newton iteration.
     bool solve_y_at(double xq, double target, double& y_out) const {
-        std::array<double, 257> ph{};
-        std::array<double, 257> ps{};
-        if (!col_profile(xq, ph, ps))
+        const CrossedWarpColumn& col = column(xq);
+        if (!col.monotone)
             return false;
+        const std::array<double, 257>& ps = col.psis;
         int k = static_cast<int>(std::lower_bound(ps.begin(), ps.end(), target) - ps.begin()) - 1;
         k = std::clamp(k, 0, 255);
         const size_t uk = static_cast<size_t>(k);
@@ -7710,7 +7833,7 @@ struct CrossedWarpParams {
         double hi_y = y0 + hy * (k + 1);
         if (k + 1 == 256)
             hi_y = y1;
-        const double p_ref = ph[uk];
+        const double p_ref = col.phis[uk];
         const double frac =
             std::clamp((target - ps[uk]) / std::max(1e-14, ps[uk + 1] - ps[uk]), 0.0, 1.0);
         double y_cur = lo_y + (hi_y - lo_y) * frac;
@@ -7954,6 +8077,14 @@ struct CrossedWarpPcurveGuess {
     }
 };
 
+/// Jet and refinement decision of one sheared patch parameter pair, each made once.
+struct CrossedShearedNode {
+    std::array<std::array<std::array<double, 3>, 3>, 3> jet{}; // Derivatives [i][j], i + j <= 2.
+    bool evaluated = false; // True once jet is filled.
+    bool decided = false; // True once skip is filled.
+    bool skip = false; // True when no refinement is asked for here.
+};
+
 /// Two-stage topological tracer and grid-decomposed BRep builder for crossed-umbilic tumbles.
 struct CrossedBuilder {
     const Carried& c; // Carried major-circle trajectory under the two rotations.
@@ -7970,6 +8101,7 @@ struct CrossedBuilder {
     std::array<CrossedCapFrame, 2> caps{}; // End-torus cap frames at from and to.
     std::vector<CrossedVertex> verts{}; // Stage-1 topological vertices.
     std::vector<CrossedEdge> edges{}; // Stage-1 topological edges (split in Stage 2).
+    mutable std::vector<CrossedPose> recent_poses{}; // Last pose made in each hash slot.
 
     /// Evaluate rigid torus pose at roll parameter t.
     CrossedPose make_pose(double t) const {
@@ -7984,6 +8116,18 @@ struct CrossedBuilder {
             mul(m, c.y),
             mul(m, z0),
         };
+    }
+
+    /// Return make_pose(t), kept from an earlier call when its hash slot still holds it.
+    const CrossedPose& pose_at(double t) const {
+        if (recent_poses.empty())
+            recent_poses.resize(size_t{1} << 14, CrossedPose{NAN});
+
+        const std::uint64_t key = std::bit_cast<std::uint64_t>(t) * 0x9E3779B97F4A7C15ULL;
+        CrossedPose& slot = recent_poses[static_cast<size_t>(key >> 50)];
+        if (slot.t != t)
+            slot = make_pose(t);
+        return slot;
     }
 
     /// Compute signed distance from point p to the torus surface at pose ps.
@@ -8002,13 +8146,52 @@ struct CrossedBuilder {
         for (int it = 0; it < 28; ++it) {
             const double m1 = ta + (tb - ta) / 3.0;
             const double m2 = tb - (tb - ta) / 3.0;
-            if (d_pose(p, make_pose(m1)) < d_pose(p, make_pose(m2)))
+            const double d1 = d_pose(p, pose_at(m1));
+            const double d2 = d_pose(p, pose_at(m2));
+            if (d1 < d2)
                 tb = m2;
             else
                 ta = m1;
         }
         tr = 0.5 * (ta + tb);
-        return d_pose(p, make_pose(tr));
+        return d_pose(p, pose_at(tr));
+    }
+
+    /// Bound how fast the signed torus distance to p changes with the roll parameter.
+    double compute_distance_speed(const std::array<double, 3>& p) const {
+        const double reach_b = norm(p - c.b.origin);
+        const double reach_a = reach_b + norm(c.b.origin - c.a.origin);
+        return std::abs(c.b.rate) * reach_b + std::abs(c.a.rate) * reach_a;
+    }
+
+    /// Return the first sampled pose nearest p outside |tau - t_self| < exclude_dt, or -1.
+    int nearest_pose(const std::array<double, 3>& p, double t_self, double exclude_dt) const {
+        const int n = static_cast<int>(poses.size()) - 1;
+        double bound = 1e300;
+        for (int k = 0; k <= n; k += 32) {
+            const CrossedPose& pose_k = poses[static_cast<size_t>(k)];
+            if (std::abs(pose_k.t - t_self) >= exclude_dt)
+                bound = std::min(bound, d_pose(p, pose_k));
+        }
+
+        const double step = compute_distance_speed(p) * (to - from) / n + 1e-12;
+        double best = 1e300;
+        int nearest = -1;
+        for (int k = 0; k <= n; ++k) {
+            const CrossedPose& pose_k = poses[static_cast<size_t>(k)];
+            const double d = d_pose(p, pose_k);
+            if (d > bound + 1e-9) {
+                const double clear = std::min((d - bound - 1e-9) / step, static_cast<double>(n));
+                k += std::max(0, static_cast<int>(clear) - 1);
+                continue;
+            }
+            if (d < best && std::abs(pose_k.t - t_self) >= exclude_dt) {
+                best = d;
+                nearest = k;
+            }
+        }
+
+        return nearest;
     }
 
     /// Find minimum signed torus distance to p from poses outside |tau - t_self| < exclude_dt.
@@ -8020,18 +8203,10 @@ struct CrossedBuilder {
     ) const {
         const int n = static_cast<int>(poses.size()) - 1;
         const double dt = (to - from) / n;
+        const int bk = nearest_pose(p, t_self, exclude_dt);
         double best = 1e300;
-        int bk = -1;
-        for (int k = 0; k <= n; ++k) {
-            const CrossedPose& pose_k = poses[static_cast<size_t>(k)];
-            if (std::abs(pose_k.t - t_self) < exclude_dt)
-                continue;
-            const double d = d_pose(p, pose_k);
-            if (d < best) {
-                best = d;
-                bk = k;
-            }
-        }
+        if (bk >= 0)
+            best = d_pose(p, poses[static_cast<size_t>(bk)]);
 
         tau_out = t_self;
         if (bk >= 0) {
@@ -8081,30 +8256,15 @@ struct CrossedBuilder {
         double t,
         double jab[2][2] = nullptr
     ) const {
-        const std::array<std::array<std::array<double, 3>, 5>, 5> s = c.series(th, t);
-        const std::array<double, 3> sth = s[1][0];
-        const std::array<double, 3> st = s[0][1];
-        const std::array<std::array<double, 3>, 3> ma = rotation(c.a.axis, c.a.rate * t);
-        const std::array<std::array<double, 3>, 3> mb = rotation(c.b.axis, c.b.rate * t);
-        const std::array<std::array<double, 3>, 3> m = mul(mb, ma);
-        const std::array<double, 3> er = mul(m, c.x * std::cos(th) + c.y * std::sin(th));
-        const std::array<double, 3> zt = mul(m, z0);
-        const double av = dot(er, st);
-        const double bv = dot(zt, st);
-        if (jab != nullptr) {
-            const std::array<double, 3> er_th = sth * (1.0 / major);
-            const std::array<double, 3> w_tot =
-                c.b.axis * c.b.rate + mul(mb, c.a.axis * c.a.rate);
-            const std::array<double, 3> er_t = cross(w_tot, er);
-            const std::array<double, 3> zt_t = cross(w_tot, zt);
-            const std::array<double, 3> s11 = s[1][1];
-            const std::array<double, 3> s02 = s[0][2] * 2.0;
-            jab[0][0] = dot(er_th, st) + dot(er, s11);
-            jab[0][1] = dot(er_t, st) + dot(er, s02);
-            jab[1][0] = dot(zt, s11);
-            jab[1][1] = dot(zt_t, st) + dot(zt, s02);
-        }
-        return {av, bv};
+        if (jab == nullptr)
+            return c.normal_velocity(th, c.motion(t, 1), z0);
+
+        return c.normal_velocity(
+            th,
+            c.motion(t, 2),
+            z0,
+            jab
+        );
     }
 
     /// Invert polar umbilic coordinates (phi, s) near (uz, tz) into (th_out, t_out) and partials.
@@ -8189,7 +8349,7 @@ struct CrossedBuilder {
         if (t_o != nullptr)
             *t_o = t;
 
-        const std::array<std::array<std::array<double, 3>, 5>, 5> ser = c.series(th, t);
+        const std::array<std::array<std::array<double, 3>, 5>, 5> ser = c.series(th, t, 1);
         const std::array<std::array<double, 3>, 3> ma = rotation(c.a.axis, c.a.rate * t);
         const std::array<std::array<double, 3>, 3> mb = rotation(c.b.axis, c.b.rate * t);
         const std::array<std::array<double, 3>, 3> m = mul(mb, ma);
@@ -8274,7 +8434,7 @@ struct CrossedBuilder {
             double sigma = -r;
             if (chart == 0)
                 sigma = r;
-            const Carried::Frame f = c.frame(u, v);
+            const Carried::Frame f = c.frame(u, v, 1);
             const std::array<double, 3> n = value(f.n);
             p = value(f.s) + n * sigma;
             pu = part(f.s, 1, 0) + part(f.n, 1, 0) * sigma;
@@ -8314,7 +8474,7 @@ struct CrossedBuilder {
             t,
             dth
         ), "bridge solve failed");
-        const std::array<std::array<std::array<double, 3>, 5>, 5> ser = c.series(th, t);
+        const std::array<std::array<std::array<double, 3>, 5>, 5> ser = c.series(th, t, 1);
         const std::array<std::array<double, 3>, 3> ma = rotation(c.a.axis, c.a.rate * t);
         const std::array<std::array<double, 3>, 3> mb = rotation(c.b.axis, c.b.rate * t);
         const std::array<std::array<double, 3>, 3> m = mul(mb, ma);
@@ -9278,7 +9438,7 @@ struct CrossedBuilder {
             tw
         );
 
-        const double greg = regular(c.frame(th_tr, te), sigma);
+        const double greg = regular(c.frame(th_tr, te, 0), sigma);
         CrossedRimEvent rev;
         rev.end = e_idx;
         rev.rim_side = side;
@@ -9286,10 +9446,10 @@ struct CrossedBuilder {
         if (std::abs(greg) < 0.05 && std::abs(tw - te) < 0.05) {
             double a_w = th_tr - 0.05;
             double b_w = th_tr + 0.05;
-            const bool ga = regular(c.frame(a_w, te), sigma) > 0.0;
+            const bool ga = regular(c.frame(a_w, te, 0), sigma) > 0.0;
             for (int it = 0; it < 60; ++it) {
                 const double mid = 0.5 * (a_w + b_w);
-                if ((regular(c.frame(mid, te), sigma) > 0.0) == ga)
+                if ((regular(c.frame(mid, te, 0), sigma) > 0.0) == ga)
                     a_w = mid;
                 else
                     b_w = mid;
@@ -14111,7 +14271,7 @@ struct CrossedBuilder {
                             from,
                             to
                         );
-                        const Carried::Frame f = c.frame(uq, tq);
+                        const Carried::Frame f = c.frame(uq, tq, 0);
                         if (!(f.area > 1e-2 && regular(f, sr_side) > 2e-2))
                             ok = false;
                     }
@@ -14852,7 +15012,7 @@ struct CrossedBuilder {
             for (int bq = 0; bq <= 16; ++bq) {
                 const double uq = ctx.s_ulo + (ctx.s_uhi - ctx.s_ulo) * a / 16.0;
                 const double tq = ctx.s_tlo + (ctx.s_thi - ctx.s_tlo) * bq / 16.0;
-                const Carried::Frame f = c.frame(uq, tq);
+                const Carried::Frame f = c.frame(uq, tq, 0);
                 min_rect_area_out = std::min(min_rect_area_out, f.area);
                 if (!(f.area > 5e-3 && regular(f, ctx.sr) > 1e-2))
                     rect_ok = false;
@@ -15150,13 +15310,12 @@ struct CrossedBuilder {
         }
         const double psi_lo = psi_min - 2e-3;
         const double psi_hi = psi_max + 2e-3;
-        std::array<double, 257> ph_m{};
-        std::array<double, 257> ps_m{};
         for (int a = 0; a <= 16; ++a) {
             const double xq = wp.x0 - 2e-4 + (wp.x1 - wp.x0 + 4e-4) * a / 16.0;
-            if (!wp.col_profile(xq, ph_m, ps_m))
+            const CrossedWarpColumn& col = wp.column(xq);
+            if (!col.monotone)
                 return false;
-            if (!(ps_m[0] <= psi_lo - 5e-4 && ps_m[256] >= psi_hi + 5e-4))
+            if (!(col.psis[0] <= psi_lo - 5e-4 && col.psis[256] >= psi_hi + 5e-4))
                 return false;
         }
 
@@ -15193,7 +15352,7 @@ struct CrossedBuilder {
                     return false;
                 if (!(norm(cross(pu_t, pv_t)) > 1e-3))
                     return false;
-                if (!(regular(c.frame(u_ev, t_ev), ctx.sr) > 1e-2))
+                if (!(regular(c.frame(u_ev, t_ev, 0), ctx.sr) > 1e-2))
                     return false;
             }
         }
@@ -15578,7 +15737,7 @@ struct CrossedBuilder {
                     const bool same_half =
                         (ctx.side == 0 && sq > 0.0) || (ctx.side == 1 && sq < 0.0);
                     if (std::abs(sq) > 2e-3 && same_half) {
-                        if (!(regular(c.frame(th_q, t_q), ctx.sr) > 3e-3)) {
+                        if (!(regular(c.frame(th_q, t_q, 0), ctx.sr) > 3e-3)) {
                             ok_u = false;
                             break;
                         }
@@ -15943,7 +16102,7 @@ struct CrossedBuilder {
                             uq = y;
                             tq = x;
                         }
-                        const Carried::Frame f = c.frame(uq, tq);
+                        const Carried::Frame f = c.frame(uq, tq, 0);
                         if (!(f.area > 8e-5))
                             return res;
                         min_area = std::min(min_area, f.area);
@@ -15975,7 +16134,7 @@ struct CrossedBuilder {
                                 uq = y;
                                 tq = x;
                             }
-                            const Carried::Frame f = c.frame(uq, tq);
+                            const Carried::Frame f = c.frame(uq, tq, 0);
                             if (!(f.area > 8e-5))
                                 return res;
                             min_area = std::min(min_area, f.area);
@@ -16629,7 +16788,7 @@ struct CrossedBuilder {
             uq = env.lo.at(be) + al * (env.hi.at(be) - env.lo.at(be));
             tq = be;
         }
-        if (c.frame(uq, tq).area >= 4e-2)
+        if (c.frame(uq, tq, 0).area >= 4e-2)
             return false;
         if (side_point_inside_2d(
                 ctx.side,
@@ -16646,6 +16805,58 @@ struct CrossedBuilder {
                 return false;
         }
         return true;
+    }
+
+    /// Return the sheared chart's jet at (al, be), evaluated on the first call for that pair.
+    static const std::array<std::array<std::array<double, 3>, 3>, 3>& sheared_node_jet(
+        const Fold& fold,
+        const CrossedEnvPair& env,
+        double al,
+        double be,
+        std::map<std::array<double, 2>, CrossedShearedNode>& nodes
+    ) {
+        CrossedShearedNode& node = nodes[{al, be}];
+        if (!node.evaluated) {
+            eval_sheared_jet2(
+                fold,
+                env,
+                al,
+                be,
+                node.jet[0][0],
+                node.jet[1][0],
+                node.jet[0][1],
+                node.jet[2][0],
+                node.jet[1][1],
+                node.jet[0][2]
+            );
+            node.evaluated = true;
+        }
+        return node.jet;
+    }
+
+    /// Return skip_sheared_refine_pt at (al, be), decided on the first call for that pair.
+    bool sheared_node_skip(
+        const CrossedSideCycleCtx& ctx,
+        const std::vector<double>& ug,
+        const std::vector<CrossedSideSeg>& boundary_segs,
+        const CrossedEnvPair& env,
+        double al,
+        double be,
+        std::map<std::array<double, 2>, CrossedShearedNode>& nodes
+    ) const {
+        CrossedShearedNode& node = nodes[{al, be}];
+        if (!node.decided) {
+            node.skip = skip_sheared_refine_pt(
+                ctx,
+                ug,
+                boundary_segs,
+                env,
+                al,
+                be
+            );
+            node.decided = true;
+        }
+        return node.skip;
     }
 
     /// Fit adaptive bi-quintic Hermite NurbsSurface over a polynomial sheared side envelope.
@@ -16690,6 +16901,7 @@ struct CrossedBuilder {
 
         std::vector<std::array<std::array<std::array<double, 3>, 3>, 3>> grid;
         const double s_tol = 0.2 * tolerance;
+        std::map<std::array<double, 2>, CrossedShearedNode> nodes;
         for (int round = 0;; ++round) {
             require(
                 round < 18 && an.size() <= 512 && bn.size() <= 512,
@@ -16700,20 +16912,15 @@ struct CrossedBuilder {
             grid.assign(static_cast<size_t>(na + 1) * static_cast<size_t>(nb + 1), {});
             for (int a = 0; a <= na; ++a) {
                 for (int bq = 0; bq <= nb; ++bq) {
-                    std::array<std::array<std::array<double, 3>, 3>, 3>& g =
-                        grid[static_cast<size_t>(a) * static_cast<size_t>(nb + 1) +
-                             static_cast<size_t>(bq)];
-                    eval_sheared_jet2(
+                    const size_t idx =
+                        static_cast<size_t>(a) * static_cast<size_t>(nb + 1) +
+                        static_cast<size_t>(bq);
+                    grid[idx] = sheared_node_jet(
                         fold,
                         env,
                         an[static_cast<size_t>(a)],
                         bn[static_cast<size_t>(bq)],
-                        g[0][0],
-                        g[1][0],
-                        g[0][1],
-                        g[2][0],
-                        g[1][1],
-                        g[0][2]
+                        nodes
                     );
                 }
             }
@@ -16726,29 +16933,32 @@ struct CrossedBuilder {
                     const size_t ub = static_cast<size_t>(bq);
                     const double h = an[ua + 1] - an[ua];
                     const double am = 0.5 * (an[ua] + an[ua + 1]);
-                    if (skip_sheared_refine_pt(
+                    if (sheared_node_skip(
                             ctx,
                             ug,
                             boundary_segs,
                             env,
                             an[ua],
-                            bn[ub]
+                            bn[ub],
+                            nodes
                         ) &&
-                        skip_sheared_refine_pt(
+                        sheared_node_skip(
                             ctx,
                             ug,
                             boundary_segs,
                             env,
                             am,
-                            bn[ub]
+                            bn[ub],
+                            nodes
                         ) &&
-                        skip_sheared_refine_pt(
+                        sheared_node_skip(
                             ctx,
                             ug,
                             boundary_segs,
                             env,
                             an[ua + 1],
-                            bn[ub]
+                            bn[ub],
+                            nodes
                         ))
                         continue;
                     const std::array<std::array<std::array<double, 3>, 3>, 3>& g0 =
@@ -16759,24 +16969,13 @@ struct CrossedBuilder {
                         (g0[0][0] + g1[0][0]) * 0.5 +
                         (g0[1][0] - g1[1][0]) * (5.0 * h / 32.0) +
                         (g0[2][0] + g1[2][0]) * (h * h / 64.0);
-                    std::array<double, 3> pe{};
-                    std::array<double, 3> d1{};
-                    std::array<double, 3> d2{};
-                    std::array<double, 3> d3{};
-                    std::array<double, 3> d4{};
-                    std::array<double, 3> d5{};
-                    eval_sheared_jet2(
+                    const std::array<double, 3> pe = sheared_node_jet(
                         fold,
                         env,
                         am,
                         bn[ub],
-                        pe,
-                        d1,
-                        d2,
-                        d3,
-                        d4,
-                        d5
-                    );
+                        nodes
+                    )[0][0];
                     sa[ua] = norm(mid - pe) > s_tol;
                 }
             }
@@ -16786,29 +16985,32 @@ struct CrossedBuilder {
                     const size_t ua = static_cast<size_t>(a);
                     const double h = bn[ub + 1] - bn[ub];
                     const double bm = 0.5 * (bn[ub] + bn[ub + 1]);
-                    if (skip_sheared_refine_pt(
+                    if (sheared_node_skip(
                             ctx,
                             ug,
                             boundary_segs,
                             env,
                             an[ua],
-                            bn[ub]
+                            bn[ub],
+                            nodes
                         ) &&
-                        skip_sheared_refine_pt(
+                        sheared_node_skip(
                             ctx,
                             ug,
                             boundary_segs,
                             env,
                             an[ua],
-                            bm
+                            bm,
+                            nodes
                         ) &&
-                        skip_sheared_refine_pt(
+                        sheared_node_skip(
                             ctx,
                             ug,
                             boundary_segs,
                             env,
                             an[ua],
-                            bn[ub + 1]
+                            bn[ub + 1],
+                            nodes
                         ))
                         continue;
                     const std::array<std::array<std::array<double, 3>, 3>, 3>& g0 =
@@ -16819,24 +17021,13 @@ struct CrossedBuilder {
                         (g0[0][0] + g1[0][0]) * 0.5 +
                         (g0[0][1] - g1[0][1]) * (5.0 * h / 32.0) +
                         (g0[0][2] + g1[0][2]) * (h * h / 64.0);
-                    std::array<double, 3> pe{};
-                    std::array<double, 3> d1{};
-                    std::array<double, 3> d2{};
-                    std::array<double, 3> d3{};
-                    std::array<double, 3> d4{};
-                    std::array<double, 3> d5{};
-                    eval_sheared_jet2(
+                    const std::array<double, 3> pe = sheared_node_jet(
                         fold,
                         env,
                         an[ua],
                         bm,
-                        pe,
-                        d1,
-                        d2,
-                        d3,
-                        d4,
-                        d5
-                    );
+                        nodes
+                    )[0][0];
                     sb_sp[ub] = norm(mid - pe) > s_tol;
                 }
             }
