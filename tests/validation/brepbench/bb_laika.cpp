@@ -17,7 +17,6 @@
 #include "brep_edge_frame.h"
 #include "brep_fillet.h"
 #include "brep_classify.h"
-#include "brep_measure.h"
 #include "brep_near.h"
 #include "brep_sew.h"
 #include "brep_sweep.h"
@@ -3074,7 +3073,9 @@ int main(int argc, char** argv) {
             double t = seconds();
             double volume = b.volume_exact();
             double area = 0.0;
-            for (const auto& fa : brep_measure::faces(b)) area += fa[0];
+            for (const Mesh& fm : b.face_meshes()) {
+                area += fm.area();
+            }
             write_stl(b, out_stl);
             reply << "{\"status\": \"ok\", \"volume\": " << volume << ", \"area\": " << area << ", \"valid\": "
                   << (b.is_solid() ? "true" : "false");

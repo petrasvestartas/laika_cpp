@@ -4761,6 +4761,8 @@ BRep& BRep::operator=(const BRep& other) {
     m_solids = other.m_solids;
     _mesh = other._mesh;
     _mesh_key = other._mesh_key;
+    _face_meshes = other._face_meshes;
+    _face_meshes_key = other._face_meshes_key;
     return *this;
 }
 
@@ -6318,7 +6320,7 @@ const Mesh& BRep::mesh() const {
     if (key == _mesh_key)
         return _mesh;
 
-    _mesh = weld_face_meshes(as_nurbs());
+    _mesh = weld_face_meshes(*this);
     _mesh.guid() = ::guid();
     _mesh_key = std::move(key);
     return _mesh;
@@ -6331,7 +6333,16 @@ bool BRep::has_mesh() const {
 
 /// Returns one unwelded triangle mesh per face in face table order.
 std::vector<Mesh> BRep::face_meshes() const {
-    return face_meshes_q(false, 0.0, 0.0);
+    if (mesh_parametric_metadata::capture_depth)
+        return face_meshes_q(false, 0.0, 0.0);
+
+    std::vector<double> key = mesh_key(*this);
+    if (key == _face_meshes_key)
+        return _face_meshes;
+
+    _face_meshes = face_meshes_q(false, 0.0, 0.0);
+    _face_meshes_key = std::move(key);
+    return _face_meshes;
 }
 
 /// Returns per-face meshes with an optional `(max_angle_deg, chord_factor)` quality override.

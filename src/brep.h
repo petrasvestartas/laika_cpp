@@ -189,8 +189,10 @@ struct BRepSolid {
 class BRep {
 private:
     mutable std::string _guid;             // Lazily minted persistent identifier
-    mutable Mesh _mesh;                    // Cached welded display mesh
-    mutable std::vector<double> _mesh_key; // Geometry fingerprint of the cached mesh
+    mutable Mesh _mesh;                                // Cached welded display mesh
+    mutable std::vector<double> _mesh_key;             // Geometry fingerprint of the cached mesh
+    mutable std::vector<Mesh> _face_meshes;            // Cached default-quality face meshes
+    mutable std::vector<double> _face_meshes_key;      // Geometry fingerprint of cached face meshes
 
 public:
     std::string name = "my_brep";               // Shape display name
