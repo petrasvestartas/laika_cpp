@@ -9474,3 +9474,135 @@ MINI_TEST("BRep BOP", "Ring Closed On Itself Leaves No Slit") {
         }
     }
 }
+
+/// A clamped degree-5 closed curve of radius around (cx, 0, z) weaving in nine arches.
+static NurbsCurve weaving_bell_ring(
+    double radius,
+    double cx,
+    double z,
+    double wave
+) {
+    constexpr int count = 36;
+    constexpr int degree = 5;
+    constexpr int waves = 9;
+    const double u1 = Tolerance::PI / count;
+    const double gain1 = std::pow(std::sin(u1) / u1, degree + 1);
+    const double uw = waves * Tolerance::PI / count;
+    const double gainw = std::pow(std::sin(uw) / uw, degree + 1);
+    std::vector<Point> cvs;
+
+    for (int k = 0; k < count; ++k) {
+        const double a = 2.0 * Tolerance::PI * k / count;
+        const double env = 0.25 + 0.75 * 0.5 * (1.0 - std::cos(a));
+        const double r = radius / gain1 + (wave / gainw) * env * std::cos(waves * a);
+        cvs.push_back(Point(cx + r * std::cos(a), r * std::sin(a), z));
+    }
+
+    NurbsCurve ring = NurbsCurve::create(true, degree, cvs);
+    ring.clamp_end(2);
+
+    return ring;
+}
+
+/// A three-row NURBS wall whose bottom row meets the plane z = 0 tangentially.
+static NurbsSurface weaving_bell_wall(
+    const NurbsCurve& bot,
+    const NurbsCurve& mid,
+    const NurbsCurve& top
+) {
+    NurbsSurface side;
+    side.create_raw(
+        3,
+        false,
+        bot.order(),
+        3,
+        bot.cv_count(),
+        3
+    );
+
+    for (int k = 0; k < bot.nurbsknot_count(); ++k) {
+        side.set_nurbsknot(0, k, bot.nurbsknot(k));
+    }
+
+    const std::array<double, 4> knots = {0.0, 0.0, 1.0, 1.0};
+
+    for (int k = 0; k < 4; ++k) {
+        side.set_nurbsknot(1, k, knots[k]);
+    }
+
+    for (int i = 0; i < bot.cv_count(); ++i) {
+        side.set_cv(i, 0, bot.get_cv(i));
+        side.set_cv(i, 1, mid.get_cv(i));
+        side.set_cv(i, 2, top.get_cv(i));
+    }
+
+    return side;
+}
+
+/// A bell whose side leaves its flat base tangentially along a weaving closed spline.
+static BRep tangent_weaving_bell(double radius) {
+    const NurbsCurve bot = weaving_bell_ring(
+        radius,
+        0.0,
+        0.0,
+        1.4e-6
+    );
+    const NurbsCurve mid = weaving_bell_ring(
+        1.16 * radius,
+        0.02 * radius,
+        0.0,
+        1.4e-6
+    );
+    const NurbsCurve top = weaving_bell_ring(
+        1.34 * radius,
+        0.22 * radius,
+        0.35 * radius,
+        0.0
+    );
+    const BRep wall = brep_sew::face(weaving_bell_wall(bot, mid, top), 1e-7);
+    const BRep floor = brep_sweep::face({Curve(bot)}, {}, 1e-7);
+    const BRep roof = brep_sweep::face({Curve(top)}, {}, 1e-7);
+
+    return brep_sew::solid({wall, floor, roof}, 1e-7);
+}
+
+/// Two tangent bells turned across their weaving base rim split and weld every arch cleanly.
+MINI_TEST("BRep BOP", "Tangent Bell Turned Across Weaving Rim") {
+    const std::array<bop::Operation, 4> operations = {
+        bop::Operation::Intersection,
+        bop::Operation::Union,
+        bop::Operation::Difference,
+        bop::Operation::ReverseDifference
+    };
+
+    for (const double radius : {25.0, 40.0}) {
+        const BRep a = tangent_weaving_bell(radius);
+        const double va = a.volume_exact(1e-4);
+
+        for (const double angle : {5.0, 11.0}) {
+            const BRep b = a.transformed(Xform::rotation_z(angle, true));
+            std::array<double, 4> volumes = {0.0, 0.0, 0.0, 0.0};
+
+            for (size_t i = 0; i < operations.size(); ++i) {
+                bop::Report report;
+                const BRep result = bop::apply(
+                    a,
+                    b,
+                    operations[i],
+                    0.0,
+                    &report
+                );
+
+                MINI_CHECK(report.solid);
+                MINI_CHECK(report.failure.empty());
+                MINI_CHECK(result.is_valid());
+                MINI_CHECK(brep_check::check(result).valid());
+                volumes[i] = result.volume_exact(1e-4);
+            }
+
+            MINI_CHECK(std::abs(volumes[0] + volumes[2] - va) < 1e-5 * va);
+            MINI_CHECK(std::abs(volumes[1] - va - volumes[3]) < 1e-5 * va);
+            MINI_CHECK(std::abs(volumes[2] - volumes[3]) < 1e-5 * va);
+        }
+    }
+}

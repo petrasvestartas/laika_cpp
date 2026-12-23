@@ -2077,14 +2077,53 @@ struct Meet {
         return false;
     }
 
+    /// Whether an edge-crossing vertex with a boundary edge of the face holds the point.
+    bool held_by_bound(int v, double off) const {
+
+        const DS& ds = filler.ds;
+        const int rv = ds.real(v);
+
+        for (const Filler::Extent& extent : filler.extents) {
+            if (extent.kind != 1 || ds.real(extent.vertex) != rv || off > extent.reach)
+                continue;
+
+            int g = -1;
+
+            if (extent.s1 == e)
+                g = extent.s2;
+            else if (extent.s2 == e)
+                g = extent.s1;
+
+            if (g < 0 || ds.edges[g].degenerated || !holds(f.edges, g))
+                continue;
+
+            const Edge& bound = ds.edges[g];
+            const double limit = edge.tolerance + bound.tolerance + ds.fuzzy;
+
+            if (filler.nearest(bound, p).distance(p) <= limit)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// How far the common part stops short of a vertex of the block.
+    double offset_from(int v, const Nearness& near) const {
+
+        if (sine > 0.05 || first == last)
+            return near.distance - reach;
+
+        return c.point_at(part[v == last]).distance(filler.at(v));
+    }
+
     /// Whether the common part reaches a vertex of the block.
     bool reaches(int v) const {
 
         const Nearness near = nearness_of(v);
-        double off = near.distance - reach;
+        const double off = offset_from(v, near);
 
-        if (!(sine > 0.05 || first == last))
-            off = c.point_at(part[v == last]).distance(filler.at(v));
+        if (held_by_bound(v, off))
+            return true;
 
         if (!(off <= near.held) && (!(off <= filler.ds.vertices[v].reach) || made_by_edge(v)))
             return false;
@@ -2175,9 +2214,10 @@ struct Meet {
             filler.grow(v, near.distance);
         }
 
+        const double off = offset_from(v, near);
         const bool long_part = part[1] - part[0] > 0.25 * (block.t1 - block.t0);
 
-        if (near.distance >= near.limit && long_part &&
+        if (!held_by_bound(v, off) && near.distance >= near.limit && long_part &&
             SurfaceGap{s}(filler.at(other)) <= tolerance && meets()) {
             reach = std::min(c.point_at(part[0]).distance(p), c.point_at(part[1]).distance(p));
 
@@ -2389,7 +2429,7 @@ bool Filler::coincident_on_face(
     const int lo = (n + 1) / 4;
     const int hi = 3 * (n + 1) / 4;
     int on = 0;
-    bool classified = false;
+    bool inside = false;
 
     for (int i = 0; i <= n; ++i) {
         Point uv;
@@ -2409,20 +2449,18 @@ bool Filler::coincident_on_face(
 
         ++on;
         const bool end = i == 0 || i == n;
-
-        if (!end && (i < lo || i > hi || classified))
-            continue;
-
         const int state = f.region.state(uv);
 
-        if (state < 0 || (!end && strict_interior && state != 1))
+        if (state < 0)
             return false;
 
-        if (!end || (i > 0 && !strict_interior))
-            classified = true;
+        if (!end && i >= lo && i <= hi && strict_interior && state != 1)
+            return false;
+
+        inside = inside || state == 1;
     }
 
-    return classified && 2 * on > n + 1;
+    return (inside || !strict_interior) && 2 * on > n + 1;
 }
 
 namespace {
@@ -2431,6 +2469,34 @@ namespace {
 bool holds_both(const std::vector<int>& sorted, int v0, int v1) {
     return std::binary_search(sorted.begin(), sorted.end(), v0) &&
         std::binary_search(sorted.begin(), sorted.end(), v1);
+}
+
+/// Whether any sample of a block projects strictly inside a face's UV boundary.
+bool ef_enters_face(
+    const DS& ds,
+    const PaveBlock& block,
+    const Curve& c,
+    const Face& f
+) {
+
+    const Surface& s = ds.surface_of(f);
+    constexpr int n = 23;
+
+    for (int i = 0; i <= n; ++i) {
+        Point uv;
+        const double t = block.first.t + (0.01 + 0.98 * i / n) * (block.last.t - block.first.t);
+        measured(
+            c,
+            s,
+            t,
+            uv
+        );
+
+        if (f.region.state(uv) == 1)
+            return true;
+    }
+
+    return false;
 }
 
 /// Make a block an In block of a face, with its curve on that.
@@ -2490,7 +2556,13 @@ void Filler::make_in_blocks() {
                         f,
                         plane,
                         false
-                    ))
+                    ) &&
+                        ef_enters_face(
+                            ds,
+                            block,
+                            c,
+                            f
+                        ))
                         put_block_in(
                             ds,
                             b,
@@ -2507,7 +2579,7 @@ bool Filler::runs_inside(const PaveBlock& block, const Face& face) const {
 
     constexpr int samples = 24;
     const Surface& surface = ds.surface_of(face);
-    const double tolerance = ds.edges[block.edge].tolerance + face.tolerance + ds.fuzzy;
+    const double tolerance = ds.block_tolerance(block) + face.tolerance + ds.fuzzy;
     bool inside = false;
 
     for (int i = 0; i < samples; ++i) {

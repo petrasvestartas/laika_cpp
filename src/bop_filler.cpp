@@ -3532,6 +3532,22 @@ void Filler::common_tolerances() {
     }
 }
 
+namespace {
+
+/// Project a split edge block onto a face and store its pcurve.
+void put_split_pcurve(DS& ds, int x, int f) {
+
+    const PaveBlock& block = ds.blocks[x];
+    ds.pcurves[{x, f}] = owned(project(
+        ds.block_curve(block),
+        block.first.t,
+        block.last.t,
+        ds.surface_of(ds.faces[f])
+    ));
+}
+
+}
+
 int Filler::split_one(int k, int v) {
 
     const PaveBlock old = ds.blocks[k];
@@ -3553,21 +3569,28 @@ int Filler::split_one(int k, int v) {
     for (int f = 0; f < static_cast<int>(ds.faces.size()); ++f) {
         Face& face = ds.faces[f];
 
-        for (std::vector<int>* list : {&face.in_blocks, &face.sc_blocks}) {
-            if (!holds_index(*list, k))
-                continue;
+        if (holds_index(face.sc_blocks, k)) {
+            face.sc_blocks.push_back(piece);
+            put_split_pcurve(ds, k, f);
+            put_split_pcurve(ds, piece, f);
+        }
 
-            list->push_back(piece);
+        if (!holds_index(face.in_blocks, k))
+            continue;
 
-            for (int x : {k, piece}) {
-                const PaveBlock& block = ds.blocks[x];
-                ds.pcurves[{x, f}] = owned(project(
-                    c,
-                    block.first.t,
-                    block.last.t,
-                    ds.surface_of(face)
-                ));
-            }
+        if (runs_inside(ds.blocks[k], face)) {
+            put_split_pcurve(ds, k, f);
+        } else {
+            face.in_blocks.erase(
+                std::remove(face.in_blocks.begin(), face.in_blocks.end(), k),
+                face.in_blocks.end()
+            );
+            ds.pcurves.erase({k, f});
+        }
+
+        if (runs_inside(ds.blocks[piece], face)) {
+            face.in_blocks.push_back(piece);
+            put_split_pcurve(ds, piece, f);
         }
     }
 
