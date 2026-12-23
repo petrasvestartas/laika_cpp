@@ -5196,4 +5196,143 @@ MINI_TEST("FileStep", "BRep Read Thin Ring Hole Keeps Its Turn") {
         MINI_CHECK(shapes[0].wire_edges(wire)[0].orientation == BRepOrientation::Forward);
     }
 }
+
+/// Push one endpoint CV of a 2D pcurve outward along its end tangent by step.
+static void nudge_pcurve_corner(NurbsCurve& curve, bool at_end, double step) {
+    int index = 0;
+    double param = curve.domain_start();
+    double sign = -1.0;
+    if (at_end) {
+        index = curve.cv_count() - 1;
+        param = curve.domain_end();
+        sign = 1.0;
+    }
+    const Vector dir = curve.tangent_at(param).normalized();
+    const Point end = curve.get_cv(index);
+    const Point moved(
+        end[0] + sign * step * dir[0],
+        end[1] + sign * step * dir[1],
+        0.0
+    );
+    curve.set_cv(index, moved);
+}
+
+/// Overshoot interior NURBS pcurve corners on every Revolution face by a sub-tolerance UV step.
+static int overshoot_revolution_corners(BRep& solid, double step) {
+    int nudged = 0;
+    for (const BRepFace& face : solid.m_faces) {
+        const int si = face.surface_index;
+        if (solid.m_surfaces[si].kind() != Surface::Kind::Revolution) {
+            continue;
+        }
+        for (const BRepRef& wire : face.wires) {
+            const std::vector<BRepRef> edges = solid.wire_edges(wire);
+            for (size_t i = 0; i < edges.size(); ++i) {
+                const BRepRef er1 = edges[i];
+                const BRepRef er2 = edges[(i + 1) % edges.size()];
+                const int c3_1 = solid.m_edges[er1.index].curve_3d_index;
+                const int c3_2 = solid.m_edges[er2.index].curve_3d_index;
+                if (c3_1 < 0 || c3_2 < 0 ||
+                    solid.m_curves_3d[c3_1].kind() != Curve::Kind::Nurbs ||
+                    solid.m_curves_3d[c3_2].kind() != Curve::Kind::Nurbs) {
+                    continue;
+                }
+                BRepCurveOnSurface* use1 = solid.find_pcurve(er1.index, si);
+                BRepCurveOnSurface* use2 = solid.find_pcurve(er2.index, si);
+                if (use1 == nullptr || use2 == nullptr) {
+                    continue;
+                }
+                int& slot1 = use1->slot_for(er1.orientation);
+                int& slot2 = use2->slot_for(er2.orientation);
+                NurbsCurve c1 = solid.m_curves_2d[slot1].nurbs();
+                NurbsCurve c2 = solid.m_curves_2d[slot2].nurbs();
+                const bool end1 = er1.orientation == BRepOrientation::Forward;
+                const bool end2 = er2.orientation == BRepOrientation::Reversed;
+                Point corner = c1.point_at_start();
+                if (end1) {
+                    corner = c1.point_at_end();
+                }
+                if (corner[0] <= 0.1 || corner[0] >= 1.1) {
+                    continue;
+                }
+                nudge_pcurve_corner(c1, end1, step);
+                nudge_pcurve_corner(c2, end2, step);
+                slot1 = solid.add_curve_2d(Curve2d(c1));
+                slot2 = solid.add_curve_2d(Curve2d(c2));
+                ++nudged;
+            }
+        }
+    }
+    return nudged;
+}
+
+/// Build, export, and re-import a notched Revolution solid at scale with crossed UV corners.
+static BRep notched_revolution_step_solid(double scale) {
+    const Point p0(1.5 * scale, 0.0, -1.5 * scale);
+    const Point pm(2.3 * scale, 0.0, 0.0);
+    const Point p1(1.5 * scale, 0.0, 1.5 * scale);
+    const Curve arc = brep_sweep::arc(p0, pm, p1);
+    const BRep sheet = brep_sweep::face({arc, Curve::line(p1, p0)}, {}, 1e-7 * scale);
+    const BRep sector = brep_sweep::revolve(
+        sheet,
+        Point(0.0, 0.0, 0.0),
+        Vector(0.0, 0.0, 1.0),
+        1.2,
+        1e-7 * scale
+    );
+    const Xform place = Xform::rotation_z(0.55) *
+        Xform::translation(2.1 * scale, 0.0, 0.1 * scale) *
+        Xform::rotation_x(0.25);
+    const BRep cutter = BRep::create_box(1.4 * scale, 0.8 * scale, 1.0 * scale).transformed(place);
+    BRep notched = bop::apply(sector, cutter, bop::Operation::Difference).unshared();
+    MINI_CHECK(notched.is_valid());
+    MINI_CHECK(notched.is_solid());
+    MINI_CHECK(overshoot_revolution_corners(notched, 1.5e-8 / scale) >= 2);
+
+    const std::string path = serialization_path("test_rev_interior_pcurve_gap.step");
+    MINI_CHECK(file_step::write_file_step_brep(notched, path));
+    const std::vector<BRep> read = file_step::read_file_step_breps(path);
+    std::filesystem::remove(path);
+    MINI_CHECK(read.size() == 1);
+    return read[0];
+}
+
+/// STEP UV-gap snapping on a Revolution face must evaluate the true swept chart.
+MINI_TEST("FileStep", "SurfaceOfRevolution Interior Pcurve Gap Keeps Tight Tolerance") {
+    for (double scale : {0.5, 2.5}) {
+        const BRep a = notched_revolution_step_solid(scale);
+        MINI_CHECK(a.is_valid());
+        MINI_CHECK(a.is_solid());
+        MINI_CHECK(has_swept(a, Surface::Kind::Revolution, Curve::Kind::Circle));
+        MINI_CHECK(edges_within(a, 2e-5 * scale));
+        for (const BRepVertex& vertex : a.m_vertices) {
+            MINI_CHECK(vertex.tolerance < 2e-5 * scale);
+        }
+
+        const double vol_a = a.volume_exact(1e-7 * scale);
+        for (double angle : {15.0, 30.0}) {
+            const Xform spin = Xform::translation(1.6 * scale, 0.8 * scale, 0.0) *
+                Xform::rotation_x(angle, true) *
+                Xform::translation(-1.6 * scale, -0.8 * scale, 0.0);
+            const BRep b = a.transformed(spin);
+            const BRep inter = bop::apply(a, b, bop::Operation::Intersection);
+            const BRep uni = bop::apply(a, b, bop::Operation::Union);
+            const BRep ab = bop::apply(a, b, bop::Operation::Difference);
+            const BRep ba = bop::apply(a, b, bop::Operation::ReverseDifference);
+            const BRep xr = bop::apply(a, b, bop::Operation::Xor);
+            for (const BRep* res : {&inter, &uni, &ab, &ba, &xr}) {
+                MINI_CHECK(res->is_valid());
+                MINI_CHECK(res->is_solid());
+            }
+            const double tol_v = 1e-4 * scale * scale * scale;
+            const double vi = inter.volume_exact(1e-7 * scale);
+            const double vu = uni.volume_exact(1e-7 * scale);
+            const double vab = ab.volume_exact(1e-7 * scale);
+            const double vba = ba.volume_exact(1e-7 * scale);
+            const double vx = xr.volume_exact(1e-7 * scale);
+            MINI_CHECK(std::abs(2.0 * vol_a - vu - vi) < tol_v);
+            MINI_CHECK(std::abs(vx - vab - vba) < tol_v);
+        }
+    }
+}
 }

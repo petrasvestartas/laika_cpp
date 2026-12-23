@@ -2513,9 +2513,22 @@ void BRepBuilder::fix_intersecting_edges(
         brep.m_vertices[v].tolerance = std::max(brep.m_vertices[v].tolerance, tol);
 }
 
+/// Return the surface whose UV chart matches pending pcurves on surface si.
+static const Surface& pending_surface(
+    const BRep& brep,
+    const std::map<int, Surface>& forms,
+    int si
+) {
+    const std::map<int, Surface>::const_iterator form = forms.find(si);
+    if (form != forms.end() && form->second.kind() >= Surface::Kind::Revolution) {
+        return form->second;
+    }
+    return brep.m_surfaces[si];
+}
+
 /// Close UV endpoint gaps around all pending wire loops on surface si.
 void BRepBuilder::close_uv_gaps(int si, std::vector<std::vector<PendingEdge>>& loops) {
-    const Surface& srf = brep.m_surfaces[si];
+    const Surface& srf = pending_surface(brep, forms, si);
     for (std::vector<PendingEdge>& lp : loops) {
         for (size_t i = 0; i < lp.size(); ++i) {
             PendingEdge& cur = lp[i];
@@ -2729,11 +2742,12 @@ void BRepBuilder::finish_face(
         throw std::runtime_error("face has no edge loop");
 
     close_uv_gaps(si, loops);
+    const Surface& srf = pending_surface(brep, forms, si);
 
     std::vector<Point> first;
     const double area = pending_loop_polygon(loops.front(), first);
     const double size = polygon_size(first);
-    if (area < 0.0 && pending_loop_comes_back(brep.m_surfaces[si], loops.front(), size))
+    if (area < 0.0 && pending_loop_comes_back(srf, loops.front(), size))
         reverse_pending_loop(loops.front());
 
     const bool split = split_figure_eight_pending_loops(brep, loops);
@@ -2745,7 +2759,7 @@ void BRepBuilder::finish_face(
         polygons.emplace_back();
         areas.push_back(pending_loop_polygon(lp, polygons.back()));
         const double poly_size = polygon_size(polygons.back());
-        const bool cb = pending_loop_comes_back(brep.m_surfaces[si], lp, poly_size);
+        const bool cb = pending_loop_comes_back(srf, lp, poly_size);
         closed.push_back(static_cast<uint8_t>(cb));
     }
 
