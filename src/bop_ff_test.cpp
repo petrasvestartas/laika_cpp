@@ -3767,3 +3767,57 @@ MINI_TEST("Bop FF", "Coaxial Rims Shifted Within Fuzzy Tolerance Prune Parallel 
             MINI_CHECK(!ds.vertices[ds.real(p.vertex)].joint);
     }
 }
+
+/// Multi-span dome with a degenerate pole grazing an analytic plane returns one touch quickly.
+MINI_TEST("Bop FF", "One-Sided Multi-Span Dome Pole Grazing Analytic Plane") {
+    std::vector<Point> points;
+
+    for (int i = 0; i <= 8; ++i) {
+        const double theta = 0.75 * Tolerance::PI * i / 8.0;
+
+        for (int j = 0; j <= 48; ++j) {
+            if (j == 0) {
+                points.push_back(Point(0.0, 0.0, 0.0));
+            } else if (j == 1) {
+                points.push_back(Point(0.15 * std::cos(theta), 0.15 * std::sin(theta), 0.0));
+            } else {
+                const double phi = 1.2 * (j - 1) / 47.0;
+                const double rho = 10.0 * std::sin(phi);
+                const double z = 10.0 * (1.0 - std::cos(phi));
+                points.push_back(Point(rho * std::cos(theta), rho * std::sin(theta), z));
+            }
+        }
+    }
+
+    const BRep dome_face = patch(
+        NurbsSurface::create(
+            false,
+            false,
+            2,
+            3,
+            9,
+            49,
+            points
+        )
+    );
+    const BRep floor_box = BRep::create_box(20.0, 20.0, 2.0)
+        .transformed(Xform::translation(0.0, 0.0, -1.0));
+    const int floor_face = face_near(floor_box, Point(0.0, 0.0, 0.0));
+
+    const std::clock_t start = std::clock();
+    const bop_ff::Result r = bop_ff::intersect(
+        dome_face,
+        0,
+        floor_box,
+        floor_face,
+        3e-7
+    );
+    const double elapsed_ms = 1000.0 * (std::clock() - start) / CLOCKS_PER_SEC;
+
+    MINI_CHECK(!r.same_domain);
+    MINI_CHECK(!r.alike);
+    MINI_CHECK(r.curves.empty());
+    MINI_CHECK(r.points.size() == 1);
+    MINI_CHECK(r.points[0].point.distance(Point(0.0, 0.0, 0.0)) < 5e-3);
+    MINI_CHECK(elapsed_ms < 250.0);
+}

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <unordered_map>
 
@@ -21,6 +22,7 @@ namespace {
 // ═══════════════════════════════════════════════════════════════════════════
 // Shared measures
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// A distance larger than any.
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
@@ -282,6 +284,7 @@ double diagonal(const NurbsSurface& s) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Boxes of faces
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// The range of a coordinate of a curve kept for the next face that asks for it.
 struct KeptRange {
     std::array<int, 6> layout{}; // Dimension, rationality, order, counts and coordinate.
@@ -579,6 +582,7 @@ std::array<double, 4> uv_box(const BRep& brep, int face) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Preparing sides
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// The coordinates of a point.
 std::array<double, 3> coordinates(const laika_cpp::Point& p) {
     return {p[0], p[1], p[2]};
@@ -742,6 +746,7 @@ Side make_side(
 // ═══════════════════════════════════════════════════════════════════════════
 // Faces on one surface
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// The distance of a point from a plane, sphere, cylinder, cone or torus.
 double implicit_gap(const nurbs_implicit::Implicit& f, const xyz& p) {
 
@@ -760,7 +765,7 @@ double implicit_gap(const nurbs_implicit::Implicit& f, const xyz& p) {
     case 4:
         return d.length() *
             std::abs(
-                std::sin(std::min(std::atan2(rho, std::abs(z)) - f.radius, Tolerance::PI / 2))
+                std::sin(std::min(std::atan2(rho, std::abs(z)) - f.radius, std::numbers::pi / 2))
             );
     default:
         return std::min(
@@ -1024,6 +1029,7 @@ bool same_domain(const Side& a, const Side& b, double tol) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Points on both surfaces
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// A point of a surface with its first derivatives.
 struct Jet {
     xyz p; // Point.
@@ -1033,7 +1039,7 @@ struct Jet {
 
 /// A point of a section.
 struct Node {
-    std::array<double, 4> x; // Parameters on the first and the second surface.
+    std::array<double, 4> uv; // Parameters on the first and the second surface.
     xyz p; // Point midway between the surfaces.
 };
 
@@ -1209,6 +1215,7 @@ std::array<double, 4> predict(const Context& c, const std::array<double, 4>& x, 
 // ═══════════════════════════════════════════════════════════════════════════
 // Correction onto both surfaces
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// How far parameters are from both surfaces meeting under a constraint.
 struct Residue {
     std::array<double, 4> r{}; // Gap between the surfaces, then the constraint's.
@@ -1259,9 +1266,9 @@ Residue residue(const Context& c, const std::array<double, 4>& x, const Constrai
 
 /// A pair of parameters measured by residue() and what it gave there.
 struct Measured {
-    std::array<double, 4> x{}; // Parameters on both surfaces.
+    std::array<double, 4> uv{}; // Parameters on both surfaces.
     Residue at{}; // Residue there.
-    bool valid = false; // Whether x has been measured.
+    bool valid = false; // Whether uv has been measured.
 };
 
 /// Measure a point unless it is the one measured last.
@@ -1272,11 +1279,11 @@ const Residue& measure(
     Measured& last
 ) {
 
-    if (last.valid && last.x == x) {
+    if (last.valid && last.uv == x) {
         return last.at;
     }
 
-    last.x = x;
+    last.uv = x;
     last.at = residue(c, x, con);
     last.valid = true;
 
@@ -1639,7 +1646,7 @@ bool between_nodes(
     std::array<double, 4> x;
 
     for (int k = 0; k < 4; ++k)
-        x[k] = (1.0 - f) * a.x[k] + f * b.x[k];
+        x[k] = (1.0 - f) * a.uv[k] + f * b.uv[k];
 
     const xyz chord = b.p - a.p;
     double gap = 0.0;
@@ -1672,6 +1679,7 @@ Node midpoint(const Context& c, const Node& a, const Node& b) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Tangent points
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// The gap between two surfaces over their common tangent plane, to second order.
 struct Contact {
     double l1 = 0.0; // First principal value.
@@ -1766,7 +1774,7 @@ bool contact(const Context& c, const std::array<double, 4>& x, Contact& k) {
 /// Move a node to where the surfaces touch and two branches cross; false where they part.
 bool touch(const Context& c, Node& n) {
 
-    std::array<double, 4>& x = n.x;
+    std::array<double, 4>& x = n.uv;
 
     for (int it = 0; it < 5; ++it) {
         Contact k;
@@ -1857,7 +1865,7 @@ bool leaves(
 ) {
 
     for (double h = 0.25 * c.h0; h >= 1e-3 * c.h0; h *= 0.25) {
-        std::array<double, 4> y = predict(c, seed.x, dir * h);
+        std::array<double, 4> y = predict(c, seed.uv, dir * h);
         clamp(c, y);
         double gap = 0.0;
 
@@ -1882,6 +1890,7 @@ bool leaves(
 // ═══════════════════════════════════════════════════════════════════════════
 // Walking a section
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Why a walk ended.
 enum class Stop {
     Stuck, // No step converged.
@@ -2026,10 +2035,10 @@ struct Walker {
 
         cur = nodes.back();
         moved = false;
-        t = tangent(c, cur.x, sine);
+        t = tangent(c, cur.uv, sine);
         against = t.dot(dir) < 0;
 
-        if (level(c, cur.x, sine) || (sine < c.flat && std::abs(t.dot(dir)) < 0.98))
+        if (level(c, cur.uv, sine) || (sine < c.flat && std::abs(t.dot(dir)) < 0.98))
             t = dir;
         else if (against)
             t = -t;
@@ -2065,7 +2074,7 @@ struct Walker {
 
     /// Whether the surfaces meet at the node the step starts from.
     bool met_at_start() const {
-        return !(half_gap(c, cur.x) > 1e3 * c.eps);
+        return !(half_gap(c, cur.uv) > 1e3 * c.eps);
     }
 
     /// Halve to the last node of this branch; false where the surfaces touch on the way.
@@ -2076,8 +2085,8 @@ struct Walker {
 
         for (int it = 0; it < 48 && (other.p - own.p).length() > c.eps; ++it) {
             const Node mid = midpoint(c, own, other);
-            const xyz to = tangent(c, mid.x, at);
-            const bool on = met(c, mid.x);
+            const xyz to = tangent(c, mid.uv, at);
+            const bool on = met(c, mid.uv);
             apart = apart && (!on || at >= c.flat);
 
             if (on && own_sense(to))
@@ -2092,14 +2101,14 @@ struct Walker {
     /// Move a node straight across its branch onto it, where that finds the branch.
     void center(Node& own) const {
 
-        std::array<double, 4> on = own.x;
+        std::array<double, 4> on = own.uv;
         double at = 0.0;
         double left = 0.0;
 
         if (!correct(
             c,
             on,
-            on_plane(own.p, tangent(c, own.x, at), 0.0),
+            on_plane(own.p, tangent(c, own.uv, at), 0.0),
             left
         ))
             return;
@@ -2133,7 +2142,7 @@ struct Walker {
 
         double angle = 0.0;
 
-        if (met(c, other.x) && std::abs(tangent(c, own.x, angle).dot(t)) < 0.05)
+        if (met(c, other.uv) && std::abs(tangent(c, own.uv, angle).dot(t)) < 0.05)
             return Cut::Shorter;
 
         center(own);
@@ -2141,7 +2150,7 @@ struct Walker {
         if ((own.p - cur.p).length() <= c.hmin)
             return Cut::Shorter;
 
-        xyz to = tangent(c, own.x, angle);
+        xyz to = tangent(c, own.uv, angle);
 
         if (against)
             to = -to;
@@ -2229,7 +2238,7 @@ struct Walker {
         std::array<double, 4> y;
 
         for (int i = 0; i < 4; ++i)
-            y[i] = cur.x[i] + at.f * (guess[i] - cur.x[i]);
+            y[i] = cur.uv[i] + at.f * (guess[i] - cur.uv[i]);
 
         clamp(c, y);
         double gap = 0.0;
@@ -2300,7 +2309,7 @@ struct Walker {
         ))
             return false;
 
-        const int on = touched(c, cur.x, y);
+        const int on = touched(c, cur.uv, y);
 
         return on < 0 ||
             correct(
@@ -2368,14 +2377,14 @@ struct Walker {
 
         move_to({y, p}, next);
         end.last = d / len;
-        const int k = touched(c, cur.x, y);
+        const int k = touched(c, cur.uv, y);
 
         if (k >= 0 &&
             travel(
                 c,
-                cur.x,
+                cur.uv,
                 k,
-                y[k] - cur.x[k]
+                y[k] - cur.uv[k]
             ) > bound_heading(c, k) * len) {
             end.stop = Stop::Exit;
             end.exit = k;
@@ -2392,7 +2401,7 @@ struct Walker {
     /// Try one step; true where the section ends.
     bool step() {
 
-        std::array<double, 4> guess = predict(c, cur.x, t * h);
+        std::array<double, 4> guess = predict(c, cur.uv, t * h);
 
         for (int i = 0; i < 4; ++i) {
             const bool out = guess[i] < bound(c, i, 0) || guess[i] > bound(c, i, 1);
@@ -2400,14 +2409,14 @@ struct Walker {
             if (out &&
                 travel(
                     c,
-                    cur.x,
+                    cur.uv,
                     i,
-                    guess[i] - cur.x[i]
+                    guess[i] - cur.uv[i]
                 ) <= bound_heading(c, i) * h)
                 guess[i] = std::clamp(guess[i], bound(c, i, 0), bound(c, i, 1));
         }
 
-        const BoundCrossing at = crossing(c, cur.x, guess);
+        const BoundCrossing at = crossing(c, cur.uv, guess);
 
         if (at.k >= 0)
             return step_to_bound(guess, at);
@@ -2443,6 +2452,7 @@ Walked walk(
 // ═══════════════════════════════════════════════════════════════════════════
 // Known lines
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// The distance of a point from a segment.
 double segment_gap(const xyz& p, const xyz& a, const xyz& b) {
 
@@ -2571,6 +2581,7 @@ bool on_lines(
 // ═══════════════════════════════════════════════════════════════════════════
 // Bounds of the derivatives
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// The control nets of a NURBS surface and of its derivatives, homogeneous.
 struct ControlNets {
     std::array<int, 2> n{}; // Control points per direction.
@@ -2734,6 +2745,7 @@ const Paces& paces(const Side& side) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Surfaces apart
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// A piece of a patch, near a parallelogram about its middle.
 struct Piece {
     std::array<double, 4> box{}; // Its box in u and v.
@@ -2999,6 +3011,7 @@ int parting_budget(const NurbsSurface& a, const NurbsSurface& b) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Seeds
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// A point both surfaces meet at, to walk from.
 struct Seed {
     Node node; // The point.
@@ -3337,6 +3350,7 @@ std::vector<Seed> seeds(const Context& c) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Curves and their tolerance
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// The number of control points of a curve, or as many as a conic is worth.
 int point_count(const laika_cpp::Curve& c) {
 
@@ -3382,9 +3396,9 @@ struct Deviation {
         const xyz uv = on.point(p0 + (t - t0) / (t1 - t0) * (p1 - p0));
 
         if (side.analytic)
-            return curve.point(t).distance(side.form.point(uv.x, uv.y));
+            return curve.point(t).distance(side.form.point(uv[0], uv[1]));
 
-        return curve.point(t).distance(xyz(side.full_nurbs().point_at(uv.x, uv.y)));
+        return curve.point(t).distance(xyz(side.full_nurbs().point_at(uv[0], uv[1])));
     }
 
     /// Look at a parameter, with the range around it to refine in.
@@ -3496,6 +3510,7 @@ bool trim(Curve& curve, double t0, double t1) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Two planes
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// A plane o + u U + v V.
 struct Plane3 {
     xyz o; // Point at the parameters 0, 0.
@@ -3673,7 +3688,7 @@ double tangential_tolerance(
     const double angle = std::atan2(sine, std::abs(cosine));
     double along = tol_b;
 
-    if (!(angle > 0.5 * Tolerance::PI - 1e-12))
+    if (!(angle > 0.5 * std::numbers::pi - 1e-12))
         along = tol_a / std::tan(angle) + tol_b / std::sin(angle);
 
     return std::hypot(along, tol_a);
@@ -3774,6 +3789,7 @@ void perform_planes(const PlaneFace& a, const PlaneFace& b, Result& result) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Curves through walked points
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Fits a section and its pcurves through walked points, more of them where the fit is poor.
 struct LineFit {
     const Context& c; // The pair.
@@ -3792,7 +3808,7 @@ struct LineFit {
         t = {0.0};
 
         for (size_t i = 0; i < nodes.size(); ++i) {
-            const std::array<double, 4>& x = nodes[i].x;
+            const std::array<double, 4>& x = nodes[i].uv;
 
             if (i)
                 t.push_back(t.back() + (nodes[i].p - nodes[i - 1].p).length());
@@ -3811,7 +3827,7 @@ struct LineFit {
 
     /// Whether a point lies off the section beside a next one that lies on it.
     bool off(const Node& node, const Node& next) const {
-        return half_gap(c, node.x) > 1e3 * c.eps && met(c, next.x) &&
+        return half_gap(c, node.uv) > 1e3 * c.eps && met(c, next.uv) &&
             (next.p - node.p).length() <= c.tol;
     }
 
@@ -3861,7 +3877,7 @@ struct LineFit {
 
     /// The larger half gap at the ends of a step.
     double gap_at_ends(size_t i) const {
-        return std::max(half_gap(c, kept[i - 1].x), half_gap(c, kept[i].x));
+        return std::max(half_gap(c, kept[i - 1].uv), half_gap(c, kept[i].uv));
     }
 
     /// The larger distance of the fitted curve from the surfaces at a parameter.
@@ -4035,11 +4051,11 @@ bool beside_bound(
     const size_t step = std::max<size_t>(1, nodes.size() / 16);
 
     for (size_t i = 0; i < nodes.size(); i += step) {
-        std::array<double, 4> y = nodes[i].x;
+        std::array<double, 4> y = nodes[i].uv;
         y[k] = b;
         double sine = 0.0;
         double gap = 0.0;
-        tangent(c, nodes[i].x, sine);
+        tangent(c, nodes[i].uv, sine);
 
         if (!(sine < 1e-3) ||
             !correct(
@@ -4074,6 +4090,7 @@ bool restriction(const Context& c, const std::vector<Node>& nodes) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Faces that run along each other
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// The strongest bend between the surfaces at the first, the middle and the last seed.
 double strongest_bend(const Context& c, const std::vector<Seed>& found) {
 
@@ -4082,7 +4099,7 @@ double strongest_bend(const Context& c, const std::vector<Seed>& found) {
     for (size_t i : {size_t(0), found.size() / 2, found.size() - 1}) {
         Contact k;
 
-        if (contact(c, found[i].node.x, k))
+        if (contact(c, found[i].node.uv, k))
             strong = std::max({strong, std::abs(k.l1), std::abs(k.l2)});
     }
 
@@ -4111,7 +4128,7 @@ bool overlap(const Context& c, const std::vector<Seed>& found, bool& rippled) {
 
     for (const Seed& seed : found)
         for (int d = 0; d < 2; ++d)
-            widen(box, d, {seed.node.x[d], seed.node.x[d]});
+            widen(box, d, {seed.node.uv[d], seed.node.uv[d]});
 
     const NurbsSurface& s = c.a.nurbs();
     const double um = 0.5 * (box[0] + box[1]);
@@ -4312,6 +4329,7 @@ bool parallel(const Context& c) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Marching
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// A place to walk from.
 struct Start {
     Node node; // The place.
@@ -4325,6 +4343,46 @@ struct Marcher {
     std::vector<MarchedLine> lines{}; // Lines walked.
     std::vector<Node> touching{}; // Points where the surfaces only touch.
     std::vector<Start> queue{}; // Places left to walk from.
+    std::vector<std::pair<xyz, double>> stuck{}; // Non-hyperbolic stuck grazing balls.
+
+    /// Record a grazing ball when a walk takes no step at a non-hyperbolic contact.
+    void record_stuck(const Node& node) {
+
+        double s_ang = 0.0;
+        tangent(c, node.uv, s_ang);
+
+        if (!(s_ang < 1e-2)) {
+            return;
+        }
+
+        Contact k_at;
+        const bool has_k = contact(c, node.uv, k_at);
+        const double weak = std::min(std::abs(k_at.l1), std::abs(k_at.l2));
+        const double strong = std::max(std::abs(k_at.l1), std::abs(k_at.l2));
+        const bool saddle = has_k && k_at.l1 * k_at.l2 < 0.0 && weak > 1e-6 * strong;
+
+        if (!saddle) {
+            const double blur_r = 2.0 * c.tol / std::max(s_ang, c.flat);
+            const double radius = std::min(0.25 * c.h0, std::max(2.0 * c.tol, blur_r));
+            stuck.push_back({node.p, radius});
+        }
+    }
+
+    /// Whether a shallow non-flat seed lies inside a recorded stuck grazing ball.
+    bool on_stuck(const Seed& seed) const {
+
+        if (seed.sine < c.flat || !(seed.sine < 1e-2)) {
+            return false;
+        }
+
+        for (const std::pair<xyz, double>& ball : stuck) {
+            if ((seed.node.p - ball.first).length() <= ball.second) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// Go on across a seam a walk ended at.
     void wrap(const Node& end, const Walked& walked) {
@@ -4337,10 +4395,10 @@ struct Marcher {
         Node next = end;
         const double lo = bound(c, k, 0);
         const double hi = bound(c, k, 1);
-        next.x[k] = lo;
+        next.uv[k] = lo;
 
-        if (std::abs(end.x[k] - lo) < std::abs(end.x[k] - hi))
-            next.x[k] = hi;
+        if (std::abs(end.uv[k] - lo) < std::abs(end.uv[k] - hi))
+            next.uv[k] = hi;
 
         queue.push_back({next, walked.last, false});
     }
@@ -4352,12 +4410,12 @@ struct Marcher {
         double reach = 0.0;
 
         if (seed.sine >= c.flat) {
-            queue.push_back({seed.node, tangent(c, seed.node.x, angle), true});
+            queue.push_back({seed.node, tangent(c, seed.node.uv, angle), true});
 
             return;
         }
 
-        for (const xyz& dir : branches(c, seed.node.x, reach)) {
+        for (const xyz& dir : branches(c, seed.node.uv, reach)) {
             Node ahead;
             Node behind;
             const bool forward = leaves(
@@ -4447,19 +4505,24 @@ struct Marcher {
         for (size_t i = 1; i < nodes.size(); ++i)
             at.push_back(at.back() + (nodes[i].p - nodes[i - 1].p).length());
 
-        if (!(at.back() > 0.0) ||
-            (known(
+        if (!(at.back() > 0.0)) {
+            record_stuck(start.node);
+
+            return;
+        }
+
+        if (known(
                 nodes,
                 at,
                 0.5,
                 exact
             ) &&
-                known(
-                    nodes,
-                    at,
-                    0.25,
-                    exact
-                ))) {
+            known(
+                nodes,
+                at,
+                0.25,
+                exact
+            )) {
             return;
         }
 
@@ -4514,16 +4577,16 @@ struct Marcher {
     void put_points(Result& result) const {
         for (const Node& n : touching) {
             double sine = 0.0;
-            tangent(c, n.x, sine);
+            tangent(c, n.uv, sine);
 
             if (sine > 1e-2 || on_lines(c, lines, n.p))
                 continue;
 
-            const double gap = between(c, n.x).length();
+            const double gap = between(c, n.uv).length();
             const Point at{
                 laika_cpp::Point(n.p),
-                c.a.true_uv(n.x[0], n.x[1]),
-                c.b.true_uv(n.x[2], n.x[3]),
+                c.a.true_uv(n.uv[0], n.uv[1]),
+                c.b.true_uv(n.uv[2], n.uv[3]),
                 (1.0 + 1e-5) * gap
             };
             bool seen = false;
@@ -4550,14 +4613,17 @@ void march(const Context& c, const std::vector<Seed>& found, Result& result) {
     Marcher marcher{c};
 
     for (const Seed& seed : found) {
-        if (seed.sine >= c.flat &&
+        const bool already_on_line = seed.sine >= c.flat &&
             on_lines(
                 c,
                 marcher.lines,
                 seed.node.p,
                 {infinity, true}
-            ))
+            );
+
+        if (marcher.on_stuck(seed) || already_on_line) {
             continue;
+        }
 
         marcher.take(seed);
 
@@ -4575,6 +4641,7 @@ void march(const Context& c, const std::vector<Seed>& found, Result& result) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Points of a section on a side
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Return the linear lattice cell index holding a grid point.
 int lattice_cell(const LocateGrid& g, const xyz& q) {
 
@@ -4897,6 +4964,7 @@ laika_cpp::Point uv_at(
 // ═══════════════════════════════════════════════════════════════════════════
 // Exact sections
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Cut a piece of a closed-form pcurve, moved into its box; false past its ends.
 bool pcurve_piece(
     const Curve2d& whole,
@@ -5107,6 +5175,7 @@ bool exact_curve(
 // ═══════════════════════════════════════════════════════════════════════════
 // Angle origins
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Whether a surface is a sphere, a cylinder or a cone.
 bool is_quadric(const Surface& s) {
     return s.kind() == Surface::Kind::Sphere || s.kind() == Surface::Kind::Cylinder ||
@@ -5153,7 +5222,7 @@ bool dips(double y0, double y1, double y2) {
 bool all_around(const Surface& own, const nurbs_implicit::Implicit& f) {
 
     constexpr int n = 360;
-    const double h = 2.0 * Tolerance::PI / n;
+    const double h = 2.0 * std::numbers::pi / n;
 
     for (int k = 0; k < n; ++k) {
         const double y0 = line_discriminant(own, f, (k - 1) * h);
@@ -5208,6 +5277,7 @@ bool origin_cut(
 // ═══════════════════════════════════════════════════════════════════════════
 // Crossings of sections
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Add a point unless it is the one before it.
 void add_apart(std::vector<laika_cpp::Point>& out, const laika_cpp::Point& p, double tol) {
     if (out.empty() || out.back().distance(p) > tol)
@@ -5411,6 +5481,7 @@ std::vector<laika_cpp::Point> conic_hits(
 // ═══════════════════════════════════════════════════════════════════════════
 // How fast parameters move along a section
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Vectors whose hull, with their opposites, holds every derivative of a curve.
 std::vector<xyz> hodograph(const laika_cpp::Curve& c) {
 
@@ -5492,6 +5563,7 @@ std::array<double, 2> foot_paces(const Surface& f, const laika_cpp::Curve& c) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Closed-form sections trimmed to both faces
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Where a section is cut.
 struct SectionCuts {
     std::vector<double> cuts{}; // Parameters to cut at.
@@ -5679,7 +5751,7 @@ struct AnalyticTrim {
         if (!(arm > 1e3 * c.tol))
             return 0.0;
 
-        return 0.99 * arm * std::sin(std::min(std::abs(by), Tolerance::PI / 2));
+        return 0.99 * arm * std::sin(std::min(std::abs(by), std::numbers::pi / 2));
     }
 
     /// Whether a section cannot close a gap of one parameter within reach of a sample.
@@ -6645,6 +6717,7 @@ bool closed_form(const Context& c, Result& result) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Walked sections cut
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// A walked section as a polyline.
 struct Polyline {
     std::vector<xyz> points{}; // Even samples.
@@ -6964,6 +7037,7 @@ void cut_origins(const Context& c, std::vector<Curve>& curves) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Where a closed form is trusted
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Whether two directions are parallel to rounding.
 bool parallel_axes(const Vector& a, const Vector& b) {
     return a.cross(b).magnitude() <= 1e-12;
@@ -7610,6 +7684,7 @@ bool analytic_verified(const Context& c, const Result& result) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Faces kept for all their pairs
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// The faces of two operands, each prepared once.
 struct FaceCache {
 
@@ -7685,6 +7760,7 @@ namespace {
 // ═══════════════════════════════════════════════════════════════════════════
 // A pair of faces
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// One face of a pair as given.
 struct FaceRef {
     const BRep& brep; // Its operand.
