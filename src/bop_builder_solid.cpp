@@ -102,7 +102,7 @@ struct SubsetRemapper {
 
         std::vector<BRepCurveOnSurface> pcs;
         for (BRepCurveOnSurface pc : e.pcurves) {
-            const auto sit = surf_map.find(pc.surface_index);
+            const std::map<int, int>::const_iterator sit = surf_map.find(pc.surface_index);
             if (sit != surf_map.end()) {
                 pc.surface_index = sit->second;
                 pc.curve_2d_index = map_curve_2d(pc.curve_2d_index);
@@ -297,9 +297,10 @@ std::vector<std::vector<BRepRef>> split_into_shells(
         }
     }
 
-    for (auto it = by_edge.begin(); it != by_edge.end(); ++it) {
-        const int edge = it->first;
-        std::array<std::vector<std::pair<int, BRepOrientation>>, 2>& cuts = it->second;
+    for (std::pair<const int, std::array<std::vector<std::pair<int, BRepOrientation>>, 2>>& kv :
+         by_edge) {
+        const int edge = kv.first;
+        std::array<std::vector<std::pair<int, BRepOrientation>>, 2>& cuts = kv.second;
         if (cuts[0].size() % 2 != 0 || cuts[1].size() % 2 != 0) {
             cuts[0].insert(cuts[0].end(), cuts[1].begin(), cuts[1].end());
             cuts[1].clear();
@@ -442,6 +443,7 @@ struct ShellHierarchy {
     const std::vector<Box>& boxes; // Bounding boxes per shell.
     const std::vector<bool>& closed; // Closed flags per shell.
     std::vector<double> vol; // Signed shell volumes.
+    std::vector<double> err; // Certified upper bounds on absolute volume errors.
     std::vector<bool> hole; // True when shell has negative signed volume.
     std::vector<int> measured; // Measurement stage (0 none, 1 coarse, 2 exact).
     std::vector<std::optional<BRep>> parts; // Cached single-shell subset BReps.
@@ -461,6 +463,7 @@ struct ShellHierarchy {
           boxes(shell_boxes),
           closed(shell_closed),
           vol(shells.size(), 0.0),
+          err(shells.size(), 0.0),
           hole(shells.size(), false),
           measured(shells.size(), 0),
           parts(shells.size()),
@@ -469,37 +472,44 @@ struct ShellHierarchy {
           around(shells.size(), -1) {
     }
 
-    /// Measure coarse or exact signed volume of shell k.
+    /// Measure coarse or exact signed volume and error bound of shell k.
     void measure(size_t k, bool exact) {
         int target_level = 0;
-        if (exact)
+        if (exact) {
             target_level = 1;
-        if (measured[k] > target_level)
+        }
+        if (measured[k] > target_level) {
             return;
+        }
 
-        if (!parts[k])
+        if (!parts[k]) {
             parts[k] = subset(result, list[k]);
+        }
         const BRep& part = *parts[k];
 
         double gross = 0.0;
         double fast = std::nan("");
-        if (!exact)
+        if (!exact) {
             fast = brep_check::solid_volume(part, &gross);
+        }
 
         if (std::abs(fast) > 0.1 * gross) {
             measured[k] = 1;
             vol[k] = fast;
+            err[k] = 0.05 * gross;
         } else {
             measured[k] = 2;
             vol[k] = 0.0;
+            err[k] = 0.0;
         }
 
         try {
             if (measured[k] == 2) {
                 bool rough = false;
                 bool* rough_ptr = &rough;
-                if (exact)
+                if (exact) {
                     rough_ptr = nullptr;
+                }
 
                 vol[k] = brep_measure::solid_volume(
                     part,
@@ -507,10 +517,13 @@ struct ShellHierarchy {
                     1e-2,
                     rough_ptr
                 );
-                if (rough)
+                if (rough) {
                     measured[k] = 1;
-                else
+                    err[k] = 0.1 * std::abs(vol[k]);
+                } else {
                     measured[k] = 2;
+                    err[k] = 0.01 * std::abs(vol[k]);
+                }
             }
         } catch (const std::exception&) {
         }
@@ -518,11 +531,11 @@ struct ShellHierarchy {
         hole[k] = std::isfinite(vol[k]) && vol[k] < 0.0;
     }
 
-    /// Upgrade shells a and b to exact volume measurement when within a factor of two.
+    /// Upgrade shells a and b to exact volume measurement when their error intervals overlap.
     void compare_pair(size_t a, size_t b) {
         const double va = std::abs(vol[a]);
         const double vb = std::abs(vol[b]);
-        if (2.0 * std::min(va, vb) > std::max(va, vb)) {
+        if (std::abs(va - vb) <= err[a] + err[b]) {
             measure(a, true);
             measure(b, true);
         }

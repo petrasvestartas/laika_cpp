@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <exception>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -9709,4 +9710,65 @@ MINI_TEST("BRep BOP", "Fine Rippled Cap Beyond Given Bounds") {
             MINI_CHECK(!tight_rep.failure.empty());
         }
     }
+}
+
+/// Large enclosed cavity and nested core shells order accurately via certified volume intervals.
+MINI_TEST("BRep BOP", "Large Cylindrical Cavity And Nested Core Shell Hierarchy") {
+    const BRep outer = BRep::create_box(10.0, 10.0, 10.0);
+    const BRep cavity = moved(
+        BRep::create_cylinder(4.5, 9.0),
+        0.0,
+        0.0,
+        -4.5
+    );
+    bop::Report rep_hollow;
+    const BRep hollow = bop::apply(
+        outer,
+        cavity,
+        bop::Operation::Difference,
+        0.0,
+        &rep_hollow
+    );
+    MINI_CHECK(rep_hollow.solid);
+    MINI_CHECK(rep_hollow.failure.empty());
+    MINI_CHECK(hollow.solid_count() == 1);
+    MINI_CHECK(hollow.m_shells.size() == 2);
+
+    const BRep boss = moved(
+        BRep::create_cylinder(1.5, 3.4),
+        0.0,
+        0.0,
+        4.6
+    );
+    bop::Report rep_boss;
+    const BRep with_boss = bop::apply(
+        hollow,
+        boss,
+        bop::Operation::Union,
+        0.0,
+        &rep_boss
+    );
+    const double cavity_vol = std::numbers::pi * 4.5 * 4.5 * 9.0;
+    const double boss_vol = std::numbers::pi * 1.5 * 1.5 * 3.0;
+    MINI_CHECK(rep_boss.solid);
+    MINI_CHECK(rep_boss.failure.empty());
+    MINI_CHECK(with_boss.solid_count() == 1);
+    MINI_CHECK(with_boss.m_shells.size() == 2);
+    MINI_CHECK(std::abs(with_boss.volume_exact() - (1000.0 - cavity_vol + boss_vol)) < 1e-4);
+
+    const BRep core = BRep::create_box(5.0, 5.0, 5.0);
+    bop::Report rep_nested;
+    const BRep nested = bop::apply(
+        with_boss,
+        core,
+        bop::Operation::Union,
+        0.0,
+        &rep_nested
+    );
+    const double expected_nested = 1000.0 - cavity_vol + boss_vol + 125.0;
+    MINI_CHECK(rep_nested.solid);
+    MINI_CHECK(rep_nested.failure.empty());
+    MINI_CHECK(nested.solid_count() == 2);
+    MINI_CHECK(nested.m_shells.size() == 3);
+    MINI_CHECK(std::abs(nested.volume_exact() - expected_nested) < 1e-4);
 }
