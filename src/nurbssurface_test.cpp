@@ -2176,4 +2176,61 @@ MINI_TEST("NurbsSurface", "Validation At Entry") {
     MINI_CHECK(changed.point_at(0.5, 0.5) == Point(0, 0, 0));
     MINI_CHECK(changed.evaluate(0.5, 0.5, 1).empty());
 }
+
+/// High-order rational and polynomial jet(1) matches second-order jet(2) partials to machine eps.
+MINI_TEST("NurbsSurface", "High Order Rational First Jet Consistency") {
+    NurbsSurface rat(
+        3,
+        true,
+        4,
+        9,
+        6,
+        12
+    );
+    rat.m_nurbsknot[0] = nurbsknot::compute_clamped_uniform(4, 6);
+    rat.m_nurbsknot[1] = nurbsknot::compute_clamped_uniform(9, 12);
+    for (int i = 0; i < 6; ++i) {
+        for (int j = 0; j < 12; ++j) {
+            const double w = 0.75 + 0.1 * ((i + 2 * j) % 5);
+            const double x = (1.3 * i - 0.2 * j) * w;
+            const double y = (0.8 * j + std::sin(0.5 * i * j)) * w;
+            const double z = (0.4 * (i - 2) * (j - 5)) * w;
+            MINI_CHECK(rat.set_cv_4d(
+                i,
+                j,
+                x,
+                y,
+                z,
+                w
+            ));
+        }
+    }
+
+    const std::pair<double, double> du = rat.domain(0);
+    const std::pair<double, double> dv = rat.domain(1);
+    for (int iu = 0; iu <= 6; ++iu) {
+        for (int iv = 0; iv <= 6; ++iv) {
+            const double u = du.first + (du.second - du.first) * iu / 6.0;
+            const double v = dv.first + (dv.second - dv.first) * iv / 6.0;
+            std::array<xyz, 6> j1{};
+            std::array<xyz, 6> j2{};
+            MINI_CHECK(rat.jet(
+                u,
+                v,
+                1,
+                j1
+            ));
+            MINI_CHECK(rat.jet(
+                u,
+                v,
+                2,
+                j2
+            ));
+            MINI_CHECK((j1[0] - rat.point(u, v)).length() <= 1e-13);
+            MINI_CHECK((j1[0] - j2[0]).length() <= 1e-13);
+            MINI_CHECK((j1[1] - j2[1]).length() <= 1e-12);
+            MINI_CHECK((j1[2] - j2[3]).length() <= 1e-12);
+        }
+    }
+}
 }

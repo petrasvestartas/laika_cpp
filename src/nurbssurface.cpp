@@ -24,6 +24,7 @@ namespace {
 // ═══════════════════════════════════════════════════════════════════════════
 // File helpers
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Repeat each distinct knot by its multiplicity.
 std::vector<double> expand_nurbsknots(
     const std::vector<double>& knots,
@@ -320,13 +321,15 @@ double coordinate_of(const double* cv, int dimension, int index) {
 /// Divide homogeneous sums by their weight, zero past the dimension.
 xyz projected(const xyz& sum, double weight, int dimension) {
 
-    xyz value{sum.x / weight, 0.0, 0.0};
+    xyz value{sum[0] / weight, 0.0, 0.0};
 
-    if (dimension > 1)
-        value.y = sum.y / weight;
+    if (dimension > 1) {
+        value[1] = sum[1] / weight;
+    }
 
-    if (dimension > 2)
-        value.z = sum.z / weight;
+    if (dimension > 2) {
+        value[2] = sum[2] / weight;
+    }
 
     return value;
 }
@@ -1351,7 +1354,6 @@ double tensor_sum(
     const double* nv,
     xyz& sum
 ) {
-
     const int dim = surface.m_dim;
     const bool rational = surface.m_is_rat;
     const int order_u = surface.m_order[0];
@@ -1364,27 +1366,84 @@ double tensor_sum(
     double z = 0.0;
     double w = 0.0;
 
+    if (dim == 3 && rational) {
+        for (int i = 0; i < order_u; ++i) {
+            const double* cv_ptr = cvs + i * stride_u;
+            const double bu = nu[i];
+            for (int j = 0; j < order_v; ++j, cv_ptr += stride_v) {
+                const double c = bu * nv[j];
+                x += c * cv_ptr[0];
+                y += c * cv_ptr[1];
+                z += c * cv_ptr[2];
+                w += c * cv_ptr[3];
+            }
+        }
+        sum = {x, y, z};
+        return w;
+    }
+
     for (int i = 0; i < order_u; i++) {
         const double* cv_ptr = cvs + i * stride_u;
-
         for (int j = 0; j < order_v; j++, cv_ptr += stride_v) {
             const double c = nu[i] * nv[j];
             x += c * cv_ptr[0];
-
-            if (dim > 1)
+            if (dim > 1) {
                 y += c * cv_ptr[1];
-
-            if (dim > 2)
+            }
+            if (dim > 2) {
                 z += c * cv_ptr[2];
-
-            if (rational)
+            }
+            if (rational) {
                 w += c * cv_ptr[dim];
+            }
         }
     }
-
     sum = {x, y, z};
-
     return w;
+}
+
+/// Evaluate basis values and first derivatives in one 1D Cox-de Boor pass for orders above six.
+void high_order_first_derivatives(
+    int order,
+    const double* knot,
+    double t,
+    double* values,
+    double* scratch
+) {
+    const int degree = order - 1;
+    double* left = scratch;
+    double* right = left + order;
+    values[0] = 1.0;
+
+    for (int j = 1; j < degree; ++j) {
+        left[j] = t - knot[degree - j];
+        right[j] = knot[degree + j - 1] - t;
+        double saved = 0.0;
+        for (int r = 0; r < j; ++r) {
+            const double denom = right[r + 1] + left[j - r];
+            const double temp = values[r] / denom;
+            values[r] = saved + right[r + 1] * temp;
+            saved = left[j - r] * temp;
+        }
+        values[j] = saved;
+    }
+
+    left[degree] = t - knot[0];
+    right[degree] = knot[2 * degree - 1] - t;
+    double* derivs = values + order;
+    const double deg = static_cast<double>(degree);
+    double saved = 0.0;
+    double prev_temp = 0.0;
+    for (int r = 0; r < degree; ++r) {
+        const double denom = right[r + 1] + left[degree - r];
+        const double temp = values[r] / denom;
+        values[r] = saved + right[r + 1] * temp;
+        saved = left[degree - r] * temp;
+        derivs[r] = deg * (prev_temp - temp);
+        prev_temp = temp;
+    }
+    values[degree] = saved;
+    derivs[degree] = deg * prev_temp;
 }
 
 /// Write the basis values and derivatives of both spans up to order n, zero on one without length.
@@ -1401,9 +1460,17 @@ void basis_rows(
         const int order = surface.m_order[dir];
         const double* knot = surface.m_nurbsknot[dir].data() + span[dir];
 
-        if (knot[order - 2] == knot[order - 1])
+        if (knot[order - 2] == knot[order - 1]) {
             std::fill_n(rows[dir], (n + 1) * order, 0.0);
-        else
+        } else if (n == 1 && (order == 5 || order > 6)) {
+            high_order_first_derivatives(
+                order,
+                knot,
+                t[dir],
+                rows[dir],
+                work
+            );
+        } else {
             nurbsknot::basis_derivatives(
                 order,
                 knot,
@@ -1412,6 +1479,7 @@ void basis_rows(
                 rows[dir],
                 work
             );
+        }
     }
 }
 
@@ -1453,6 +1521,45 @@ void divide_by_weights(
 
             out[index] = a / weights[0];
         }
+}
+
+/// Evaluate general-order surface jet sums and apply rational weight division when rational.
+void evaluate_jet_general(
+    const NurbsSurface& surface,
+    const int (&span)[2],
+    int n,
+    double* const (&ders)[2],
+    std::array<xyz, 6>& out
+) {
+    const std::size_t order_u = static_cast<std::size_t>(surface.m_order[0]);
+    const std::size_t order_v = static_cast<std::size_t>(surface.m_order[1]);
+    std::array<xyz, 6> sums;
+    std::array<double, 6> weights;
+    int count = 0;
+    for (int k = 0; k <= n; k++) {
+        for (int m = 0; m <= n - k; m++) {
+            const double* du = ders[0] + k * order_u;
+            const double* dv = ders[1] + m * order_v;
+            weights[count] = tensor_sum(
+                surface,
+                span,
+                du,
+                dv,
+                sums[count]
+            );
+            count++;
+        }
+    }
+    if (surface.m_is_rat) {
+        divide_by_weights(
+            sums,
+            weights,
+            n,
+            out
+        );
+    } else {
+        std::copy_n(sums.begin(), count, out.begin());
+    }
 }
 
 }
@@ -1515,7 +1622,8 @@ bool NurbsSurface::jet(
     const std::size_t order_v = static_cast<std::size_t>(m_order[1]);
     const std::size_t widest = std::max(order_u, order_v);
     const std::size_t rows = static_cast<std::size_t>(n) + 1;
-    nurbsknot::Scratch<double, 640> scratch(rows * (order_u + order_v) + widest * (widest + 4));
+    const std::size_t work_size = widest * (widest + 4);
+    nurbsknot::Scratch<double, 640> scratch(rows * (order_u + order_v) + work_size);
     double* const ders[2] = {scratch.data, scratch.data + rows * order_u};
     double* work = ders[1] + rows * order_v;
 
@@ -1528,34 +1636,13 @@ bool NurbsSurface::jet(
         work
     );
 
-    std::array<xyz, 6> sums;
-    std::array<double, 6> weights;
-    int count = 0;
-
-    for (int k = 0; k <= n; k++)
-        for (int m = 0; m <= n - k; m++) {
-            const double* du = ders[0] + k * order_u;
-            const double* dv = ders[1] + m * order_v;
-            weights[count] = tensor_sum(
-                *this,
-                span,
-                du,
-                dv,
-                sums[count]
-            );
-            count++;
-        }
-
-    if (m_is_rat)
-        divide_by_weights(
-            sums,
-            weights,
-            n,
-            out
-        );
-    else
-        std::copy_n(sums.begin(), count, out.begin());
-
+    evaluate_jet_general(
+        *this,
+        span,
+        n,
+        ders,
+        out
+    );
     return true;
 }
 
@@ -1951,7 +2038,8 @@ NurbsSurface with_layout_of(const NurbsSurface& surface, int dir) {
 /// Return whether a parameter that is no knot lies within a distance of one.
 bool is_beside_knot(const std::vector<double>& knots, double t, double near) {
 
-    const auto above = std::lower_bound(knots.begin(), knots.end(), t);
+    const std::vector<double>::const_iterator above =
+        std::lower_bound(knots.begin(), knots.end(), t);
 
     if (*above == t)
         return false;
