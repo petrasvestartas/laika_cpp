@@ -4116,6 +4116,85 @@ bool all_parallel(const std::vector<Seed>& found) {
     return true;
 }
 
+/// The box of the seeds in the parameters of side s.
+std::array<double, 4> seed_box(const std::vector<Seed>& found, int s) {
+
+    std::array<double, 4> box = {infinity, -infinity, infinity, -infinity};
+
+    for (const Seed& seed : found)
+        for (int d = 0; d < 2; ++d)
+            widen(box, d, {seed.node.uv[2 * s + d], seed.node.uv[2 * s + d]});
+
+    return box;
+}
+
+/// Whether a leaves b by more than tol on a way out of a box, before it runs past the bounds of b.
+bool parts_on_way(
+    const Side& a,
+    const std::array<double, 4>& box,
+    const std::array<int, 2>& way,
+    const Side& b,
+    double tol
+) {
+
+    std::array<double, 2> middle{};
+    std::array<double, 2> half{};
+    double stride = infinity;
+
+    for (int d = 0; d < 2; ++d) {
+        const double width = a.box[2 * d + 1] - a.box[2 * d];
+        middle[d] = 0.5 * (box[2 * d] + box[2 * d + 1]);
+        half[d] = 0.5 * way[d] * (box[2 * d + 1] - box[2 * d]);
+
+        if (half[d] != 0.0)
+            stride = std::min(stride, width / (9.0 * std::abs(half[d])));
+    }
+
+    double reach = 1.0;
+
+    for (int i = 0; i < 64; ++i) {
+        reach += std::min(0.5 * reach, stride);
+        const double u = middle[0] + reach * half[0];
+        const double v = middle[1] + reach * half[1];
+
+        if (!well_inside(a, u, v))
+            return false;
+
+        const laika_cpp::Point p(a.nurbs().point(u, v));
+        const std::tuple<double, double, double> foot = Closest::surface_point(b.nurbs(), p);
+
+        if (!well_inside(b, std::get<0>(foot), std::get<1>(foot)))
+            return false;
+
+        if (std::get<2>(foot) > tol)
+            return true;
+    }
+
+    return false;
+}
+
+/// Whether the surfaces part over each other on some way out of where the seeds lie.
+bool parts_beyond(const Context& c, const std::vector<Seed>& found) {
+
+    for (int s = 0; s < 2; ++s) {
+        const std::array<double, 4> box = seed_box(found, s);
+
+        for (int i = -1; i <= 1; ++i)
+            for (int j = -1; j <= 1; ++j)
+                if ((i != 0 || j != 0) &&
+                    parts_on_way(
+                        side_of(c, 2 * s),
+                        box,
+                        {i, j},
+                        side_of(c, 2 - 2 * s),
+                        c.tol
+                    ))
+                    return true;
+    }
+
+    return false;
+}
+
 /// Whether two faces share a part of one surface; rippled where they only cross in ripples.
 bool overlap(const Context& c, const std::vector<Seed>& found, bool& rippled) {
 
@@ -4124,12 +4203,7 @@ bool overlap(const Context& c, const std::vector<Seed>& found, bool& rippled) {
     if (found.size() < 3)
         return false;
 
-    std::array<double, 4> box = {infinity, -infinity, infinity, -infinity};
-
-    for (const Seed& seed : found)
-        for (int d = 0; d < 2; ++d)
-            widen(box, d, {seed.node.uv[d], seed.node.uv[d]});
-
+    const std::array<double, 4> box = seed_box(found, 0);
     const NurbsSurface& s = c.a.nurbs();
     const double um = 0.5 * (box[0] + box[1]);
     const double vm = 0.5 * (box[2] + box[3]);
@@ -4150,7 +4224,8 @@ bool overlap(const Context& c, const std::vector<Seed>& found, bool& rippled) {
             box,
             c.b,
             c.tol
-        ) >= 9)
+        ) >= 9 &&
+        !parts_beyond(c, found))
         return true;
 
     rippled = !c.a.analytic && !c.b.analytic && all_parallel(found) &&

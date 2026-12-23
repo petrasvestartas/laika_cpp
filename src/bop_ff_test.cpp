@@ -492,6 +492,40 @@ BRep skewed(double d) {
     );
 }
 
+/// A dome of many spans, flat to third order at its pole on the origin.
+BRep pole_dome() {
+    std::vector<Point> points;
+
+    for (int i = 0; i <= 8; ++i) {
+        const double theta = 0.75 * Tolerance::PI * i / 8.0;
+
+        for (int j = 0; j <= 48; ++j) {
+            if (j == 0) {
+                points.push_back(Point(0.0, 0.0, 0.0));
+            } else if (j == 1) {
+                points.push_back(Point(0.15 * std::cos(theta), 0.15 * std::sin(theta), 0.0));
+            } else {
+                const double phi = 1.2 * (j - 1) / 47.0;
+                const double rho = 10.0 * std::sin(phi);
+                const double z = 10.0 * (1.0 - std::cos(phi));
+                points.push_back(Point(rho * std::cos(theta), rho * std::sin(theta), z));
+            }
+        }
+    }
+
+    return patch(
+        NurbsSurface::create(
+            false,
+            false,
+            2,
+            3,
+            9,
+            49,
+            points
+        )
+    );
+}
+
 /// A shallow dome with a ripple in its net.
 NurbsSurface dome(double ripple) {
     std::vector<Point> points;
@@ -3770,36 +3804,7 @@ MINI_TEST("Bop FF", "Coaxial Rims Shifted Within Fuzzy Tolerance Prune Parallel 
 
 /// Multi-span dome with a degenerate pole grazing an analytic plane returns one touch quickly.
 MINI_TEST("Bop FF", "One-Sided Multi-Span Dome Pole Grazing Analytic Plane") {
-    std::vector<Point> points;
-
-    for (int i = 0; i <= 8; ++i) {
-        const double theta = 0.75 * Tolerance::PI * i / 8.0;
-
-        for (int j = 0; j <= 48; ++j) {
-            if (j == 0) {
-                points.push_back(Point(0.0, 0.0, 0.0));
-            } else if (j == 1) {
-                points.push_back(Point(0.15 * std::cos(theta), 0.15 * std::sin(theta), 0.0));
-            } else {
-                const double phi = 1.2 * (j - 1) / 47.0;
-                const double rho = 10.0 * std::sin(phi);
-                const double z = 10.0 * (1.0 - std::cos(phi));
-                points.push_back(Point(rho * std::cos(theta), rho * std::sin(theta), z));
-            }
-        }
-    }
-
-    const BRep dome_face = patch(
-        NurbsSurface::create(
-            false,
-            false,
-            2,
-            3,
-            9,
-            49,
-            points
-        )
-    );
+    const BRep dome_face = pole_dome();
     const BRep floor_box = BRep::create_box(20.0, 20.0, 2.0)
         .transformed(Xform::translation(0.0, 0.0, -1.0));
     const int floor_face = face_near(floor_box, Point(0.0, 0.0, 0.0));
@@ -3820,4 +3825,73 @@ MINI_TEST("Bop FF", "One-Sided Multi-Span Dome Pole Grazing Analytic Plane") {
     MINI_CHECK(r.points.size() == 1);
     MINI_CHECK(r.points[0].point.distance(Point(0.0, 0.0, 0.0)) < 5e-3);
     MINI_CHECK(elapsed_ms < 250.0);
+}
+
+/// Seeds crowded in the flat pole of a dome never make it one surface with the plane it leaves.
+MINI_TEST("Bop FF", "Turned Dome Pole Is Never One Surface With The Plane") {
+    const BRep dome_face = pole_dome();
+    const BRep floor_box = BRep::create_box(20.0, 20.0, 2.0)
+        .transformed(Xform::translation(0.0, 0.0, -1.0));
+    const int floor_face = face_near(floor_box, Point(0.0, 0.0, 0.0));
+
+    for (double tolerance : {3e-7, 1e-6, 3e-6})
+        for (int degrees = 0; degrees < 10; ++degrees) {
+            const bop_ff::Result r = bop_ff::intersect(
+                dome_face.transformed(Xform::rotation_z(degrees, true)),
+                0,
+                floor_box,
+                floor_face,
+                tolerance
+            );
+
+            MINI_CHECK(!r.same_domain);
+            MINI_CHECK(!r.alike);
+            MINI_CHECK(r.curves.empty());
+            MINI_CHECK(r.points.size() == 1);
+            MINI_CHECK(r.points[0].point.distance(Point(0.0, 0.0, 0.0)) < 2e-2);
+        }
+}
+
+/// A sheet folded back over a plane still shares the leg that lies on it.
+MINI_TEST("Bop FF", "Folded Sheet Shares The Leg On A Plane") {
+    std::vector<Point> points;
+
+    for (double y : {-4.0, 4.0}) {
+        for (int i = 0; i <= 10; ++i)
+            points.push_back(Point(i, y, 0.0));
+
+        points.push_back(Point(12.0, y, 0.0));
+        points.push_back(Point(13.0, y, 2.0));
+        points.push_back(Point(12.0, y, 4.0));
+
+        for (int i = 10; i >= 0; --i)
+            points.push_back(Point(i, y, 4.0));
+    }
+
+    const BRep sheet = patch(
+        NurbsSurface::create(
+            false,
+            false,
+            1,
+            3,
+            2,
+            25,
+            points
+        )
+    );
+    const BRep block = BRep::create_box(6.0, 6.0, 2.0)
+        .transformed(Xform::translation(3.5, 0.0, -1.0));
+    const int top = face_near(block, Point(3.5, 0.0, 0.0));
+
+    for (double tolerance : {1e-7, 3e-6}) {
+        const bop_ff::Result r = bop_ff::intersect(
+            sheet,
+            0,
+            block,
+            top,
+            tolerance
+        );
+
+        MINI_CHECK(r.same_domain);
+    }
 }
