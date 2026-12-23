@@ -1327,20 +1327,36 @@ struct Builder {
         }
     }
 
-    /// The gaps between a face and another over an even grid of its parameters where both lie.
-    Gaps gaps_between(const Face& face, const Face& other) const {
+    /// Number of gap samples along a surface direction, at least four per NURBS control point.
+    static int gap_grid_count(const Surface& s, const Surface& t, int d) {
 
-        constexpr int n = 24;
+        if (s.kind() == Surface::Kind::Nurbs)
+            return std::clamp(4 * s.nurbs().cv_count(d), 24, 96);
+
+        if (t.kind() == Surface::Kind::Nurbs)
+            return std::clamp(4 * std::max(t.nurbs().cv_count(0), t.nurbs().cv_count(1)), 24, 96);
+
+        return 24;
+    }
+
+    /// The gaps between two pieces over an even grid of the first piece's parameters.
+    Gaps gaps_between(const Piece& a, const Piece& b) const {
+
+        const Face& face = ds.faces[a.face];
+        const Face& other = ds.faces[b.face];
         const Surface& s = ds.surface_of(face);
         const Surface& t = ds.surface_of(other);
-        const Region& region = face.region;
+        const int nu = gap_grid_count(s, t, 0);
+        const int nv = gap_grid_count(s, t, 1);
+        const Region region = region_of(a);
+        const Region other_region = region_of(b);
         Gaps result;
         double total = 0.0;
 
-        for (int i = 0; i < n; ++i)
-            for (int j = 0; j < n; ++j) {
-                const double u = std::lerp(region.lo[0], region.hi[0], (i + 0.5) / n);
-                const double v = std::lerp(region.lo[1], region.hi[1], (j + 0.5) / n);
+        for (int i = 0; i < nu; ++i)
+            for (int j = 0; j < nv; ++j) {
+                const double u = std::lerp(region.lo[0], region.hi[0], (i + 0.5) / nu);
+                const double v = std::lerp(region.lo[1], region.hi[1], (j + 0.5) / nv);
 
                 if (region.state(Point(u, v, 0)) != 1)
                     continue;
@@ -1348,7 +1364,7 @@ struct Builder {
                 const Point p = s.point_at(u, v);
                 const std::pair<double, double> uv = t.closest_parameters(p);
 
-                if (other.region.state(uv_point(uv)) < 0)
+                if (other_region.state(uv_point(uv)) < 0)
                     continue;
 
                 const Vector normal = t.normal_at(uv.first, uv.second).normalized();
@@ -1390,12 +1406,16 @@ struct Builder {
     }
 
     /// Whether the faces of two pieces cross in ripples alone, within bounds both operands hold.
-    bool ripples(const Piece& a, const Piece& b, double tight) const {
+    bool ripples(
+        const Piece& a,
+        const Piece& b,
+        const Gaps& gaps,
+        double tight
+    ) const {
 
         const Face& fa = ds.faces[a.face];
         const Face& fb = ds.faces[b.face];
         const double held = std::min(given(a, fa), given(b, fb));
-        const Gaps gaps = gaps_between(fa, fb);
 
         if (gaps.points.size() < 64)
             return false;
@@ -1407,40 +1427,30 @@ struct Builder {
         return rigid_part(gaps) <= tight;
     }
 
-    /// The most two faces of one surface lie apart by.
-    double tight_gap(const Face& fa, const Face& fb) const {
-        return fa.tolerance + fb.tolerance + std::max(ds.fuzzy, 1e-7) + 1e-6;
-    }
+    /// Extend above and below flags where any gap offset exceeds tight.
+    static void span_gaps(
+        const Gaps& gaps,
+        double tight,
+        bool& above,
+        bool& below
+    ) {
 
-    /// How two pieces with the same bounds lie to each other, noting the side each lies on.
-    Parting apart(Piece& a, Piece& b) {
-
-        if (!sample(a))
-            return Parting::Together;
-
-        const Face& fa = ds.faces[a.face];
-        const Face& fb = ds.faces[b.face];
-        const Surface& sb = ds.surface_of(fb);
-        const double tight = tight_gap(fa, fb);
-        bool above = false;
-        bool below = false;
-
-        for (const Point& p : places(a)) {
-            const double off = height_over(sb, sb.closest_parameters(p), p);
+        for (double off : gaps.offs) {
             above = above || off > tight;
             below = below || off < -tight;
         }
+    }
 
-        if (!above && !below)
-            return Parting::Together;
+    /// Record which side of the other face each of two non-crossing pieces lies on.
+    Parting note_one_side(
+        Piece& a,
+        Piece& b,
+        bool above,
+        double tight
+    ) {
 
-        if (above && below) {
-            if (ripples(a, b, tight))
-                return Parting::Together;
-
-            return Parting::Crossing;
-        }
-
+        const Face& fa = ds.faces[a.face];
+        const Face& fb = ds.faces[b.face];
         a.side = -1;
 
         if (turned(fb) == above)
@@ -1461,6 +1471,67 @@ struct Builder {
             b.side = 1;
 
         return Parting::OneSide;
+    }
+
+    /// The most two faces of one surface lie apart by.
+    double tight_gap(const Face& fa, const Face& fb) const {
+        return fa.tolerance + fb.tolerance + std::max(ds.fuzzy, 1e-7) + 1e-6;
+    }
+
+    /// How two pieces with the same bounds lie to each other, noting the side each lies on.
+    Parting apart(Piece& a, Piece& b) {
+
+        if (!sample(a))
+            return Parting::Together;
+
+        const Face& fa = ds.faces[a.face];
+        const Face& fb = ds.faces[b.face];
+        const Surface& sa = ds.surface_of(fa);
+        const Surface& sb = ds.surface_of(fb);
+        const double tight = tight_gap(fa, fb);
+        bool above = false;
+        bool below = false;
+
+        for (const Point& p : places(a)) {
+            const double off = height_over(sb, sb.closest_parameters(p), p);
+            above = above || off > tight;
+            below = below || off < -tight;
+        }
+
+        Gaps gaps;
+
+        if (sa.kind() == Surface::Kind::Nurbs || sb.kind() == Surface::Kind::Nurbs ||
+            (above && below)) {
+            gaps = gaps_between(a, b);
+            span_gaps(
+                gaps,
+                tight,
+                above,
+                below
+            );
+        }
+
+        if (!above && !below)
+            return Parting::Together;
+
+        if (above && below) {
+            if (ripples(
+                a,
+                b,
+                gaps,
+                tight
+            ))
+                return Parting::Together;
+
+            return Parting::Crossing;
+        }
+
+        return note_one_side(
+            a,
+            b,
+            above,
+            tight
+        );
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

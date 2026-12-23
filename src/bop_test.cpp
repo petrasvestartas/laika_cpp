@@ -9606,3 +9606,107 @@ MINI_TEST("BRep BOP", "Tangent Bell Turned Across Weaving Rim") {
         }
     }
 }
+
+/// High-CV degree-3 cap surface with exact linear (x, y) and a twelve-cycle interior wave.
+static NurbsSurface fine_rippled_cap_surface(double radius, const Point& origin) {
+    constexpr int nu = 36;
+    constexpr int nv = 8;
+    NurbsSurface cap = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        nu,
+        nv,
+        std::vector<Point>(nu * nv)
+    );
+    cap.set_domain(0, -1.25 * radius - origin[0], 1.25 * radius - origin[0]);
+    cap.set_domain(1, -1.25 * radius - origin[1], 1.25 * radius - origin[1]);
+
+    for (int i = 0; i < nu; ++i) {
+        const double u = (cap.nurbsknot(0, i) + cap.nurbsknot(0, i + 1) + cap.nurbsknot(0, i + 2)) /
+            3.0;
+        const double x = origin[0] + u;
+
+        for (int j = 0; j < nv; ++j) {
+            const double v = (cap.nurbsknot(1, j) + cap.nurbsknot(1, j + 1) +
+                cap.nurbsknot(1, j + 2)) /
+                3.0;
+            const double y = origin[1] + v;
+            const double r2 = (x * x + y * y) / (radius * radius);
+            const double taper = std::max(0.0, 1.0 - r2);
+            const double fine = 3.0e-5 * taper * taper *
+                std::cos(12.0 * Tolerance::PI * (x + radius) / radius);
+            const double saddle = 4.0e-6 * (x * y) / (radius * radius);
+            cap.set_cv(i, j, Point(x, y, origin[2] + saddle + fine));
+        }
+    }
+
+    return cap;
+}
+
+/// A cylinder capped by a high-CV rippled surface whose edges hold a given tolerance.
+static BRep fine_rippled_drum(double radius, double edge_tol) {
+    BRep body = BRep::create_cylinder(radius, 20.0);
+
+    for (Surface& surface : body.m_surfaces) {
+        if (surface.kind() == Surface::Kind::Plane && surface.origin()[2] > 0.0) {
+            surface = Surface(fine_rippled_cap_surface(radius, surface.origin()));
+        }
+    }
+
+    for (BRepEdge& edge : body.m_edges) {
+        edge.tolerance = edge_tol;
+    }
+
+    for (BRepVertex& vertex : body.m_vertices) {
+        vertex.tolerance = edge_tol;
+    }
+
+    for (BRepFace& face : body.m_faces) {
+        face.tolerance = 1e-7;
+    }
+
+    return body;
+}
+
+/// High-CV surface ripples wider than given edge bounds are not collapsed as one face.
+MINI_TEST("BRep BOP", "Fine Rippled Cap Beyond Given Bounds") {
+    for (const double radius : {10.0, 25.0}) {
+        const BRep loose = fine_rippled_drum(radius, 5.5e-5);
+        const BRep loose_turned = loose.transformed(Xform::rotation_z(90.0, true));
+        bop::Report loose_rep;
+        const BRep empty = bop::apply(
+            loose,
+            loose_turned,
+            bop::Operation::Difference,
+            1e-7,
+            &loose_rep
+        );
+
+        MINI_CHECK(loose_rep.failure.empty());
+        MINI_CHECK(empty.face_count() == 0);
+
+        const BRep tight = fine_rippled_drum(radius, 8.0e-6);
+        const BRep tight_turned = tight.transformed(Xform::rotation_z(90.0, true));
+
+        for (const bop::Operation op : {
+                 bop::Operation::Intersection,
+                 bop::Operation::Union,
+                 bop::Operation::Difference,
+                 bop::Operation::ReverseDifference
+             }) {
+            bop::Report tight_rep;
+            const BRep res = bop::apply(
+                tight,
+                tight_turned,
+                op,
+                1e-7,
+                &tight_rep
+            );
+            (void)res;
+
+            MINI_CHECK(!tight_rep.failure.empty());
+        }
+    }
+}
