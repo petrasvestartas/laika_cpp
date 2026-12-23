@@ -8,6 +8,7 @@ namespace {
 // ═══════════════════════════════════════════════════════════════════════════
 // Shared searches
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Sort indices and keep each once.
 void sort_once(std::vector<int>& list) {
 
@@ -133,6 +134,7 @@ void add_section(Filler& filler, int f, int block) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Pairs of faces
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Finds the sections of one face of each operand.
 struct PairSections {
     Filler& filler; // Filler to put them in.
@@ -727,6 +729,43 @@ int foot_state(
 
 }
 
+namespace {
+
+/// Bisect [in, out] along curve c to find where foot_state changes sign.
+Point bisect_bound_crossing(
+    const Face& f,
+    const Surface& s,
+    const Surface& own,
+    const Curve& c,
+    double edge_tolerance,
+    double fuzzy,
+    double in,
+    double out
+) {
+
+    for (int k = 0; k < 50 && in != out; ++k) {
+        const double m = 0.5 * (in + out);
+        const int state = foot_state(
+            f,
+            s,
+            own,
+            c.point_at(m),
+            edge_tolerance,
+            fuzzy
+        );
+
+        if (state >= 0)
+            in = m;
+
+        if (state <= 0)
+            out = m;
+    }
+
+    return c.point_at(0.5 * (in + out));
+}
+
+}
+
 bool Filler::find_bound_crossing(
     const Face& f,
     const Surface& s,
@@ -765,38 +804,28 @@ bool Filler::find_bound_crossing(
         in = t;
         out = before;
 
-        if (current == 0) {
+        if (current == 0)
             out = t;
-        } else if (current < 0) {
+        else if (current < 0) {
             in = before;
             out = t;
         }
-
         previous = current;
     }
 
     if (!crossed)
         return false;
 
-    for (int k = 0; k < 50 && in != out; ++k) {
-        const double m = 0.5 * (in + out);
-        const int state = foot_state(
-            f,
-            s,
-            own,
-            c.point_at(m),
-            edge_tolerance,
-            ds.fuzzy
-        );
-
-        if (state >= 0)
-            in = m;
-
-        if (state <= 0)
-            out = m;
-    }
-
-    crossing = c.point_at(0.5 * (in + out));
+    crossing = bisect_bound_crossing(
+        f,
+        s,
+        own,
+        c,
+        edge_tolerance,
+        ds.fuzzy,
+        in,
+        out
+    );
 
     return true;
 }
@@ -2675,15 +2704,562 @@ bool near_end(
     return false;
 }
 
+/// One positive-weight polynomial or rational Bezier span up to order sixteen.
+struct BezArc {
+    int order = 0; // Number of control points.
+    bool rational = false; // Whether weights vary.
+    std::array<std::array<double, 4>, 16> h{}; // Homogeneous control points.
+    Box box{}; // Axis-aligned box of Euclidean controls.
+    double mag = 0.0; // Largest absolute coordinate across controls.
+
+    /// Return Euclidean control point i.
+    Point control(int i) const {
+
+        if (!rational)
+            return Point(h[i][0], h[i][1], h[i][2]);
+
+        const double inv = 1.0 / h[i][3];
+
+        return Point(h[i][0] * inv, h[i][1] * inv, h[i][2] * inv);
+    }
+
+    /// Recompute Euclidean control box and coordinate magnitude.
+    void update_bounds() {
+
+        box = Box{};
+        mag = 0.0;
+
+        for (int i = 0; i < order; ++i) {
+            const Point p = control(i);
+            box.add(p);
+
+            for (int d = 0; d < 3; ++d)
+                mag = std::max(mag, std::abs(p[d]));
+        }
+    }
+
+    /// Return diagonal length of the control box.
+    double size() const {
+
+        const Point lo(box.lo[0], box.lo[1], box.lo[2]);
+        const Point hi(box.hi[0], box.hi[1], box.hi[2]);
+
+        return lo.distance(hi);
+    }
+
+    /// Subdivide at the parameter midpoint into left and right Bezier spans.
+    void split(BezArc& left, BezArc& right) const {
+
+        left = *this;
+        right = *this;
+
+        for (int step = 1; step < order; ++step) {
+            for (int i = 0; i < order - step; ++i)
+                for (int d = 0; d < 4; ++d)
+                    right.h[i][d] = 0.5 * (right.h[i][d] + right.h[i + 1][d]);
+
+            left.h[step] = right.h[0];
+        }
+
+        left.update_bounds();
+        right.update_bounds();
+    }
+};
+
+/// Single-span NURBS curve paired with its Bezier control representation.
+struct SpanPiece {
+    NurbsCurve curve; // Single-span curve over its original knot interval.
+    BezArc arc; // Bezier controls and bounds of the span.
+};
+
+/// Convert a single-span positive-weight NURBS curve into a BezArc; false if unsupported.
+bool make_bez_arc(const NurbsCurve& piece, BezArc& arc) {
+
+    const int order = piece.order();
+
+    if (order < 2 || order > 16 || piece.cv_count() != order)
+        return false;
+
+    arc.order = order;
+    arc.rational = piece.is_rational();
+    const int dim = piece.dimension();
+
+    for (int i = 0; i < order; ++i) {
+        const double w = piece.weight(i);
+
+        if (!(w > 0.0) || !std::isfinite(w))
+            return false;
+
+        const double* cv = piece.cv(i);
+        double y = 0.0;
+        double z = 0.0;
+
+        if (dim > 1)
+            y = cv[1];
+
+        if (dim > 2)
+            z = cv[2];
+
+        double hw = 1.0;
+
+        if (arc.rational)
+            hw = w;
+
+        if (!std::isfinite(cv[0]) || !std::isfinite(y) || !std::isfinite(z))
+            return false;
+
+        arc.h[i] = {cv[0], y, z, hw};
+    }
+
+    arc.update_bounds();
+
+    return true;
+}
+
+/// Check whether c has order <= 16 and finite positive weights, filling its control box.
+bool curve_controls_box(const NurbsCurve& c, Box& total) {
+
+    const int order = c.order();
+    const int count = c.cv_count();
+
+    if (order < 2 || order > 16 || count < order)
+        return false;
+
+    for (int i = 0; i < count; ++i) {
+        const double w = c.weight(i);
+        const Point p = c.get_cv(i);
+
+        if (!(w > 0.0) || !std::isfinite(w))
+            return false;
+
+        for (int d = 0; d < 3; ++d)
+            if (!std::isfinite(p[d]))
+                return false;
+
+        total.add(p);
+    }
+
+    return true;
+}
+
+/// Return the control box of the B-spline basis functions active at mid.
+Box active_span_box(const NurbsCurve& c, double mid) {
+
+    const int first = nurbsknot::find_span(
+        c.order(),
+        c.cv_count(),
+        c.m_nurbsknot,
+        mid
+    );
+    Box box;
+
+    for (int i = first; i < first + c.order(); ++i)
+        box.add(c.get_cv(i));
+
+    return box;
+}
+
+/// Extract Bezier span pieces of c that overlap filter within gap; false on failure.
+bool extract_span_pieces(
+    const NurbsCurve& c,
+    const Box* filter,
+    double gap,
+    std::vector<SpanPiece>& out,
+    Box& total
+) {
+
+    out.clear();
+    total = Box{};
+
+    if (!curve_controls_box(c, total))
+        return false;
+
+    if (filter && !total.overlaps(*filter, gap))
+        return true;
+
+    const std::vector<double> kv = c.get_span_vector();
+
+    if (kv.size() < 2)
+        return false;
+
+    if (kv.size() == 2 && c.cv_count() == c.order()) {
+        BezArc arc;
+
+        if (!make_bez_arc(c, arc))
+            return false;
+
+        if (!filter || arc.box.overlaps(*filter, gap))
+            out.push_back({c, arc});
+
+        return true;
+    }
+
+    for (size_t i = 1; i < kv.size(); ++i) {
+        if (!(kv[i] > kv[i - 1]))
+            continue;
+
+        if (filter && !active_span_box(c, 0.5 * (kv[i - 1] + kv[i])).overlaps(*filter, gap))
+            continue;
+
+        NurbsCurve piece;
+
+        if (!curve_intersection::trimmed_piece(
+            c,
+            kv[i - 1],
+            kv[i],
+            piece
+        ))
+            return false;
+
+        BezArc arc;
+
+        if (!make_bez_arc(piece, arc))
+            return false;
+
+        if (!filter || arc.box.overlaps(*filter, gap))
+            out.push_back({std::move(piece), arc});
+    }
+
+    return true;
+}
+
+/// Return true when every control of arc lies within radius of center.
+bool arc_in_ball(const BezArc& arc, const Point& center, double radius) {
+
+    if (!(radius > 0.0))
+        return false;
+
+    for (int i = 0; i < arc.order; ++i)
+        if (arc.control(i).distance(center) > radius)
+            return false;
+
+    return true;
+}
+
+/// Return true when all pairs on (a, b) within reach must fall inside an endpoint ball.
+bool pair_in_end_balls(
+    const BezArc& a,
+    const BezArc& b,
+    const std::array<std::pair<Point, double>, 2>& ends,
+    double reach,
+    double pad
+) {
+
+    for (const std::pair<Point, double>& end : ends) {
+        if (arc_in_ball(b, end.first, end.second + reach - pad))
+            return true;
+
+        if (arc_in_ball(a, end.first, end.second - pad))
+            return true;
+    }
+
+    return false;
+}
+
+/// Return true when raw separates the control hulls of a and b by more than margin.
+bool arcs_apart_along(
+    const BezArc& a,
+    const BezArc& b,
+    const Vector& raw,
+    double margin
+) {
+
+    const double len = raw.magnitude();
+
+    if (!(len > 0.0) || !std::isfinite(len))
+        return false;
+
+    const Vector axis = raw * (1.0 / (len * (1.0 + 8.0 * std::numeric_limits<double>::epsilon())));
+    const Point origin = a.control(0);
+    double a_lo = 0.0;
+    double a_hi = 0.0;
+
+    for (int i = 1; i < a.order; ++i) {
+        const double v = (a.control(i) - origin).dot(axis);
+        a_lo = std::min(a_lo, v);
+        a_hi = std::max(a_hi, v);
+    }
+
+    double b_lo = (b.control(0) - origin).dot(axis);
+    double b_hi = b_lo;
+
+    for (int i = 1; i < b.order; ++i) {
+        const double v = (b.control(i) - origin).dot(axis);
+        b_lo = std::min(b_lo, v);
+        b_hi = std::max(b_hi, v);
+    }
+
+    return a_hi + margin < b_lo || b_hi + margin < a_lo;
+}
+
+/// Return true when chord-orthogonal or cross-product axes separate the control hulls.
+bool arcs_hulls_apart(const BezArc& a, const BezArc& b, double margin) {
+
+    const Vector ca = a.control(a.order - 1) - a.control(0);
+    const Vector cb = b.control(b.order - 1) - b.control(0);
+    const Vector delta(
+        0.5 * ((b.box.lo[0] - a.box.lo[0]) + (b.box.hi[0] - a.box.hi[0])),
+        0.5 * ((b.box.lo[1] - a.box.lo[1]) + (b.box.hi[1] - a.box.hi[1])),
+        0.5 * ((b.box.lo[2] - a.box.lo[2]) + (b.box.hi[2] - a.box.hi[2]))
+    );
+    const double ca2 = ca.dot(ca);
+    const double cb2 = cb.dot(cb);
+    Vector across_a = delta;
+
+    if (ca2 > 0.0)
+        across_a = delta - ca * (delta.dot(ca) / ca2);
+
+    if (arcs_apart_along(
+        a,
+        b,
+        across_a,
+        margin
+    ))
+        return true;
+
+    if (cb2 > 0.0 &&
+        arcs_apart_along(
+            a,
+            b,
+            delta - cb * (delta.dot(cb) / cb2),
+            margin
+        ))
+        return true;
+
+    return arcs_apart_along(
+        a,
+        b,
+        ca.cross(cb),
+        margin
+    );
+}
+
+/// Bound every tangent of arc within half_angle of unit chord axis via Floater's cone theorem.
+bool arc_tangent_cone(const BezArc& arc, Vector& axis, double& half_angle) {
+
+    axis = arc.control(arc.order - 1) - arc.control(0);
+
+    if (!axis.normalize_self())
+        return false;
+
+    half_angle = 0.0;
+
+    for (int i = 0; i + 1 < arc.order; ++i) {
+        int last = i + 1;
+
+        if (arc.rational)
+            last = arc.order - 1;
+
+        for (int j = i + 1; j <= last; ++j) {
+            const Vector chord = arc.control(j) - arc.control(i);
+            const double along = chord.dot(axis);
+
+            if (!(along > 0.0))
+                return false;
+
+            const double across = chord.cross(axis).magnitude();
+            half_angle = std::max(half_angle, std::atan2(across, along));
+        }
+    }
+
+    return half_angle < 1.5;
+}
+
+/// Certify that no tangent pair on (a, b) can exceed the 0.05 cross-product threshold.
+bool cones_cannot_cross(const BezArc& a, const BezArc& b) {
+
+    Vector ua;
+    Vector ub;
+    double aa = 0.0;
+    double ab = 0.0;
+
+    if (!arc_tangent_cone(a, ua, aa) || !arc_tangent_cone(b, ub, ab))
+        return false;
+
+    const double between = std::atan2(ua.cross(ub).magnitude(), std::abs(ua.dot(ub)));
+
+    return between + aa + ab <= 0.049;
+}
+
+/// Stack entry for Bezier span-pair transverse crossing pruning.
+struct ArcPair {
+    BezArc a; // Sub-span of section curve.
+    BezArc b; // Sub-span of bound curve.
+    int depth = 0; // Total midpoint bisections performed.
+};
+
+/// Push the two halves of the wider span in node onto stack.
+void split_wider_arc(const ArcPair& node, std::vector<ArcPair>& stack) {
+
+    BezArc left;
+    BezArc right;
+
+    if (node.a.size() >= node.b.size()) {
+        node.a.split(left, right);
+        stack.push_back({left, node.b, node.depth + 1});
+        stack.push_back({right, node.b, node.depth + 1});
+    } else {
+        node.b.split(left, right);
+        stack.push_back({node.a, left, node.depth + 1});
+        stack.push_back({node.a, right, node.depth + 1});
+    }
+}
+
+/// Return false when convex hulls and hodograph cones certify no valid interior crossing exists.
+bool arcs_may_cross_transversely(
+    const BezArc& first,
+    const BezArc& second,
+    const std::array<std::pair<Point, double>, 2>& ends,
+    double reach
+) {
+
+    const double eps = std::numeric_limits<double>::epsilon();
+    const double pad = 64.0 * eps * std::max({1.0, first.mag, second.mag});
+    const double margin = reach + pad;
+    std::vector<ArcPair> stack{{first, second, 0}};
+    int steps = 0;
+
+    while (!stack.empty()) {
+        if (++steps > 4096)
+            return true;
+
+        const ArcPair node = stack.back();
+        stack.pop_back();
+
+        if (!node.a.box.overlaps(node.b.box, margin))
+            continue;
+
+        if (pair_in_end_balls(
+            node.a,
+            node.b,
+            ends,
+            reach,
+            pad
+        ))
+            continue;
+
+        if (arcs_hulls_apart(node.a, node.b, margin) || cones_cannot_cross(node.a, node.b))
+            continue;
+
+        if (node.depth >= 18 || std::max(node.a.size(), node.b.size()) <= reach)
+            return true;
+
+        split_wider_arc(node, stack);
+    }
+
+    return false;
+}
+
 /// Cuts a section where it crosses the bounds both its faces share.
 struct BoundCutter {
     Filler& filler; // Filler that holds the bounds.
     Section& c; // The section.
     const Curve& section; // Its curve over its range alone.
-    const NurbsCurve& spans; // That curve in polynomial spans.
+    NurbsCurve spans; // That curve in polynomial spans.
     std::set<int>& made; // Vertices made at the crossings.
     double t0; // Start of the section.
     double t1; // End of the section.
+    std::vector<SpanPiece> sec_pieces{}; // Extracted Bezier spans of section.
+    Box sec_box{}; // Control bounding box of section.
+    bool sec_ready = false; // True when sec_pieces covers spans cleanly.
+
+    /// Precompute section NURBS and its Bezier span pieces once for all shared bounds.
+    BoundCutter(
+        Filler& owner,
+        Section& sec,
+        const Curve& trimmed,
+        std::set<int>& out,
+        double from,
+        double to
+    )
+        : filler(owner),
+        c(sec),
+        section(trimmed),
+        spans(trimmed.nurbs()),
+        made(out),
+        t0(from),
+        t1(to) {
+        sec_ready = extract_span_pieces(
+            spans,
+            nullptr,
+            0.0,
+            sec_pieces,
+            sec_box
+        );
+    }
+
+    /// Append non-tangent isolated crossings of two NURBS pieces mapped to true parameters.
+    void collect_hits(
+        const NurbsCurve& a,
+        const NurbsCurve& b,
+        const Curve& along,
+        double reach,
+        std::vector<std::array<double, 2>>& hits
+    ) const {
+
+        const curve_intersection::Result found = curve_intersection::intersect(a, b, reach);
+
+        for (const curve_intersection::Hit& hit : found.points)
+            if (!hit.tangent && !in_overlap(found, hit.a))
+                hits.push_back({true_parameter(section, hit.a), true_parameter(along, hit.b)});
+    }
+
+    /// Intersect only the span pairs not ruled out by hull separation, end balls, or tangent cones.
+    bool filtered_crossings(
+        const PaveBlock& block,
+        const Curve& along,
+        const NurbsCurve& b,
+        double reach,
+        std::vector<std::array<double, 2>>& hits
+    ) const {
+
+        if (!sec_ready)
+            return false;
+
+        double mag = 1.0;
+
+        for (int d = 0; d < 3; ++d)
+            mag = std::max({mag, std::abs(sec_box.lo[d]), std::abs(sec_box.hi[d])});
+
+        const double gap = reach + 64.0 * std::numeric_limits<double>::epsilon() * mag;
+        std::vector<SpanPiece> b_pieces;
+        Box b_box;
+
+        if (!extract_span_pieces(
+            b,
+            &sec_box,
+            gap,
+            b_pieces,
+            b_box
+        ))
+            return false;
+
+        if (b_pieces.empty())
+            return true;
+
+        const std::array<std::pair<Point, double>, 2> ends{{
+            {filler.at(block.first.vertex), filler.tol(block.first.vertex)},
+            {filler.at(block.last.vertex), filler.tol(block.last.vertex)}
+        }};
+
+        for (const SpanPiece& sa : sec_pieces)
+            for (const SpanPiece& sb : b_pieces)
+                if (arcs_may_cross_transversely(
+                    sa.arc,
+                    sb.arc,
+                    ends,
+                    reach
+                ))
+                    collect_hits(
+                        sa.curve,
+                        sb.curve,
+                        along,
+                        reach,
+                        hits
+                    );
+
+        return true;
+    }
 
     /// Return the parameters of the section and of a bound where they cross.
     std::vector<std::array<double, 2>> crossings(const PaveBlock& block, double reach) const {
@@ -2700,14 +3276,25 @@ struct BoundCutter {
 
             const NurbsCurve& b = along.nurbs();
 
+            if (filtered_crossings(
+                block,
+                along,
+                b,
+                reach,
+                hits
+            ))
+                return hits;
+
             if (!nurbs_spans_overlap(spans, b, reach))
                 return {};
 
-            const curve_intersection::Result found = curve_intersection::intersect(spans, b, reach);
-
-            for (const curve_intersection::Hit& hit : found.points)
-                if (!hit.tangent && !in_overlap(found, hit.a))
-                    hits.push_back({true_parameter(section, hit.a), true_parameter(along, hit.b)});
+            collect_hits(
+                spans,
+                b,
+                along,
+                reach,
+                hits
+            );
         } catch (const std::exception&) {
             return {};
         }
@@ -2809,7 +3396,14 @@ void Filler::cut_shared_bounds(Section& c, std::set<int>& shared_crossings) {
     if (theirs.empty() || !section.set_domain(t0, t1))
         return;
 
-    BoundCutter cutter{*this, c, section, section.nurbs(), shared_crossings, t0, t1};
+    BoundCutter cutter(
+        *this,
+        c,
+        section,
+        shared_crossings,
+        t0,
+        t1
+    );
     std::set<int> seen;
 
     for (int b : common_edge_blocks(ds, c.face_a)) {

@@ -3751,3 +3751,19 @@ MINI_TEST("Bop FF", "Lifted Thread Flanks Of Many Spans Are Told Apart") {
     MINI_CHECK(!parted.same_domain);
     MINI_CHECK(2 * (end - middle) < middle - start);
 }
+
+/// Coaxial rims rotated and shifted within tolerance are pruned without spurious section cuts.
+MINI_TEST("Bop FF", "Coaxial Rims Shifted Within Fuzzy Tolerance Prune Parallel Bound Cuts") {
+    const BRep a = BRep::create_cylinder(150.0, 40.0);
+    const Xform move = Xform::translation(0.0, 0.0, 8e-7) * Xform::rotation_z(5.0, true);
+    const BRep b = a.transformed(move);
+    const std::clock_t start = std::clock();
+    const bop::DS ds = bop::fill(a, b, 1.2e-6);
+    const double elapsed_ms = 1000.0 * (std::clock() - start) / CLOCKS_PER_SEC;
+
+    MINI_CHECK(elapsed_ms < 200.0);
+    for (const bop::Section& sec : ds.curves) {
+        for (const bop::Pave& p : sec.paves)
+            MINI_CHECK(!ds.vertices[ds.real(p.vertex)].joint);
+    }
+}
