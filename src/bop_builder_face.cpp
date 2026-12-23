@@ -1,4 +1,5 @@
 #include "bop_builder_face.h"
+#include "brep_measure.h"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -70,82 +71,6 @@ double clockwise(double arriving, double leaving) {
     return angle;
 }
 
-/// Return the area a pcurve piece sweeps about a point over [a, b] by 3-point Gauss-Legendre.
-double swept_estimate(
-    const Region::Arc& arc,
-    const xyz& about,
-    double a,
-    double b
-) {
-
-    const std::array<double, 3> places{-0.5 * std::sqrt(0.6), 0.0, 0.5 * std::sqrt(0.6)};
-    const std::array<double, 3> weights{5.0 / 36.0, 8.0 / 36.0, 5.0 / 36.0};
-    double sum = 0.0;
-
-    for (int k = 0; k < 3; ++k) {
-        const std::vector<Vector> d = arc.curve->evaluate(0.5 * (a + b) + places[k] * (b - a), 1);
-        const double x = d[0][0] + arc.turn[0] - about[0];
-        const double y = d[0][1] + arc.turn[1] - about[1];
-        sum += weights[k] * (b - a) * (x * d[1][1] - y * d[1][0]);
-    }
-
-    return sum;
-}
-
-/// Return the area a pcurve piece sweeps about a point, halved until two estimates agree.
-double swept(
-    const Region::Arc& arc,
-    const xyz& about,
-    double t0,
-    double t1,
-    double slack,
-    int depth
-) {
-
-    const double mid = 0.5 * (t0 + t1);
-    const double low = swept_estimate(
-        arc,
-        about,
-        t0,
-        mid
-    );
-    const double high = swept_estimate(
-        arc,
-        about,
-        mid,
-        t1
-    );
-    const double whole = swept_estimate(
-        arc,
-        about,
-        t0,
-        t1
-    );
-    const double halves = low + high;
-
-    if (depth == 0 || std::abs(halves - whole) <= slack)
-        return halves;
-
-    const double before = swept(
-        arc,
-        about,
-        t0,
-        mid,
-        slack,
-        depth - 1
-    );
-    const double after = swept(
-        arc,
-        about,
-        mid,
-        t1,
-        slack,
-        depth - 1
-    );
-
-    return before + after;
-}
-
 /// Return the signed area of a loop, of a thin one with its arcs, zero within rounding.
 double area(const std::vector<xyz>& polygon, const std::vector<Region::Arc>& pieces) {
 
@@ -164,21 +89,23 @@ double area(const std::vector<xyz>& polygon, const std::vector<Region::Arc>& pie
     const bool thin = std::abs(sum) < 4e-3 * length * length;
 
     for (size_t k = 0; k < pieces.size() && thin; ++k) {
-        if (!pieces[k].curve)
+        if (!pieces[k].curve) {
             continue;
+        }
 
-        sum += swept(
-            pieces[k],
-            polygon[k],
+        const xyz shift{pieces[k].turn[0], pieces[k].turn[1], 0.0};
+        sum += brep_measure::swept(
+            *pieces[k].curve,
+            polygon[k] - shift,
             pieces[k].t0,
             pieces[k].t1,
-            1e-12 * length * length,
-            40
+            1e-12 * length * length
         );
     }
 
-    if (std::abs(sum) > length * (1e-12 * length + 1e-15 * reach))
+    if (std::abs(sum) > length * (1e-12 * length + 1e-15 * reach)) {
         return sum;
+    }
 
     return 0.0;
 }

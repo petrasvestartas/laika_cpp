@@ -58,4 +58,14 @@ std::optional<BRep> outward(const BRep& brep, double* volume = nullptr);
 /// Compute per-face tessellated surface area and signed volume contribution pairs.
 std::vector<std::array<double, 2>> faces(const BRep& brep, double tolerance = 1e-7);
 
+/// Compute the signed area a pcurve sweeps about a point, halved until two estimates agree.
+double swept(
+    const Curve& pcurve,
+    const xyz& about,
+    double t0,
+    double t1,
+    double slack,
+    int depth = 40
+);
+
 } // namespace laika_cpp::brep_measure

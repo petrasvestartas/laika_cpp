@@ -368,6 +368,37 @@ MINI_TEST("BRep Check", "Loop Orientation") {
     MINI_CHECK(b.is_valid());
 }
 
+/// Thin crescent loops whose chords cut off more than the crescent holds use pcurve area.
+MINI_TEST("BRep Check", "Loop Orientation Of A Thin Crescent") {
+    BRep turned = BRep::create_cylinder(1, 1);
+    turned.transform(Xform::rotation_z(Tolerance::PI));
+    const BRep shifted = moved(
+        BRep::create_cylinder(1, 1),
+        -1e-3,
+        0,
+        0
+    );
+    BRep b = bop::apply(turned, shifted, bop::Operation::Difference);
+
+    MINI_CHECK(b.is_solid() && brep_check::check(b).valid());
+
+    for (BRepFace& face : b.m_faces) {
+        if (b.m_surfaces[face.surface_index].kind() == Surface::Kind::Plane) {
+            face.wires[0].orientation = brep_reverse(face.wires[0].orientation);
+        }
+    }
+
+    const brep_check::Report report = brep_check::check(b);
+    int count = 0;
+    for (const brep_check::Issue& issue : report.issues) {
+        if (issue.status == brep_check::Status::LoopOrientation) {
+            ++count;
+        }
+    }
+
+    MINI_CHECK(count == 2);
+}
+
 /// A tiny face far from the origin: its area is taken about a point of its own.
 MINI_TEST("BRep Check", "Loop Orientation Far Along The Parameters") {
     const BRep box = BRep::create_box(2e4, 2e4, 2e4);

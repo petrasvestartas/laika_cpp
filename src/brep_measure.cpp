@@ -2749,4 +2749,82 @@ std::vector<std::array<double, 2>> faces(const BRep& brep, double tolerance) {
     return result;
 }
 
+/// Compute the 3-point Gauss-Legendre estimate of the area a pcurve sweeps about a point.
+double swept_panel(
+    const Curve& pcurve,
+    const xyz& about,
+    double a,
+    double b
+) {
+
+    const std::array<double, 3> places{-0.5 * std::sqrt(0.6), 0.0, 0.5 * std::sqrt(0.6)};
+    const std::array<double, 3> weights{5.0 / 36.0, 8.0 / 36.0, 5.0 / 36.0};
+    std::array<xyz, 3> d{};
+    double sum = 0.0;
+
+    for (size_t k = 0; k < 3; ++k) {
+        pcurve.jet(0.5 * (a + b) + places[k] * (b - a), 1, d);
+        const double x = d[0][0] - about[0];
+        const double y = d[0][1] - about[1];
+        sum += weights[k] * (b - a) * (x * d[1][1] - y * d[1][0]);
+    }
+
+    return sum;
+}
+
+/// Compute the signed area a pcurve sweeps about a point, halved until two estimates agree.
+double swept(
+    const Curve& pcurve,
+    const xyz& about,
+    double t0,
+    double t1,
+    double slack,
+    int depth
+) {
+
+    const double mid = 0.5 * (t0 + t1);
+    const double low = swept_panel(
+        pcurve,
+        about,
+        t0,
+        mid
+    );
+    const double high = swept_panel(
+        pcurve,
+        about,
+        mid,
+        t1
+    );
+    const double whole = swept_panel(
+        pcurve,
+        about,
+        t0,
+        t1
+    );
+    const double halves = low + high;
+
+    if (depth == 0 || std::abs(halves - whole) <= slack) {
+        return halves;
+    }
+
+    const double before = swept(
+        pcurve,
+        about,
+        t0,
+        mid,
+        slack,
+        depth - 1
+    );
+    const double after = swept(
+        pcurve,
+        about,
+        mid,
+        t1,
+        slack,
+        depth - 1
+    );
+
+    return before + after;
+}
+
 } // namespace laika_cpp::brep_measure

@@ -252,6 +252,47 @@ struct Checker {
         return complete;
     }
 
+    /// Return the signed area of a loop about a point of it, using pcurves when chords are thin.
+    double loop_area(const std::vector<Use>& uses, int first, int end) const {
+
+        const UV& o = uses[first].uv.front();
+        double chords = 0.0;
+        double gaps = 0.0;
+        double curves = 0.0;
+        double length = 0.0;
+
+        for (int i = first; i < end; ++i) {
+            const std::vector<UV>& uv = uses[i].uv;
+            for (size_t k = 1; k < uv.size(); ++k) {
+                chords += 0.5 * cross(o, uv[k - 1], uv[k]);
+                length += std::hypot(uv[k][0] - uv[k - 1][0], uv[k][1] - uv[k - 1][1]);
+            }
+            int next = first;
+            if (i + 1 < end) {
+                next = i + 1;
+            }
+            gaps += 0.5 * cross(o, uv.back(), uses[next].uv.front());
+        }
+
+        if (std::abs(chords + gaps) >= 4e-3 * length * length) {
+            return chords + gaps;
+        }
+
+        const xyz about{o[0], o[1], 0.0};
+        const double slack = 1e-12 * length * length;
+        for (int i = first; i < end; ++i) {
+            curves += brep_measure::swept(
+                b.m_curves_2d[uses[i].curve],
+                about,
+                uses[i].s0,
+                uses[i].s1,
+                slack
+            );
+        }
+
+        return curves + gaps;
+    }
+
     double integrand(const Surface& s, const xyz& centre, double u, double v) const {
         std::array<xyz, 6> d;
         s.jet(u, v, 1, d);
@@ -502,16 +543,7 @@ struct Checker {
                 }
                 if (!closed || w != 0)
                     continue;
-                // About a point of the loop: the rounding of far parameters outweighs a small area.
-                const UV& o = uses[first].uv.front();
-                const auto turn = [&](const UV& x, const UV& y) { return (x[0] - o[0]) * (y[1] - o[1]) - (y[0] - o[0]) * (x[1] - o[1]); };
-                double area = 0.0;
-                for (int i = first; i < end; ++i) {
-                    for (size_t k = 1; k < uses[i].uv.size(); ++k)
-                        area += turn(uses[i].uv[k - 1], uses[i].uv[k]);
-                    area += turn(uses[i].uv.back(), uses[i + 1 < end ? i + 1 : first].uv.front());
-                }
-                area *= 0.5;
+                const double area = loop_area(uses, first, end);
                 if (area < -1e-12 * (box[1] - box[0]) * (box[3] - box[2])) {
                     const int wire = b.m_faces[f].wires[w].index;
                     add(Status::LoopOrientation, Entity::Wire, wire, area, "outer wire " + std::to_string(wire) + " of face " + std::to_string(f) + " runs clockwise in uv");
