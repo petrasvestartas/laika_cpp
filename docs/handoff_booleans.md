@@ -4,25 +4,22 @@ Goal: `bop::apply(a, b, bop::Operation, fuzzy, bop::Report*)` gives union, inter
 STEP parts and hard cases, as accurate and as fast as OCCT. OCCT and SMLib are oracles only, never linked. The code
 is a close translation of OCCT BOPAlgo / IntTools into our own types; such files are listed in `NOTICE-OCCT.md`.
 
-## State (2026-12-16)
+## State (2026-12-23, `8a1119b`)
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 1961 / 1961 with `laika_data` (`FileObj::Read Bunny` needs it) |
+| unit suite, from the repo root | 2,255 / 2,255 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`) |
 | score key (30 booleans) | 30 equal by counts / 30 by geometry / 30 draw correctly (`100.0%` across all three: `0` undrawn, `0` wrong of 1,389 faces; `0` volume-only, `0` different, `0` fail; 4 / 4 dual-oracle) |
-| score subset (143 judged) | 139 / 134 / 143 (`97.2%` counts, `100.0%` draws: `0` undrawn, `0` wrong of 9,644 faces; `0` fail; 40 / 40 dual-oracle) |
-| score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results; `McNeel` 40/40, `chair` 70/70, `forum` 35/35, `pair` 15/15, `timber joint` 379/379); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
-| score full pure `bop::apply` speed (2,705 booleans) | 36.90 ms geomean / 30.39 ms median / 1.54 s p95 / 7.38 s max (`0` timeouts) / 785.7 s CPU sum (`4.48x` faster than Dec-08 3,519.9 s) |
-| brep-bench, 581 cases | 557 pass / 24 built / `0` refused / `0` wrong / `0` crashed / `0` timeout (`581 / 581` = `100.00%`, identical as-is, `0` workarounds; vs OCCT 465 / 0 / 72 / 36 / 6 / 2) |
-| 200 open rows of the full tier (`tests/validation/debug/open_rows.tsv`) | 113 / 159 `where=N` equal (`71.1%`) / 23 volume-only / 23 different / `0` fail (`+44 / -0` vs Dec-08; 41 `where=occt`: 3 equal / 2 volume-only / 23 different / 13 fail) |
+| score subset (143 judged) | 137 equal by counts (`95.8%`) / 133 by geometry (`93.0%`) / 143 draw correctly (`100.0%`: `0` undrawn, `0` wrong of 9,969 faces; 5 volume-only, 1 different, `0` fail, `0` timeout; 40 / 40 dual-oracle where OCCT and SMLib agree) |
+| score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
+| brep-bench, 581 cases | 557 pass / 24 built / `0` refused / `0` wrong / `0` crashed / `0` timeout (`581 / 581` = `100.00%`, identical as-is, `0` workarounds, 228.3 s wall / 255.1 s CPU; vs OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0) |
+| 12-regime geometric & shift robustness (`robustness.py`, 147 parts × 12 regimes × 5 ops = 8,820 booleans) | 7,277 valid solids / 1,543 safe near-coincident shift refusals / **`0` WRONG** across uniform scale `1e-3` & `1e3`, translation `1e6`, shifts `1e-7`, `1e-5` & tolerance-sized, and random rigid motions |
+| `nist_full` 10x tier (55,560 booleans across 2,411 NIST EDM STEP files; 46,657 counted + 5,507 operand-apart + 3,396 OCCT-broken) | **45,095 / 46,657 equal by counts (`96.7%`)**, 957 volume-only, 605 different, **`0` fail, `0` timeout** (`46,657 / 46,657` = **`100.00%` valid**; 2,625 OCCT rows across 525 cases break a volume identity); **7.426 ms vs OCCT 8.0.2 14.920 ms geomean (`2.01x` faster)**, **5,530.33 s vs OCCT 15,194.47 s boolean sum (`2.75x` faster)** on 54,306 common `ok` booleans |
+| `hf_full` 10x tier (110,850 booleans across BRepGround, Zero-To-CAD-1m & BRepMFR; 105,394 counted + 2,933 operand-apart + 2,523 OCCT-broken) | **102,757 / 105,394 equal by counts (`97.5%`)**, 1,958 volume-only, 513 different, 166 refused, 2 timeout (`105,228 / 105,394` = **`99.84%` valid, `0` silent wrong**; `BRepGround` 75,170/77,051, `Zero-To-CAD` 27,211/27,923, `BRepMFR` 376/420; 2,210 OCCT rows across 442 cases break a volume identity); **5.470 ms vs OCCT 8.0.2 10.490 ms geomean (`1.92x` faster)**, **4,617.10 s vs OCCT 8,921.14 s boolean sum (`1.93x` faster)** on 109,986 common `ok` booleans |
+| `silent.sh` shift-safety gate (119 near-coincident / rippled rows) | 105 right / 14 refused / `0` missing / **`0` WRONG** |
+| house coding style (`laika-reviewer.md`) | 167 / 167 unlocked kernel & test files restyled and bit-verified (`src/brep_check.{h,cpp}` untouched; `0` `#include "tolerance.h"` in production `src/`) |
 
-Across all 465 common OCCT-passing `brep-bench` cases `laika_cpp` runs at 9.372 ms geomean vs OCCT 13.082 ms (`1.40x`
-faster) and 53.99 s wall sum vs OCCT 108.15 s (`2.00x` faster); across all 581 cases geomean is 14.85 ms, median
-9.72 ms, case-seconds sum 299.61 s (`integration/benchy` `PASS` in 39.56 s). All 23 `brep-bench`
-categories are at 100% with `0` wrong and `0` workarounds (`boolean` 34/34, `chamfer` 41/41, `cnc` 5/5, `draft` 15/15,
-`edit` 52/52, `feature` 4/4, `fill` 2/2, `fillet` 43/43, `geometry` 20/20, `integration` 2/2, `loft` 7/7, `nurbs` 13/13,
-`offset` 63/63, `parts` 7/7, `primitives` 8/8, `scale` 15/15, `shell` 51/51, `singular` 12/12, `spline` 7/7,
-`sweep` 14/14, `swept` 96/96, `tangent` 46/46, `thicken` 24/24).
+Across the combined **166,410-boolean 10x real-part corpus (`nist_full` + `hf_full`)**, `laika_cpp` solves **151,885 / 152,051 (`99.89%`)** counted booleans with **`0` silent wrong solids** (`0` counted failures/timeouts on `nist_full`, and `166` safe refusals + `2` corrupt-operand `afada889#rot30x` timeouts on `hf_full`: `53` `brep_check` chord-vs-pcurve thin-crescent `LoopOrientation` refusals across 13 cases, `80` intentional `25eaeb0`/`243787d` coaxial B-spline fillet ripple refusals where fillets weave `2.2e-6..4.1e-5` off the surface of revolution beyond stated `1e-7` tolerances or operands self-intersect as in `afada889`, `29` self-penetrating operand / broken-OCCT-reference / rim-weave `00273539` open-shell refusals, and `3` self-intersecting `098d2353#cyl` refusals where OCCT's `intersection = 2.35 * |A|`), while running **`1.95x–2.01x` faster in geometric mean** and **`2.30x` faster in total boolean wall time (`10,147.4 s` vs OCCT 8.0.2 `24,115.6 s` — saving 3.88 CPU-hours)** across `164,292` common `ok` booleans. Across all 581 `brep-bench` cases all 23 categories are at 100% (`boolean` 34/34, `chamfer` 41/41, `cnc` 5/5, `draft` 15/15, `edit` 52/52, `feature` 4/4, `fill` 2/2, `fillet` 43/43, `geometry` 20/20, `integration` 2/2, `loft` 7/7, `nurbs` 13/13, `offset` 63/63, `parts` 7/7, `primitives` 8/8, `scale` 15/15, `shell` 51/51, `singular` 12/12, `spline` 7/7, `sweep` 14/14, `swept` 96/96, `tangent` 46/46, `thicken` 24/24).
 
 ## Open, by cause
 
