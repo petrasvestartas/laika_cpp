@@ -1541,3 +1541,42 @@ MINI_TEST("BRep Measure", "Loose Pcurves On Dense Surfaces Replay Their Sums") {
     MINI_CHECK(std::abs(loose.volume_exact(1e-6) - loose_volume) < 1e-6);
     MINI_CHECK(loose_ms < 12.0 * tight_ms);
 }
+
+/// Thin-walled trimmed cylinder and cone shell integrates accurately and resolves outward sign.
+MINI_TEST("BRep Measure", "Thin Trimmed Ruled Cylindrical Cone Shell Volume And Outward") {
+    const double r_out = 20.0;
+    const double r_in = 19.7;
+    const double h = 15.0;
+    const BRep outer = BRep::create_cylinder(r_out, h);
+    const BRep inner = BRep::create_cylinder(r_in, h);
+    BRep tube = bop::apply(outer, inner, bop::Operation::Difference);
+    const BRep notch = BRep::create_cone(6.0, 12.0).transformed(
+        Xform::translation(r_out, 0.0, 2.0) * Xform::rotation_y(-25.0, true)
+    );
+    tube = bop::apply(tube, notch, bop::Operation::Difference);
+    const BRep cross_bore = BRep::create_cylinder(3.5, 50.0).transformed(
+        Xform::translation(0.0, 25.0, 7.5) * Xform::rotation_x(90.0, true)
+    );
+    tube = bop::apply(tube, cross_bore, bop::Operation::Difference);
+    MINI_CHECK(tube.is_solid());
+
+    const double v_tight = tube.volume_exact(1e-9);
+    const double v_med = tube.volume_exact(1e-6);
+    MINI_CHECK(v_tight > 0.0);
+    MINI_CHECK(std::abs(v_tight - v_med) <= 1e-6 * v_tight);
+
+    double outward_vol = 0.0;
+    MINI_CHECK(!brep_measure::outward(tube, &outward_vol).has_value());
+
+    BRep inverted = tube;
+    for (BRepShell& shell : inverted.m_shells) {
+        for (BRepRef& face : shell.faces) {
+            face.orientation = brep_reverse(face.orientation);
+        }
+    }
+    const std::optional<BRep> fixed = brep_measure::outward(inverted, &outward_vol);
+    MINI_CHECK(fixed.has_value());
+    if (fixed.has_value()) {
+        MINI_CHECK(std::abs(fixed->volume_exact(1e-8) - v_tight) <= 1e-8 * v_tight);
+    }
+}
