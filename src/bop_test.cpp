@@ -91,7 +91,7 @@ double held_volume(const BRep& result, double tolerance) {
     return result.volume_exact(tolerance);
 }
 
-/// Whether the five results of a body and itself moved add up, and the move sweeps enough.
+/// Whether the five results of a body and itself moved are valid, add up and sweep enough.
 bool adds_up(
     const BRep& body,
     const Vector& by,
@@ -121,7 +121,7 @@ bool adds_up(
             &report
         );
 
-        if (!report.failure.empty())
+        if (!report.failure.empty() || !brep_check::check(result).valid())
             return false;
 
         if (i < 2)
@@ -10255,4 +10255,119 @@ MINI_TEST("BRep BOP", "Countersunk Arm Turned About Its Bore Against Itself") {
         MINI_CHECK(std::abs(volumes[1] + volumes[2] - whole) < 1e-6 * whole);
         MINI_CHECK(std::abs(volumes[0] - volumes[1] - volumes[3]) < 1e-6 * whole);
     }
+}
+
+/// A body with those edges rounded whose middle lies at a height within reach of the z axis.
+static BRep rounded(
+    const BRep& body,
+    double height,
+    double reach,
+    double radius
+) {
+    std::vector<brep_fillet::Edge> edges;
+
+    for (int e = 0; e < body.edge_count(); ++e) {
+        const Curve curve = body.edge_curve(e);
+        const std::pair<double, double> domain = curve.domain();
+        const Point middle = curve.point_at(0.5 * (domain.first + domain.second));
+
+        if (std::abs(middle[2] - height) < 1e-9 && std::hypot(middle[0], middle[1]) < reach)
+            edges.push_back({e, radius});
+    }
+
+    return brep_fillet::fillet(body, edges);
+}
+
+/// Whether a body adds up with itself moved by each hair of a length in every pose.
+static bool hairs_add_up(const BRep& body, double length, double least) {
+    for (const Xform& pose : tumbled_poses())
+        for (const Vector& by : hair_moves(length))
+            if (!adds_up(
+                    body,
+                    by,
+                    pose,
+                    least
+                ))
+                return false;
+
+    return true;
+}
+
+/// Two walls that swap sides along the rounded foot of a step cross where no section was drawn.
+MINI_TEST("BRep BOP", "Stepped Block With A Rounded Foot Moved By A Hair") {
+    const BRep plate = moved(
+        BRep::create_box(6, 4, 1),
+        0,
+        0,
+        0.5
+    );
+    const BRep riser = moved(
+        BRep::create_box(3, 4, 1),
+        -1.5,
+        0,
+        1.5
+    );
+    const BRep step = rounded(
+        bop::apply(plate, riser, bop::Operation::Union),
+        1,
+        0.01,
+        0.3
+    );
+
+    MINI_CHECK(hairs_add_up(step, 2e-6, 1.5e-5));
+    MINI_CHECK(hairs_add_up(step, 1e-5, 7.5e-5));
+}
+
+/// The rounds of a bored boss cross their copies at the places where the move is tangent to them.
+MINI_TEST("BRep BOP", "Bored Boss With A Rounded Foot Moved By A Hair") {
+    const BRep plate = moved(
+        BRep::create_box(6, 5, 1),
+        0,
+        0,
+        0.5
+    );
+    const BRep solid = bop::apply(
+        plate,
+        moved(
+            BRep::create_cylinder(1, 2),
+            0,
+            0,
+            0.5
+        ),
+        bop::Operation::Union
+    );
+    const BRep bore = moved(
+        BRep::create_cylinder(0.5, 4),
+        0,
+        0,
+        -1
+    );
+    const BRep boss = rounded(
+        bop::apply(solid, bore, bop::Operation::Difference),
+        1,
+        1.01,
+        0.3
+    );
+
+    MINI_CHECK(hairs_add_up(boss, 2e-6, 2e-5));
+    MINI_CHECK(hairs_add_up(loosened(boss, 2e-6), 1e-5, 1e-4));
+}
+
+/// Both rims of a tube are rounded, so three rounds meet their copies along one side.
+MINI_TEST("BRep BOP", "Tube With Rounded Rims Moved By A Hair") {
+    const BRep bore = moved(
+        BRep::create_cylinder(1, 4),
+        0,
+        0,
+        -0.5
+    );
+    const BRep tube = rounded(
+        bop::apply(BRep::create_cylinder(2, 3), bore, bop::Operation::Difference),
+        3,
+        2.01,
+        0.3
+    );
+
+    MINI_CHECK(hairs_add_up(tube, 2e-6, 1.8e-5));
+    MINI_CHECK(hairs_add_up(loosened(tube, 2e-6), 1e-5, 9e-5));
 }

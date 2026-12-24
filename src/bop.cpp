@@ -2070,6 +2070,24 @@ struct Builder {
         return false;
     }
 
+    /// Whether a point lies on an edge of an operand, where no side can be told.
+    bool on_an_edge(int operand, const Point& p, double loose) const {
+
+        for (const Edge& edge : ds.edges) {
+            if (edge.operand != operand || edge.degenerated)
+                continue;
+
+            for (int b : edge.blocks) {
+                const double held = ds.block_tolerance(ds.blocks[b]) + loose;
+
+                if (ds.off_block(ds.blocks[b], p, held) <= held)
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
     /// Whether any place of a piece or middle of its own edges lies on the other side than it does.
     bool misplaced(
         const Piece& piece,
@@ -2093,7 +2111,7 @@ struct Builder {
                 other,
                 p,
                 loose
-            ) == wrong)
+            ) == wrong && !on_an_edge(other, p, loose))
                 return true;
 
         for (int i : piece.images) {
@@ -4483,6 +4501,103 @@ bool close_gaps(
     return closed[0].has_value() || closed[1].has_value();
 }
 
+/// The boolean a filled data structure leads to, judged.
+BRep built(
+    const Origins& origins,
+    const DS& ds,
+    Operation operation,
+    double fuzzy,
+    const std::array<double, 2>& volumes,
+    Report& out
+) {
+
+    const BRep& a = ds.brep(0);
+    const BRep& b = ds.brep(1);
+    out.log.insert(out.log.end(), ds.log.begin(), ds.log.end());
+    Builder builder(ds, out, origins);
+    builder.split_faces();
+    builder.same_domain();
+    builder.classify();
+    builder.build(operation);
+    const BRep result = finished(builder, fuzzy, out);
+    Judge{a, b, operation, volumes, builder, result, out, std::nullopt}.judge();
+
+    return result;
+}
+
+/// The boolean of a data structure with its cuts mended, false where that is refused too.
+bool completed(
+    const Origins& origins,
+    const DS& ds,
+    Operation operation,
+    double fuzzy,
+    const std::array<double, 2>& volumes,
+    BRep& result,
+    Report& out
+) {
+
+    Report whole;
+    const BRep through = built(
+        origins,
+        ds,
+        operation,
+        fuzzy,
+        volumes,
+        whole
+    );
+
+    if (!whole.failure.empty())
+        return false;
+
+    whole.log.insert(
+        whole.log.begin(),
+        "nearly coincident faces: " + out.failure + "; result with their cuts mended"
+    );
+    result = through;
+    out = whole;
+
+    return true;
+}
+
+/// The judged boolean; where refused, the cuts it lacks are drawn, then those as good as one joined.
+BRep mended(
+    const Origins& origins,
+    const DS& ds,
+    Operation operation,
+    double fuzzy,
+    const std::array<double, 2>& volumes,
+    Report& out
+) {
+
+    BRep result = built(
+        origins,
+        ds,
+        operation,
+        fuzzy,
+        volumes,
+        out
+    );
+
+    if (out.failure.empty())
+        return result;
+
+    DS more = ds;
+
+    for (bool (*step)(DS&) : {draw_missing_cuts, draw_loose_cuts, join_cuts})
+        if (step(more) && completed(
+                origins,
+                more,
+                operation,
+                fuzzy,
+                volumes,
+                result,
+                out
+            ))
+            return result;
+
+    return result;
+}
+
 /// The boolean of two outward solids of given volumes, judged and tried again as NURBS.
 BRep combined(
     const Origins& origins,
@@ -4519,14 +4634,14 @@ BRep combined(
     }
 
     const DS ds = fill(a, b, fuzzy);
-    out.log.insert(out.log.end(), ds.log.begin(), ds.log.end());
-    Builder builder(ds, out, origins);
-    builder.split_faces();
-    builder.same_domain();
-    builder.classify();
-    builder.build(operation);
-    const BRep result = finished(builder, fuzzy, out);
-    Judge{a, b, operation, volumes, builder, result, out, std::nullopt}.judge();
+    const BRep result = mended(
+        origins,
+        ds,
+        operation,
+        fuzzy,
+        volumes,
+        out
+    );
 
     const bool freeform = a.is_freeform() && b.is_freeform();
     if (out.failure.empty() || freeform || a.face_count() + b.face_count() > 256 ||
