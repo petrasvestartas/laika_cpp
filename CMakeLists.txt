@@ -393,6 +393,7 @@ set(MINITEST_SOURCES
     src/closest_test.cpp
     src/primitives_test.cpp
     src/nurbssurface_trimmed_test.cpp
+    src/int128_test.cpp
     src/remesh_cdt_test.cpp
     src/remesh_nurbssurface_adaptive_test.cpp
     src/remesh_nurbssurface_grid_test.cpp

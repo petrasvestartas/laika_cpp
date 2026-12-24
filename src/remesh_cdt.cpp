@@ -1,4 +1,5 @@
 #include "remesh_cdt.h"
+#include "int128.h"
 #include "session_config.h"
 #include <algorithm>
 #include <cmath>
@@ -53,17 +54,11 @@ int cross_sign(
     const std::array<int64_t, 2>& p3
 ) {
 
-    __extension__ const __int128 cp =
-        static_cast<__int128>(p2[0] - p1[0]) * static_cast<__int128>(p3[1] - p2[1]) -
-        static_cast<__int128>(p2[1] - p1[1]) * static_cast<__int128>(p3[0] - p2[0]);
+    const Int128 cp =
+        Int128(p2[0] - p1[0]) * Int128(p3[1] - p2[1]) -
+        Int128(p2[1] - p1[1]) * Int128(p3[0] - p2[0]);
 
-    if (cp > 0)
-        return 1;
-
-    if (cp < 0)
-        return -1;
-
-    return 0;
+    return cp.sign();
 }
 
 /// True when path vertex `cur` adds nothing between `prev` and `next`: it repeats `prev`, or `next` lies back along the way it came; a vertex that only continues straight on stays, since every input vertex must reach the triangulation.
@@ -114,25 +109,21 @@ int in_circle_sign(
     const std::array<int64_t, 2>& d
 ) {
 
-    __extension__ const __int128 m00 = static_cast<__int128>(a[0]) - d[0];
-    __extension__ const __int128 m01 = static_cast<__int128>(a[1]) - d[1];
-    __extension__ const __int128 m02 = m00 * m00 + m01 * m01;
-    __extension__ const __int128 m10 = static_cast<__int128>(b[0]) - d[0];
-    __extension__ const __int128 m11 = static_cast<__int128>(b[1]) - d[1];
-    __extension__ const __int128 m12 = m10 * m10 + m11 * m11;
-    __extension__ const __int128 m20 = static_cast<__int128>(c[0]) - d[0];
-    __extension__ const __int128 m21 = static_cast<__int128>(c[1]) - d[1];
-    __extension__ const __int128 m22 = m20 * m20 + m21 * m21;
-    __extension__ const __int128 det = m00 * (m11 * m22 - m21 * m12) -
-        m10 * (m01 * m22 - m21 * m02) + m20 * (m01 * m12 - m11 * m02);
+    const int64_t m00 = a[0] - d[0];
+    const int64_t m01 = a[1] - d[1];
+    const int64_t m02 = m00 * m00 + m01 * m01;
+    const int64_t m10 = b[0] - d[0];
+    const int64_t m11 = b[1] - d[1];
+    const int64_t m12 = m10 * m10 + m11 * m11;
+    const int64_t m20 = c[0] - d[0];
+    const int64_t m21 = c[1] - d[1];
+    const int64_t m22 = m20 * m20 + m21 * m21;
+    const Int128 det =
+        Int128(m00) * (Int128(m11) * m22 - Int128(m21) * m12) -
+        Int128(m10) * (Int128(m01) * m22 - Int128(m21) * m02) +
+        Int128(m20) * (Int128(m01) * m12 - Int128(m11) * m02);
 
-    if (det > 0)
-        return 1;
-
-    if (det < 0)
-        return -1;
-
-    return 0;
+    return det.sign();
 }
 
 /// Squared distance from p to the segment a-b.
@@ -164,18 +155,18 @@ bool segments_intersect(
     if (a1 == b1 || a2 == b1 || a2 == b2 || a1 == b2)
         return false;
 
-    __extension__ const __int128 dy1 = static_cast<__int128>(a2[1]) - a1[1];
-    __extension__ const __int128 dx1 = static_cast<__int128>(a2[0]) - a1[0];
-    __extension__ const __int128 dy2 = static_cast<__int128>(b2[1]) - b1[1];
-    __extension__ const __int128 dx2 = static_cast<__int128>(b2[0]) - b1[0];
-    __extension__ const __int128 cp = dy1 * dx2 - dy2 * dx1;
+    const int64_t dy1 = a2[1] - a1[1];
+    const int64_t dx1 = a2[0] - a1[0];
+    const int64_t dy2 = b2[1] - b1[1];
+    const int64_t dx2 = b2[0] - b1[0];
+    const Int128 cp = Int128(dy1) * dx2 - Int128(dy2) * dx1;
 
     if (cp == 0)
         return false;
 
-    __extension__ const __int128 rx = static_cast<__int128>(a1[0]) - b1[0];
-    __extension__ const __int128 ry = static_cast<__int128>(a1[1]) - b1[1];
-    __extension__ const __int128 t = rx * dy2 - ry * dx2;
+    const int64_t rx = a1[0] - b1[0];
+    const int64_t ry = a1[1] - b1[1];
+    const Int128 t = Int128(rx) * dy2 - Int128(ry) * dx2;
 
     if (t >= 0 && (cp < 0 || t >= cp))
         return false;
@@ -183,7 +174,7 @@ bool segments_intersect(
     if (t < 0 && (cp > 0 || t <= cp))
         return false;
 
-    __extension__ const __int128 u = rx * dy1 - ry * dx1;
+    const Int128 u = Int128(rx) * dy1 - Int128(ry) * dx1;
 
     if (u >= 0)
         return cp > 0 && u < cp;
@@ -1188,7 +1179,7 @@ std::vector<std::array<std::array<int64_t, 2>, 3>> Delaunay::execute(const std::
 // Triangulation
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Centered integer scaling frame keeping all coordinates within exact int128 headroom.
+/// Centered integer scaling frame keeping all coordinates within the range of Int128.
 CdtFrame cdt_frame(
     const std::vector<std::pair<double, double>>& border_2d,
     const std::vector<std::vector<std::pair<double, double>>>& holes_2d
@@ -1321,24 +1312,21 @@ bool inside_path64_centroid3(
     const std::vector<std::array<int64_t, 2>>& poly
 ) {
 
-    __extension__ const __int128 cx3 =
-        static_cast<__int128>(tri[0][0]) + tri[1][0] + tri[2][0];
-    __extension__ const __int128 cy3 =
-        static_cast<__int128>(tri[0][1]) + tri[1][1] + tri[2][1];
+    const int64_t cx3 = tri[0][0] + tri[1][0] + tri[2][0];
+    const int64_t cy3 = tri[0][1] + tri[1][1] + tri[2][1];
     bool inside = false;
     const size_t n = poly.size();
     size_t j = n - 1;
 
     for (size_t i = 0; i < n; ++i) {
-        __extension__ const __int128 yi3 = 3 * static_cast<__int128>(poly[i][1]);
-        __extension__ const __int128 yj3 = 3 * static_cast<__int128>(poly[j][1]);
+        const int64_t yi3 = 3 * poly[i][1];
+        const int64_t yj3 = 3 * poly[j][1];
 
         if ((yi3 > cy3) != (yj3 > cy3)) {
-            __extension__ const __int128 dy = static_cast<__int128>(poly[j][1]) - poly[i][1];
-            __extension__ const __int128 dx = static_cast<__int128>(poly[j][0]) - poly[i][0];
-            __extension__ const __int128 lhs =
-                (cx3 - 3 * static_cast<__int128>(poly[i][0])) * dy;
-            __extension__ const __int128 rhs = (cy3 - yi3) * dx;
+            const int64_t dy = poly[j][1] - poly[i][1];
+            const int64_t dx = poly[j][0] - poly[i][0];
+            const Int128 lhs = Int128(cx3 - 3 * poly[i][0]) * dy;
+            const Int128 rhs = Int128(cy3 - yi3) * dx;
 
             if (dy > 0) {
                 if (lhs < rhs)
@@ -1375,10 +1363,8 @@ bool centroid_in_box(
     const std::array<int64_t, 4>& box
 ) {
 
-    __extension__ const __int128 cx3 =
-        static_cast<__int128>(tri[0][0]) + tri[1][0] + tri[2][0];
-    __extension__ const __int128 cy3 =
-        static_cast<__int128>(tri[0][1]) + tri[1][1] + tri[2][1];
+    const int64_t cx3 = tri[0][0] + tri[1][0] + tri[2][0];
+    const int64_t cy3 = tri[0][1] + tri[1][1] + tri[2][1];
 
     return cx3 >= 3 * box[0] && cx3 <= 3 * box[2] && cy3 >= 3 * box[1] && cy3 <= 3 * box[3];
 }
