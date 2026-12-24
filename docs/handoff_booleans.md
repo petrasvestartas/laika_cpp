@@ -8,11 +8,11 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 2,322 / 2,322 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
+| unit suite, from the repo root | 2,324 / 2,324 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
 | score key (30 booleans) | 30 equal by counts / 30 by geometry / 30 draw correctly (`100.0%` across all three: `0` undrawn, `0` wrong of 1,389 faces; `0` volume-only, `0` different, `0` fail; 4 / 4 dual-oracle) |
 | score subset (143 judged) | 137 equal by counts (`95.8%`) / 133 by geometry (`93.0%`) / 143 draw correctly (`100.0%`: `0` undrawn, `0` wrong of 10,027 faces; 5 volume-only, 1 different, `0` fail, `0` timeout; 40 / 40 dual-oracle where OCCT and SMLib agree) |
 | score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
-| brep-bench, 581 cases | 557 pass / 24 built / `0` refused / `0` wrong / `0` crashed in the default run (`0` workarounds, 279.2 s wall / 310.6 s CPU on a loaded machine). As-is 556 / 24 and 1 timeout: `benchy` stands at its limit of 60 s there and passes in one run and not in the next; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
+| brep-bench, 581 cases | 556 pass / 24 built / 1 timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 316.1 s wall / 347.3 s CPU on a loaded machine). The timeout is `benchy`, whose 60 s are just enough there or just not: both runs missed them this time, one of two before the last change, with the same STEP file; it passes with a longer limit in 68 s; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
 | 12-regime geometric & shift robustness (`robustness.py`, 147 parts × 12 regimes × 5 ops = 8,820 booleans) | 7,277 valid solids / 1,543 safe near-coincident shift refusals / `0` WRONG at `d39b1a0`; but `00096099_fillet_8` was WRONG there and is right now (see below); the other parts outside the sweep below not run again; across uniform scale `1e-3` & `1e3`, translation `1e6`, shifts `1e-7`, `1e-5` & tolerance-sized, and random rigid motions |
 | shift sweep (`robustness.py`, the 52 cheapest parts, `shift_1e-5` and `shift_tol`, 1,040 booleans) | 978 valid (was 887: 91 won, `0` lost) / 62 refused / `0` timeout / **`0` WRONG**; `ph_driver` and `rib5_done` ok in all other regimes |
 | `open_rows.tsv` (200 rows, 159 judged) | 101 equal / 28 volume-only / 25 different / 5 fail / `0` timeout; no row worse, the five `threaded_rod_cutter#rot5z` and the five `00275424_fillet_17#rot5z` rows fail -> valid |
@@ -40,6 +40,14 @@ checked, and a-b is 0.00572 of 0.00578. Pieces looked at for that reason alone a
 `crank_cap.prt.hh.sat.stp` at `shift_1e-5` oblique needs that: its 5 booleans are right in volume (a-b 0.0028276 of a
 swept slab of 0.0028240) but not ray-clean. 5 to 29 of about 20,000 ray stretches per operation are wrong, by up to
 1.5e-6, on faces whose edges have a tolerance of 8.8e-5.
+
+The sweep rows won last, `00190680_fillet_19` at `shift_1e-5` and `00187902_shell_5` at `shift_tol`, both oblique,
+showed six wrong ray stretches of up to 0.26. OCCT misreads the result there: computed from the STEP files alone,
+without our kernel or OCCT, every crossing of those rays is one of the operands', combined as the operation asks.
+
+An edge that ends beside a pole, inside the pole's vertex, is carried on to it. `ad2d4754` at `shift_1e-5` along an axis
+now gives intersection and union; a-b, b-a and xor are still refused, as a lens of 1e-6 comes out inside out. 370
+booleans of 74 real parts with poles, cones or tori are bit-identical with and without that change.
 
 **Rippled faces against their own turned copy are cut, no longer refused.** Of the 106 `hf_full` rows refused at
 `d39b1a0`, all run again, 84 now give a solid and 22 are refused: `00221508_fillet_6` 5, `zip_defaultamacchina000` 5,
