@@ -257,6 +257,7 @@ struct Piece {
     std::vector<int> internals; // Uses inside it that cut nothing off.
     std::vector<int> images; // Sorted edge images that tell it from another piece.
     int state = -1; // Against the other operand: 1 in, -1 out, 0 on.
+    bool unvoted = false; // Whether no shared edge told the state of its block.
     int twin = -1; // Its same-domain piece of the other operand, or -1.
     int side = 0; // Side of a piece with the same bounds it lies off on: 1 in, -1 out.
     Point uv; // Parameters of a point inside it.
@@ -1969,6 +1970,7 @@ struct Builder {
         for (int k : group) {
             const std::array<int, 2>& clear = votes.clear[k];
             bool inside = verdict.state == 1;
+            pieces[k].unvoted = verdict.in + verdict.out == 0;
 
             if (conflict && clear[0] != clear[1])
                 inside = clear[0] > clear[1];
@@ -2133,6 +2135,19 @@ struct Builder {
         return false;
     }
 
+    /// Whether a piece shares an edge with the other operand, yet no edge told its block's state.
+    static bool unheard(const Piece& piece, std::map<int, int>& shared) {
+
+        if (!piece.unvoted)
+            return false;
+
+        for (int i : piece.images)
+            if (shared[i] == 3)
+                return true;
+
+        return false;
+    }
+
     /// Note a piece that lies on both sides of the other operand, looked for where one may be.
     void check_crossings(std::map<int, int>& shared, Operands& operands) {
 
@@ -2144,7 +2159,11 @@ struct Builder {
             if (crossed)
                 break;
 
-            if (piece.twin >= 0 || (!every && !crosses_any(piece, unsectioned[piece.face])))
+            if (piece.twin >= 0)
+                continue;
+
+            if (!every && !unheard(piece, shared) &&
+                !crosses_any(piece, unsectioned[piece.face]))
                 continue;
 
             const brep_classify::Solid* classifier = operands.solid(

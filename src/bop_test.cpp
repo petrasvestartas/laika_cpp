@@ -10525,3 +10525,50 @@ MINI_TEST("BRep BOP", "Tangent Cylinders With End-Span Saddle Bulge Against Tang
             }
         }
 }
+
+/// A boss whose rounded foot meets its own copy without a section keeps the slab the move sweeps.
+MINI_TEST("BRep BOP", "Turned Boss With A Rounded Foot Keeps The Slab It Sweeps") {
+    const BRep block = moved(
+        BRep::create_box(3, 3.6, 2),
+        0,
+        0,
+        1
+    );
+    const BRep boss = rounded(
+        block,
+        1,
+        9,
+        0.7
+    );
+    const BRep plate = moved(
+        BRep::create_box(12, 12, 1),
+        0,
+        0,
+        -0.5
+    );
+    const double hair = 1.84e-6;
+
+    for (double turn : {35.0, 56.0}) {
+        const BRep joined = bop::apply(
+            plate,
+            boss.transformed(Xform::rotation_z(turn, true)),
+            bop::Operation::Union
+        );
+        const BRep body = rounded(
+            joined,
+            0,
+            4,
+            0.3
+        );
+        const double angle = turn * Tolerance::TO_RADIANS;
+        const double across = 1.4 + 2.2 * std::cos(angle) + 1.6 * std::sin(angle);
+
+        for (const Xform& pose : tumbled_poses())
+            MINI_CHECK(adds_up(
+                body,
+                Vector(hair, 0, 0),
+                pose,
+                0.97 * hair * (12 + 2 * across)
+            ));
+    }
+}
