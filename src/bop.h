@@ -20,6 +20,7 @@ struct Report {
     std::vector<std::string> log; // Interferences not computed and faces not split or classified.
     bool solid = false; // Whether the result is a valid closed solid.
     std::string failure; // Why the result is not to be trusted, or empty.
+    int checked = 0; // Pieces looked at for lying on both sides of the other operand.
 };
 
 /// Return the boolean of two solids, with every failed check recorded in the report.

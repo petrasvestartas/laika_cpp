@@ -1636,17 +1636,49 @@ struct Builder {
         return rigid_part(gaps) <= tight;
     }
 
-    /// Extend above and below flags where any gap offset exceeds tight.
-    static void span_gaps(
+    /// Whether a place and its gap lie within the tolerance of a bound of a piece.
+    bool on_bound(const Piece& piece, const Point& p, double off) const {
+
+        for (int image : piece.images) {
+            const PaveBlock& block = ds.blocks[image];
+            const double reach = ds.block_tolerance(block) + ds.fuzzy;
+
+            if (std::abs(off) <= reach && ds.off_block(block, p, reach) <= reach)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// Extend above and below by the gaps beyond tight, those on a bound only where no other tells.
+    void span_gaps(
+        const Piece& piece,
         const Gaps& gaps,
         double tight,
         bool& above,
         bool& below
-    ) {
+    ) const {
 
-        for (double off : gaps.offs) {
-            above = above || off > tight;
-            below = below || off < -tight;
+        bool bound_above = false;
+        bool bound_below = false;
+
+        for (size_t i = 0; i < gaps.offs.size(); ++i) {
+            const bool up = gaps.offs[i] > tight && !above;
+            const bool down = gaps.offs[i] < -tight && !below;
+
+            if (!up && !down)
+                continue;
+
+            const bool held = on_bound(piece, gaps.points[i], gaps.offs[i]);
+            bound_above = bound_above || (held && up);
+            bound_below = bound_below || (held && down);
+            above = above || (!held && up);
+            below = below || (!held && down);
+        }
+
+        if (!above && !below) {
+            above = bound_above;
+            below = bound_below;
         }
     }
 
@@ -1807,6 +1839,7 @@ struct Builder {
             (above && below)) {
             gaps = gaps_between(a, b);
             span_gaps(
+                a,
                 gaps,
                 tight,
                 above,
@@ -2637,6 +2670,8 @@ struct Builder {
 
             if (!classifier)
                 continue;
+
+            ++report.checked;
 
             try {
                 crossed = misplaced(

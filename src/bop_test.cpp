@@ -11104,3 +11104,104 @@ MINI_TEST("BRep BOP", "Box Moved Beyond Its Tolerances Keeps The Right Walls") {
         }
     }
 }
+
+/// A freeform lid over a flat patch, lifted by base and by rise in a strip beside the edge at +x.
+static NurbsSurface strip_lid(const NurbsSurface& flat, double base, double rise) {
+    const std::pair<double, double> du = flat.domain(0);
+    const std::pair<double, double> dv = flat.domain(1);
+    int nu = 4;
+    int nv = 200;
+
+    const Point from = flat.point_at(du.first, dv.first);
+
+    if (std::abs(flat.point_at(du.second, dv.first)[0] - from[0]) > 0.5)
+        std::swap(nu, nv);
+
+    NurbsSurface lid = NurbsSurface::create(
+        false,
+        false,
+        3,
+        3,
+        nu,
+        nv,
+        std::vector<Point>(nu * nv)
+    );
+    lid.set_domain(0, du.first, du.second);
+    lid.set_domain(1, dv.first, dv.second);
+
+    for (int i = 0; i < nu; ++i) {
+        const double u = (lid.nurbsknot(0, i) + lid.nurbsknot(0, i + 1) + lid.nurbsknot(0, i + 2)) /
+            3.0;
+
+        for (int j = 0; j < nv; ++j) {
+            const double v = (lid.nurbsknot(1, j) + lid.nurbsknot(1, j + 1) +
+                lid.nurbsknot(1, j + 2)) /
+                3.0;
+            const Point p = flat.point_at(u, v);
+            const double t = std::clamp((p[0] - 0.48) / 0.02, 0.0, 1.0);
+            lid.set_cv(i, j, Point(p[0], p[1], p[2] + base + rise * t * t));
+        }
+    }
+
+    return lid;
+}
+
+/// A long box under such a lid, its edges and vertices held as loosely as the lid is lifted.
+static BRep lidded_box(double base, double rise) {
+    BRep body = BRep::create_box(1.0, 100.0, 100.0);
+
+    for (Surface& surface : body.m_surfaces) {
+        const std::pair<double, double> du = surface.domain(0);
+        const std::pair<double, double> dv = surface.domain(1);
+        const double u = 0.5 * (du.first + du.second);
+
+        if (surface.point_at(u, 0.5 * (dv.first + dv.second))[2] > 49.0) {
+            surface = Surface(strip_lid(surface.nurbs(), base, rise));
+        }
+    }
+
+    for (BRepEdge& edge : body.m_edges) {
+        edge.tolerance = 0.05;
+    }
+
+    for (BRepVertex& vertex : body.m_vertices) {
+        vertex.tolerance = 0.05;
+    }
+
+    return body;
+}
+
+/// A lid above another but in a strip within its loose edge leaves the other lid unchecked.
+MINI_TEST("BRep BOP", "Gap Beside Loose Edge Parts No Lids") {
+    const BRep high = lidded_box(2e-3, 0.0);
+    const BRep low = lidded_box(0.0, 2e-2);
+    const std::vector<Xform> poses = {
+        Xform::translation(0.0, 0.0, 0.0),
+        Xform::rotation_z(90.0, true),
+        Xform::translation(3.0, -2.0, 5.0) * Xform::rotation(Vector(1.0, 1.0, 1.0), 30.0, true)
+    };
+
+    for (const Xform& pose : poses) {
+        const BRep a = high.transformed(pose);
+        const BRep b = low.transformed(pose);
+
+        for (const bop::Operation op : {
+                 bop::Operation::Intersection,
+                 bop::Operation::Union,
+                 bop::Operation::Difference,
+                 bop::Operation::ReverseDifference
+             }) {
+            bop::Report report;
+            const BRep result = bop::apply(
+                a,
+                b,
+                op,
+                1e-7,
+                &report
+            );
+            (void)result;
+
+            MINI_CHECK(report.checked == 1);
+        }
+    }
+}
