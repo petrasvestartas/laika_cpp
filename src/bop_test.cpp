@@ -10371,3 +10371,97 @@ MINI_TEST("BRep BOP", "Tube With Rounded Rims Moved By A Hair") {
     MINI_CHECK(hairs_add_up(tube, 2e-6, 1.8e-5));
     MINI_CHECK(hairs_add_up(loosened(tube, 2e-6), 1e-5, 9e-5));
 }
+
+/// Build a half-Viviani solid whose NURBS saddle edges poke past x = 2 in their end knot span.
+static BRep end_bulged_viviani(const BRep& tight, double bulge, int& count) {
+
+    BRep loose = tight;
+    count = 0;
+
+    for (int e = 0; e < loose.edge_count(); ++e) {
+        BRepEdge& edge = loose.m_edges[e];
+        const Curve curve = loose.m_curves_3d[edge.curve_3d_index];
+        const std::pair<double, double> range = loose.edge_range(e);
+        const Point p0 = curve.point_at(range.first);
+        const Point p1 = curve.point_at(range.second);
+        const Point mid = curve.point_at(0.5 * (range.first + range.second));
+        const bool start_apex = p0.distance(Point(2.0, 0.0, 0.0)) < 1e-5;
+        const bool end_apex = p1.distance(Point(2.0, 0.0, 0.0)) < 1e-5;
+
+        if ((!start_apex && !end_apex) || !(mid[2] > 0.1))
+            continue;
+
+        std::vector<Point> through;
+
+        for (int k = 0; k <= 128; ++k)
+            through.push_back(curve.point_at(range.first + (range.second - range.first) * k / 128));
+
+        NurbsCurve fitted = NurbsCurve::create_interpolated(through, CurveNurbsKnotStyle::Uniform);
+        int at = fitted.cv_count() - 2;
+
+        if (start_apex)
+            at = 1;
+
+        fitted.set_cv(at, fitted.get_cv(at) + Vector(bulge, 0.0, 0.0));
+        const std::pair<double, double> dom = fitted.domain();
+        edge.curve_3d_index = loose.add_curve_3d(Curve(fitted));
+        edge.range = {dom.first, dom.second};
+        edge.tolerance = 2e-7;
+        ++count;
+    }
+
+    loose.update_tolerances();
+
+    return loose;
+}
+
+/// An end-span B-spline bulge past a tangent plane is covered by per-span edge deviation.
+MINI_TEST("BRep BOP", "Tangent Cylinders With End-Span Saddle Bulge Against Tangent Plane") {
+    const BRep cyl_z = BRep::create_cylinder(2.0, 5.0);
+    const BRep cyl_y = BRep::create_cylinder(1.0, 8.0).transformed(
+        Xform::translation(1.0, 4.0, 0.0) * Xform::rotation_x(90.0, true)
+    );
+    const BRep tight_base = bop::apply(cyl_z, cyl_y, bop::Operation::Intersection);
+    int bulged = 0;
+    const BRep loose_base = end_bulged_viviani(tight_base, 1.5e-5, bulged);
+
+    MINI_CHECK(bulged == 2);
+
+    const BRep wall_base = BRep::create_box(1.5, 6.0, 6.0).transformed(
+        Xform::translation(1.25, 0.0, 1.5)
+    );
+    const std::array<bop::Operation, 5> ops = {
+        bop::Operation::Intersection,
+        bop::Operation::Union,
+        bop::Operation::Difference,
+        bop::Operation::ReverseDifference,
+        bop::Operation::Xor
+    };
+
+    for (double scale : {0.5, 1.0, 4.0})
+        for (int angle : {0, 35}) {
+            const Xform pose = Xform::translation(2.0 * scale, -1.5 * scale, 0.8 * scale) *
+                Xform::rotation_z(angle, true) *
+                Xform::scale_xyz(scale, scale, scale);
+            const BRep tight = tight_base.transformed(pose);
+            const BRep loose = loose_base.transformed(pose);
+            const BRep wall = wall_base.transformed(pose);
+
+            for (bop::Operation op : ops) {
+                bop::Report report;
+                const BRep res = bop::apply(
+                    loose,
+                    wall,
+                    op,
+                    1e-7 * scale,
+                    &report
+                );
+                const double ref = bop::apply(tight, wall, op).volume_exact(1e-7 * scale);
+
+                MINI_CHECK(report.solid);
+                MINI_CHECK(report.failure.empty());
+                MINI_CHECK(brep_check::check(res).valid());
+                MINI_CHECK(std::abs(res.volume_exact(1e-7 * scale) - ref) < 1e-3 * ref);
+            }
+        }
+}
