@@ -120,6 +120,11 @@ the last bit of a volume then decides which one a driver takes: ours and OCCT's 
 integrator moves ours. `score_drv.cpp` refuses such a file unless the spec names the copy (`step=<path>#<i>`); name
 the one whose booleans give the reference volumes.
 
+An operand's volume can differ from OCCT's with the same solid read. Where faces stand off their edges (a loose
+file), ours is the volume of the faces closed onto their edges (6b945b3) and does not move with the part; OCCT's
+GProp is of the faces alone and moves with the origin. Our closure error bounds the difference. `judge.py` lists
+these parts in `operand_volumes.tsv`, and with `--prev` the parts whose measured volume moved (`operands_moved.tsv`).
+
 Tools in `tests/validation/debug/` (compile the `.cpp` like `score/link.sh` does `score_drv.cpp`, into `$TOOLS`):
 
 | file | does |
