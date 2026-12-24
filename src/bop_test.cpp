@@ -10192,3 +10192,67 @@ MINI_TEST("BRep BOP", "Freeform Walls Between Loose Rims A Hair Apart") {
                 ));
     }
 }
+
+/// Build a round arm along z with a countersunk bore along x that opens in its skin.
+static BRep countersunk_arm() {
+
+    const Point axis(0, 0, 0);
+    const Point bore(0, 1.25, 0);
+    const Point sink(13.75, 1.25, 0);
+    const Point rim(15, 5, 0);
+    const Point end(15, 0, 0);
+    const BRep half = brep_sweep::face({
+        Curve::line(axis, bore),
+        Curve::line(bore, sink),
+        Curve::line(sink, rim),
+        Curve::line(rim, end),
+        Curve::line(end, axis)
+    });
+    const BRep tool = brep_sweep::revolve(
+        half,
+        axis,
+        Vector(1, 0, 0),
+        2 * std::numbers::pi
+    );
+    const BRep bar = BRep::create_cylinder(14, 18).transformed(Xform::translation(0, 0, -9));
+
+    return bop::apply(bar, tool, bop::Operation::Difference);
+}
+
+/// A vertex too well placed to grow still reaches the section that passes beside it.
+MINI_TEST("BRep BOP", "Countersunk Arm Turned About Its Bore Against Itself") {
+    const BRep arm = countersunk_arm();
+    const BRep turned = arm.transformed(Xform::rotation_x(5, true));
+    const double whole = arm.volume_exact(1e-9);
+
+    for (const Xform& pose : tumbled_poses()) {
+        const BRep a = arm.transformed(pose);
+        const BRep b = turned.transformed(pose);
+        std::array<double, 4> volumes{};
+        const std::array<bop::Operation, 4> operations = {
+            bop::Operation::Union,
+            bop::Operation::Intersection,
+            bop::Operation::Difference,
+            bop::Operation::Xor
+        };
+
+        for (size_t k = 0; k < operations.size(); ++k) {
+            bop::Report report;
+            const BRep result = bop::apply(
+                a,
+                b,
+                operations[k],
+                1e-7,
+                &report
+            );
+
+            MINI_CHECK(report.failure.empty());
+            MINI_CHECK(report.solid);
+            volumes[k] = held_volume(result, 1e-9);
+        }
+
+        MINI_CHECK(std::abs(volumes[0] + volumes[1] - 2 * whole) < 1e-6 * whole);
+        MINI_CHECK(std::abs(volumes[1] + volumes[2] - whole) < 1e-6 * whole);
+        MINI_CHECK(std::abs(volumes[0] - volumes[1] - volumes[3]) < 1e-6 * whole);
+    }
+}

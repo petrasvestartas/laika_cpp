@@ -2215,12 +2215,13 @@ struct Meet {
         if (near.distance <= near.held && ds.vertices[ds.real(v)].operand < 0)
             filler.extents.push_back({e, fid, v, reach, 3});
 
-        if (near.distance < near.limit && meets()) {
+        const bool refused = near.distance > near.held && on_both(v, confusion);
+
+        if (near.distance < near.limit && meets() && !refused) {
             if (made_by_edges(v))
                 filler.avoid_extension.push_back({ds.real(v), near.distance > near.held});
 
-            if (!on_both(v, confusion))
-                filler.grow(v, near.distance);
+            filler.grow(v, near.distance);
         }
 
         const double off = offset_from(v, near);
