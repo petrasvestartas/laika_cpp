@@ -18,7 +18,7 @@ class BRepSurface;
 
 namespace laika_cpp {
 
-/// Geom_Surface: an elementary or swept surface in its true parameters, or a NURBS for freeform.
+/// An elementary or swept surface in its true parameters, or a NURBS for freeform.
 class Surface {
 public:
 
@@ -30,8 +30,8 @@ public:
         Cone, // O + (R + v sin a) e(u) + v cos a z.
         Sphere, // O + R cos v e(u) + R sin v z.
         Torus, // O + (R + r cos v) e(u) + r sin v z.
-        Revolution, // O + rot(u) (C(v) - O), as Geom_SurfaceOfRevolution.
-        Extrusion, // C(u) + v z, as Geom_SurfaceOfLinearExtrusion.
+        Revolution, // O + rot(u) (C(v) - O).
+        Extrusion, // C(u) + v z.
     };
 
 private:
@@ -95,7 +95,7 @@ public:
     /// Construct a freeform surface.
     Surface(const NurbsSurface& nurbs);
 
-    /// Plane through origin with normal z and u along x (gp_Ax3) over {u0, u1, v0, v1}.
+    /// Plane through origin with normal z and u along x over {u0, u1, v0, v1}.
     static Surface plane(
         const Point& origin,
         const Vector& z,
@@ -257,7 +257,7 @@ public:
     /// Unit normal Su cross Sv, defined at the poles of a sphere, zero at the apex of a cone.
     Vector normal_at(double u, double v) const;
 
-    /// Parameters of the closest point of the whole surface (ElSLib), or of a freeform domain.
+    /// Parameters of the closest point of the whole surface, or of a freeform domain.
     std::pair<double, double> closest_parameters(const xyz& point) const;
 
     /// Closest point, as closest_parameters.

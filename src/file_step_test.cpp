@@ -1849,7 +1849,7 @@ MINI_TEST("FileStep", "BRep Read Edge Split On A Seam Leaves Its Pieces Only") {
     MINI_CHECK(uses.size() == 11);
 }
 
-/// A circle 1e-4 too wide is 1e-4 cos(semi-angle) off the cone (BRepLib_ValidateEdge).
+/// A circle 1e-4 too wide is 1e-4 cos(semi-angle) off the cone.
 MINI_TEST("FileStep", "BRep Read Loose Circle On Cone Carries Its Distance") {
     const std::vector<BRep> shapes = step_read_text(
         step_fixture("loose_cone.step"),
@@ -2122,7 +2122,7 @@ MINI_TEST("FileStep", "BRep Read Geometric Curve Set As Vertices And Edges") {
     MINI_CHECK(shapes[1].m_vertices[0].point.distance(Point(1, 2, 3)) == 0.0);
 }
 
-/// Two disjoint counterclockwise loops bound a face each (ShapeFix_Face::FixSplitFace).
+/// Two disjoint counterclockwise loops bound a face each.
 MINI_TEST("FileStep", "BRep Read Face Of Two Outer Loops As Two Faces") {
     const std::vector<BRep> shapes = step_read_text(
         step_fixture("two_patches.step"),
@@ -2136,7 +2136,7 @@ MINI_TEST("FileStep", "BRep Read Face Of Two Outer Loops As Two Faces") {
         MINI_CHECK(face.wires.size() == 1);
 }
 
-/// A loop inside no other bounds a face and is no hole (ShapeFix_Face::FixOrientation).
+/// A loop inside no other bounds a face and is no hole.
 MINI_TEST("FileStep", "BRep Read Clockwise Loop Outside The Others As A Face") {
     std::string text = step_fixture("two_patches.step");
     text.replace(text.find("#68=FACE_BOUND('',#67,.T.)"), 26, "#68=FACE_BOUND('',#67,.F.)");
@@ -2163,7 +2163,7 @@ MINI_TEST("FileStep", "BRep Read Hole Drawn Outside Its Boundary As A Hole") {
         MINI_CHECK(face.wires.size() == 2);
 }
 
-/// A square and a clockwise triangle in one loop are split (ShapeFix_Face::FixLoopWire).
+/// A square and a clockwise triangle in one loop are split.
 MINI_TEST("FileStep", "BRep Read Loop Back Through Its Vertex As Two Wires") {
     const std::vector<BRep> shapes = step_read_text(
         step_fixture("keyhole_loop.step"),
@@ -2203,7 +2203,7 @@ MINI_TEST("FileStep", "BRep Read Degenerated Edge Only Where A Gap Spans No Leng
     MINI_CHECK(degenerated[1] == 0);
 }
 
-/// The apex is 0.6 off its edges' ends and still degenerates (ShapeFix_Wire::FixDegenerated).
+/// The apex is 0.6 off its edges' ends and still degenerates.
 MINI_TEST("FileStep", "BRep Read Degenerated Edge At A Pole Off Its Vertex") {
     std::string text = step_fixture("lacking_gaps.step");
     text.replace(
@@ -2280,7 +2280,7 @@ MINI_TEST("FileStep", "BRep Read Degenerated Edge At The Apex Of A Spindle Torus
     );
 }
 
-/// A face of screw_driver1.stp: BSplSLib::Resolution closes gaps of 6e-9 in uv, not 7e-6.
+/// A face of screw_driver1.stp: the resolution in uv closes gaps of 6e-9 in uv, not 7e-6.
 MINI_TEST("FileStep", "BRep Read Degenerated Edges Where The Surface's Resolution Opens A Gap") {
     const std::vector<BRep> shapes = step_read_text(
         step_fixture("collapsed_corners.step"),
@@ -2301,7 +2301,7 @@ MINI_TEST("FileStep", "BRep Read Degenerated Edges Where The Surface's Resolutio
     MINI_CHECK(std::abs(z[1] - 101.93) < 0.01);
 }
 
-/// A face of 00290572_chamfer_12: its pcurves are cut nearest the ends (ShapeFix_EdgeProjAux).
+/// A face of 00290572_chamfer_12: its pcurves are cut nearest the ends.
 MINI_TEST("FileStep", "BRep Read File Pcurves Cut At The Ends Of Their Curves") {
     const std::vector<BRep> shapes = step_read_text(
         step_fixture("collapsed_chamfer.step"),
@@ -2800,7 +2800,7 @@ MINI_TEST("FileStep", "BRep Read Circles Whose Curves Run A Period From Their Pc
             MINI_CHECK(e.tolerance < 1e-6);
 }
 
-/// A cubic crosses itself; its loop is cut out (ShapeFix_Wire::FixSelfIntersectingEdge).
+/// A cubic crosses itself; its loop is cut out.
 MINI_TEST("FileStep", "BRep Read Loop Of A Plane Edge Cut Out") {
     const std::vector<BRep> shapes = step_read_text(
         step_fixture("looped_edge.step"),
@@ -4350,7 +4350,7 @@ MINI_TEST("FileStep", "BRep Read Two Half Cones Whose Apex Vertex Lies Beside Th
     );
 }
 
-/// Each side meets the circle of radius 0.002 over a gap in u (ShapeFix_Wire::FixDegenerated).
+/// Each side meets the circle of radius 0.002 over a gap in u.
 MINI_TEST("FileStep", "BRep Read Degenerated Edges Across A Whole Turn Where A Revolved Face Ends At A Small Circle") {
     const std::vector<BRep> read = step_read_text(
         "ISO-10303-21;\n"
@@ -4435,7 +4435,7 @@ MINI_TEST("FileStep", "BRep Read Degenerated Edges Across A Whole Turn Where A R
     );
 }
 
-/// The crossing is the first vertex's (ShapeAnalysis_Wire::CheckIntersectingEdges).
+/// The crossing is the first vertex's.
 MINI_TEST("FileStep", "BRep Read A Lune Whose Curves Cross Beside One Vertex Keeps The Gap At The Other") {
     const std::vector<BRep> read = step_read_text(
         "ISO-10303-21;\n"
@@ -4590,7 +4590,7 @@ MINI_TEST("FileStep", "BRep Read Freeform Edge Keeps Its Tolerance On Analytic F
     MINI_CHECK(max_tol < 8e-6);
 }
 
-/// OCCT 8.0.2 FixIntersectingEdges raises the circle to 7.999976e-6 and keeps the lines.
+/// OCCT 8.0.2 raises the circle to 7.999976e-6 and keeps the lines.
 MINI_TEST("FileStep", "BRep Read A Line And A Circle Meeting At Their Vertex And Crossing Beside It Raise The Circle") {
     const std::vector<BRep> shapes = step_read_text(
         "ISO-10303-21;\n"
@@ -5180,7 +5180,7 @@ MINI_TEST("FileStep", "BRep Write Starts A Loop Where Its Surface Folds") {
     MINI_CHECK(step_loop_start(text) == "(4.,4.,0.))");
 }
 
-/// ShapeFix_Face::FixOrientation: a thin ring hole keeps its turn despite uneven knot density.
+/// A thin ring hole keeps its turn despite uneven knot density.
 MINI_TEST("FileStep", "BRep Read Thin Ring Hole Keeps Its Turn") {
     const std::string text = step_fixture("ring_hole.step");
     const std::vector<BRep> shapes = step_read_text(text, "ring_hole.step");

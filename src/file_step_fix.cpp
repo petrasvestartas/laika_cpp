@@ -5829,7 +5829,7 @@ static Point project_same_param_uv(
     return Point(u, v, 0.0);
 }
 
-/// Enforce OCCT same-parameter edge and vertex tolerances after face assembly.
+/// Raise edge and vertex tolerances to cover curve and pcurve at the same parameter after face assembly.
 void BRepBuilder::same_parameter(
     const std::vector<int>& bound_refs,
     int surface_ref,

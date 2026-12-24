@@ -18,7 +18,7 @@ class BRepCurve;
 
 namespace laika_cpp {
 
-/// Geom_Curve: a line or conic kept as such in its true parameter, or a NURBS curve for freeform.
+/// A line or conic kept as such in its true parameter, or a NURBS curve for freeform.
 class Curve {
 public:
 
@@ -28,8 +28,8 @@ public:
         Line, // Parameter is length.
         Circle, // Parameter is the angle from x toward y.
         Ellipse, // Parameter is the angle from x toward y.
-        Parabola, // Parameter is the length along y, as in ElCLib.
-        Hyperbola, // Parameter is that of cosh and sinh, as in ElCLib.
+        Parabola, // Parameter is the length along y.
+        Hyperbola, // Parameter is that of cosh and sinh.
     };
 
 private:
@@ -271,7 +271,7 @@ public:
     static Curve from_proto(const laika_proto::BRepCurve& proto);
 };
 
-/// Geom2d_Curve, a pcurve: a Curve in the plane (u, v, 0) of a surface's true parameters.
+/// A pcurve: a Curve in the plane (u, v, 0) of a surface's true parameters.
 class Curve2d : public Curve {
 public:
 

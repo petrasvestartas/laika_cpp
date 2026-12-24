@@ -3125,7 +3125,7 @@ void reach_pcurve(
     reach[1] = std::max(reach[1], off_end);
 }
 
-/// UpdateTolerances on the ranges of edges and pcurves, so shared curves stay shared.
+/// Raise tolerances over the ranges of edges and pcurves, so shared curves stay shared.
 void grow_tolerances(BRep& b) {
     for (int i = 0; i < b.edge_count(); ++i) {
         BRepEdge& e = b.m_edges[i];

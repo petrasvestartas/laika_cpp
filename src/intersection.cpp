@@ -6627,7 +6627,7 @@ static bool plane_cone_hyperbola(const PlaneConeFrame& f, NurbsCurve& c3) {
     return false;
 }
 
-/// Exact plane-cone hyperbola or parabola arc (IntAna_QuadQuadGeo.cxx:752-953 port).
+/// Exact plane-cone hyperbola or parabola arc.
 static bool build_exact_plane_cone_open(
     const std::array<double, 3>& o,
     const std::array<double, 3>& nu,

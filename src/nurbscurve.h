@@ -109,7 +109,7 @@ public:
         const Vector& end_derivative
     );
 
-    /// Construct from poles, weights, distinct knots and multiplicities (OCCT convention).
+    /// Construct from poles, weights, distinct knots and their multiplicities.
     static NurbsCurve create_from_parameters(
         const std::vector<Point>& points,
         const std::vector<double>& weights,

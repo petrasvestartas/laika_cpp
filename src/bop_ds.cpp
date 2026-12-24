@@ -1558,7 +1558,7 @@ NurbsCurve project_affine_nurbs(
     return uv;
 }
 
-/// Return canonical X axis orthogonal to direction d matching OCCT DirToAx2.
+/// Return a unit X axis orthogonal to direction d, with the smallest component of d dropped.
 Vector canonical_axis(const Vector& d) {
     const double x = d[0];
     const double y = d[1];

@@ -778,7 +778,7 @@ MINI_TEST("Intersection Analytic", "Coaxial") {
     MINI_CHECK(kinds(rim, {Curve::Kind::Circle}) && rim.curves[0].tangent);
 }
 
-/// Two circles once their chord half-width exceeds the tolerance, as in IntAna_QuadQuadGeo.
+/// Two circles once their chord half-width exceeds the tolerance.
 MINI_TEST("Intersection Analytic", "Grazing Coaxial Meridians") {
     const Surface torus = surface(
         Surface::Kind::Torus,

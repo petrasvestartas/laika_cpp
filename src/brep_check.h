@@ -6,12 +6,12 @@
 
 namespace laika_cpp::brep_check {
 
-/// BRepCheck_Status, named for what was measured
+/// What a check found, named for what was measured
 enum class Status {
     BadReference, // An index out of its table, a non-finite point or tolerance, an invalid surface or curve.
     VertexOffEdge, // A vertex farther from the end of an incident edge curve or lifted pcurve than its tolerance.
     EdgeOffPCurve, // The edge curve and a pcurve lifted onto its surface apart by more than the edge tolerance.
-    SameParameter, // The lifted pcurve on the edge curve, but apart from it at the same parameter (BRepCheck_InvalidSameParameterFlag).
+    SameParameter, // The lifted pcurve on the edge curve, but apart from it at the same parameter.
     BadRange, // An edge or pcurve range empty or reversed.
     PCurveSelfIntersect, // A pcurve crossing itself in uv.
     LoopSelfIntersect, // Two edges of one wire crossing in uv.
@@ -20,7 +20,7 @@ enum class Status {
     WireOpenUV, // Consecutive pcurves of a wire apart in uv even modulo the periods, or by a period on a face with a seam.
     LoopOrientation, // The outer wire clockwise in uv.
     SeamBoundary, // An edge with one pcurve on a surface used on both sides by a face of it: a boundary on its own seam that is no seam pair.
-    ToleranceOutOfProportion, // An edge tolerance above a fraction of the edge's size (a degenerated edge has none) and above a multiple of the median, or above a multiple of the reference; a vertex may cover its edges, as BRepCheck lets it.
+    ToleranceOutOfProportion, // An edge tolerance above a fraction of the edge's size (a degenerated edge has none) and above a multiple of the median, or above a multiple of the reference; a vertex may cover its edges.
     EdgeUses, // A closed shell's edge used an odd number of times, or any shell's edge more than twice and not as often one way as the other.
     ShellOpen, // A shell of a solid with free edges.
     ShellNotOrientable, // A shell edge used an even number of times, not as often one way as the other.
@@ -42,8 +42,8 @@ struct Issue {
 
 struct Options {
     int samples = 16; // Segments per edge and pcurve.
-    int control = 22; // Segments between the points where an edge is held against its pcurves (BRepCheck_Edge: 23 control points).
-    double min_tolerance = 1e-7; // Added to every tolerance (Precision::Confusion).
+    int control = 22; // Segments between the points where an edge is held against its pcurves (23 control points).
+    double min_tolerance = 1e-7; // Added to every tolerance.
     double size_fraction = 0.5; // A tolerance above this fraction of its entity's size...
     double median_factor = 1000.0; // ...and above this multiple of the BRep's median tolerance is out of proportion.
     double reference_tolerance = 0.0; // Where the BRep came from parts this loose (a boolean's operands), an edge tolerance...
@@ -66,13 +66,13 @@ struct Report {
 /// Name of a status, as in the summary.
 std::string name(Status status);
 
-/// BRepLib_ValidateEdge: the largest distance between an edge's 3D curve and its pcurves lifted onto their surfaces at the same parameter, at its 23 control points as check samples it; 0 for a degenerated edge
+/// The largest distance between an edge's 3D curve and its pcurves lifted onto their surfaces at the same parameter, at its 23 control points as check samples it; 0 for a degenerated edge
 double deviation(const BRep& brep, int edge, int samples = Options{}.control);
 
 /// Whether two pcurve pieces cross, and where: their chords, sixteen each, and under two that cross sixteen again, eight times over; a crossing still where 256 such looks did not settle it. Curves that only run close have chords that cross
 bool crossing(const Curve2d& p, double p0, double p1, const Curve2d& q, double q0, double q1, Point& at);
 
-/// BRepCheck_Analyzer: every vertex, edge, wire, face, shell and solid measured natively on its Surface, Curve and Curve2d, without meshing
+/// Every vertex, edge, wire, face, shell and solid measured natively on its Surface, Curve and Curve2d, without meshing
 Report check(const BRep& brep, const Options& options = {});
 
 /// Fast Green's-theorem solid volume over face pcurves, or NaN where a face is doubly periodic or lacks complete pcurves; gross is raised by the size of each face's share

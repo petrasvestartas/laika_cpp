@@ -1082,7 +1082,7 @@ public:
     /// Parse and append STEP ADVANCED_FACE or FACE_SURFACE entity face_id.
     void add_face(int face_id);
 
-    /// Enforce OCCT same-parameter edge and vertex tolerances after face assembly.
+    /// Raise edge and vertex tolerances to cover curve and pcurve at the same parameter after face assembly.
     void same_parameter(
         const std::vector<int>& bound_refs,
         int surface_ref,

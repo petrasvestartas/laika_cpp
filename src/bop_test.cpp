@@ -1289,7 +1289,7 @@ MINI_TEST("BRep BOP", "Boxes Sharing An Edge") {
     MINI_CHECK(std::abs(both.volume_exact() - 2.0) < 1e-9);
 }
 
-/// BRepLib::BoundingVertex: the larger ball where it holds the other, else one round both.
+/// The larger ball where it holds the other, else one round both.
 MINI_TEST("BRep BOP", "Fused Vertices") {
     bop::DS ds;
     const int wide = ds.add_vertex(Point(0, 0, 0), 1.0);
@@ -1408,7 +1408,7 @@ MINI_TEST("BRep BOP", "Arc Through The End Of An Edge It Touches") {
     );
 }
 
-/// BRepLib::UpdateTolerances: an edge that ends off a loose vertex widens that vertex alone.
+/// An edge that ends off a loose vertex widens that vertex alone.
 MINI_TEST("BRep BOP", "Loose Vertex At One End") {
     BRep a = BRep::create_box(2, 2, 2);
     const Point corner = a.m_vertices[0].point;
@@ -1755,7 +1755,7 @@ MINI_TEST("BRep BOP", "Section Starting In A Crease") {
     MINI_CHECK(sections == 1);
 }
 
-/// IntTools_CommonPrt::Range1: a seam that touches a face makes a vertex of a short reach.
+/// A seam that touches a face makes a vertex of a short reach.
 MINI_TEST("BRep BOP", "Edge Touching A Face") {
     const BRep a = BRep::create_cylinder(5, 30).transformed(
         Xform::frame_to_world(
@@ -1864,7 +1864,7 @@ MINI_TEST("BRep BOP", "Closed Section Through A Pole") {
     MINI_CHECK(std::abs(ring.volume_exact() - 256.0 * Tolerance::PI / 3.0) < 1e-5);
 }
 
-/// BOPTools_Set: two halves of a ball share a quarter whatever their degenerated edges.
+/// Two halves of a ball share a quarter whatever their degenerated edges.
 MINI_TEST("BRep BOP", "Same Domain Faces With Poles") {
     const BRep ball = BRep::create_sphere(5);
     const BRep top = bop::apply(
@@ -1901,7 +1901,7 @@ MINI_TEST("BRep BOP", "Same Domain Faces With Poles") {
     MINI_CHECK(std::abs(sum.volume_exact() - 125.0 * Tolerance::PI) < 1e-5);
 }
 
-/// IntTools_EdgeEdge::FindBestSolution: rims at 0.02 rad have a vertex where they cross.
+/// Rims at 0.02 rad have a vertex where they cross.
 MINI_TEST("BRep BOP", "Circles Crossing At A Shallow Angle") {
     const double r = 0.00075;
     const double h = 0.0015;
@@ -1941,7 +1941,7 @@ MINI_TEST("BRep BOP", "Circles Crossing At A Shallow Angle") {
     MINI_CHECK(std::abs(common.volume_exact() - h * lens) < 1e-6 * h * lens);
 }
 
-/// IntTools_EdgeFace::MakeType: a common part that stops short of the edge is a vertex.
+/// A common part that stops short of the edge is a vertex.
 MINI_TEST("BRep BOP", "Edge Crossing A Face At A Millionth") {
     const BRep box = moved(
         BRep::create_box(10, 10, 10),
@@ -2291,7 +2291,7 @@ MINI_TEST("BRep BOP", "Section Crossing Itself Where The Surfaces Touch") {
     MINI_CHECK(std::abs(common + sum - ring.volume_exact() - ball.volume_exact()) < 1e-5);
 }
 
-/// IntTools_EdgeFace: the nearest approach of a rim finds a touch of fourth order.
+/// The nearest approach of a rim finds a touch of fourth order.
 MINI_TEST("BRep BOP", "Rim Touching A Face") {
     const BRep a = moved(
         BRep::create_cylinder(5, 10),
@@ -2764,7 +2764,7 @@ MINI_TEST("BRep BOP", "Same Domain Faces Within Their Edges' Tolerances") {
     }
 }
 
-/// IntTools_EdgeEdge::IsCoincident: blocks of two rims between the same vertices are common.
+/// Blocks of two rims between the same vertices are common.
 MINI_TEST("BRep BOP", "Blocks Between The Same Vertices") {
     BRep a = BRep::create_cylinder(1, 2);
 
@@ -2847,7 +2847,7 @@ static BRep halved_drum() {
     return drum;
 }
 
-/// PutBoundPaveOnCurve: a section that ends on a loose bound of one face has a vertex there.
+/// A section that ends on a loose bound of one face has a vertex there.
 MINI_TEST("BRep BOP", "Ellipse Ending On The Bound Of One Face") {
     const BRep a = halved_drum();
     const Xform tilt = Xform::translation(0, 0, 25) * Xform::rotation_x(30, true) *
@@ -2923,7 +2923,7 @@ static BRep leaning_slab(double lean) {
     return brep_sweep::extrude(brep_sweep::face(outline), Vector(60, 0, 0));
 }
 
-/// PutBoundPaveOnCurve: the end of an ellipse where the two faces touch is no vertex.
+/// The end of an ellipse where the two faces touch is no vertex.
 MINI_TEST("BRep BOP", "Top Of A Turned Slab Touching The Rounded Side Of The Other") {
     const Xform turn = Xform::translation(30, 37, 0) * Xform::rotation_z(5, true) *
         Xform::translation(-30, -37, 0);
@@ -2974,7 +2974,7 @@ MINI_TEST("BRep BOP", "Top Of A Turned Slab Touching The Rounded Side Of The Oth
     }
 }
 
-/// IntTools_EdgeFace: a seam half on a face has vertices at the rims alone.
+/// A seam half on a face has vertices at the rims alone.
 MINI_TEST("BRep BOP", "Edge Lying On A Face Over A Part") {
     const BRep a = BRep::create_cylinder(1, 2).as_nurbs(false);
     const BRep b = a.transformed(Xform::translation(0, 0, 1) * Xform::rotation_z(30, true));
@@ -3062,7 +3062,7 @@ MINI_TEST("BRep BOP", "Touch Beside A Pave Outside The Face") {
     MINI_CHECK(report.failure.empty());
 }
 
-/// IntTools_EdgeFace::MakeType: a long run within tolerance from the rim is one touch.
+/// A long run within tolerance from the rim is one touch.
 MINI_TEST("BRep BOP", "Grazing Run Absorbed By Rim Pave") {
     const BRep base = moved(
         BRep::create_box(10, 10, 2),
@@ -3105,7 +3105,7 @@ MINI_TEST("BRep BOP", "Grazing Run Absorbed By Rim Pave") {
     MINI_CHECK(report.failure.empty());
 }
 
-/// IntTools_Context::IsVertexOnLine: a loose seam's crossing is put on the section beside it.
+/// A loose seam's crossing is put on the section beside it.
 MINI_TEST("BRep BOP", "Loose Seam Pave Put On Analytic Section") {
     BRep cyl = BRep::create_cylinder(5, 6);
 
@@ -3345,7 +3345,7 @@ MINI_TEST("BRep BOP", "Shallow Rim Crossing Near Loose Face Boundary") {
     }
 }
 
-/// IntTools_EdgeEdge: skew loose edges cross at vertices, aligned ones form common blocks.
+/// Skew loose edges cross at vertices, aligned ones form common blocks.
 MINI_TEST("BRep BOP", "ComputeLineLine Skew Loose Boxes And IsCoincident") {
     const BRep a = loosened(BRep::create_box(0.16, 0.16, 0.16), 5e-4);
     const BRep b = a.transformed(Xform::translation(0.0, 0.0, 2e-4) * Xform::rotation_z(1.5, true));
@@ -3504,7 +3504,7 @@ MINI_TEST("BRep BOP", "PostTreatFF Crossing Sections And TreatVerticesEE") {
     MINI_CHECK(sliced.is_solid());
 }
 
-/// IntTools_EdgeFace: a line in and out of a cylinder 0.03 apart makes a vertex at each crossing.
+/// A line in and out of a cylinder 0.03 apart makes a vertex at each crossing.
 MINI_TEST("BRep BOP", "Edge Crossing A Cylinder Twice At A Shallow Angle") {
     const double d = 0.9999;
     const double half = std::acos(d);
@@ -3530,7 +3530,7 @@ MINI_TEST("BRep BOP", "Edge Crossing A Cylinder Twice At A Shallow Angle") {
     MINI_CHECK(std::abs(common.volume_exact() - (half - d * std::sin(half))) < 1e-9);
 }
 
-/// IntTools_EdgeFace: every root of a line with a cylinder is a vertex, whatever the angle.
+/// Every root of a line with a cylinder is a vertex, whatever the angle.
 MINI_TEST("BRep BOP", "Corner Edge Dipping Into A Cylinder") {
     const BRep a = BRep::create_cylinder(1, 4);
     const BRep b = BRep::create_box(2, 2, 12).transformed(
@@ -3662,7 +3662,7 @@ MINI_TEST("BRep BOP", "Same Domain Strip Between Two Seams In Another Turn") {
     }
 }
 
-/// ShapeFix_Face::FixOrientation: a hole lies in the turn of its outer loop.
+/// A hole lies in the turn of its outer loop.
 MINI_TEST("BRep BOP", "Hole A Turn Away From Its Face") {
     const BRep tube = bop::apply(
         BRep::create_cylinder(2, 4),
@@ -3737,7 +3737,7 @@ static bool has_near(const BRep& b, const Point& p) {
     return false;
 }
 
-/// IntAna_QuadQuadGeo: a sphere touches a plane in a vertex, one 1e-8 off it in none.
+/// A sphere touches a plane in a vertex, one 1e-8 off it in none.
 MINI_TEST("BRep BOP", "Tangent Sphere Internal Vertices") {
     const BRep box = BRep::create_box(12, 12, 12);
     const BRep sph = moved(
@@ -4584,7 +4584,7 @@ MINI_TEST("BRep BOP", "FindSolutions Box Reach And UpdatePaveBlocks") {
     );
 }
 
-/// PutBoundPaveOnCurve: a walked loop keeps its start where the face has it, as in OCCT 8.0.1.
+/// A walked loop keeps its start where the face has it.
 MINI_TEST("BRep BOP", "Walked Section Keeps Its Start Beside A Seam") {
     const BRep block = BRep::create_box(4, 4, 2).as_nurbs(false);
     const BRep round = moved(
@@ -6346,7 +6346,7 @@ MINI_TEST("BRep BOP", "Projected Pcurve Entering A Loose Apex") {
     MINI_CHECK(cones == 1);
 }
 
-/// ProjLib_Sphere: a circle 4e-9 beside the pole keeps its angle there and cuts the quarter.
+/// A circle 4e-9 beside the pole keeps its angle there and cuts the quarter.
 MINI_TEST("BRep BOP", "Quarter Ball Turned Beside Its Axis") {
     const BRep ball = quarter_ball(1.5);
 
@@ -6669,7 +6669,7 @@ MINI_TEST("BRep BOP", "An Operand Inside Out Is The Body It Bounds") {
     }
 }
 
-/// IntTools_EdgeFace::MakeType: an edge within tolerance for a part of its length touches once.
+/// An edge within tolerance for a part of its length touches once.
 MINI_TEST("BRep BOP", "Narrow Bar Touches A Pipe From Inside") {
     BRep round = BRep::create_cylinder(2.29, 10);
     BRep pipe = BRep::create_cylinder(2.4, 20);
@@ -8229,7 +8229,7 @@ MINI_TEST("BRep BOP", "Round Body Turned In Itself") {
     }
 }
 
-/// BRepTopAdaptor_FClass2d samples every edge of a wire up to its last point.
+/// Every edge of a wire is sampled up to its last point.
 MINI_TEST("BRep BOP", "A Pcurve Beside The Next Keeps Its End") {
     BRep box = BRep::create_box(1, 1, 1);
     const BRepRef use = box.wire_edges(box.m_faces[0].wires[0])[0];
@@ -8273,7 +8273,7 @@ MINI_TEST("BRep BOP", "A Pcurve Beside The Next Keeps Its End") {
     MINI_CHECK(region.state(late + out * (2 * d)) == -1);
 }
 
-/// BOPAlgo_Builder keeps an uncut face over a bow tie as one face.
+/// An uncut face over a bow tie stays one face.
 MINI_TEST("BRep BOP", "A Face That Runs Through Its Own Vertex Twice") {
     const Point o(0, 0, 0);
     const Point p(2, -1, 0);
@@ -8662,7 +8662,7 @@ MINI_TEST("BRep BOP", "Edge Face Growth Keeps Pre-EF Vertex Limit") {
     MINI_CHECK(std::abs(max_ab - max_ba) < 1e-12);
 }
 
-/// BRepLib::FindValidRange: a piece uncovered only near its tight end is an edge.
+/// A piece uncovered only near its tight end is an edge.
 MINI_TEST("BRep BOP", "Section Valid Range Between Asymmetric Vertex Spheres") {
     BRep a = BRep::create_box(1.0, 1.0, 0.1).transformed(Xform::translation(0.5, 0.0, 0.05));
     BRep b = BRep::create_box(1.0, 1.0, 0.1).transformed(Xform::translation(0.0, 0.5, 0.05));
@@ -8731,7 +8731,7 @@ static BRep bulged_barrel() {
     return barrel;
 }
 
-/// PutBoundPaveOnCurve: sections stop at a freeform side's natural bounds and at a loose bound.
+/// Sections stop at a freeform side's natural bounds and at a loose bound.
 MINI_TEST("BRep BOP", "Bound Pave On Natural Freeform Rim And Quadric Quartic") {
     const BRep barrel = bulged_barrel();
 
@@ -8803,7 +8803,7 @@ MINI_TEST("BRep BOP", "Bound Pave On Natural Freeform Rim And Quadric Quartic") 
     }
 }
 
-/// IntTools_EdgeFace::IsCoincident: a circular B-spline edge keeps the wider B-spline limit.
+/// A circular B-spline edge keeps the wider B-spline limit.
 MINI_TEST("BRep BOP", "ForceInterfEF Coincident BSpline Arc On Face") {
     const Xform tilt = Xform::rotation_x(10, true);
     const BRep base = BRep::create_box(10, 10, 4).transformed(tilt * Xform::translation(0, 0, -2));
@@ -9337,7 +9337,7 @@ static BRep shouldered(double start) {
     return brep_sweep::extrude(brep_sweep::face(outline), Vector(0, 6, 0));
 }
 
-/// IntTools_CommonPrt: an arc that grazes a plane from its start does not cross it farther on.
+/// An arc that grazes a plane from its start does not cross it farther on.
 MINI_TEST("BRep BOP", "Common Part Of A Grazing Arc Ends At The Arc's Own End") {
     const BRep plate = shouldered(1e-17);
     const BRep other = turned_at(plate, 6, 3);

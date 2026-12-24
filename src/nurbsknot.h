@@ -22,7 +22,7 @@ enum class CurveNurbsKnotStyle {
 /// End-tangent estimate for cubic curve interpolation.
 enum class CurveInterpStyle {
     Rhino = 0, // Bessel end tangents matching Rhino.
-    Occt = 1   // Cubic Lagrange end tangents matching OCCT.
+    Occt = 1   // End tangents of the cubic Lagrange polynomial through the end points.
 };
 
 namespace nurbsknot {

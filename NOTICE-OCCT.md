@@ -21,3 +21,7 @@ Copyright (c) 1999-2026 OPEN CASCADE SAS. Licensed under the GNU Lesser General 
 - src/brep_draft.h, src/brep_draft.cpp: BRepOffsetAPI_DraftAngle
 - src/brep_tweak.h, src/brep_tweak.cpp: BRepTools_Modifier, Draft_Modification, BRepOffset_MakeOffset
 - src/brep_sweep.h, src/brep_sweep.cpp: BRepPrimAPI_MakePrism, BRepPrimAPI_MakeRevol, BRepOffsetAPI_ThruSections, BRepOffsetAPI_MakePipe
+- src/intersection.cpp (build_exact_plane_cone_open: the exact hyperbola or parabola arc of a plane and a cone): IntAna_QuadQuadGeo
+- src/bop_ds.cpp (canonical_axis), src/file_step.cpp (default_ref_direction): gp_Ax2 (the default X direction of an axis)
+- src/bop_ds.cpp (DS::merge: one ball round fused vertices): BRepLib::BoundingVertex
+- src/brep.cpp (update_tolerances), src/bop.cpp (grow_tolerances): BRepLib::UpdateTolerances

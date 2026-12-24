@@ -1197,7 +1197,7 @@ Vector StepReader::get_direction(int id) {
     return v;
 }
 
-/// Choose OCCT gp_Ax2 default reference X direction orthogonal to normal az_vec.
+/// Choose the default X direction orthogonal to normal az_vec: its smallest component dropped, the other two swapped.
 static Vector default_ref_direction(const Vector& az_vec) {
     const double x = az_vec[0];
     const double y = az_vec[1];

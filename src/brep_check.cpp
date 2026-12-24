@@ -65,7 +65,7 @@ struct Checker {
         report.issues.push_back({status, entity, index, value, message});
     }
 
-    // A tolerance with the precision of the geometry added, as BRepLib_ValidateEdge does.
+    // A tolerance with the precision of the geometry added.
     double tol(double tolerance) const {
         return tolerance + o.min_tolerance;
     }
@@ -397,7 +397,7 @@ struct Checker {
         return true;
     }
 
-    // Pcurves of a face crossing in uv away from the tolerance of their vertices and edges, doubled for the chords (BRepCheck_Wire::SelfIntersect).
+    // Pcurves of a face crossing in uv away from the tolerance of their vertices and edges, doubled for the chords.
     void crossings(int f, const Surface& surface, const std::vector<Use>& uses, const std::array<double, 4>& box) {
         struct Segment {
             UV a, b;
