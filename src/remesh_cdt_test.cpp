@@ -3,6 +3,7 @@
 #include "point.h"
 #include "polyline.h"
 #include "remesh_cdt.h"
+#include "tolerance.h"
 #include "vector.h"
 #include <algorithm>
 #include <array>
@@ -536,6 +537,59 @@ MINI_TEST("RemeshCDT", "Plate Four Holes") {
     );
 
     MINI_CHECK(mesh.is_valid());
+}
+
+/// Area of `tris` over `points`, holes appended after the border.
+double triangles_area(
+    const std::vector<std::pair<double, double>>& points,
+    const std::vector<std::array<int, 3>>& tris
+) {
+    double area = 0;
+    for (const std::array<int, 3>& t : tris) {
+        const std::pair<double, double>& a = points[t[0]];
+        const std::pair<double, double>& b = points[t[1]];
+        const std::pair<double, double>& c = points[t[2]];
+        area += std::abs((b.first - a.first) * (c.second - a.second) - (c.first - a.first) * (b.second - a.second)) / 2;
+    }
+    return area;
+}
+
+/// The 2D point `(x, y)` turned by `angle` radians and moved by `(dx, dy)`.
+std::pair<double, double> posed(double x, double y, double angle, double dx, double dy) {
+    return {x * std::cos(angle) - y * std::sin(angle) + dx, x * std::sin(angle) + y * std::cos(angle) + dy};
+}
+
+MINI_TEST("RemeshCDT", "Parabola Sliver Keeps Its Area") {
+    // a sliver a millionth wide along a parabola a billionth high: rounded predicates read its border as collinear and
+    // drop a twentieth of its area, exact ones keep every triangle in every pose
+    for (int p = 0; p < 3; ++p) {
+        const double angle = p * .7, dx = p * 3.5, dy = -p * 2;
+        std::vector<std::pair<double, double>> border;
+        for (int i = 0; i <= 50; ++i)
+            border.push_back(posed(i, 1e-9 * i * i, angle, dx, dy));
+        for (int i = 50; i >= 0; --i)
+            border.push_back(posed(i, 1e-9 * i * i + 1e-6, angle, dx, dy));
+        MINI_CHECK(std::abs(triangles_area(border, cdt_triangulate(border, {})) / 5e-5 - 1) < 1e-3);
+    }
+}
+
+MINI_TEST("RemeshCDT", "A Ring Thinner Than The Grid Is Refused") {
+    // a ring a billionth of its radius wide falls below the exact grid's resolution: its two circles land on the same
+    // integer points and half the triangles are lost, so the triangulation is refused rather than returned wrong
+    for (int p = 0; p < 2; ++p) {
+        const double angle = p * .3, dx = p * 1e6, dy = p * 7;
+        std::vector<std::pair<double, double>> border, hole;
+        for (int i = 0; i < 200; ++i) {
+            const double a = 2 * Tolerance::PI * i / 200;
+            border.push_back(posed(std::cos(a), std::sin(a), angle, dx, dy));
+            hole.push_back(posed((1 - 1e-9) * std::cos(-a), (1 - 1e-9) * std::sin(-a), angle, dx, dy));
+        }
+        const std::vector<std::array<int, 3>> tris = cdt_triangulate(border, {hole});
+        std::vector<std::pair<double, double>> all = border;
+        all.insert(all.end(), hole.begin(), hole.end());
+        const double ring = Tolerance::PI * (1 - (1 - 1e-9) * (1 - 1e-9));
+        MINI_CHECK(tris.empty() || std::abs(triangles_area(all, tris) / ring - 1) < .01);
+    }
 }
 
 } // namespace laika_cpp
