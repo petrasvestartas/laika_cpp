@@ -847,7 +847,16 @@ struct EdgeBoundary {
     double reach = std::numeric_limits<double>::infinity();         // Vertex snap reach
     std::map<int, std::pair<Point, Point>> loose;                   // Drawn loose edge ends
     std::map<int, std::vector<std::vector<Point>>> bridges;         // Degenerated edge bridges
+    std::map<int, double> scale_cap;                                // Per-edge thin-face scale cap
 };
+
+/// Effective meshing scale for edge `ei`, tightened when `ei` bounds a thin curved face.
+double edge_scale(const EdgeBoundary& boundary, int ei, double scale) {
+    const std::map<int, double>::const_iterator it = boundary.scale_cap.find(ei);
+    if (it != boundary.scale_cap.end())
+        return std::min(scale, it->second);
+    return scale;
+}
 
 /// Orders `(parameter, point)` pairs by ascending parameter.
 bool parameter_less(const std::pair<double, Point>& a, const std::pair<double, Point>& b) {
@@ -1525,6 +1534,22 @@ bool grid_boundaries(
     return rebuild;
 }
 
+/// Returns true when `edge` bounds a non-planar face that is (re)meshed by CDT.
+bool edge_bounds_curved_cdt(
+    const BRep& b,
+    int edge,
+    const std::vector<bool>& face_direct,
+    const std::vector<bool>& rebuild_grid
+) {
+    for (const BRepRef& incident : b.edge_faces(edge)) {
+        const int fi = incident.index;
+        const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
+        if ((!face_direct[fi] || rebuild_grid[fi]) && !is_planar_patch(srf))
+            return true;
+    }
+    return false;
+}
+
 /// Refines shared grid edges incident to curved CDT faces and marks incident faces for rebuild.
 void refine_shared_boundaries(
     const BRep& b,
@@ -1539,14 +1564,8 @@ void refine_shared_boundaries(
          boundary.basis) {
         const int edge = entry.first;
         const std::vector<double>& parameters = std::get<2>(entry.second);
-        bool curved_cdt = false;
-        for (const BRepRef& incident : b.edge_faces(edge)) {
-            const int fi = incident.index;
-            const bool cdt = !face_direct[fi] || rebuild_grid[fi];
-            const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
-            curved_cdt = curved_cdt || (cdt && !is_planar_patch(srf));
-        }
-        if (!curved_cdt)
+        if (!edge_bounds_curved_cdt(b, edge, face_direct, rebuild_grid)
+            && boundary.scale_cap.count(edge) == 0)
             continue;
 
         const NurbsSurface& surface =
@@ -1567,7 +1586,7 @@ void refine_shared_boundaries(
             surface,
             curve,
             samples,
-            scale,
+            edge_scale(boundary, edge, scale),
             angle,
             chord
         );
@@ -1587,19 +1606,95 @@ void refine_shared_boundaries(
     }
 }
 
+/// Returns true when `srf` collapses to a singular point along any of its 4 boundary sides.
+bool surface_has_singular_pole(const NurbsSurface& srf) {
+    for (int side = 0; side < 4; ++side) {
+        if (srf.is_singular(side))
+            return true;
+    }
+    return false;
+}
+
+/// Deduplicates sorted parameter `vals` within `tol`.
+std::vector<double> unique_sorted_params(std::vector<double> vals, double tol) {
+    std::sort(vals.begin(), vals.end());
+    std::vector<double> out;
+    for (double x : vals) {
+        if (out.empty() || x - out.back() > tol)
+            out.push_back(x);
+    }
+    return out;
+}
+
+/// Synthesizes isotropic interior UV seeds when `grid` only subdivided one curved direction.
+void fill_ruled_grid_interior_uv(
+    const NurbsSurface& srf,
+    const std::vector<double>& us,
+    const std::vector<double>& vs,
+    std::vector<Point>& seeds
+) {
+    const std::pair<double, double> du = srf.domain(0);
+    const std::pair<double, double> dv = srf.domain(1);
+    if (us.size() > 2 && vs.size() <= 2) {
+        const double vm = 0.5 * (dv.first + dv.second);
+        double u_len = 0.0;
+        for (size_t i = 1; i < us.size(); ++i)
+            u_len += srf.point_at(us[i - 1], vm).distance(srf.point_at(us[i], vm));
+        const double v_len =
+            srf.point_at(us[0], dv.first).distance(srf.point_at(us[0], dv.second));
+        const double step = std::max(u_len / static_cast<double>(us.size() - 1), 1e-12);
+        const int nv = std::clamp(static_cast<int>(std::ceil(v_len / step)), 2, 128);
+        for (size_t i = 1; i + 1 < us.size(); ++i) {
+            for (int j = 1; j < nv; ++j) {
+                const double v = dv.first + (dv.second - dv.first) * j / nv;
+                seeds.push_back(Point(us[i], v, 0.0));
+            }
+        }
+    } else if (vs.size() > 2 && us.size() <= 2) {
+        const double um = 0.5 * (du.first + du.second);
+        double v_len = 0.0;
+        for (size_t j = 1; j < vs.size(); ++j)
+            v_len += srf.point_at(um, vs[j - 1]).distance(srf.point_at(um, vs[j]));
+        const double u_len =
+            srf.point_at(du.first, vs[0]).distance(srf.point_at(du.second, vs[0]));
+        const double step = std::max(v_len / static_cast<double>(vs.size() - 1), 1e-12);
+        const int nu = std::clamp(static_cast<int>(std::ceil(u_len / step)), 2, 128);
+        for (int i = 1; i < nu; ++i) {
+            const double u = du.first + (du.second - du.first) * i / nu;
+            for (size_t j = 1; j + 1 < vs.size(); ++j)
+                seeds.push_back(Point(u, vs[j], 0.0));
+        }
+    }
+}
+
 /// Collects sorted UV coordinates of `grid` vertices strictly inside `srf`'s domain.
 std::vector<Point> grid_interior_uv(const NurbsSurface& srf, const Mesh& grid) {
     const std::pair<double, double> du = srf.domain(0);
     const std::pair<double, double> dv = srf.domain(1);
     std::vector<Point> seeds;
+    std::vector<double> raw_u;
+    std::vector<double> raw_v;
     for (const std::pair<const size_t, VertexData>& entry : grid.vertex) {
         const std::map<std::string, double>::const_iterator u = entry.second.attributes.find("u");
         const std::map<std::string, double>::const_iterator v = entry.second.attributes.find("v");
         if (u == entry.second.attributes.end() || v == entry.second.attributes.end())
             continue;
+        raw_u.push_back(u->second);
+        raw_v.push_back(v->second);
         if (u->second > du.first && u->second < du.second
             && v->second > dv.first && v->second < dv.second)
             seeds.push_back(Point(u->second, v->second, 0.0));
+    }
+    if (seeds.empty() && !mesh_parametric_metadata::capture_depth
+        && !is_planar_patch(srf) && !surface_has_singular_pole(srf)) {
+        const std::vector<double> us = unique_sorted_params(raw_u, 1e-9 * (du.second - du.first));
+        const std::vector<double> vs = unique_sorted_params(raw_v, 1e-9 * (dv.second - dv.first));
+        fill_ruled_grid_interior_uv(
+            srf,
+            us,
+            vs,
+            seeds
+        );
     }
     std::sort(seeds.begin(), seeds.end(), uv_less);
     return seeds;
@@ -1839,6 +1934,120 @@ double next_lifted_seed(
     return 2.0 * lifted[lifted.size() - 1] - lifted[lifted.size() - 2];
 }
 
+/// Returns true when 2D UV segments `a0-a1` and `b0-b1` cross strictly in their interiors.
+bool uv_segments_cross_strictly(
+    const Point& a0,
+    const Point& a1,
+    const Point& b0,
+    const Point& b1
+) {
+    const double dax = a1[0] - a0[0];
+    const double day = a1[1] - a0[1];
+    const double dbx = b1[0] - b0[0];
+    const double dby = b1[1] - b0[1];
+    const double det = dax * (-dby) - day * (-dbx);
+    if (std::abs(det) <= 1e-28)
+        return false;
+    const double rx = b0[0] - a0[0];
+    const double ry = b0[1] - a0[1];
+    const double ta = (rx * (-dby) - ry * (-dbx)) / det;
+    const double tb = (dax * ry - day * rx) / det;
+    return ta > 1e-7 && ta < 1.0 - 1e-7 && tb > 1e-7 && tb < 1.0 - 1e-7;
+}
+
+/// Returns true when 2D UV step `prev -> last -> cur` reverses nearly `180` degrees or coincides.
+bool is_uv_hairpin(const Point& prev, const Point& last, const Point& cur) {
+    const double dx1 = last[0] - prev[0];
+    const double dy1 = last[1] - prev[1];
+    const double dx2 = cur[0] - last[0];
+    const double dy2 = cur[1] - last[1];
+    const double l1 = std::hypot(dx1, dy1);
+    const double l2 = std::hypot(dx2, dy2);
+    if (l2 <= 1e-13 * std::max(1.0, l1))
+        return true;
+    return l1 > 0.0 && (dx1 * dx2 + dy1 * dy2) <= 0.0
+        && std::abs(dx1 * dy2 - dy1 * dx2) <= 1e-2 * l1 * l2;
+}
+
+/// Returns monotone, non-self-crossing sample indices from `samples` preserving both endpoints.
+std::vector<size_t> collect_unfolded_uv_indices(
+    const std::vector<std::tuple<double, Point, Point>>& samples
+) {
+    std::vector<size_t> keep;
+    keep.reserve(samples.size());
+    keep.push_back(0);
+    for (size_t k = 1; k + 1 < samples.size(); ++k) {
+        const Point& cur = std::get<1>(samples[k]);
+        while (keep.size() >= 2 && is_uv_hairpin(
+            std::get<1>(samples[keep[keep.size() - 2]]),
+            std::get<1>(samples[keep.back()]),
+            cur
+        ))
+            keep.pop_back();
+        const Point& last = std::get<1>(samples[keep.back()]);
+        size_t hit = keep.size();
+        for (size_t m = 0; m + 2 < keep.size(); ++m) {
+            if (uv_segments_cross_strictly(
+                std::get<1>(samples[keep[m]]),
+                std::get<1>(samples[keep[m + 1]]),
+                last,
+                cur
+            )) {
+                hit = m + 1;
+                break;
+            }
+        }
+        if (hit < keep.size())
+            keep.resize(hit);
+        keep.push_back(k);
+    }
+    const Point& end_uv = std::get<1>(samples.back());
+    while (keep.size() >= 2 && is_uv_hairpin(
+        std::get<1>(samples[keep[keep.size() - 2]]),
+        std::get<1>(samples[keep.back()]),
+        end_uv
+    ))
+        keep.pop_back();
+    keep.push_back(samples.size() - 1);
+    return keep;
+}
+
+/// Unfolds `180`-degree UV hairpins in `samples` in-place while keeping all 3D boundary nodes.
+void unfold_lifted_uv_samples(std::vector<std::tuple<double, Point, Point>>& samples) {
+    if (samples.size() <= 2 || mesh_parametric_metadata::capture_depth)
+        return;
+    const std::vector<size_t> keep = collect_unfolded_uv_indices(samples);
+    if (keep.size() == samples.size())
+        return;
+    for (size_t j = 0; j + 1 < keep.size(); ++j) {
+        const size_t a = keep[j];
+        const size_t b = keep[j + 1];
+        if (b <= a + 1)
+            continue;
+        std::vector<double> cum(b - a + 1, 0.0);
+        for (size_t k = a + 1; k <= b; ++k)
+            cum[k - a] = cum[k - a - 1]
+                + std::get<2>(samples[k - 1]).distance(std::get<2>(samples[k]));
+        const double total = cum.back();
+        const Point& qa = std::get<1>(samples[a]);
+        const Point& qb = std::get<1>(samples[b]);
+        const double span = static_cast<double>(b - a);
+        for (size_t k = a + 1; k < b; ++k) {
+            double frac = static_cast<double>(k - a) / span;
+            if (total > 1e-15) {
+                const double lo = static_cast<double>(k - a) * 1e-4 / span;
+                const double hi = 1.0 - static_cast<double>(b - k) * 1e-4 / span;
+                frac = std::clamp(cum[k - a] / total, lo, hi);
+            }
+            std::get<1>(samples[k]) = Point(
+                qa[0] + (qb[0] - qa[0]) * frac,
+                qa[1] + (qb[1] - qa[1]) * frac,
+                0.0
+            );
+        }
+    }
+}
+
 /// Lifts canonical 3D boundary points of edge `ei` onto pcurve `ci` of face `fi`.
 void lift_canonical(
     const BRep& b,
@@ -1906,6 +2115,8 @@ void lift_canonical(
     finalize_lifted_canonical_samples(
         b, edge, crv, points, closed, cached, ends, lifted, samples
     );
+    if (!cached)
+        unfold_lifted_uv_samples(samples);
 }
 
 /// Returns interior parametric crease knots of `surface` in `(u, v)`.
@@ -1962,6 +2173,20 @@ void insert_own_crease_crossings(
     }
 }
 
+/// Excises collinear `180`-degree UV hairpin reversals and self-crossing micro-folds in `samples`.
+void prune_folded_uv_samples(std::vector<std::tuple<double, Point, Point>>& samples) {
+    if (samples.size() <= 3 || mesh_parametric_metadata::capture_depth)
+        return;
+    const std::vector<size_t> keep = collect_unfolded_uv_indices(samples);
+    if (keep.size() == samples.size() || keep.size() < 2)
+        return;
+    std::vector<std::tuple<double, Point, Point>> kept;
+    kept.reserve(keep.size());
+    for (size_t idx : keep)
+        kept.push_back(samples[idx]);
+    samples = std::move(kept);
+}
+
 /// Generates initial crease-pinned and adaptively refined samples for an unsampled pcurve `crv`.
 std::vector<std::tuple<double, Point, Point>> fresh_samples(
     const NurbsSurface& srf,
@@ -2012,7 +2237,7 @@ std::vector<std::tuple<double, Point, Point>> fresh_samples(
         samples.push_back({parameters[k], q, srf.point_at(q[0], q[1])});
     }
     snap_sample_ends(samples, ends);
-    return refine_surface_boundary(
+    std::vector<std::tuple<double, Point, Point>> refined = refine_surface_boundary(
         srf,
         crv,
         samples,
@@ -2020,6 +2245,8 @@ std::vector<std::tuple<double, Point, Point>> fresh_samples(
         angle,
         chord
     );
+    prune_folded_uv_samples(refined);
+    return refined;
 }
 
 /// Evaluates `other` at the affine domain fraction corresponding to `t` on `crv`.
@@ -2101,7 +2328,7 @@ void sample_fresh_edge_use(
         crv,
         *world_ptr,
         ends,
-        scale,
+        edge_scale(boundary, ei, scale),
         angle,
         chord
     );
@@ -2637,6 +2864,78 @@ bool try_clip_wire_corner_pair(
     return true;
 }
 
+/// Returns the earliest arrival segment index on `sa` connected to `vp` within `2 * allowed`.
+size_t corner_arrival_start(
+    const std::vector<std::tuple<double, Point, Point>>& sa,
+    size_t begin,
+    const Point& vp,
+    double allowed
+) {
+    if (sa.size() < 2 || sa.size() - 2 <= begin)
+        return begin;
+    size_t ka_min = sa.size() - 2;
+    while (ka_min > begin && std::get<2>(sa[ka_min]).distance(vp) <= 2.0 * allowed)
+        --ka_min;
+    return ka_min;
+}
+
+/// Returns the latest departure segment index on `sb` connected to `vp` within `2 * allowed`.
+size_t corner_departure_end(
+    const std::vector<std::tuple<double, Point, Point>>& sb,
+    size_t end,
+    const Point& vp,
+    double allowed
+) {
+    size_t kb_max = 0;
+    while (kb_max + 1 < end && std::get<2>(sb[kb_max + 1]).distance(vp) <= 2.0 * allowed)
+        ++kb_max;
+    return kb_max;
+}
+
+/// Searches the connected neighborhood of shared vertex `vp` for an outermost UV crossing.
+void clip_one_wire_corner(
+    const NurbsSurface& srf,
+    const std::vector<BRepRef>& wire,
+    const std::vector<std::vector<std::tuple<double, Point, Point>>>& edge_samples,
+    size_t ei,
+    size_t next,
+    const Point& vp,
+    double allowed,
+    std::vector<WireTurn>& turns,
+    std::vector<std::array<Point, 3>>& caps
+) {
+    const size_t ka_min = corner_arrival_start(
+        edge_samples[ei],
+        turns[ei].from,
+        vp,
+        allowed
+    );
+    const size_t kb_max = corner_departure_end(
+        edge_samples[next],
+        turns[next].last,
+        vp,
+        allowed
+    );
+    bool found = false;
+    for (size_t ka = ka_min; ka + 1 < edge_samples[ei].size() && !found; ++ka) {
+        for (size_t kb = kb_max + 1; kb-- > 0 && !found;) {
+            found = try_clip_wire_corner_pair(
+                srf,
+                wire,
+                edge_samples,
+                ei,
+                next,
+                ka,
+                kb,
+                vp,
+                allowed,
+                turns,
+                caps
+            );
+        }
+    }
+}
+
 /// Detects and clips UV corner self-crossings inside shared vertex tolerance balls along `wire`.
 void clip_wire_corner_turns(
     const BRep& b,
@@ -2653,35 +2952,26 @@ void clip_wire_corner_turns(
         size_t next = (ei + 1) % wire.size();
         while (next != ei && b.m_edges[wire[next].index].degenerated)
             next = (next + 1) % wire.size();
-        if (next == ei)
+        if (next == ei || edge_samples[ei].size() < 2 || turns[next].last == 0)
             continue;
 
-        const size_t begin = turns[ei].from;
-        const size_t end = turns[next].last;
         const BRepEdge& ea = b.m_edges[wire[ei].index];
         int v_shared = ea.start_vertex;
         if (wire[ei].orientation == BRepOrientation::Forward)
             v_shared = ea.end_vertex;
         const Point& vp = b.m_vertices[v_shared].point;
         const double allowed = 2.0 * b.m_vertices[v_shared].tolerance + 2.0 * face.tolerance + 1e-6;
-        bool found = false;
-        for (size_t ka = edge_samples[ei].size() - 1; ka-- > begin && !found;) {
-            for (size_t kb = 0; kb + 1 <= end && !found; ++kb) {
-                found = try_clip_wire_corner_pair(
-                    srf,
-                    wire,
-                    edge_samples,
-                    ei,
-                    next,
-                    ka,
-                    kb,
-                    vp,
-                    allowed,
-                    turns,
-                    caps
-                );
-            }
-        }
+        clip_one_wire_corner(
+            srf,
+            wire,
+            edge_samples,
+            ei,
+            next,
+            vp,
+            allowed,
+            turns,
+            caps
+        );
     }
 }
 
@@ -2953,6 +3243,11 @@ struct BulgeChord {
     std::tuple<double, Point, Point> first{};   // Start `(t, uv, xyz)` sample
     std::tuple<double, Point, Point> last{};    // End `(t, uv, xyz)` sample
     double bulge = 0.0;                         // Mid-parameter UV sag from straight chord
+    double u_lo = 0.0;                          // Tight segment UV min U
+    double u_hi = 0.0;                          // Tight segment UV max U
+    double v_lo = 0.0;                          // Tight segment UV min V
+    double v_hi = 0.0;                          // Tight segment UV max V
+    double reach = 0.0;                         // Encroachment reach around segment
 };
 
 /// Computes 2D point-to-segment distance from `p` to `[a, c]` in UV coordinates.
@@ -3007,12 +3302,17 @@ bool target_inside_shared_vertex(
     const NurbsSurface& srf,
     const BRepEdge& ec,
     const BRepEdge& eo,
-    const Point& target
+    const Point& target,
+    bool tight_ball
 ) {
+    double scale_allowed = 1.0;
+    if (tight_ball)
+        scale_allowed = 0.25;
     const Point lifted = srf.point_at(target[0], target[1]);
     for (int v : {ec.start_vertex, ec.end_vertex}) {
-        const double allowed =
-            2.0 * b.m_vertices[std::max(v, 0)].tolerance + 2.0 * b.m_faces[fi].tolerance + 1e-6;
+        const double allowed = scale_allowed * (
+            2.0 * b.m_vertices[std::max(v, 0)].tolerance + 2.0 * b.m_faces[fi].tolerance + 1e-6
+        );
         if (v >= 0 && (v == eo.start_vertex || v == eo.end_vertex)
             && lifted.distance(b.m_vertices[v].point) <= allowed)
             return true;
@@ -3036,32 +3336,117 @@ long find_canonical_chord_slot(
     return -1;
 }
 
-/// Attempts to split chord `c` against encroaching or crossing chord `other` on face `fi`.
-bool try_split_chord_against_other(
+/// Returns true when `c`'s reach-expanded UV box overlaps `other`'s tight UV box.
+bool chords_overlap_reach(const BulgeChord& c, const BulgeChord& other) {
+    return !(c.u_hi + c.reach < other.u_lo || other.u_hi < c.u_lo - c.reach
+        || c.v_hi + c.reach < other.v_lo || other.v_hi < c.v_lo - c.reach);
+}
+
+/// Returns true when chords `c` and `other` cross strictly in UV on `(thin_pair, ignore_bulge)`.
+bool chords_cross_uv(
+    const BulgeChord& c,
+    const BulgeChord& other,
+    bool thin_pair,
+    bool ignore_bulge_order,
+    bool shares_any
+) {
+    if (other.edge == c.edge || (!ignore_bulge_order && other.bulge > c.bulge))
+        return false;
+    const Point& a = std::get<1>(c.first);
+    const Point& z = std::get<1>(c.last);
+    const Point& p = std::get<1>(other.first);
+    const Point& q = std::get<1>(other.last);
+    const double length = std::hypot(z[0] - a[0], z[1] - a[1]);
+    if (thin_pair) {
+        const double meet_tol = 1e-6 * std::min(length, p.distance(q));
+        const bool meets_uv = p.distance(a) <= meet_tol || p.distance(z) <= meet_tol
+            || q.distance(a) <= meet_tol || q.distance(z) <= meet_tol;
+        return !shares_any && !meets_uv && uv_segments_cross_strictly(
+            a, z,
+            p, q
+        );
+    }
+    const double meet_tol = 1e-3 * length;
+    const bool meets_uv = p.distance(a) <= meet_tol || p.distance(z) <= meet_tol
+        || q.distance(a) <= meet_tol || q.distance(z) <= meet_tol;
+    return !meets_uv
+        && uv_cross_2d(a, z, p) * uv_cross_2d(a, z, q) < -1e-6 * std::pow(length, 4)
+        && uv_cross_2d(p, q, a) * uv_cross_2d(p, q, z) < -1e-6 * std::pow(p.distance(q), 4);
+}
+
+/// Places the split of chord `c` at its parametric middle (`crosses`) or nearest `target`.
+bool chord_split_point(
+    const BRep& b,
+    const NurbsSurface& srf,
+    const BulgeChord& c,
+    const Point& target,
+    bool crosses,
+    const EdgeBoundary& boundary,
+    long& out_slot,
+    Point& out_pt
+) {
+    const Point& a = std::get<1>(c.first);
+    const Point& z = std::get<1>(c.last);
+    const NurbsCurve& crv = b.m_curves_2d[c.pcurve].nurbs();
+    double t = (std::get<0>(c.first) + std::get<0>(c.last)) * 0.5;
+    if (!crosses)
+        t = bisect_chord_closest_param(
+            crv, target,
+            std::min(std::get<0>(c.first), std::get<0>(c.last)),
+            std::max(std::get<0>(c.first), std::get<0>(c.last))
+        );
+    const std::map<int, std::vector<Point>>::const_iterator hit = boundary.points.find(c.edge);
+    if (hit == boundary.points.end())
+        return false;
+    const long slot = find_canonical_chord_slot(
+        hit->second, std::get<2>(c.first), std::get<2>(c.last)
+    );
+    const Point uv = crv.point_at(t);
+    const double length = a.distance(z);
+    const bool near_end = uv.distance(a) <= 0.05 * length || uv.distance(z) <= 0.05 * length;
+    if (slot < 0 || (!crosses && near_end))
+        return false;
+    out_pt = srf.point_at(uv[0], uv[1]);
+    if (same_boundary_point(out_pt, std::get<2>(c.first))
+        || same_boundary_point(out_pt, std::get<2>(c.last)))
+        return false;
+    out_slot = slot;
+    return true;
+}
+
+/// Plans a split `(slot, point_3d)` of chord `c` against encroaching or crossing chord `other`.
+bool plan_chord_split_against_other(
     const BRep& b,
     int fi,
     const NurbsSurface& srf,
     const BulgeChord& c,
     const BulgeChord& other,
-    EdgeBoundary& boundary
+    bool crossing_only,
+    bool ignore_bulge_order,
+    const EdgeBoundary& boundary,
+    long& out_slot,
+    Point& out_pt
 ) {
+    if (!chords_overlap_reach(c, other))
+        return false;
     const Point& a = std::get<1>(c.first);
     const Point& z = std::get<1>(c.last);
-    const double length = std::hypot(z[0] - a[0], z[1] - a[1]);
-    const double reach = std::max(c.bulge, 1e-6 * length);
     const Point& p = std::get<1>(other.first);
     const Point& q = std::get<1>(other.last);
     const bool shares = same_boundary_point(std::get<2>(other.first), std::get<2>(c.first))
         || same_boundary_point(std::get<2>(other.first), std::get<2>(c.last));
-    const double meet_tol = 1e-3 * length;
-    const bool meets_uv = p.distance(a) <= meet_tol || p.distance(z) <= meet_tol
-        || q.distance(a) <= meet_tol || q.distance(z) <= meet_tol;
-    const bool crosses = other.edge != c.edge && !meets_uv && other.bulge <= c.bulge
-        && uv_cross_2d(a, z, p) * uv_cross_2d(a, z, q) < -1e-6 * std::pow(length, 4)
-        && uv_cross_2d(p, q, a) * uv_cross_2d(p, q, z) < -1e-6 * std::pow(p.distance(q), 4);
-    if (!crosses && (shares || uv_chord_distance(p, a, z) > reach))
+    const bool shares_any = shares
+        || same_boundary_point(std::get<2>(other.last), std::get<2>(c.first))
+        || same_boundary_point(std::get<2>(other.last), std::get<2>(c.last));
+    const bool thin_pair =
+        boundary.scale_cap.count(c.edge) > 0 && boundary.scale_cap.count(other.edge) > 0;
+    const bool crosses = chords_cross_uv(
+        c, other, thin_pair, ignore_bulge_order, shares_any
+    );
+    if (crossing_only && !crosses)
         return false;
-
+    if (!crosses && (shares || uv_chord_distance(p, a, z) > c.reach))
+        return false;
     Point target = p;
     if (crosses) {
         const double share =
@@ -3070,60 +3455,30 @@ bool try_split_chord_against_other(
     }
     if (other.edge != c.edge
         && target_inside_shared_vertex(
-            b, fi, srf, b.m_edges[c.edge], b.m_edges[other.edge], target))
+            b, fi, srf, b.m_edges[c.edge], b.m_edges[other.edge], target, thin_pair))
         return false;
-
-    const NurbsCurve& crv = b.m_curves_2d[c.pcurve].nurbs();
-    const double from = std::min(std::get<0>(c.first), std::get<0>(c.last));
-    const double to = std::max(std::get<0>(c.first), std::get<0>(c.last));
-    double t = bisect_chord_closest_param(
-        crv,
-        target,
-        from,
-        to
+    return chord_split_point(
+        b, srf, c, target, crosses, boundary, out_slot, out_pt
     );
-    if (crosses)
-        t = (from + to) * 0.5;
-
-    std::vector<Point>& canonical = boundary.points[c.edge];
-    const long slot =
-        find_canonical_chord_slot(canonical, std::get<2>(c.first), std::get<2>(c.last));
-    const Point uv = crv.point_at(t);
-    const bool near_end = uv.distance(a) <= 0.05 * length || uv.distance(z) <= 0.05 * length;
-    if (slot < 0 || (!crosses && near_end))
-        return false;
-
-    canonical.insert(canonical.begin() + slot, srf.point_at(uv[0], uv[1]));
-    boundary.samples.erase(c.edge);
-    boundary.basis.erase(c.edge);
-    return true;
 }
 
-/// Splits any non-held CDT chord of face `fi` encroached upon or crossed by another loop chord.
-bool split_bulging_chords(
+/// Collects all current CDT boundary chords and midpoint bulges for face `fi`.
+bool collect_face_bulge_chords(
     const BRep& b,
     int fi,
-    const std::vector<bool>& cdt,
     EdgeBoundary& boundary,
     double scale,
     double angle,
-    double chord
+    double chord,
+    std::vector<BulgeChord>& chords
 ) {
-    std::vector<BulgeChord> chords;
     for (const BRepRef& wire : b.m_faces[fi].wires) {
         for (const BRepRef& er : b.wire_edges(wire)) {
             if (!is_boundary_orientation(er.orientation))
                 continue;
             std::vector<std::tuple<double, Point, Point>> samples;
             if (!edge_use_samples(
-                b,
-                fi,
-                er,
-                boundary,
-                scale,
-                angle,
-                chord,
-                samples
+                b, fi, er, boundary, scale, angle, chord, samples
             ))
                 return false;
             const int pci = b.pcurve_index(er.index, fi, er.orientation);
@@ -3131,14 +3486,45 @@ bool split_bulging_chords(
                 chords.push_back({er.index, pci, samples[k], samples[k + 1], 0.0});
         }
     }
-
     for (BulgeChord& c : chords) {
+        const Point& a = std::get<1>(c.first);
+        const Point& z = std::get<1>(c.last);
         const double t_mid = (std::get<0>(c.first) + std::get<0>(c.last)) * 0.5;
         const Point mid_uv = b.m_curves_2d[c.pcurve].nurbs().point_at(t_mid);
-        c.bulge = uv_chord_distance(mid_uv, std::get<1>(c.first), std::get<1>(c.last));
+        c.bulge = uv_chord_distance(mid_uv, a, z);
+        c.u_lo = std::min(a[0], z[0]);
+        c.u_hi = std::max(a[0], z[0]);
+        c.v_lo = std::min(a[1], z[1]);
+        c.v_hi = std::max(a[1], z[1]);
+        c.reach = std::max(c.bulge, 1e-6 * std::hypot(z[0] - a[0], z[1] - a[1]));
     }
+    return true;
+}
 
-    const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
+/// Applies batched `(slot -> point_3d)` canonical splits in reverse slot order on `boundary`.
+int apply_batched_chord_splits(
+    const std::map<int, std::map<long, Point>>& pending,
+    EdgeBoundary& boundary
+) {
+    int inserted = 0;
+    for (const std::pair<const int, std::map<long, Point>>& entry : pending) {
+        std::vector<Point>& canonical = boundary.points[entry.first];
+        for (std::map<long, Point>::const_reverse_iterator it = entry.second.rbegin();
+             it != entry.second.rend();
+             ++it) {
+            if (canonical.size() >= 4096)
+                break;
+            canonical.insert(canonical.begin() + it->first, it->second);
+            ++inserted;
+        }
+        boundary.samples.erase(entry.first);
+        boundary.basis.erase(entry.first);
+    }
+    return inserted;
+}
+
+/// Collects edges currently owned by non-CDT structured faces of `b`.
+std::set<int> collect_held_edges(const BRep& b, const std::vector<bool>& cdt) {
     std::set<int> held;
     for (int other = 0; other < b.face_count(); ++other) {
         if (!cdt[other]) {
@@ -3148,23 +3534,52 @@ bool split_bulging_chords(
             }
         }
     }
+    return held;
+}
 
+/// Splits encroached (`added_so_far < 128`) or crossing (`< 2048`) CDT chords of face `fi`.
+int split_bulging_chords(
+    const BRep& b,
+    int fi,
+    const std::vector<bool>& cdt,
+    EdgeBoundary& boundary,
+    double scale,
+    double angle,
+    double chord,
+    int added_so_far
+) {
+    std::vector<BulgeChord> chords;
+    if (!collect_face_bulge_chords(
+        b, fi, boundary, scale, angle, chord, chords
+    ))
+        return 0;
+    const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
+    const std::set<int> held = collect_held_edges(b, cdt);
+    std::map<int, std::map<long, Point>> pending;
+    int queued = 0;
+    const bool only_crossings = added_so_far >= 128;
+    int cap = 1;
+    if (only_crossings)
+        cap = 2048 - added_so_far;
     for (const BulgeChord& c : chords) {
-        if (b.m_edges[c.edge].degenerated || held.count(c.edge) > 0)
+        if (queued >= cap || b.m_edges[c.edge].degenerated || held.count(c.edge) > 0)
             continue;
+        long slot = -1;
+        Point pt;
         for (const BulgeChord& other : chords) {
-            if (try_split_chord_against_other(
-                b,
-                fi,
-                srf,
-                c,
-                other,
-                boundary
-            ))
-                return true;
+            if (plan_chord_split_against_other(
+                b, fi, srf, c, other, only_crossings,
+                held.count(other.edge) > 0, boundary, slot, pt
+            )) {
+                if (pending[c.edge].emplace(slot, pt).second)
+                    ++queued;
+                break;
+            }
         }
     }
-    return false;
+    if (pending.empty())
+        return 0;
+    return apply_batched_chord_splits(pending, boundary);
 }
 
 /// Projects 3D `pts` into 2D coordinates in frame `(origin, xaxis, yaxis)`.
@@ -3196,11 +3611,11 @@ double ring_signed_area(const std::vector<std::pair<double, double>>& pts) {
 
 /// Assigns `normal` and `boundary/{loop}/{sample}` attributes to all vertices of `mesh`.
 void tag_loop_vertices(Mesh& mesh, const TrimLoops& loops, const Vector& normal) {
-    std::map<std::array<double, 3>, std::pair<size_t, size_t>> lookup;
+    std::map<std::array<double, 3>, std::vector<std::pair<size_t, size_t>>> lookup;
     for (size_t li = 0; li < loops.xyz.size(); ++li) {
         for (size_t k = 0; k < loops.xyz[li].size(); ++k) {
             const Point& p = loops.xyz[li][k];
-            lookup.emplace(point_key_3d(p), std::make_pair(li, k));
+            lookup[point_key_3d(p)].emplace_back(li, k);
         }
     }
 
@@ -3208,12 +3623,15 @@ void tag_loop_vertices(Mesh& mesh, const TrimLoops& loops, const Vector& normal)
         VertexData& vd = entry.second;
         vd.set_normal(normal[0], normal[1], normal[2]);
         const Point position = vd.position();
-        const std::map<std::array<double, 3>, std::pair<size_t, size_t>>::const_iterator hit =
+        const std::map<
+            std::array<double, 3>,
+            std::vector<std::pair<size_t, size_t>>>::const_iterator hit =
             lookup.find(point_key_3d(position));
         if (hit != lookup.end()) {
-            const std::string key =
-                fmt::format("boundary/{}/{}", hit->second.first, hit->second.second);
-            vd.attributes[key] = 1.0;
+            for (const std::pair<size_t, size_t>& item : hit->second) {
+                const std::string key = fmt::format("boundary/{}/{}", item.first, item.second);
+                vd.attributes[key] = 1.0;
+            }
         }
     }
 }
@@ -3291,9 +3709,12 @@ Mesh stretched_loops_mesh(
         }
     }
 
+    const TrimLoops orig_loops = loops;
     const double unit = std::min(length[0], length[1]);
+    bool did_stretch = false;
     if (!mesh_parametric_metadata::capture_depth
         && unit > 0.0 && std::isfinite(length[0] + length[1])) {
+        did_stretch = true;
         for (int d = 0; d < 2; ++d) {
             const double stretch = length[d] / unit;
             for (double& knot : ts.m_surface.m_nurbsknot[d])
@@ -3306,7 +3727,17 @@ Mesh stretched_loops_mesh(
                 point[d] *= stretch;
         }
     }
-    return ts.mesh_loops(loops, angle, chord);
+    try {
+        Mesh res = ts.mesh_loops(loops, angle, chord);
+        if (!res.face.empty() || !did_stretch)
+            return res;
+    } catch (const std::runtime_error&) {
+        if (!did_stretch)
+            throw;
+    }
+    NurbsSurfaceTrimmed unstretched;
+    unstretched.m_surface = srf;
+    return unstretched.mesh_loops(orig_loops, angle, chord);
 }
 
 /// Projects `xyz` (or `srf(uv)` when `use_uv_lift` is true) into 2D frame `(origin, xaxis, yaxis)`.
@@ -3660,27 +4091,42 @@ std::vector<std::tuple<double, Point, Point>> strip_samples(
     return samples;
 }
 
-/// Measures the maximum chord midpoint sag of `crv` on `srf` at `count` steps.
+/// Distance from p to the segment a-z.
+double segment_distance(const Point& p, const Point& a, const Point& z) {
+    const Vector d = z - a;
+    const double len2 = d.magnitude_squared();
+    if (len2 <= 0.0)
+        return p.distance(a);
+    const double s = std::clamp((p - a).dot(d) / len2, 0.0, 1.0);
+    return p.distance(a + d * s);
+}
+
+/// Largest distance of a rail's midpoints and interior knots from the chords of count steps.
 double strip_sag(const NurbsSurface& srf, const NurbsCurve& crv, int count) {
     const std::vector<std::tuple<double, Point, Point>> coarse = strip_samples(srf, crv, count);
     const std::vector<std::tuple<double, Point, Point>> fine = strip_samples(srf, crv, 2 * count);
+    const std::vector<double>& knots = crv.m_nurbsknot;
+    size_t next = 0;
     double sag = 0.0;
     for (int k = 0; k < count; ++k) {
         const Point& a = std::get<2>(coarse[k]);
         const Point& z = std::get<2>(coarse[k + 1]);
         sag = std::max(sag, std::get<2>(fine[2 * k + 1]).distance(a + (z - a) * 0.5));
+        while (next < knots.size() && knots[next] <= std::get<0>(coarse[k]))
+            ++next;
+        for (; next < knots.size() && knots[next] < std::get<0>(coarse[k + 1]); ++next) {
+            const Point uv = crv.point_at(knots[next]);
+            sag = std::max(sag, segment_distance(srf.point_at(uv[0], uv[1]), a, z));
+        }
     }
     return sag;
 }
 
-/// Returns the baseline control-point step count requested by `(srf, crv)`.
-int strip_steps(const NurbsSurface& srf, const NurbsCurve& crv) {
-    int steps = 0;
-    if (crv.degree() > 1)
-        steps = crv.cv_count() * 4;
+/// Returns the baseline control-point step count requested by `srf` along its first direction.
+int strip_steps(const NurbsSurface& srf) {
     if (srf.degree(0) > 1)
-        steps = std::max(steps, srf.cv_count(0) * 4);
-    return steps;
+        return srf.cv_count(0) * 4;
+    return 0;
 }
 
 /// Chooses the circumferential step count for a ruled periodic strip bounded by `(a, c)`.
@@ -3693,11 +4139,10 @@ int strip_count(
     double chord
 ) {
     const double tolerance = scale * chord;
-    const int asked = std::max({
-        strip_steps(srf, a),
-        strip_steps(srf, c),
-        static_cast<int>(std::ceil(360.0 / std::max(angle, 0.1))),
-    });
+    const int asked = std::max(
+        strip_steps(srf),
+        static_cast<int>(std::ceil(360.0 / std::max(angle, 0.1)))
+    );
     double share = 1.0;
     if (scale > 0.0)
         share = std::min(bbox_diagonal(srf) / scale, 1.0);
@@ -3774,11 +4219,15 @@ Mesh strip_mesh(
         b.m_curves_2d[b.pcurve_index(edges[0].index, fi, edges[0].orientation)].nurbs();
     const NurbsCurve& c =
         b.m_curves_2d[b.pcurve_index(edges[2].index, fi, edges[2].orientation)].nurbs();
+    const double local_scale = std::min(
+        edge_scale(boundary, edges[0].index, scale),
+        edge_scale(boundary, edges[2].index, scale)
+    );
     const int count = strip_count(
         srf,
         a,
         c,
-        scale,
+        local_scale,
         angle,
         chord
     );
@@ -3964,11 +4413,25 @@ double ruled_excess(
             const Point z = srf.point_at(ub, v);
             const Point middle = srf.point_at((ua + ub) * 0.5, v);
             const double sag = middle.distance(a + (z - a) * 0.5);
+            const std::vector<Vector> da = srf.evaluate(ua + inside, v, 1);
+            const std::vector<Vector> db = srf.evaluate(ub - inside, v, 1);
             const double dot = srf.normal_at(ua + inside, v).dot(srf.normal_at(ub - inside, v));
+            double tan_excess = -1.0;
+            if (da.size() >= 3 && db.size() >= 3) {
+                Vector ta = da[2];
+                Vector tb = db[2];
+                if (ta.normalize_self() && tb.normalize_self())
+                    tan_excess = (cosine - ta.dot(tb)) / (1.0 - cosine);
+            }
             double sag_excess = -1.0;
             if (tolerance > 0.0)
                 sag_excess = sag / tolerance - 1.0;
-            excess = std::max({excess, sag_excess, (cosine - dot) / (1.0 - cosine)});
+            excess = std::max({
+                excess,
+                sag_excess,
+                (cosine - dot) / (1.0 - cosine),
+                tan_excess
+            });
         }
     }
     return excess;
@@ -4175,15 +4638,15 @@ void ruled_boundaries(
     std::vector<std::vector<int>> counts(face_ruled.size());
     for (size_t fi = 0; fi < face_ruled.size(); ++fi) {
         if (face_ruled[fi] >= 0) {
-            const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
-            spans[fi] = ruled_spans(srf);
-            counts[fi] = ruled_counts(
-                srf,
-                spans[fi],
-                scale,
-                angle,
-                chord
+            const int f_idx = static_cast<int>(fi);
+            const NurbsSurface& srf = b.m_surfaces[b.m_faces[f_idx].surface_index].nurbs();
+            const std::vector<BRepRef> edges = ruled_edges(b, f_idx, face_ruled[fi]);
+            const double local_scale = std::min(
+                edge_scale(boundary, edges[0].index, scale),
+                edge_scale(boundary, edges[2].index, scale)
             );
+            spans[fi] = ruled_spans(srf);
+            counts[fi] = ruled_counts(srf, spans[fi], local_scale, angle, chord);
         }
     }
 
@@ -4208,12 +4671,7 @@ void ruled_boundaries(
             const int f_idx = static_cast<int>(fi);
             const BRepRef er = ruled_edges(b, f_idx, face_ruled[fi])[k];
             const std::vector<std::tuple<double, Point, Point>> lifted =
-                ruled_lift(
-                    b,
-                    f_idx,
-                    er,
-                    boundary
-                );
+                ruled_lift(b, f_idx, er, boundary);
             std::vector<Point>& points = boundary.points[er.index];
             if (lifted.size() == points.size()) {
                 points.clear();
@@ -6062,6 +6520,181 @@ void collect_degenerated_cdt_bridges(
     }
 }
 
+/// Returns true when planar face `fi` has at least one curved non-degenerated boundary edge.
+bool planar_face_has_curved_edge(const BRep& b, int fi) {
+    const BRepFace& face = b.m_faces[fi];
+    const NurbsSurface& srf = b.m_surfaces[face.surface_index].nurbs();
+    const bool nonlinear_srf =
+        srf.degree(0) > 1 || srf.degree(1) > 1 || srf.is_rational();
+    for (const BRepRef& wr : face.wires) {
+        for (const BRepRef& er : b.wire_edges(wr)) {
+            if (!is_boundary_orientation(er.orientation))
+                continue;
+            const BRepEdge& e = b.m_edges[er.index];
+            if (e.degenerated)
+                continue;
+            if (nonlinear_srf)
+                return true;
+            if (e.curve_3d_index >= 0) {
+                const NurbsCurve& c3 = b.m_curves_3d[e.curve_3d_index].nurbs();
+                if (c3.degree() > 1 || c3.is_rational())
+                    return true;
+            }
+            const int ci = b.pcurve_index(er.index, fi, er.orientation);
+            if (ci >= 0) {
+                const NurbsCurve& pc = b.m_curves_2d[ci].nurbs();
+                if (pc.degree() > 1 || pc.is_rational())
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// Samples 3D polyline points along one boundary `wire` of planar face `fi` at `steps` per curve.
+std::vector<Point> sample_planar_wire_points(
+    const BRep& b,
+    int fi,
+    const NurbsSurface& srf,
+    const BRepRef& wr,
+    int steps
+) {
+    std::vector<Point> pts;
+    for (const BRepRef& er : b.wire_edges(wr)) {
+        if (!is_boundary_orientation(er.orientation) || b.m_edges[er.index].degenerated)
+            continue;
+        const BRepEdge& edge = b.m_edges[er.index];
+        const bool rev = er.orientation == BRepOrientation::Reversed;
+        if (edge.curve_3d_index >= 0) {
+            const NurbsCurve c3 = b.edge_nurbs(er.index);
+            const std::pair<double, double> dom = c3.domain();
+            int n = 1;
+            if (c3.degree() > 1 || c3.is_rational())
+                n = steps;
+            for (int k = 0; k < n; ++k) {
+                double frac = static_cast<double>(k) / n;
+                if (rev)
+                    frac = 1.0 - frac;
+                pts.push_back(c3.point_at(dom.first + frac * (dom.second - dom.first)));
+            }
+            continue;
+        }
+        const int ci = b.pcurve_index(er.index, fi, er.orientation);
+        if (ci < 0)
+            continue;
+        const NurbsCurve& pc = b.m_curves_2d[ci].nurbs();
+        const std::pair<double, double> dom = pc.domain();
+        int n = 1;
+        if (pc.degree() > 1 || pc.is_rational() || srf.degree(0) > 1 || srf.degree(1) > 1)
+            n = steps;
+        for (int k = 0; k < n; ++k) {
+            double frac = static_cast<double>(k) / n;
+            if (rev)
+                frac = 1.0 - frac;
+            const Point uv = pc.point_at(dom.first + frac * (dom.second - dom.first));
+            pts.push_back(srf.point_at(uv[0], uv[1]));
+        }
+    }
+    return pts;
+}
+
+/// Estimates enclosed area and perimeter of planar face `fi` at `steps` samples per curved edge.
+std::pair<double, double> sample_planar_face_area_perimeter(
+    const BRep& b,
+    int fi,
+    int steps
+) {
+    const BRepFace& face = b.m_faces[fi];
+    const NurbsSurface& srf = b.m_surfaces[face.surface_index].nurbs();
+    const std::pair<double, double> du = srf.domain(0);
+    const std::pair<double, double> dv = srf.domain(1);
+    Vector normal = srf.normal_at(0.5 * (du.first + du.second), 0.5 * (dv.first + dv.second));
+    if (!normal.normalize_self())
+        return {0.0, 0.0};
+
+    std::vector<double> ring_areas;
+    double perimeter = 0.0;
+    for (const BRepRef& wr : face.wires) {
+        const std::vector<Point> pts = sample_planar_wire_points(
+            b,
+            fi,
+            srf,
+            wr,
+            steps
+        );
+        if (pts.size() < 3)
+            continue;
+        Vector vec_area(0.0, 0.0, 0.0);
+        for (size_t i = 0; i < pts.size(); ++i) {
+            const Point& cur = pts[i];
+            const Point& nxt = pts[(i + 1) % pts.size()];
+            perimeter += cur.distance(nxt);
+            if (i >= 1 && i + 1 < pts.size())
+                vec_area += (cur - pts[0]).cross(nxt - pts[0]);
+        }
+        ring_areas.push_back(0.5 * std::abs(vec_area.dot(normal)));
+    }
+    if (ring_areas.empty())
+        return {0.0, 0.0};
+    std::sort(ring_areas.begin(), ring_areas.end());
+    double enclosed = ring_areas.back();
+    for (size_t i = 0; i + 1 < ring_areas.size(); ++i)
+        enclosed -= ring_areas[i];
+    return {std::abs(enclosed), perimeter};
+}
+
+/// Loosest tolerance among face `fi`, its edges and its vertices.
+double face_loosest_tolerance(const BRep& b, int fi) {
+    double loosest = b.m_faces[fi].tolerance;
+    for (const BRepRef& wr : b.m_faces[fi].wires) {
+        for (const BRepRef& er : b.wire_edges(wr)) {
+            const BRepEdge& e = b.m_edges[er.index];
+            loosest = std::max({loosest, e.tolerance, b.m_vertices[e.start_vertex].tolerance,
+                b.m_vertices[e.end_vertex].tolerance});
+        }
+    }
+    return loosest;
+}
+
+/// Tightens per-edge chord scale caps on curved edges bounding thin planar annuli or crescents.
+void populate_thin_face_scale_caps(
+    const BRep& b,
+    double scale,
+    double chord,
+    EdgeBoundary& boundary
+) {
+    if (scale <= 0.0 || chord <= 0.0)
+        return;
+    const double global_tol = scale * chord;
+    for (int fi = 0; fi < b.face_count(); ++fi) {
+        const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
+        if (!is_planar_patch(srf) || !planar_face_has_curved_edge(b, fi))
+            continue;
+        const std::pair<double, double> coarse = sample_planar_face_area_perimeter(b, fi, 16);
+        if (coarse.second <= 0.0 || 2.0 * coarse.first >= 4.0 * global_tol * coarse.second)
+            continue;
+        const std::pair<double, double> fine = sample_planar_face_area_perimeter(b, fi, 256);
+        if (fine.second <= 0.0)
+            continue;
+        const double thickness = 2.0 * fine.first / fine.second;
+        const double target_tol = std::max(0.03 * thickness, face_loosest_tolerance(b, fi));
+        if (target_tol >= global_tol)
+            continue;
+        const double cap = target_tol / chord;
+        for (const BRepRef& wr : b.m_faces[fi].wires) {
+            for (const BRepRef& er : b.wire_edges(wr)) {
+                if (!is_boundary_orientation(er.orientation) || b.m_edges[er.index].degenerated)
+                    continue;
+                const std::map<int, double>::iterator hit = boundary.scale_cap.find(er.index);
+                if (hit == boundary.scale_cap.end())
+                    boundary.scale_cap[er.index] = cap;
+                else
+                    hit->second = std::min(hit->second, cap);
+            }
+        }
+    }
+}
+
 /// Tessellates state and quality parameters shared across `face_meshes_q` phases.
 struct FaceMeshingState {
     double scale = 0.0;                 // Overall BRep diagonal scale
@@ -6077,6 +6710,7 @@ struct FaceMeshingState {
     std::vector<bool> cdt;              // Per-face CDT triangulation flag
     std::vector<Mesh> fmesh;            // Output per-face meshes
     EdgeBoundary boundary{};            // Shared edge boundaries and loose seats
+    std::map<int, std::vector<Point>> surface_seeds; // Cached UV grid seeds per surface
 };
 
 /// Meshes all strip and ruled faces of `b` into `st`.
@@ -6169,6 +6803,31 @@ void mesh_structured_faces(const BRep& b, FaceMeshingState& st) {
     );
 }
 
+/// Filters cached UV grid `seeds` to points lying inside the UV bounding box of `outer_loop`.
+std::vector<Point> filter_seeds_to_loop_box(
+    const std::vector<Point>& seeds,
+    const std::vector<Point>& outer_loop
+) {
+    if (seeds.empty() || outer_loop.empty())
+        return {};
+    double u_lo = outer_loop[0][0];
+    double u_hi = outer_loop[0][0];
+    double v_lo = outer_loop[0][1];
+    double v_hi = outer_loop[0][1];
+    for (const Point& p : outer_loop) {
+        u_lo = std::min(u_lo, p[0]);
+        u_hi = std::max(u_hi, p[0]);
+        v_lo = std::min(v_lo, p[1]);
+        v_hi = std::max(v_hi, p[1]);
+    }
+    std::vector<Point> out;
+    for (const Point& s : seeds) {
+        if (s[0] >= u_lo && s[0] <= u_hi && s[1] >= v_lo && s[1] <= v_hi)
+            out.push_back(s);
+    }
+    return out;
+}
+
 /// Triangulates one CDT face `fi` of `b` and appends any error diagnostic to `unmeshed`.
 void mesh_one_cdt_face(
     const BRep& b,
@@ -6176,21 +6835,9 @@ void mesh_one_cdt_face(
     FaceMeshingState& st,
     std::string& unmeshed
 ) {
-    const NurbsSurface& srf = b.m_surfaces[b.m_faces[fi].surface_index].nurbs();
+    const int s_idx = b.m_faces[fi].surface_index;
+    const NurbsSurface& srf = b.m_surfaces[s_idx].nurbs();
     TrimLoops loops;
-    if (st.rebuild_grid[fi])
-        loops.interior_uv = grid_interior_uv(srf, st.fmesh[fi]);
-    else if (!is_planar_patch(srf))
-        loops.interior_uv = grid_interior_uv(
-            srf, RemeshNurbsSurfaceGrid::from_u_v_q(
-                srf,
-                0,
-                0,
-                st.angle,
-                st.chord
-            )
-        );
-
     std::vector<std::tuple<int, size_t, size_t, size_t>> uses;
     std::vector<std::array<Point, 3>> caps;
     if (!trim_loops(
@@ -6206,6 +6853,24 @@ void mesh_one_cdt_face(
     )) {
         unmeshed += fmt::format(" {} (an edge use without a pcurve on it)", fi);
         return;
+    }
+
+    if (st.rebuild_grid[fi]) {
+        loops.interior_uv = grid_interior_uv(srf, st.fmesh[fi]);
+    } else if (!is_planar_patch(srf)) {
+        std::map<int, std::vector<Point>>::iterator hit = st.surface_seeds.find(s_idx);
+        if (hit == st.surface_seeds.end()) {
+            const Mesh grid = RemeshNurbsSurfaceGrid::from_u_v_q(
+                srf,
+                0,
+                0,
+                st.angle,
+                st.chord
+            );
+            hit = st.surface_seeds.emplace(s_idx, grid_interior_uv(srf, grid)).first;
+        }
+        if (!loops.uv.empty())
+            loops.interior_uv = filter_seeds_to_loop_box(hit->second, loops.uv[0]);
     }
 
     if (loops.interior_uv.empty() && is_planar_patch(srf))
@@ -6231,10 +6896,14 @@ void mesh_cdt_faces(const BRep& b, FaceMeshingState& st, std::string& unmeshed) 
     for (bool more = !mesh_parametric_metadata::capture_depth; more;) {
         more = false;
         for (int fi = 0; fi < nf; ++fi) {
-            while (st.cdt[fi] && added[fi] < 128
-                   && split_bulging_chords(
-                       b, fi, st.cdt, st.boundary, st.scale, st.angle, st.chord)) {
-                ++added[fi];
+            while (st.cdt[fi] && added[fi] < 2048) {
+                const int ins = split_bulging_chords(
+                    b, fi, st.cdt, st.boundary,
+                    st.scale, st.angle, st.chord, added[fi]
+                );
+                if (ins <= 0)
+                    break;
+                added[fi] += ins;
                 more = true;
             }
         }
@@ -6374,6 +7043,12 @@ std::vector<Mesh> BRep::face_meshes_q(
         st.boundary.reach = st.scale * st.chord;
         loose_ends(*this, st.boundary);
     }
+    populate_thin_face_scale_caps(
+        *this,
+        st.scale,
+        st.chord,
+        st.boundary
+    );
 
     mesh_structured_faces(*this, st);
     finalize_face_meshes(*this, st);

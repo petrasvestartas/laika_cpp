@@ -1,4 +1,5 @@
 #include "brep.h"
+#include "brep_area.h"
 #include "bop.h"
 #include "brep_assemble.h"
 #include "curve_surface_intersection.h"
@@ -526,6 +527,22 @@ MINI_TEST("BRep Native Tessellate", "Face Without Triangles Is A Named Error") {
         named = std::string(error.what()).find("faces without triangles") != std::string::npos;
     }
     MINI_CHECK(named);
+}
+
+MINI_TEST("BRep Native Tessellate", "Thin Crescent Cap Keeps Its Area In Every Pose") {
+    // a cylinder less a copy moved a hair sideways leaves a crescent cap a tenth wide on a radius of ten: chords at the
+    // whole shape's sag cut a tenth of its area away, so curved edges of a thin planar face are sampled to its width
+    for (const Xform& pose : {Xform::identity(), Xform::rotation(Vector(1, 0, 0), 30, true),
+                              Xform::rotation(Vector(1, 1, 0), 17, true) * Xform::translation(3, -2, 5)}) {
+        BRep disk = BRep::create_cylinder(10, 1), cutter = BRep::create_cylinder(10, 3);
+        cutter.transform(Xform::translation(.1, 0, -1));
+        disk.transform(pose);
+        cutter.transform(pose);
+        const BRep shape = bop::apply(disk, cutter, bop::Operation::Difference);
+        const std::vector<Mesh> meshes = shape.face_meshes();
+        for (size_t fi = 0; fi < meshes.size(); ++fi)
+            MINI_CHECK(std::abs(meshes[fi].area() / brep_area::face(shape, int(fi)) - 1) < .03);
+    }
 }
 
 }
