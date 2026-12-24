@@ -4272,6 +4272,11 @@ bool bound_projection(
     return (at - node.p).length() <= c.h0;
 }
 
+/// Whether a line of this length is too short to tell from a touch.
+bool brief(const Context& c, double length) {
+    return length < std::max(10 * c.tol, 1e-5 * c.size);
+}
+
 /// Whether a line runs beside a bound that lies on the other surface, both tangent there.
 bool beside_bound(
     const Context& c,
@@ -4284,6 +4289,7 @@ bool beside_bound(
     const size_t last = nodes.size() - 1;
     const size_t step = std::max<size_t>(1, nodes.size() / 16);
     const double span = bound(c, k, 1) - bound(c, k, 0);
+    const bool across = line.bridge && !brief(c, line.length());
     xyz first_at{};
     xyz prev_at{};
     double on_bound = 0.0;
@@ -4291,7 +4297,7 @@ bool beside_bound(
     for (size_t sample = 0; sample < nodes.size(); ++sample) {
         const size_t i = std::min(last, sample * step);
 
-        if (line.bridge && !(std::abs(nodes[i].uv[k] - b) < 0.5 * span))
+        if (across && !(std::abs(nodes[i].uv[k] - b) < 0.5 * span))
             return false;
 
         xyz at{};
@@ -4316,7 +4322,7 @@ bool beside_bound(
             break;
     }
 
-    if (!line.bridge)
+    if (!across)
         return true;
 
     const double chord = (nodes.back().p - nodes.front().p).length();
@@ -5060,9 +5066,8 @@ struct Marcher {
         for (MarchedLine& line : lines) {
             const double length = line.length();
             const bool edge = restriction(c, line);
-            const bool brief = length < std::max(10 * c.tol, 1e-5 * c.size);
 
-            if (brief && !((line.bridge || passes_known(line)) && length > 2 * c.tol)) {
+            if (brief(c, length) && !((line.bridge || passes_known(line)) && length > 2 * c.tol)) {
                 if (!edge)
                     touching.push_back(line.nodes[line.nodes.size() / 2]);
 

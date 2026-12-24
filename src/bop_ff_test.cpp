@@ -4207,3 +4207,30 @@ MINI_TEST("Bop FF", "Shallow Bridge Across A Narrow Band Is Never A Bound Restri
             }
         }
 }
+
+/// A crossing too short to tell from a touch, beside a bound, is taken for that bound.
+MINI_TEST("Bop FF", "Shallow Crossing Of A Hairline Band Is No Section") {
+    const BRep wide_base = shallow_bridge_strip(-2.0, 2.0, 5e-4);
+
+    for (double width : {2e-6, 1e-5, 5e-5})
+        for (int angle : {0, 30, 135}) {
+            const Xform pose = Xform::translation(3.0, -2.0, 1.5) *
+                Xform::rotation_x(25.0, true) *
+                Xform::rotation_z(angle, true);
+            const BRep band = shallow_bridge_strip(0.0, width, 0.0).transformed(pose);
+            const BRep wide = wide_base.transformed(pose);
+            const std::array<const BRep*, 2> pair = {&band, &wide};
+
+            for (int swap = 0; swap < 2; ++swap) {
+                const bop_ff::Result r = bop_ff::intersect(
+                    *pair[swap],
+                    0,
+                    *pair[1 - swap],
+                    0,
+                    1e-7
+                );
+
+                MINI_CHECK(r.curves.empty());
+            }
+        }
+}
