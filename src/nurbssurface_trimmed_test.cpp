@@ -1114,4 +1114,53 @@ MINI_TEST("NurbsSurfaceTrimmed", "Anisotropic Torus Strip") {
     MINI_CHECK(std::abs(m.area() - exact) / exact < 0.005);
 }
 
+/// Short steps of a side on a long domain are nearly in line, but no edge of it is lost.
+MINI_TEST("NurbsSurfaceTrimmed", "Dense Short Side On A Long Domain") {
+    // using laika_cpp::NurbsSurface;
+    // using laika_cpp::NurbsSurfaceTrimmed;
+    // using laika_cpp::Point;
+    // using laika_cpp::TrimLoops;
+    // using laika_cpp::Mesh;
+
+    const double exact = 389.57405763;
+
+    for (const double height : {1e4, 2e4}) {
+        for (const double slope : {0.3, -0.3, 3.0}) {
+            for (const double bend : {0.0, 1e-6, 1e-4, 1e-2}) {
+                NurbsSurfaceTrimmed wall;
+                wall.m_surface = NurbsSurface::create(
+                    false,
+                    false,
+                    2,
+                    1,
+                    3,
+                    2,
+                    {{10, 0, 0}, {10, 0, 30}, {10, 10, 0}, {10, 10, 30}, {0, 10, 0}, {0, 10, 30}}
+                );
+                wall.m_surface.set_domain(0, 0.0, 1000.0);
+                wall.m_surface.set_domain(1, 0.0, height);
+                std::vector<Point> ring;
+
+                for (int i = 0; i <= 40; ++i)
+                    ring.push_back(Point(25.0 * i, 0.1 * height, 0));
+
+                for (int i = 40; i > 0; --i)
+                    ring.push_back(Point(25.0 * i, 0.9 * height, 0));
+
+                for (int i = 72; i >= 0; --i) {
+                    const double u = 0.02 * i / 72;
+                    const double rise = slope * (u - 0.02) + bend * u * (0.02 - u);
+                    ring.push_back(Point(u, 0.9 * height + rise, 0));
+                }
+
+                TrimLoops loops;
+                loops.uv = {ring};
+                const Mesh mesh = wall.mesh_loops(loops, 20.0, 0.005);
+
+                MINI_CHECK(std::abs(mesh.area() / exact - 1.0) < 2e-3);
+            }
+        }
+    }
+}
+
 }

@@ -6760,6 +6760,7 @@ struct FaceMeshingState {
     std::vector<Mesh> fmesh;            // Output per-face meshes
     EdgeBoundary boundary{};            // Shared edge boundaries and loose seats
     std::map<int, std::vector<Point>> surface_seeds; // Cached UV grid seeds per surface
+    std::map<int, std::string> unmeshed; // Reason per face without triangles
 };
 
 /// Meshes all strip and ruled faces of `b` into `st`.
@@ -6877,13 +6878,8 @@ std::vector<Point> filter_seeds_to_loop_box(
     return out;
 }
 
-/// Triangulates one CDT face `fi` of `b` and appends any error diagnostic to `unmeshed`.
-void mesh_one_cdt_face(
-    const BRep& b,
-    int fi,
-    FaceMeshingState& st,
-    std::string& unmeshed
-) {
+/// Triangulates one CDT face `fi` of `b`, or throws the reason it has no triangles.
+void mesh_one_cdt_face(const BRep& b, int fi, FaceMeshingState& st) {
     const int s_idx = b.m_faces[fi].surface_index;
     const NurbsSurface& srf = b.m_surfaces[s_idx].nurbs();
     TrimLoops loops;
@@ -6899,10 +6895,8 @@ void mesh_one_cdt_face(
         loops,
         uses,
         caps
-    )) {
-        unmeshed += fmt::format(" {} (an edge use without a pcurve on it)", fi);
-        return;
-    }
+    ))
+        throw std::runtime_error("an edge use without a pcurve on it");
 
     if (st.rebuild_grid[fi]) {
         loops.interior_uv = grid_interior_uv(srf, st.fmesh[fi]);
@@ -6932,14 +6926,14 @@ void mesh_one_cdt_face(
             st.chord
         );
     if (st.fmesh[fi].face.empty())
-        unmeshed += fmt::format(" {} (trim loops that cross or touch themselves)", fi);
+        throw std::runtime_error("trim loops that cross or touch themselves");
 
     tag_edge_uses(st.fmesh[fi], loops, uses);
     add_caps(st.fmesh[fi], loops, caps);
 }
 
-/// Meshes all CDT faces of `b` after bulging-chord splitting and bridge collection.
-void mesh_cdt_faces(const BRep& b, FaceMeshingState& st, std::string& unmeshed) {
+/// Meshes all CDT faces of `b` after bulging-chord splitting, each on its own when another fails.
+void mesh_cdt_faces(const BRep& b, FaceMeshingState& st) {
     const int nf = b.face_count();
     std::vector<int> added(nf, 0);
     for (bool more = !mesh_parametric_metadata::capture_depth; more;) {
@@ -6966,13 +6960,14 @@ void mesh_cdt_faces(const BRep& b, FaceMeshingState& st, std::string& unmeshed) 
         st.chord
     );
     for (int fi = 0; fi < nf; ++fi) {
-        if (st.cdt[fi])
-            mesh_one_cdt_face(
-                b,
-                fi,
-                st,
-                unmeshed
-            );
+        if (!st.cdt[fi])
+            continue;
+        try {
+            mesh_one_cdt_face(b, fi, st);
+        } catch (const std::runtime_error& error) {
+            st.fmesh[fi] = Mesh();
+            st.unmeshed[fi] = error.what();
+        }
     }
 }
 
@@ -7003,14 +6998,11 @@ void finalize_face_meshes(const BRep& b, FaceMeshingState& st) {
         st.cdt[fi] = !st.face_strip[fi] && st.face_ruled[fi] < 0 && !st.face_direct[fi];
     }
 
-    std::string unmeshed;
-    mesh_cdt_faces(b, st, unmeshed);
+    mesh_cdt_faces(b, st);
     for (int fi = 0; fi < nf; ++fi) {
         if (st.fmesh[fi].face.empty() && !st.cdt[fi])
-            unmeshed += fmt::format(" {} (no triangles on its grid)", fi);
+            st.unmeshed[fi] = "no triangles on its grid";
     }
-    if (!unmeshed.empty())
-        throw std::runtime_error("BRep::face_meshes: faces without triangles:" + unmeshed);
 
     for (int face = 0; face < nf; ++face) {
         int path = 0;
@@ -7028,8 +7020,28 @@ void finalize_face_meshes(const BRep& b, FaceMeshingState& st) {
         );
     }
     flip_reversed_faces(b, st.fmesh);
+    if (!st.unmeshed.empty())
+        throw FaceMeshError(st.fmesh, st.unmeshed);
 }
 
+/// Lists every face of `reasons` with its reason.
+std::string unmeshed_text(const std::map<int, std::string>& reasons) {
+    std::string text = "BRep::face_meshes: faces without triangles:";
+    for (const std::pair<const int, std::string>& entry : reasons)
+        text += fmt::format(" {} ({})", entry.first, entry.second);
+    return text;
+}
+
+}
+
+FaceMeshError::FaceMeshError(
+    std::vector<Mesh> drawn,
+    const std::map<int, std::string>& reasons
+)
+    : std::runtime_error(unmeshed_text(reasons)),
+      meshes(std::move(drawn)) {
+    for (const std::pair<const int, std::string>& entry : reasons)
+        faces.push_back(entry.first);
 }
 
 /// Returns the cached welded triangle mesh of all faces, rebuilding when geometry changes.

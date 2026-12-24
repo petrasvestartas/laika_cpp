@@ -14,7 +14,9 @@
 #include "xform.h"
 #include <array>
 #include <functional>
+#include <map>
 #include <ranges>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -183,6 +185,15 @@ struct BRepShell {
 /// Solid region bounded by an outer shell and optional internal cavity shells.
 struct BRepSolid {
     std::vector<BRepRef> shells; // Outer shell first, followed by cavity shells
+};
+
+/// Error that names the faces without triangles and keeps the meshes of the others.
+struct FaceMeshError : std::runtime_error {
+    std::vector<Mesh> meshes; // One mesh per face, empty where the face has none
+    std::vector<int> faces;   // Faces without triangles
+
+    /// Builds the message from the reason of every face without triangles.
+    FaceMeshError(std::vector<Mesh> drawn, const std::map<int, std::string>& reasons);
 };
 
 /// Boundary-representation shape storing geometry pools and indexed topological tables.

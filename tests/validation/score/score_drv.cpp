@@ -401,7 +401,7 @@ static void geo(const BRep& r, const std::string& path) {
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<Mesh> meshes;
     std::string whole;
-    try { meshes = r.face_meshes(); } catch (const std::exception& x) { whole = x.what(); }
+    try { meshes = r.face_meshes(); } catch (const FaceMeshError& x) { whole = x.what(); meshes = x.meshes; } catch (const std::exception& x) { whole = x.what(); }
     const double seconds = since(t0);
     BRep nurbs;
     try { nurbs = r.is_nurbs() ? r : r.as_nurbs(); } catch (const std::exception&) {}

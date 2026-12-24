@@ -530,6 +530,32 @@ MINI_TEST("BRep Native Tessellate", "Face Without Triangles Is A Named Error") {
     MINI_CHECK(named);
 }
 
+/// The error for a face without triangles names it and holds the meshes of the other faces.
+MINI_TEST("BRep Native Tessellate", "Face Without Triangles Keeps The Others") {
+    for (int edge = 0; edge < 12; edge += 5) {
+        BRep box = BRep::create_box(1, 1, 1).as_nurbs();
+        box.m_edges[edge].pcurves.pop_back();
+        std::vector<int> missing;
+        std::vector<Mesh> meshes;
+
+        try {
+            box.face_meshes();
+        } catch (const FaceMeshError& error) {
+            missing = error.faces;
+            meshes = error.meshes;
+        }
+
+        MINI_CHECK(missing.size() == 1);
+        MINI_CHECK(meshes.size() == 6);
+
+        for (int face = 0; face < static_cast<int>(meshes.size()); ++face) {
+            const bool absent = std::ranges::find(missing, face) != missing.end();
+            MINI_CHECK(absent == meshes[face].face.empty());
+            MINI_CHECK(absent || std::abs(meshes[face].area() - 1.0) < 1e-9);
+        }
+    }
+}
+
 /// Chords at the sag of the whole shape cut a tenth off a crescent a tenth wide on a radius of ten.
 MINI_TEST("BRep Native Tessellate", "Thin Crescent Cap Keeps Its Area In Every Pose") {
     const std::array<Xform, 3> poses = {

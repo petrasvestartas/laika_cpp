@@ -2815,7 +2815,11 @@ void Delaunay2D::fill_cavity(int vi) {
             vertices[edge.e1].y
         );
 
-        if (std::abs(o) <= col_tol)
+        const double dot =
+            (vertices[edge.e0].x - vertices[vi].x) * (vertices[edge.e1].x - vertices[vi].x) +
+            (vertices[edge.e0].y - vertices[vi].y) * (vertices[edge.e1].y - vertices[vi].y);
+
+        if (o == 0.0 || (std::abs(o) <= col_tol && dot <= 1e-12 * len2))
             continue;
 
         const int new_ti = (int)triangles.size();
