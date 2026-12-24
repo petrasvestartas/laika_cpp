@@ -141,6 +141,11 @@ An operand's volume can differ from OCCT's with the same solid read. Where faces
 file), ours is the volume of the faces closed onto their edges (6b945b3) and does not move with the part; OCCT's
 GProp is of the faces alone and moves with the origin. Our closure error bounds the difference. `judge.py` lists
 these parts in `operand_volumes.tsv`, and with `--prev` the parts whose measured volume moved (`operands_moved.tsv`).
+A result may differ from OCCT's by the operands' difference only as far as our closure error of each operand admits
+it. On three parts OCCT's operand lies beyond that and their rows now read different: `main_block` (three cone
+faces), `00290572_chamfer_12` (a cylinder face) and `zip_doorlatchvonduprin0001` (a cone and two sphere faces). The
+areas from the file's own 3D loops are ours there (`c2_tools/wires`). With this rule and the recomputed
+`occt_operands.tsv` the same results of `open_rows.tsv` read 97 / 21 / 31 / 10 (were 101 / 23 / 25 / 10).
 
 Tools in `tests/validation/debug/` (compile the `.cpp` like `score/link.sh` does `score_drv.cpp`, into `$TOOLS`):
 

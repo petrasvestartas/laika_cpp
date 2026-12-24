@@ -1,6 +1,7 @@
 # judge.py <run dir> [--prev <run dir>] [--data <dir>]: every boolean of <run dir>/results.tsv against OCCT (ref.tsv).
 # equal: both valid, face/edge/vertex counts equal, volume within 1e-6 relative, within the operands' tolerance band or within
-# |dA| + |dB|, how far our operands' measured volumes are from OCCT's (those equals are counted in the summary line), or within
+# |dA| + |dB|, how far our operands' measured volumes are from OCCT's, each no further than our closure error of that
+# operand admits (those equals are counted in the summary line), or within
 # that bound widened by ours plus OCCT's closure error where either result's faces do not close (how far its volume can move with
 # the field's anchor: results.tsv's last column, <data>/occt_closure.tsv by occt_ref.py closure; also counted);
 # volume-only: volume within that bound, counts or validity differ; different: volume outside it; fail: no result.
@@ -182,12 +183,12 @@ widened, leaked = set(), set()
 def judge(run_dir):
     results = {tuple(w[:3]): w[3:] for w in tsv(run_dir + '/results.tsv')}
     match = operands_match(run_dir, results)
-    # how far our operands' volumes are from OCCT's: a result may differ from OCCT's by that much
+    # how far our operands' volumes are from OCCT's, each no further than our closure error of it admits: a result may
+    # differ from OCCT's by that much (what lies beyond our own error is another solid or a misreading, and excuses nothing)
     gap = collections.defaultdict(float)
-    for w in tsv(run_dir + '/operands.tsv'):
-        for i, side in enumerate('AB'):
-            d = abs(num(w[2 + 2 * i]) - occt_op.get((w[0], w[1], side), (float('nan'), 0.0))[0])
-            gap[(w[0], w[1])] += d if d == d else 0.0
+    for key, (vo, leak) in operand_volumes(run_dir).items():
+        d = min(abs(vo - occt_op.get(key, (float('nan'), 0.0))[0]), leak)
+        gap[key[:2]] += d if d == d else 0.0
     out = {}
     for k, r in results.items():
         o = ref.get(k)
