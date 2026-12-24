@@ -2437,6 +2437,33 @@ struct Walker {
             );
     }
 
+    /// Whether a surface turns back along a step on the way there, as where it folds.
+    bool folds(const std::array<double, 4>& y, const xyz& p) const {
+
+        const xyz d = p - cur.p;
+        std::array<xyz, 2> last = {cur.p, cur.p};
+
+        for (int k = 1; k < 8; ++k) {
+            std::array<double, 4> x;
+
+            for (int i = 0; i < 4; ++i)
+                x[i] = std::lerp(cur.uv[i], y[i], k / 8.0);
+
+            const std::array<xyz, 2> on = {
+                c.a.nurbs().point(x[0], x[1]),
+                c.b.nurbs().point(x[2], x[3])
+            };
+
+            for (int s = 0; s < 2; ++s)
+                if ((on[s] - last[s]).dot(d) < -c.tol * d.length())
+                    return true;
+
+            last = on;
+        }
+
+        return false;
+    }
+
     /// Find the direction after a step to y; false where the section turns too far.
     bool turn(const std::array<double, 4>& y, const xyz& chord, xyz& next) const {
 
@@ -2468,7 +2495,7 @@ struct Walker {
         const xyz d = p - cur.p;
         const double len = d.length();
 
-        if (!(len > 0) || d.dot(t) < 0.98 * len) {
+        if (!(len > 0) || d.dot(t) < 0.98 * len || folds(y, p)) {
             h *= 0.5;
 
             return false;
@@ -2517,6 +2544,9 @@ struct Walker {
         const std::array<double, 4> held = y;
         const bool landed = land(y);
         const Node next{y, point(c, y)};
+
+        if (landed && folds(y, next.p))
+            return false;
 
         for (int i = 0; i < 4; ++i) {
             const double out = std::abs(ahead[i] - cur.uv[i]);

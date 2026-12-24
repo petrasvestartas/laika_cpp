@@ -809,6 +809,41 @@ bop_ff::Result crossed_along(
     );
 }
 
+/// A sheet sloping down to z = 0 at its bound of high u, which doubles back along x.
+NurbsSurface folded_sheet(double fold, double slope) {
+    std::vector<Point> points;
+
+    for (int row = 0; row < 2; ++row)
+        for (int i = 0; i < 14; ++i) {
+            const double x = 10.0 * i / 13;
+            const double back = row * fold * ((i == 6) - (i == 7));
+            const double y = row + 0.03 * (x - 5) * (x - 5);
+            points.push_back(Point(x + back, y, (1 - row) * slope));
+        }
+
+    return NurbsSurface::create(
+        false,
+        false,
+        1,
+        3,
+        2,
+        14,
+        points
+    );
+}
+
+/// The length of the bound of high u.
+double bound_length(const NurbsSurface& s) {
+    const double u = s.domain(0).second;
+    const double end = s.domain(1).second;
+    double sum = 0.0;
+
+    for (int i = 0; i < 20000; ++i)
+        sum += s.point_at(u, end * i / 20000).distance(s.point_at(u, end * (i + 1) / 20000));
+
+    return sum;
+}
+
 /// A few ways to lie in space.
 std::vector<Xform> poses() {
     std::vector<Xform> out;
@@ -4231,6 +4266,36 @@ MINI_TEST("Bop FF", "Shallow Crossing Of A Hairline Band Is No Section") {
                 );
 
                 MINI_CHECK(r.curves.empty());
+            }
+        }
+}
+
+/// A section along a bound that doubles back is walked round its folds, not across them.
+MINI_TEST("Bop FF", "A Section Along A Folded Bound Is Followed Round The Folds") {
+    const BRep sheet = sum_patch(
+        {-1, 12, -3, 3},
+        1,
+        {0, 0},
+        {0, 0}
+    );
+
+    for (double fold : {0.8, 1.2, 2.0})
+        for (double slope : {2e-3, 1e-2, 0.1, 0.5}) {
+            const NurbsSurface folded = folded_sheet(fold, slope);
+            const double expected = bound_length(folded);
+
+            for (const Xform& pose : poses()) {
+                const bop_ff::Result r = bop_ff::intersect(
+                    patch(folded).transformed(pose),
+                    0,
+                    sheet.transformed(pose),
+                    0,
+                    3e-7
+                );
+
+                MINI_CHECK(r.curves.size() == 1);
+                MINI_CHECK(r.curves[0].tolerance < 1e-6);
+                MINI_CHECK(std::abs(length(r) - expected) < 1e-3 * expected);
             }
         }
 }
