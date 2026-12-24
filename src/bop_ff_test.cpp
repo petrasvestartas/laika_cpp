@@ -687,18 +687,16 @@ double cylinder_crossing(double gap, double radius) {
 
 /// The heights of the control points of a + b t + c t^2 over a range of t.
 std::vector<double> parabola(
-    double a,
-    double b,
-    double c,
+    const std::array<double, 3>& terms,
     const std::array<double, 2>& range
 ) {
     const double from = range[0];
     const double to = range[1];
 
     return {
-        a + from * (b + c * from),
-        a + 0.5 * b * (from + to) + c * from * to,
-        a + to * (b + c * to)
+        terms[0] + from * (terms[1] + terms[2] * from),
+        terms[0] + 0.5 * terms[1] * (from + to) + terms[2] * from * to,
+        terms[0] + to * (terms[1] + terms[2] * to)
     };
 }
 
@@ -749,7 +747,7 @@ std::array<BRep, 2> rippled_ridge(double wave, double ripple, double curvature) 
             {0, 20, -1, 1},
             3,
             foot,
-            parabola(0, 0, curvature, {-1, 1})
+            parabola({0, 0, curvature}, {-1, 1})
         ),
         sum_patch(
             {0, 20, -5, 5},
@@ -792,19 +790,14 @@ bop_ff::Result crossed_along(
     const BRep tilted = sum_patch(
         {0, 10, 0, 1.5},
         2,
-        parabola(
-            -slope * path[0],
-            -slope * path[1],
-            -slope * path[2],
-            range
-        ),
-        parabola(0, slope, 0.02, {0, 1.5})
+        parabola({-slope * path[0], -slope * path[1], -slope * path[2]}, range),
+        parabola({0, slope, 0.02}, {0, 1.5})
     );
     const BRep sheet = sum_patch(
         {0, 10, 0, 1},
         2,
         {0, 0, 0},
-        parabola(0, 0, 0.02, {0, 1})
+        parabola({0, 0, 0.02}, {0, 1})
     );
 
     return bop_ff::intersect(
@@ -4040,11 +4033,12 @@ MINI_TEST("Bop FF", "Folded Sheet Shares The Leg On A Plane") {
 /// A ridge that barely cuts a sheet leaves an oval at each ripple, none run into the next.
 MINI_TEST("Bop FF", "Ovals Along A Rippled Ridge Are Drawn One By One") {
     const Xform hair = Xform::translation(8.7e-8, 4.4e-8, -2.2e-8);
+    const std::vector<std::array<double, 2>> feet = {{3e-6, 0.5}, {1e-5, 0.5}, {1e-5, 0.05}};
 
     for (double wave : {0.0, 0.5})
-        for (const auto& [ripple, curvature] : {std::pair{3e-6, 0.5}, {1e-5, 0.5}, {1e-5, 0.05}}) {
-            const std::array<BRep, 2> pair = rippled_ridge(wave, ripple, curvature);
-            const double expected = oval_length(pair, curvature);
+        for (const std::array<double, 2>& foot : feet) {
+            const std::array<BRep, 2> pair = rippled_ridge(wave, foot[0], foot[1]);
+            const double expected = oval_length(pair, foot[1]);
 
             for (const Xform& pose : poses())
                 for (const Xform& move : {Xform::identity(), hair}) {
@@ -4058,6 +4052,13 @@ MINI_TEST("Bop FF", "Ovals Along A Rippled Ridge Are Drawn One By One") {
                         3e-7
                     );
 
+                    const double fit = worst_fit(
+                        ridge,
+                        0,
+                        sheet,
+                        0,
+                        r
+                    );
                     int ovals = 0;
 
                     for (const bop_ff::Curve& curve : r.curves)
@@ -4065,7 +4066,7 @@ MINI_TEST("Bop FF", "Ovals Along A Rippled Ridge Are Drawn One By One") {
 
                     MINI_CHECK(ovals == 5);
                     MINI_CHECK(std::abs(length(r) - expected) < 0.01 * expected);
-                    MINI_CHECK(worst_fit(ridge, 0, sheet, 0, r) <= 1.0);
+                    MINI_CHECK(fit <= 1.0);
                 }
         }
 }
@@ -4116,13 +4117,16 @@ MINI_TEST("Bop FF", "A Section Leaving Over A Bound At A Narrow Angle Is Kept") 
 
 /// A section that bulges out over a bound and comes back is two, none along the bound.
 MINI_TEST("Bop FF", "A Section Bulging Out Over A Bound Is Cut In Two") {
-    for (const auto& [under, slope] : {std::pair{1e-4, 0.1}, {2e-3, 0.1}, {2e-3, 1e-3}})
+    const std::vector<std::array<double, 2>> bulges = {{1e-4, 0.1}, {2e-3, 0.1}, {2e-3, 1e-3}};
+
+    for (const std::array<double, 2>& bulge : bulges)
         for (double ratio : {2.0, 6.0})
             for (const Xform& pose : poses()) {
+                const double under = bulge[0];
                 const bop_ff::Result r = crossed_along(
                     {1.0 + under * (ratio - 1.0), 0.0, -under * ratio / 25},
                     {-5, 5},
-                    slope,
+                    bulge[1],
                     pose
                 );
                 const double expected = 10 * (1 - std::sqrt(1 - 1 / ratio));

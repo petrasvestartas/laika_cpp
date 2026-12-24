@@ -1716,6 +1716,22 @@ bool second_form(
     return true;
 }
 
+/// Set the principal values of a form given in a frame, and their directions.
+void set_principal(
+    const std::array<double, 3>& form,
+    const std::array<xyz, 2>& frame,
+    Contact& k
+) {
+
+    const double angle = 0.5 * std::atan2(2 * form[1], form[0] - form[2]);
+    const double cs = std::cos(angle);
+    const double sn = std::sin(angle);
+    k.v1 = frame[0] * cs + frame[1] * sn;
+    k.v2 = frame[1] * cs - frame[0] * sn;
+    k.l1 = form[0] * cs * cs + 2 * form[1] * cs * sn + form[2] * sn * sn;
+    k.l2 = form[0] * sn * sn - 2 * form[1] * cs * sn + form[2] * cs * cs;
+}
+
 /// Measure the contact of the surfaces at a point; false where one is singular.
 bool contact(const Context& c, const std::array<double, 4>& x, Contact& k) {
 
@@ -1763,13 +1779,7 @@ bool contact(const Context& c, const std::array<double, 4>& x, Contact& k) {
         D[i] -= fb[i];
     }
 
-    const double angle = 0.5 * std::atan2(2 * D[1], D[0] - D[2]);
-    const double cs = std::cos(angle);
-    const double sn = std::sin(angle);
-    k.v1 = e1 * cs + e2 * sn;
-    k.v2 = e2 * cs - e1 * sn;
-    k.l1 = D[0] * cs * cs + 2 * D[1] * cs * sn + D[2] * sn * sn;
-    k.l2 = D[0] * sn * sn - 2 * D[1] * cs * sn + D[2] * cs * cs;
+    set_principal(D, {e1, e2}, k);
     const xyz nb = unit(jb[3].cross(jb[1]));
     const double w = nb.dot(k.v1.cross(k.v2));
     k.g1 = nb.dot(k.v1) / w;
@@ -2379,6 +2389,25 @@ struct Walker {
             (at.p - nodes[mark].p).length() <= 2 * c.tol;
     }
 
+    /// Whether a step closes a loop, at the start or at the marked node; the loop alone is kept.
+    bool closes_loop(const std::array<double, 4>& y, const xyz& p) {
+
+        const xyz d = p - cur.p;
+
+        if (passes_start(d, d.length())) {
+            nodes.push_back(*loop);
+        } else if (passes_mark(y, p)) {
+            nodes.erase(nodes.begin(), nodes.begin() + mark);
+            nodes.push_back(nodes.front());
+        } else {
+            return false;
+        }
+
+        end.stop = Stop::Closed;
+
+        return true;
+    }
+
     /// Correct a guess a step away onto both surfaces, or onto the bound it came to.
     bool land(std::array<double, 4>& y) const {
 
@@ -2451,20 +2480,8 @@ struct Walker {
             return false;
         }
 
-        if (passes_start(d, len)) {
-            nodes.push_back(*loop);
-            end.stop = Stop::Closed;
-
+        if (closes_loop(y, p))
             return true;
-        }
-
-        if (passes_mark(y, p)) {
-            nodes.erase(nodes.begin(), nodes.begin() + mark);
-            nodes.push_back(nodes.front());
-            end.stop = Stop::Closed;
-
-            return true;
-        }
 
         move_to({y, p}, next);
         end.last = d / len;
@@ -4782,8 +4799,8 @@ struct Marcher {
         const Walked& behind
     ) const {
 
-        for (const Walked* walked : {&ahead, &behind})
-            if (walked->stop == Stop::Exit || walked->stop == Stop::Closed)
+        for (const Walked* side : {&ahead, &behind})
+            if (side->stop == Stop::Exit || side->stop == Stop::Closed)
                 return false;
 
         for (const Node& node : nodes) {
@@ -4843,8 +4860,8 @@ struct Marcher {
         lines.insert(lines.end(), kept.begin(), kept.end());
     }
 
-    /// Walk from a place both ways and keep what of the line is not known.
-    void walk_from(const Start& start, bool exact) {
+    /// Walk from a place both ways; the nodes in order, and how each end came about.
+    std::vector<Node> walk_both(const Start& start, Walked& ahead, Walked& behind) const {
 
         std::vector<Node> forward = {start.node};
         std::vector<Node> backward = {start.node};
@@ -4853,13 +4870,12 @@ struct Marcher {
         if (start.both)
             loop = &start.node;
 
-        Walked ahead = walk(
+        ahead = walk(
             c,
             forward,
             start.dir,
             loop
         );
-        Walked behind;
 
         if (ahead.stop != Stop::Closed && start.both)
             behind = walk(
@@ -4872,12 +4888,20 @@ struct Marcher {
         if (behind.stop == Stop::Closed)
             ahead.exit = -1;
 
-        std::vector<Node> nodes = joined(
+        return joined(
             std::move(forward),
             ahead,
             backward,
             behind
         );
+    }
+
+    /// Walk from a place both ways and keep what of the line is not known.
+    void walk_from(const Start& start, bool exact) {
+
+        Walked ahead;
+        Walked behind;
+        std::vector<Node> nodes = walk_both(start, ahead, behind);
         std::vector<double> at = {0.0};
 
         for (size_t i = 1; i < nodes.size(); ++i)
