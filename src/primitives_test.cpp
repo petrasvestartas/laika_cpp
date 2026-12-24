@@ -1135,8 +1135,8 @@ MINI_TEST("Primitives", "Nurbssurface Revolve") {
     MINI_CHECK(!s_vase.is_closed(1));
     MINI_CHECK(s_vase.cv_count(0) == 9);
     MINI_CHECK(s_vase.cv_count(1) == 7);
-    MINI_CHECK(m_vase.number_of_vertices() == 609);
-    MINI_CHECK(m_vase.number_of_faces() == 1176);
+    MINI_CHECK(m_vase.number_of_vertices() == 693);
+    MINI_CHECK(m_vase.number_of_faces() == 1344);
     MINI_CHECK(TOLERANCE.is_point_close(s_vase.get_cv(0, 0), Point(1.5, 0.0, 0.0)));
     MINI_CHECK(TOLERANCE.is_point_close(s_vase.get_cv(0, 6), Point(1.8, 0.0, 5.0)));
 

@@ -1,11 +1,11 @@
 #include "remesh_nurbssurface_grid.h"
 #include "mesh_parametric_metadata.h"
-#include "tolerance.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <numeric>
 #include <set>
 
@@ -73,20 +73,34 @@ double bbox_diagonal(const NurbsSurface& s) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Subdivisions
 // ═══════════════════════════════════════════════════════════════════════════
-/// Largest turn of the unit normal in degrees over [t0, t1], sampled at the span midpoints of the other direction.
-double span_angle(const NurbsSurface& s, int dir, double t0, double t1, const std::vector<double>& osp) {
 
+/// Total turn of the unit normal in degrees over [t0, t1] along dir.
+double span_angle(
+    const NurbsSurface& s,
+    int dir,
+    double t0,
+    double t1,
+    const std::vector<double>& osp
+) {
+
+    const int degree = s.degree(dir);
+    const int steps = std::max(4, 4 * degree);
     double max_angle = 0.0;
 
     for (size_t si = 0; si + 1 < osp.size(); ++si) {
         const double fixed = (osp[si] + osp[si + 1]) * 0.5;
-
         Vector first(0.0, 0.0, 0.0);
-        Vector last(0.0, 0.0, 0.0);
-        bool has_first = false;
+        Vector prev(0.0, 0.0, 0.0);
+        bool has_prev = false;
+        double total_angle = 0.0;
 
-        for (int k = 0; k <= 4; ++k) {
-            const Vector n = normal_along(s, dir, t0 + k * (t1 - t0) / 4.0, fixed);
+        for (int k = 0; k <= steps; ++k) {
+            const Vector n = normal_along(
+                s,
+                dir,
+                t0 + k * (t1 - t0) / steps,
+                fixed
+            );
             const double length = norm(n);
 
             if (length < 1e-10)
@@ -94,38 +108,67 @@ double span_angle(const NurbsSurface& s, int dir, double t0, double t1, const st
 
             const Vector unit = n / length;
 
-            if (!has_first)
+            if (!has_prev)
                 first = unit;
+            else {
+                const double dot = std::clamp(prev.dot(unit), -1.0, 1.0);
+                total_angle += std::acos(dot) * 180.0 / std::numbers::pi;
+            }
 
-            has_first = true;
-            last = unit;
+            prev = unit;
+            has_prev = true;
         }
 
-        if (!has_first)
+        if (!has_prev)
             continue;
 
-        const double dot = std::max(-1.0, std::min(1.0, first.dot(last)));
+        if (degree <= 2) {
+            const double dot = std::clamp(first.dot(prev), -1.0, 1.0);
+            total_angle = std::acos(dot) * 180.0 / std::numbers::pi;
+        }
 
-        max_angle = std::max(max_angle, std::acos(dot) * 180.0 / Tolerance::PI);
+        max_angle = std::max(max_angle, total_angle);
     }
 
     return max_angle;
 }
 
-/// Largest height of [t0, t1] over its chord, at up to four positions across the other direction.
-double span_deviation(const NurbsSurface& s, int dir, double t0, double t1, const std::vector<double>& osp) {
+/// Largest height of [t0, t1] over its chord across up to four positions of the other direction.
+double span_deviation(
+    const NurbsSurface& s,
+    int dir,
+    double t0,
+    double t1,
+    const std::vector<double>& osp
+) {
 
+    const int steps = std::max(4, 2 * s.degree(dir));
     double max_dev = 0.0;
-    const int nc = std::min((int)osp.size() - 1, 3);
+    const int nc = std::min(static_cast<int>(osp.size()) - 1, 3);
 
     for (int ci = 0; ci <= nc; ++ci) {
         const double fixed = osp.front() + ci * (osp.back() - osp.front()) / std::max(nc, 1);
-        const Point p0 = point_along(s, dir, t0, fixed);
-        const Point p1 = point_along(s, dir, t1, fixed);
+        const Point p0 = point_along(
+            s,
+            dir,
+            t0,
+            fixed
+        );
+        const Point p1 = point_along(
+            s,
+            dir,
+            t1,
+            fixed
+        );
 
-        for (int k = 1; k <= 3; ++k) {
-            const double frac = k / 4.0;
-            const Point pm = point_along(s, dir, t0 + frac * (t1 - t0), fixed);
+        for (int k = 1; k < steps; ++k) {
+            const double frac = static_cast<double>(k) / steps;
+            const Point pm = point_along(
+                s,
+                dir,
+                t0 + frac * (t1 - t0),
+                fixed
+            );
 
             max_dev = std::max(max_dev, norm(pm - (p0 + (p1 - p0) * frac)));
         }
@@ -134,7 +177,7 @@ double span_deviation(const NurbsSurface& s, int dir, double t0, double t1, cons
     return max_dev;
 }
 
-/// Subdivisions per span along dir: the normal turn against max_angle_deg, the chord height against chord_tol, at least two on a curved span.
+/// Subdivisions per span along dir from normal turn and chord height.
 std::vector<int> span_subs(
     const NurbsSurface& s,
     int dir,
@@ -145,19 +188,35 @@ std::vector<int> span_subs(
 ) {
 
     const int degree = s.degree(dir);
+    const int cap = std::max(MAX_SUBS, 4 * degree);
     std::vector<int> subs(sp.size() - 1, 1);
 
     for (size_t i = 0; i + 1 < sp.size(); ++i) {
         if (degree > 1) {
-            const double angle = span_angle(s, dir, sp[i], sp[i + 1], osp);
+            const double angle = span_angle(
+                s,
+                dir,
+                sp[i],
+                sp[i + 1],
+                osp
+            );
+            const int needed = static_cast<int>(std::ceil(angle / max_angle_deg));
 
-            subs[i] = std::clamp((int)std::ceil(angle / max_angle_deg), 1, MAX_SUBS);
+            subs[i] = std::clamp(needed, 1, cap);
         }
 
-        const double dev = span_deviation(s, dir, sp[i], sp[i + 1], osp);
+        const double dev = span_deviation(
+            s,
+            dir,
+            sp[i],
+            sp[i + 1],
+            osp
+        );
 
-        if (dev > chord_tol)
-            subs[i] = std::max(subs[i], std::clamp((int)std::ceil(std::sqrt(dev / chord_tol)), 2, MAX_SUBS));
+        if (dev > chord_tol) {
+            const int needed = static_cast<int>(std::ceil(std::sqrt(dev / chord_tol)));
+            subs[i] = std::max(subs[i], std::clamp(needed, 2, cap));
+        }
 
         if (degree > 1)
             subs[i] = std::max(subs[i], 2);
