@@ -352,477 +352,6 @@ std::vector<double> collect_scanline_crossings(
     return xs;
 }
 
-/// Return scaled 2D distance from query q to segment [a, b] under axis weights scale.
-double chord_scaled_distance(
-    const std::array<double, 2>& q,
-    const std::array<double, 2>& a,
-    const std::array<double, 2>& b,
-    const std::array<double, 2>& scale
-) {
-    const double px = (q[0] - a[0]) * scale[0];
-    const double py = (q[1] - a[1]) * scale[1];
-    const double dx = (b[0] - a[0]) * scale[0];
-    const double dy = (b[1] - a[1]) * scale[1];
-    const double len2 = dx * dx + dy * dy;
-    double s = 0.0;
-    if (len2 > 0.0)
-        s = std::clamp((px * dx + py * dy) / len2, 0.0, 1.0);
-
-    return std::hypot(px - s * dx, py - s * dy);
-}
-
-/// Recursive state for tightening scaled distance from query q to curved pcurve arcs.
-struct ArcClearanceQuery {
-    const Curve* curve = nullptr; // Underlying 2D pcurve.
-    std::array<double, 2> turn{0.0, 0.0}; // Periodic UV shift applied to curve points.
-    std::array<double, 2> q{0.0, 0.0}; // Candidate interior UV point.
-    std::array<double, 2> scale{1.0, 1.0}; // Per-axis inverse scale weights.
-};
-
-/// Tighten best scaled distance from q to curved pcurve arc over [t0, t1].
-void tighten_arc_scaled_distance(
-    const ArcClearanceQuery& query,
-    double t0,
-    double t1,
-    const std::array<double, 2>& a,
-    const std::array<double, 2>& b,
-    double bulge,
-    int depth,
-    double& best
-) {
-    const double chord_off = chord_scaled_distance(
-        query.q,
-        a,
-        b,
-        query.scale
-    );
-    if (chord_off - bulge >= best)
-        return;
-
-    const double t = 0.5 * (t0 + t1);
-    const bool flat = bulge <= 1e-3 * std::max(best, 1e-15);
-    if (depth >= 24 || flat || t == t0 || t == t1) {
-        best = std::min(best, chord_off);
-        return;
-    }
-
-    const xyz p = query.curve->point(t);
-    const std::array<double, 2> m{p[0] + query.turn[0], p[1] + query.turn[1]};
-    const double mx = (m[0] - 0.5 * (a[0] + b[0])) * query.scale[0];
-    const double my = (m[1] - 0.5 * (a[1] + b[1])) * query.scale[1];
-    const double next_bulge = std::max(0.3 * bulge, std::min(bulge, std::hypot(mx, my)));
-
-    tighten_arc_scaled_distance(
-        query,
-        t0,
-        t,
-        a,
-        m,
-        next_bulge,
-        depth + 1,
-        best
-    );
-    tighten_arc_scaled_distance(
-        query,
-        t,
-        t1,
-        m,
-        b,
-        next_bulge,
-        depth + 1,
-        best
-    );
-}
-
-/// Return lower bound on scaled distance from q to shifted 16-segment stretch s.
-double stretch_scaled_lower_bound(
-    const Region::Stretch& s,
-    double move,
-    int held,
-    const std::array<double, 2>& q,
-    const std::array<double, 2>& scale
-) {
-    double d2 = 0.0;
-    for (int d = 0; d < 2; ++d) {
-        double shift = 0.0;
-        if (d == held)
-            shift = move;
-
-        const double lo_d = s.lo[d] + shift;
-        const double hi_d = s.hi[d] + shift;
-        double gap = 0.0;
-        if (q[d] < lo_d)
-            gap = (lo_d - q[d]) * scale[d];
-        else if (q[d] > hi_d)
-            gap = (q[d] - hi_d) * scale[d];
-
-        d2 += gap * gap;
-    }
-
-    const double max_scale = std::max(scale[0], scale[1]);
-    return std::max(0.0, std::sqrt(d2) - max_scale * s.bulge);
-}
-
-/// Tighten best scaled distance from q against one shifted loop segment k.
-void tighten_segment_scaled_clearance(
-    const Region& region,
-    size_t l,
-    size_t k,
-    double move,
-    int held,
-    const std::array<double, 2>& q,
-    const std::array<double, 2>& scale,
-    double& best
-) {
-    const std::vector<xyz>& loop = region.loops[l];
-    const xyz& from = loop[k];
-    const xyz& to = loop[(k + 1) % loop.size()];
-    std::array<double, 2> a{from[0], from[1]};
-    std::array<double, 2> b{to[0], to[1]};
-    a[held] += move;
-    b[held] += move;
-
-    const Region::Arc* arc = nullptr;
-    if (k < region.arcs[l].size() && region.arcs[l][k].curve != nullptr)
-        arc = &region.arcs[l][k];
-
-    if (arc != nullptr && arc->bulge > 0.0) {
-        std::array<double, 2> turn = arc->turn;
-        turn[held] += move;
-        const ArcClearanceQuery query{arc->curve, turn, q, scale};
-        const double max_scale = std::max(scale[0], scale[1]);
-        tighten_arc_scaled_distance(
-            query,
-            arc->t0,
-            arc->t1,
-            a,
-            b,
-            max_scale * arc->bulge,
-            0,
-            best
-        );
-        return;
-    }
-
-    best = std::min(best, chord_scaled_distance(
-        q,
-        a,
-        b,
-        scale
-    ));
-}
-
-/// Tighten best scaled distance from q against one loop shifted by move along held axis.
-void tighten_loop_scaled_clearance(
-    const Region& region,
-    size_t l,
-    double move,
-    int held,
-    const std::array<double, 2>& q,
-    const std::array<double, 2>& scale,
-    double& best
-) {
-    const std::vector<xyz>& loop = region.loops[l];
-    size_t open_trim = 0;
-    if (region.winds[l] >= 0)
-        open_trim = 1;
-
-    for (size_t k = 0; k + open_trim < loop.size(); ++k) {
-        if (k % 16 == 0) {
-            const double low = stretch_scaled_lower_bound(
-                region.stretches[l][k / 16],
-                move,
-                held,
-                q,
-                scale
-            );
-            if (low >= best) {
-                k += 15;
-                continue;
-            }
-        }
-        tighten_segment_scaled_clearance(
-            region,
-            l,
-            k,
-            move,
-            held,
-            q,
-            scale,
-            best
-        );
-    }
-}
-
-/// Return exact 2D distance from candidate p to nearest boundary under axis weights scale.
-double region_scaled_clearance(
-    const Region& region,
-    const Point& p,
-    const std::array<double, 2>& scale
-) {
-    const int axis = region.band();
-    int held = 1;
-    int copies = 0;
-    if (axis >= 0) {
-        held = axis;
-        copies = 1;
-    }
-
-    const std::array<double, 2> q{p[0], p[1]};
-    double best = 1e300;
-    for (size_t l = 0; l < region.loops.size(); ++l) {
-        for (int copy = -copies; copy <= copies; ++copy) {
-            tighten_loop_scaled_clearance(
-                region,
-                l,
-                copy * region.period[held],
-                held,
-                q,
-                scale,
-                best
-            );
-        }
-    }
-
-    return best;
-}
-
-/// Compute UV domain spans of region along u and v, using period on a band axis.
-std::array<double, 2> region_uv_spans(const Region& region, int axis) {
-    double span_u = std::max(region.hi[0] - region.lo[0], 0.0);
-    double span_v = std::max(region.hi[1] - region.lo[1], 0.0);
-    if (axis == 0)
-        span_u = region.period[0];
-    else if (axis == 1)
-        span_v = region.period[1];
-
-    const double floor_span = std::max(region.eps, 1e-15);
-    return {std::max(span_u, floor_span), std::max(span_v, floor_span)};
-}
-
-/// Score interior candidate p by product of raw UV clearance and unit-box clearance.
-double evaluate_pole_candidate(
-    const Region& region,
-    int axis,
-    const Point& p,
-    double& out_norm_clear
-) {
-    const std::array<double, 2> spans = region_uv_spans(region, axis);
-    const std::array<double, 2> unit_scale{1.0, 1.0};
-    const std::array<double, 2> norm_scale{1.0 / spans[0], 1.0 / spans[1]};
-    const double raw_clear = region_scaled_clearance(region, p, unit_scale);
-    const double norm_clear = region_scaled_clearance(region, p, norm_scale);
-    out_norm_clear = norm_clear;
-
-    double box_margin = 0.5;
-    for (int d = 0; d < 2; ++d) {
-        if (d == axis)
-            continue;
-
-        const double span = region.hi[d] - region.lo[d];
-        if (span > 0.0) {
-            const double frac = (p[d] - region.lo[d]) / span;
-            box_margin = std::min({box_margin, frac, 1.0 - frac});
-        }
-    }
-
-    return raw_clear * norm_clear * (1.0 + 1e-3 * std::max(box_margin, 0.0));
-}
-
-/// Build scanline fractions along held axis including strided loop-vertex midpoints.
-std::vector<double> collect_axis_fractions(const Region& region, int axis, int held) {
-    std::vector<double> fracs{0.5, 0.37, 0.63, 0.23, 0.77, 0.11, 0.89, 0.03, 0.97};
-    if (axis >= 0)
-        return fracs;
-
-    const double span = region.hi[held] - region.lo[held];
-    if (!(span > 0.0))
-        return fracs;
-
-    std::vector<double> coords;
-    for (const std::vector<xyz>& loop : region.loops) {
-        const size_t step = std::max<size_t>(1, loop.size() / 24);
-        for (size_t k = 0; k < loop.size(); k += step)
-            coords.push_back(loop[k][held]);
-    }
-
-    std::sort(coords.begin(), coords.end());
-    const size_t stride = std::max<size_t>(1, coords.size() / 16);
-    for (size_t i = 0; i + stride < coords.size(); i += stride) {
-        const double mid = 0.5 * (coords[i] + coords[i + stride]);
-        const double f = (mid - region.lo[held]) / span;
-        if (f > 1e-6 && f < 1.0 - 1e-6)
-            fracs.push_back(f);
-    }
-
-    return fracs;
-}
-
-/// Evaluate interior intervals along one scanline v and return widest-scoring chord width.
-double evaluate_scanline_intervals(
-    const Region& region,
-    int axis,
-    int held,
-    double v,
-    Point& best_uv,
-    double& best_norm,
-    double& best_score,
-    Point& row_mid
-) {
-    const int run = 1 - held;
-    const std::vector<double> xs = collect_scanline_crossings(
-        region,
-        axis,
-        held,
-        run,
-        v
-    );
-
-    double row_best = 0.0;
-    double row_width = 0.0;
-    for (size_t k = 0; k + 1 < xs.size(); k += 2) {
-        const double width = xs[k + 1] - xs[k];
-        if (!(width > 0.0))
-            continue;
-
-        Point mid(0, 0, 0);
-        mid[run] = 0.5 * (xs[k] + xs[k + 1]);
-        mid[held] = v;
-        if (region.state(mid) != 1)
-            continue;
-
-        double norm_clear = 0.0;
-        const double score = evaluate_pole_candidate(
-            region,
-            axis,
-            mid,
-            norm_clear
-        );
-        if (score > best_score) {
-            best_score = score;
-            best_norm = norm_clear;
-            best_uv = mid;
-        }
-        if (score > row_best) {
-            row_best = score;
-            row_width = width;
-            row_mid = mid;
-        }
-    }
-
-    return row_width;
-}
-
-/// Scan interior intervals along held axis, updating pole uv and optional spread points.
-void scan_pole_along_axis(
-    const Region& region,
-    int axis,
-    int held,
-    bool primary,
-    Point& best_uv,
-    double& best_norm,
-    double& best_score,
-    std::vector<Point>* spread
-) {
-    const int run = 1 - held;
-    double span = region.hi[held] - region.lo[held];
-    if (axis >= 0 && axis < 2)
-        span = region.period[axis];
-    if (!(span > 0.0))
-        return;
-
-    std::vector<double> fracs;
-    if (spread != nullptr && !primary)
-        fracs = {0.5, 0.29, 0.71, 0.13, 0.87};
-    else if (spread != nullptr)
-        fracs = {0.5, 0.37, 0.63, 0.23, 0.77, 0.11, 0.89, 0.03, 0.97};
-    else
-        fracs = collect_axis_fractions(region, axis, held);
-
-    double along = 0.0;
-    for (double f : fracs) {
-        Point row_mid;
-        const double row_width = evaluate_scanline_intervals(
-            region,
-            axis,
-            held,
-            region.lo[held] + f * span,
-            best_uv,
-            best_norm,
-            best_score,
-            row_mid
-        );
-        if (spread != nullptr && row_width > 0.0 && (primary || spread->size() < 9)) {
-            Point other = row_mid;
-            other[run] += along * row_width;
-            if (region.state(other) == 1)
-                spread->push_back(other);
-            else
-                spread->push_back(row_mid);
-
-            along = std::remainder(along + 0.618, 1.0);
-        }
-    }
-}
-
-/// Locally climb in unit-box UV coordinates from seed best_uv toward the 2D pole.
-void climb_pole_uv(
-    const Region& region,
-    int axis,
-    Point& best_uv,
-    double& best_norm,
-    double& best_score
-) {
-    const std::array<double, 2> spans = region_uv_spans(region, axis);
-    double step = 0.5 * std::max(best_norm, 0.05);
-    const double min_step = 1e-3 * std::max(best_norm, 1e-7);
-    const double diag = 0.7071067811865475;
-    const std::array<std::array<double, 2>, 8> dirs{{
-        {1.0, 0.0},
-        {-1.0, 0.0},
-        {0.0, 1.0},
-        {0.0, -1.0},
-        {diag, diag},
-        {-diag, diag},
-        {diag, -diag},
-        {-diag, -diag}
-    }};
-
-    for (int iter = 0; iter < 24 && step > min_step; ++iter) {
-        bool improved = false;
-        const Point base = best_uv;
-        for (const std::array<double, 2>& dir : dirs) {
-            Point cand(
-                base[0] + step * dir[0] * spans[0],
-                base[1] + step * dir[1] * spans[1],
-                0.0
-            );
-            if (axis >= 0 && axis < 2 && region.period[axis] > 0.0) {
-                const double off = cand[axis] - region.lo[axis];
-                cand[axis] -= std::floor(off / region.period[axis]) * region.period[axis];
-            }
-            if (region.state(cand) != 1)
-                continue;
-
-            double norm_clear = 0.0;
-            const double score = evaluate_pole_candidate(
-                region,
-                axis,
-                cand,
-                norm_clear
-            );
-            if (score > best_score) {
-                best_score = score;
-                best_norm = norm_clear;
-                best_uv = cand;
-                improved = true;
-            }
-        }
-        if (!improved)
-            step *= 0.5;
-    }
-}
-
 }
 
 int Region::state(
@@ -917,52 +446,61 @@ bool Region::interior(Point& uv, std::vector<Point>* spread) const {
     int held = 1;
     if (axis >= 0)
         held = axis;
+    const int run = 1 - held;
 
-    double best_clear = 0.0;
-    double best_score = 0.0;
-    scan_pole_along_axis(
-        *this,
-        axis,
-        held,
-        true,
-        uv,
-        best_clear,
-        best_score,
-        spread
-    );
+    double span = hi[held] - lo[held];
+    if (axis >= 0)
+        span = period[axis];
 
-    if (axis < 0) {
-        scan_pole_along_axis(
+    double widest = 0.0;
+    double along = 0.0;
+    for (double f : {0.5, 0.37, 0.63, 0.23, 0.77, 0.11, 0.89, 0.03, 0.97}) {
+        const double v = lo[held] + f * span;
+        const std::vector<double> xs = collect_scanline_crossings(
             *this,
             axis,
-            1 - held,
-            false,
-            uv,
-            best_clear,
-            best_score,
-            spread
+            held,
+            run,
+            v
         );
+
+        double longest = widest;
+        if (spread != nullptr)
+            longest = 0.0;
+
+        Point middle;
+        for (size_t k = 0; k + 1 < xs.size(); k += 2) {
+            if (xs[k + 1] - xs[k] > longest) {
+                Point mid(0, 0, 0);
+                mid[run] = 0.5 * (xs[k] + xs[k + 1]);
+                mid[held] = v;
+                if (state(mid) == 1) {
+                    longest = xs[k + 1] - xs[k];
+                    middle = mid;
+                }
+            }
+        }
+
+        if (longest > widest) {
+            widest = longest;
+            uv = middle;
+        }
+
+        if (spread != nullptr && longest > 0.0) {
+            Point other = middle;
+            other[run] += along * longest;
+            if (state(other) == 1)
+                spread->push_back(other);
+            else
+                spread->push_back(middle);
+
+            along = std::remainder(along + 0.618, 1.0);
+        } else if (spread == nullptr && widest > 0.2 * (hi[run] - lo[run])) {
+            break;
+        }
     }
 
-    if (!(best_clear > 0.0))
-        return false;
-
-    climb_pole_uv(
-        *this,
-        axis,
-        uv,
-        best_clear,
-        best_score
-    );
-
-    if (spread != nullptr) {
-        if (spread->empty())
-            spread->push_back(uv);
-        else if (uv.distance((*spread)[0]) > 2.0 * eps)
-            spread->insert(spread->begin(), uv);
-    }
-
-    return true;
+    return widest > 0.0;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
