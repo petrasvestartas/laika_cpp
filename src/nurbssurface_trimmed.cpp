@@ -558,6 +558,39 @@ public:
         return vk;
     }
 
+    /// Existing welded vertex within cell_ of p, or SIZE_MAX when none exists.
+    size_t find_existing(const Point& p) const {
+
+        const long long ci = static_cast<long long>(std::floor(p[0] / cell_));
+        const long long cj = static_cast<long long>(std::floor(p[1] / cell_));
+        const long long ck = static_cast<long long>(std::floor(p[2] / cell_));
+        size_t best = SIZE_MAX;
+        double best_d2 = cell_ * cell_;
+
+        for (long long di = -1; di <= 1; ++di)
+            for (long long dj = -1; dj <= 1; ++dj)
+                for (long long dk = -1; dk <= 1; ++dk) {
+                    const std::map<
+                        std::tuple<long long, long long, long long>,
+                        std::vector<std::pair<Point, size_t>>>::const_iterator it =
+                        cells_.find(std::make_tuple(ci + di, cj + dj, ck + dk));
+
+                    if (it == cells_.end())
+                        continue;
+
+                    for (const std::pair<Point, size_t>& entry : it->second) {
+                        const double d2 = (entry.first - p).magnitude_squared();
+
+                        if (d2 <= best_d2) {
+                            best_d2 = d2;
+                            best = entry.second;
+                        }
+                    }
+                }
+
+        return best;
+    }
+
     /// Weld the surface point at (u, v); a new vertex gets the surface normal.
     size_t weld_surface(const NurbsSurface& srf, double u, double v) {
 
@@ -2029,10 +2062,12 @@ private:
     };
 
     std::array<std::vector<double>, 2> crease_knots_; // Knots of the creases per direction.
+    double coincident_tol2_ = 1e-12; // Squared UV coincidence threshold.
     int visit_epoch_ = 0; // Stamp of the current search.
     std::vector<int> visit_stamp_; // Last search stamp per triangle.
     mutable std::vector<int> bad_; // Triangles whose circumcircle holds the new point.
     mutable std::vector<BEdge> polygon_; // Cavity boundary of the current insertion.
+    mutable std::vector<std::pair<int, int>> split_constraints_; // Constrained edges split at vi.
     std::vector<int>
         incident_; // A triangle made last at each vertex, so a fan is found without a scan.
 
@@ -2056,6 +2091,9 @@ public:
 
     /// Insert a point and return its vertex index, the existing one when coincident.
     int insert(double x, double y);
+
+    /// True when the point lies on a constrained side of the triangle holding it.
+    bool on_constraint(double x, double y) const;
 
     /// Force the edge v0-v1 into the triangulation by flipping the edges it crosses.
     bool insert_constraint(int v0, int v1);
@@ -2104,8 +2142,11 @@ private:
     /// Vertex of triangle ti across its edge shared with triangle nb, -1 when there is none.
     int opposite_vertex(int ti, int nb) const;
 
+    /// Nearby vertex in triangle ti with identical side/on incidence at every crease.
+    int find_coincident_in_tri(int ti, double u, double v) const;
+
     /// Nearby triangle vertex with identical side/on incidence at every crease.
-    int find_coincident(int start, double x, double y) const;
+    int find_coincident(int start, double u, double v) const;
 
     /// True when p lies inside the circle through three points, whichever way round they are given.
     static bool circle_holds(
@@ -2117,6 +2158,12 @@ private:
 
     /// True when (x, y) lies inside the circumcircle of triangle ti.
     bool circumcircle_contains(int ti, double x, double y) const;
+
+    /// Pull neighbours across collinear cavity boundary edges into bad_ so no hole forms.
+    void expand_collinear_cavity(double u, double v);
+
+    /// Drop non-star-shaped triangles from bad_ so every cavity wall faces (u, v).
+    void prune_non_star_cavity(int start, double u, double v);
 
     /// Fill bad_ with the triangles around start whose circumcircle holds (x, y).
     void collect_cavity(int start, double x, double y);
@@ -2133,13 +2180,27 @@ private:
     /// Lowest live triangle with vertex v, -1 when none.
     int first_triangle_at(int v) const;
 
+    /// True when candidate lies collinearly strictly between v0 and v1.
+    bool collinear_between(int v0, int v1, int candidate) const;
+
+    /// Inspect one incident triangle at v0 for crossing or collinearity along v0-v1.
+    int check_crossed_triangle(
+        int ti,
+        int v0,
+        int v1,
+        int& ivl,
+        int& ivr,
+        int& split_v
+    ) const;
+
     /// Triangle at v0 whose far edge the segment v0-v1 crosses, with that edge's ends, or -1.
     int first_crossed(
         int start_ti,
         int v0,
         int v1,
         int& ivl,
-        int& ivr
+        int& ivr,
+        int& split_v
     ) const;
 
     /// Walk the triangles crossed by v0-v1, collecting the vertices left and right of it.
@@ -2150,7 +2211,8 @@ private:
         int ivr,
         std::vector<int>& poly_l,
         std::vector<int>& poly_r,
-        std::vector<int>& intersected
+        std::vector<int>& intersected,
+        int& split_v
     ) const;
 
     /// Replace the crossed triangles by a triangulation on either side of v0-v1 and constrain it.
@@ -2328,7 +2390,9 @@ Delaunay2D::Delaunay2D(
 
     const double dx = box[2] - box[0];
     const double dy = box[3] - box[1];
-    const double d = std::max(dx, dy);
+    const double d = std::max({dx, dy, 1e-12});
+    const double min_span = std::max(std::min(dx, dy), 1e-15);
+    coincident_tol2_ = std::min(1e-12, 1e-12 * min_span * min_span);
     const double cx = (box[0] + box[2]) * 0.5;
     const double cy = (box[1] + box[3]) * 0.5;
     const double scale = 20.0;
@@ -2443,22 +2507,22 @@ int Delaunay2D::opposite_vertex(int ti, int nb) const {
     return -1;
 }
 
-int Delaunay2D::find_coincident(int start, double x, double y) const {
+int Delaunay2D::find_coincident_in_tri(int ti, double u, double v) const {
 
-    if (start < 0 || !triangles[start].alive)
+    if (ti < 0 || !triangles[ti].alive)
         return -1;
 
     for (int k = 0; k < 3; ++k) {
-        const int vi = triangles[start].v[k];
-        const double ddx = vertices[vi].x - x;
-        const double ddy = vertices[vi].y - y;
+        const int vi = triangles[ti].v[k];
+        const double ddx = vertices[vi].x - u;
+        const double ddy = vertices[vi].y - v;
 
-        if (!(ddx * ddx + ddy * ddy < 1e-12))
+        if (!(ddx * ddx + ddy * ddy < coincident_tol2_))
             continue;
 
         bool compatible = true;
         const std::array<double, 2> first = {vertices[vi].x, vertices[vi].y};
-        const std::array<double, 2> second = {x, y};
+        const std::array<double, 2> second = {u, v};
 
         for (int dir = 0; dir < 2; ++dir)
             for (double knot : crease_knots_[dir])
@@ -2467,6 +2531,26 @@ int Delaunay2D::find_coincident(int start, double x, double y) const {
 
         if (compatible)
             return vi;
+    }
+
+    return -1;
+}
+
+int Delaunay2D::find_coincident(int start, double x, double y) const {
+
+    if (start < 0 || !triangles[start].alive)
+        return -1;
+
+    const int hit = find_coincident_in_tri(start, x, y);
+
+    if (hit >= 0)
+        return hit;
+
+    for (int k = 0; k < 3; ++k) {
+        const int nbHit = find_coincident_in_tri(triangles[start].adj[k], x, y);
+
+        if (nbHit >= 0)
+            return nbHit;
     }
 
     return -1;
@@ -2487,6 +2571,161 @@ bool Delaunay2D::circumcircle_contains(int ti, double x, double y) const {
     );
 }
 
+/// Scale-relative orient2d collinearity bound for UV segment `a-b` of squared length `len2`.
+double uv_collinear_tol(const Vertex2D& a, const Vertex2D& b, double len2) {
+
+    const double scale = std::max({
+        1.0,
+        std::abs(a.x),
+        std::abs(a.y),
+        std::abs(b.x),
+        std::abs(b.y)
+    });
+
+    return std::max({
+        1e-20,
+        1e-12 * len2,
+        1e-13 * scale * std::sqrt(len2)
+    });
+}
+
+bool Delaunay2D::on_constraint(double x, double y) const {
+
+    const int ti = locate(x, y, last_found);
+
+    if (ti < 0 || !triangles[ti].alive)
+        return false;
+
+    const Triangle& tri = triangles[ti];
+
+    for (int k = 0; k < 3; ++k) {
+        if (!tri.constrained[k])
+            continue;
+
+        const Vertex2D& a = vertices[tri.v[(k + 1) % 3]];
+        const Vertex2D& b = vertices[tri.v[(k + 2) % 3]];
+        const double len2 = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y);
+        const double o = orient2d(x, y, a.x, a.y, b.x, b.y);
+        const double dot = (a.x - x) * (b.x - x) + (a.y - y) * (b.y - y);
+
+        if (std::abs(o) <= uv_collinear_tol(a, b, len2) && dot <= 1e-12 * len2)
+            return true;
+    }
+
+    return false;
+}
+
+void Delaunay2D::expand_collinear_cavity(double u, double v) {
+
+    split_constraints_.clear();
+    ++visit_epoch_;
+
+    for (int ti : bad_)
+        visit_stamp_[ti] = visit_epoch_;
+
+    bool added = true;
+
+    while (added) {
+        added = false;
+        const size_t count = bad_.size();
+
+        for (size_t idx = 0; idx < count; ++idx) {
+            const int ti = bad_[idx];
+            const Triangle& tri = triangles[ti];
+
+            for (int k = 0; k < 3; ++k) {
+                const int nb = tri.adj[k];
+
+                if (nb < 0 || !triangles[nb].alive || visit_stamp_[nb] == visit_epoch_)
+                    continue;
+
+                const int e0 = tri.v[(k + 1) % 3];
+                const int e1 = tri.v[(k + 2) % 3];
+                const double dx = vertices[e1].x - vertices[e0].x;
+                const double dy = vertices[e1].y - vertices[e0].y;
+                const double len2 = dx * dx + dy * dy;
+                const double col_tol = uv_collinear_tol(vertices[e0], vertices[e1], len2);
+                const double o = orient2d(
+                    u,
+                    v,
+                    vertices[e0].x,
+                    vertices[e0].y,
+                    vertices[e1].x,
+                    vertices[e1].y
+                );
+                const double dot = (vertices[e0].x - u) * (vertices[e1].x - u) +
+                    (vertices[e0].y - v) * (vertices[e1].y - v);
+
+                if (std::abs(o) > col_tol || dot > 1e-12 * len2)
+                    continue;
+
+                if (tri.constrained[k])
+                    split_constraints_.push_back({e0, e1});
+
+                visit_stamp_[nb] = visit_epoch_;
+                bad_.push_back(nb);
+                added = true;
+            }
+        }
+    }
+}
+
+void Delaunay2D::prune_non_star_cavity(int start, double u, double v) {
+
+    ++visit_epoch_;
+
+    for (int ti : bad_)
+        visit_stamp_[ti] = visit_epoch_;
+
+    bool removed = true;
+
+    while (removed && bad_.size() > 1) {
+        removed = false;
+
+        for (size_t idx = 0; idx < bad_.size(); ++idx) {
+            const int ti = bad_[idx];
+
+            if (ti < 0 || ti == start)
+                continue;
+
+            const Triangle& tri = triangles[ti];
+            bool bad_wall = false;
+
+            for (int k = 0; k < 3; ++k) {
+                const int nb = tri.adj[k];
+
+                if (nb >= 0 && visit_stamp_[nb] == visit_epoch_)
+                    continue;
+
+                const int e0 = tri.v[(k + 1) % 3];
+                const int e1 = tri.v[(k + 2) % 3];
+                const double o = orient2d(
+                    u,
+                    v,
+                    vertices[e0].x,
+                    vertices[e0].y,
+                    vertices[e1].x,
+                    vertices[e1].y
+                );
+
+                if (o <= 0.0) {
+                    bad_wall = true;
+                    break;
+                }
+            }
+
+            if (bad_wall) {
+                visit_stamp_[ti] = 0;
+                bad_[idx] = -1;
+                removed = true;
+            }
+        }
+
+        if (removed)
+            std::erase(bad_, -1);
+    }
+}
+
 void Delaunay2D::collect_cavity(int start, double x, double y) {
 
     ++visit_epoch_;
@@ -2496,7 +2735,7 @@ void Delaunay2D::collect_cavity(int start, double x, double y) {
 
     bad_.clear();
 
-    if (start >= 0) {
+    if (start >= 0 && triangles[start].alive) {
         bad_.push_back(start);
         visit_stamp_[start] = visit_epoch_;
     }
@@ -2504,7 +2743,7 @@ void Delaunay2D::collect_cavity(int start, double x, double y) {
     for (size_t front = 0; front < bad_.size(); ++front) {
         const int ti = bad_[front];
 
-        if (!triangles[ti].alive || !circumcircle_contains(ti, x, y)) {
+        if (!triangles[ti].alive || (front > 0 && !circumcircle_contains(ti, x, y))) {
             bad_[front] = -1;
             continue;
         }
@@ -2521,6 +2760,11 @@ void Delaunay2D::collect_cavity(int start, double x, double y) {
     }
 
     std::erase(bad_, -1);
+
+    if (!bad_.empty()) {
+        prune_non_star_cavity(start, x, y);
+        expand_collinear_cavity(x, y);
+    }
 }
 
 void Delaunay2D::cavity_polygon() {
@@ -2551,6 +2795,10 @@ void Delaunay2D::fill_cavity(int vi) {
     }
 
     for (const BEdge& edge : polygon_) {
+        const double dx = vertices[edge.e1].x - vertices[edge.e0].x;
+        const double dy = vertices[edge.e1].y - vertices[edge.e0].y;
+        const double len2 = dx * dx + dy * dy;
+        const double col_tol = uv_collinear_tol(vertices[edge.e0], vertices[edge.e1], len2);
         const double o = orient2d(
             vertices[vi].x,
             vertices[vi].y,
@@ -2560,7 +2808,7 @@ void Delaunay2D::fill_cavity(int vi) {
             vertices[edge.e1].y
         );
 
-        if (std::abs(o) < 1e-20)
+        if (std::abs(o) <= col_tol)
             continue;
 
         const int new_ti = (int)triangles.size();
@@ -2579,6 +2827,11 @@ void Delaunay2D::fill_cavity(int vi) {
         triangles.push_back(nt);
         register_edges(new_ti);
     }
+
+    for (const std::pair<int, int>& sc : split_constraints_) {
+        mark_edge(vi, sc.first);
+        mark_edge(vi, sc.second);
+    }
 }
 
 bool Delaunay2D::insert_constraint(int v0, int v1) {
@@ -2593,13 +2846,18 @@ bool Delaunay2D::insert_constraint(int v0, int v1) {
 
     int ivl = -1;
     int ivr = -1;
+    int split_v = -1;
     const int it = first_crossed(
         start_ti,
         v0,
         v1,
         ivl,
-        ivr
+        ivr,
+        split_v
     );
+
+    if (split_v >= 0)
+        return insert_constraint(v0, split_v) && insert_constraint(split_v, v1);
 
     if (it < 0)
         return false;
@@ -2614,8 +2872,16 @@ bool Delaunay2D::insert_constraint(int v0, int v1) {
         ivr,
         poly_l,
         poly_r,
-        intersected
+        intersected,
+        split_v
     );
+
+    if (split_v >= 0)
+        return insert_constraint(v0, split_v) && insert_constraint(split_v, v1);
+
+    if (!has_vertex(intersected.back(), v1))
+        return false;
+
     poly_l.push_back(v1);
     poly_r.push_back(v1);
     retriangulate(
@@ -2677,58 +2943,137 @@ int Delaunay2D::first_triangle_at(int v) const {
     return -1;
 }
 
+bool Delaunay2D::collinear_between(int v0, int v1, int candidate) const {
+
+    if (candidate == v0 || candidate == v1)
+        return false;
+
+    const double dx = vertices[v1].x - vertices[v0].x;
+    const double dy = vertices[v1].y - vertices[v0].y;
+    const double len2 = dx * dx + dy * dy;
+    const double cx = vertices[candidate].x - vertices[v0].x;
+    const double cy = vertices[candidate].y - vertices[v0].y;
+    const double dot = cx * dx + cy * dy;
+
+    if (!(dot > 0.0 && dot < len2))
+        return false;
+
+    const double o = orient2d(
+        vertices[v0].x,
+        vertices[v0].y,
+        vertices[v1].x,
+        vertices[v1].y,
+        vertices[candidate].x,
+        vertices[candidate].y
+    );
+
+    return std::abs(o) <= uv_collinear_tol(vertices[v0], vertices[v1], len2);
+}
+
+int Delaunay2D::check_crossed_triangle(
+    int ti,
+    int v0,
+    int v1,
+    int& ivl,
+    int& ivr,
+    int& split_v
+) const {
+
+    const Triangle& t = triangles[ti];
+    const int k_v0 = vertex_index(ti, v0);
+
+    if (k_v0 < 0)
+        return -1;
+
+    const int ip2 = t.v[(k_v0 + 1) % 3];
+    const int ip1 = t.v[(k_v0 + 2) % 3];
+
+    if (collinear_between(v0, v1, ip1)) {
+        split_v = ip1;
+        return -2;
+    }
+
+    if (collinear_between(v0, v1, ip2)) {
+        split_v = ip2;
+        return -2;
+    }
+
+    const double op2 = orient2d(
+        vertices[v0].x,
+        vertices[v0].y,
+        vertices[v1].x,
+        vertices[v1].y,
+        vertices[ip2].x,
+        vertices[ip2].y
+    );
+    const double op1 = orient2d(
+        vertices[v0].x,
+        vertices[v0].y,
+        vertices[v1].x,
+        vertices[v1].y,
+        vertices[ip1].x,
+        vertices[ip1].y
+    );
+
+    if (op2 < 0.0 && op1 > 0.0) {
+        ivl = ip1;
+        ivr = ip2;
+        return ti;
+    }
+
+    return -1;
+}
+
 int Delaunay2D::first_crossed(
     int start_ti,
     int v0,
     int v1,
     int& ivl,
-    int& ivr
+    int& ivr,
+    int& split_v
 ) const {
 
-    const Vertex2D& a = vertices[v0];
-    const Vertex2D& b = vertices[v1];
     const int walk_guard = (int)triangles.size() + 4;
-    int ti = start_ti;
 
-    for (int g = 0; g < walk_guard && triangles[ti].alive; ++g) {
-        const Triangle& t = triangles[ti];
-        const int k_v0 = vertex_index(ti, v0);
+    for (int way = 1; way <= 2; ++way) {
+        int ti = start_ti;
 
-        if (k_v0 < 0)
-            return -1;
+        for (int g = 0; g < walk_guard && ti >= 0 && triangles[ti].alive; ++g) {
+            const int hit = check_crossed_triangle(
+                ti,
+                v0,
+                v1,
+                ivl,
+                ivr,
+                split_v
+            );
 
-        const int ip2 = t.v[(k_v0 + 1) % 3];
-        const int ip1 = t.v[(k_v0 + 2) % 3];
-        const double op2 = orient2d(
-            a.x,
-            a.y,
-            b.x,
-            b.y,
-            vertices[ip2].x,
-            vertices[ip2].y
-        );
-        const double op1 = orient2d(
-            a.x,
-            a.y,
-            b.x,
-            b.y,
-            vertices[ip1].x,
-            vertices[ip1].y
-        );
+            if (hit != -1)
+                return hit;
 
-        if (op2 < 0 && op1 >= 0) {
-            ivl = ip1;
-            ivr = ip2;
+            const int k_v0 = vertex_index(ti, v0);
+            ti = triangles[ti].adj[(k_v0 + way) % 3];
 
-            return ti;
+            if (ti == start_ti)
+                break;
         }
+    }
 
-        const int next = t.adj[(k_v0 + 1) % 3];
+    for (int ti = 0; ti < (int)triangles.size(); ++ti) {
+        if (!triangles[ti].alive || !has_vertex(ti, v0))
+            continue;
 
-        if (next < 0 || !triangles[next].alive || next == start_ti)
-            return -1;
+        const int hit = check_crossed_triangle(
+            ti,
+            v0,
+            v1,
+            ivl,
+            ivr,
+            split_v
+        );
 
-        ti = next;
+        if (hit != -1)
+            return hit;
     }
 
     return -1;
@@ -2741,7 +3086,8 @@ void Delaunay2D::walk_crossed(
     int ivr,
     std::vector<int>& poly_l,
     std::vector<int>& poly_r,
-    std::vector<int>& intersected
+    std::vector<int>& intersected,
+    int& split_v
 ) const {
 
     const Vertex2D& a = vertices[v0];
@@ -2766,14 +3112,12 @@ void Delaunay2D::walk_crossed(
         if (i_vopo < 0)
             break;
 
-        const double o = orient2d(
-            a.x,
-            a.y,
-            b.x,
-            b.y,
-            vertices[i_vopo].x,
-            vertices[i_vopo].y
-        );
+        if (collinear_between(v0, v1, i_vopo)) {
+            split_v = i_vopo;
+            return;
+        }
+
+        const double o = orient2d(a.x, a.y, b.x, b.y, vertices[i_vopo].x, vertices[i_vopo].y);
 
         if (o < 0) {
             if (i_vopo != v1)
@@ -2819,19 +3163,22 @@ size_t Delaunay2D::chain_apex(const std::vector<int>& chain, size_t first, size_
 
     const Vertex2D& a = vertices[chain[first]];
     const Vertex2D& b = vertices[chain[last]];
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double col_tol = uv_collinear_tol(a, b, dx * dx + dy * dy);
     size_t apex = last;
 
     for (size_t i = first + 1; i < last; ++i) {
         const Vertex2D& p = vertices[chain[i]];
 
-        if (orient2d(
+        if (std::abs(orient2d(
             a.x,
             a.y,
             b.x,
             b.y,
             p.x,
             p.y
-        ) == 0.0)
+        )) <= col_tol)
             continue;
 
         if (apex == last ||
@@ -3444,23 +3791,44 @@ int third_corner(const std::array<int, 3>& tri, int a, int b) {
     return tri[2];
 }
 
+/// True when `surface` collapses to a point along at least one boundary side.
+bool has_singular_pole(const NurbsSurface& surface) {
+
+    for (int side = 0; side < 4; ++side)
+        if (surface.is_singular(side))
+            return true;
+
+    return false;
+}
+
 /// Flips of free edges that make triangles Delaunay on the surface instead of in UV.
 struct SurfaceFlips {
     const Delaunay2D& dt; // The triangulation in UV.
+    const NurbsSurface& surface; // The curved surface.
     const std::vector<Point>& points; // Surface point per vertex.
     std::vector<std::array<int, 3>>& tris; // The triangles to change.
+    double deflection; // Chord deflection bound.
+    double cos_max_angle; // Cosine of the normal tilt bound.
+    bool has_poles; // Whether `surface` has a singular pole boundary.
     std::set<std::pair<int, int>> fixed; // Constrained edges, which stay.
     std::unordered_map<int64_t, size_t> owner = {}; // Triangle on the left of each directed edge.
     std::vector<std::pair<int, int>> queue = {}; // Edges still to test.
 
     SurfaceFlips(
         const Delaunay2D& dt,
+        const NurbsSurface& surface,
         const std::vector<Point>& points,
-        std::vector<std::array<int, 3>>& tris
+        std::vector<std::array<int, 3>>& tris,
+        double deflection,
+        double cos_max_angle
     )
         : dt(dt),
+        surface(surface),
         points(points),
         tris(tris),
+        deflection(deflection),
+        cos_max_angle(cos_max_angle),
+        has_poles(has_singular_pole(surface)),
         fixed(constrained_sides(dt)) {
     }
 
@@ -3517,6 +3885,76 @@ struct SurfaceFlips {
             owner.erase(edge(tris[t][k], tris[t][(k + 1) % 3]));
     }
 
+    /// UV midpoint of edge (p, q).
+    std::array<double, 2> edge_midpoint_uv(int p_idx, int q_idx) const {
+
+        const Vertex2D& p = dt.vertices[p_idx];
+        const Vertex2D& q = dt.vertices[q_idx];
+
+        return {0.5 * (p.x + q.x), 0.5 * (p.y + q.y)};
+    }
+
+    /// True when the flipped diagonal cd stays within surface chord and normal bounds.
+    bool suits_surface(
+        int a,
+        int b,
+        int c,
+        int d,
+        const Vector& before
+    ) const {
+
+        if (has_poles)
+            return true;
+
+        const std::array<double, 2> m_ab = edge_midpoint_uv(a, b);
+        const std::array<double, 2> m_cd = edge_midpoint_uv(c, d);
+        const Point mid_ab = points[a] + (points[b] - points[a]) * 0.5;
+        const Point mid_cd = points[c] + (points[d] - points[c]) * 0.5;
+        const double sag_ab = surface.point_at(m_ab[0], m_ab[1]).distance(mid_ab);
+        const std::vector<Vector> eval_cd = surface.evaluate(m_cd[0], m_cd[1], 1);
+        const Point surf_cd(eval_cd[0][0], eval_cd[0][1], eval_cd[0][2]);
+        const double sag_cd = surf_cd.distance(mid_cd);
+
+        if (sag_cd > std::max(sag_ab * 1.05, deflection))
+            return false;
+
+        Vector n_cd = eval_cd[2].cross(eval_cd[1]);
+
+        if (!n_cd.normalize_self())
+            return true;
+
+        if (n_cd.dot(before) < 0.0)
+            n_cd.reverse();
+
+        Vector n1 = facing(c, a, d);
+        Vector n2 = facing(d, b, c);
+
+        if (!n1.normalize_self() || !n2.normalize_self())
+            return false;
+
+        const double min_after = std::min(n1.dot(n_cd), n2.dot(n_cd));
+        Vector b1 = facing(a, b, c);
+        Vector b2 = facing(b, a, d);
+        double min_before = -1.0;
+
+        if (b1.normalize_self() && b2.normalize_self())
+            min_before = std::min(b1.dot(n_cd), b2.dot(n_cd));
+
+        if (min_after > min_before + 1e-6)
+            return true;
+
+        if (sag_cd > sag_ab * 1.05 + 1e-12) {
+            const Vector nc = surface.normal_at(dt.vertices[c].x, dt.vertices[c].y);
+            const Vector nd = surface.normal_at(dt.vertices[d].x, dt.vertices[d].y);
+
+            if (nc.magnitude_squared() > 0.5 && nd.magnitude_squared() > 0.5 &&
+                nc.dot(nd) < cos_max_angle)
+                return false;
+        }
+
+        return min_after >= cos_max_angle;
+    }
+
     /// True when the edge ab is better as cd by its opposite angles, with no triangle turned over.
     bool improves(
         int a,
@@ -3536,7 +3974,16 @@ struct SurfaceFlips {
 
         const Vector before = facing(a, b, c) + facing(b, a, d);
 
-        return !(facing(c, a, d).dot(before) <= 0) && !(facing(d, b, c).dot(before) <= 0);
+        if (facing(c, a, d).dot(before) <= 0 || facing(d, b, c).dot(before) <= 0)
+            return false;
+
+        return suits_surface(
+            a,
+            b,
+            c,
+            d,
+            before
+        );
     }
 
     /// Test an edge and flip it where that improves its two triangles.
@@ -3594,10 +4041,20 @@ struct SurfaceFlips {
 /// Flip the free edges to suit the surface, which removes needles near poles.
 void flip_to_surface(
     const Delaunay2D& dt,
+    const NurbsSurface& surface,
     const std::vector<Point>& points,
-    std::vector<std::array<int, 3>>& tris
+    std::vector<std::array<int, 3>>& tris,
+    double deflection,
+    double cos_max_angle
 ) {
-    SurfaceFlips(dt, points, tris).run();
+    SurfaceFlips(
+        dt,
+        surface,
+        points,
+        tris,
+        deflection,
+        cos_max_angle
+    ).run();
 }
 
 /// True when two corners of a triangle are one point, as along a pole line.
@@ -3991,7 +4448,14 @@ struct SurfaceRefiner {
             if (is_inside(tri))
                 tris.push_back(tri);
 
-        flip_to_surface(dt, points, tris);
+        flip_to_surface(
+            dt,
+            surface,
+            points,
+            tris,
+            deflection,
+            cos_max_angle
+        );
 
         return tris;
     }
@@ -4077,13 +4541,22 @@ bool crosses_crease(
 /// Triangles of a triangulation, flipped to the surface.
 std::vector<std::array<int, 3>> surface_triangles(
     const Delaunay2D& dt,
-    const NurbsSurface& surface
+    const NurbsSurface& surface,
+    double deflection,
+    double cos_max_angle
 ) {
 
     std::vector<Point> points;
     add_surface_points(dt, surface, points);
     std::vector<std::array<int, 3>> tris = dt.get_triangles();
-    flip_to_surface(dt, points, tris);
+    flip_to_surface(
+        dt,
+        surface,
+        points,
+        tris,
+        deflection,
+        cos_max_angle
+    );
 
     return tris;
 }
@@ -4107,7 +4580,7 @@ void snap_to_creases(
     }
 }
 
-/// Insert the given interior points that lie inside the loops and clear of the constrained sides.
+/// Insert the interior points that lie inside the loops, off and clear of the constrained sides.
 void insert_seeds(
     Delaunay2D& dt,
     const NurbsSurface& surface,
@@ -4122,7 +4595,7 @@ void insert_seeds(
     const double slope = tangent_of(cos_max_angle);
 
     for (const Point& p : interior_uv)
-        if (loops.inside(p[0], p[1]) &&
+        if (loops.inside(p[0], p[1]) && !dt.on_constraint(p[0], p[1]) &&
             !blocked(
                 sides,
                 surface,
@@ -4208,6 +4681,19 @@ std::vector<size_t> weld_vertices(
                     given,
                     boundary_intervals
                 ));
+
+    if (!tris.empty())
+        for (const std::vector<int>& vids : loop_vids)
+            for (int vi : vids)
+                if (vi >= 0 && vert_map[vi] == SIZE_MAX)
+                    vert_map[vi] = welder.find_existing(vertex_point(
+                        surface,
+                        dt,
+                        vi,
+                        loops,
+                        given,
+                        boundary_intervals
+                    ));
 
     return vert_map;
 }
@@ -5179,6 +5665,45 @@ std::vector<Point> NurbsSurfaceTrimmed::discretize_loop(
     return out;
 }
 
+/// Inserts trimmed loops, creases, interior seeds, and refines `dt` to `deflection`.
+std::vector<std::vector<int>> populate_trimmed_cdt(
+    Delaunay2D& dt,
+    const NurbsSurface& surface,
+    const TrimLoops& loops,
+    const LoopRows& rows,
+    const std::array<std::vector<double>, 2>& crease_knots,
+    double deflection,
+    double cos_max_angle,
+    std::map<int, std::tuple<size_t, size_t, double>>& boundary_intervals
+) {
+
+    std::vector<std::vector<int>> loop_vids = insert_loops(
+        dt,
+        loops.uv,
+        crease_knots,
+        boundary_intervals
+    );
+    insert_crease_lines(
+        dt,
+        surface,
+        rows,
+        crease_knots,
+        deflection,
+        cos_max_angle
+    );
+    insert_seeds(
+        dt,
+        surface,
+        rows,
+        loops.interior_uv,
+        cos_max_angle
+    );
+    SurfaceRefiner{dt, surface, rows, deflection, cos_max_angle}.run();
+    trim_outside(dt, rows);
+
+    return loop_vids;
+}
+
 Mesh NurbsSurfaceTrimmed::triangulate(
     const TrimLoops& given,
     double max_angle_deg,
@@ -5200,30 +5725,22 @@ Mesh NurbsSurfaceTrimmed::triangulate(
 
     Delaunay2D dt(bounds, crease_knots);
     std::map<int, std::tuple<size_t, size_t, double>> boundary_intervals;
-    const std::vector<std::vector<int>> loop_vids = insert_loops(
-        dt,
-        loops.uv,
-        crease_knots,
-        boundary_intervals
-    );
-    insert_crease_lines(
+    const std::vector<std::vector<int>> loop_vids = populate_trimmed_cdt(
         dt,
         m_surface,
+        loops,
         rows,
         crease_knots,
         deflection,
-        cos_max_angle
+        cos_max_angle,
+        boundary_intervals
     );
-    insert_seeds(
+    const std::vector<std::array<int, 3>> tris = surface_triangles(
         dt,
         m_surface,
-        rows,
-        loops.interior_uv,
+        deflection,
         cos_max_angle
     );
-    SurfaceRefiner{dt, m_surface, rows, deflection, cos_max_angle}.run();
-    trim_outside(dt, rows);
-    const std::vector<std::array<int, 3>> tris = surface_triangles(dt, m_surface);
 
     if (tris.empty() || crosses_crease(tris, dt, crease_knots))
         return Mesh();
