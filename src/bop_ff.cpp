@@ -1427,6 +1427,25 @@ struct Corrector {
         return true;
     }
 
+    /// Stiffen normal equations along the step taken, and damp them a little.
+    void stiffen(NormalEquations& n, const std::array<double, 4>& w, double denom) const {
+
+        const double mu = std::min(lambda, 1e-9);
+
+        for (int i = 0; i < 4; ++i) {
+            if (held[i]) {
+                n.m[i][i] = 1.0;
+                continue;
+            }
+
+            for (int j = 0; j < 4; ++j)
+                if (!held[j])
+                    n.m[i][j] += w[i] * w[j] / denom;
+
+            n.m[i][i] += mu * (n.m[i][i] + 1e-12 * n.scale);
+        }
+    }
+
     /// Bring a step that bent off a curved tangent valley back to its floor.
     void return_to_floor(std::array<double, 4>& y, Residue& next) {
 
@@ -1450,21 +1469,7 @@ struct Corrector {
         if (!(denom > 0.0))
             return;
 
-        const double mu = std::min(lambda, 1e-9);
-
-        for (int i = 0; i < 4; ++i) {
-            if (held[i]) {
-                n.m[i][i] = 1.0;
-                continue;
-            }
-
-            for (int j = 0; j < 4; ++j)
-                if (!held[j])
-                    n.m[i][j] += w[i] * w[j] / denom;
-
-            n.m[i][i] += mu * (n.m[i][i] + 1e-12 * n.scale);
-        }
-
+        stiffen(n, w, denom);
         std::array<double, 4> back{};
 
         if (!solve(n.m, back))
@@ -3884,6 +3889,15 @@ xyz nearest_shared(const Plane3& pa, const Plane3& pb, const xyz& ref) {
     return ref + pa.n * ((h1 - h2 * cosine) / det) + pb.n * ((h2 - h1 * cosine) / det);
 }
 
+/// The middle of the box of a planar face.
+xyz box_middle(const PlaneFace& face) {
+
+    const Plane3& plane = face.plane;
+
+    return plane.o + plane.u * (0.5 * (face.box[0] + face.box[1])) +
+        plane.v * (0.5 * (face.box[2] + face.box[3]));
+}
+
 /// Intersect two planar faces: one domain, a line over both boxes, or nothing.
 void perform_planes(const PlaneFace& a, const PlaneFace& b, Result& result) {
 
@@ -3898,10 +3912,8 @@ void perform_planes(const PlaneFace& a, const PlaneFace& b, Result& result) {
         return;
     }
 
-    const xyz ref = pa.o + pa.u * (0.5 * (a.box[0] + a.box[1])) +
-        pa.v * (0.5 * (a.box[2] + a.box[3]));
     const xyz dir = unit(cross);
-    const xyz origin = nearest_shared(pa, pb, ref);
+    const xyz origin = nearest_shared(pa, pb, box_middle(a));
     const LineInPlane on_a{plane_uv(pa, origin - pa.o), plane_uv(pa, dir)};
     const LineInPlane on_b{plane_uv(pb, origin - pb.o), plane_uv(pb, dir)};
     std::array<double, 2> in_a{};
@@ -4299,7 +4311,7 @@ std::array<double, 4> seed_box(const std::vector<Seed>& found, int s) {
     return box;
 }
 
-/// Whether a leaves b by more than tol on a way out of a box, before it runs past the bounds of b.
+/// Whether a leaves b by more than tol on a way out of a box, before the bounds of b.
 bool parts_on_way(
     const Side& a,
     const std::array<double, 4>& box,

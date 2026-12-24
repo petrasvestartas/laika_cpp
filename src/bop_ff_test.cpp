@@ -3170,7 +3170,10 @@ MINI_TEST("Bop FF", "A Section That Ends Inside A Rim Both Sheets Share Cuts It"
     }
 }
 
-MINI_TEST("Bop FF", "A Section Along A Crest Keeps Its Piece To The Corner Whichever Way It Is Turned") {
+MINI_TEST(
+    "Bop FF",
+    "A Section Along A Crest Keeps Its Piece To The Corner Whichever Way It Is Turned"
+) {
     const BRep cove = solid_of(patch(
         Surface::cylinder(
             Point(-131.3299561565, 0, 137.45012512981),
@@ -3832,7 +3835,7 @@ MINI_TEST("Bop FF", "Two Branches Nearer Than The Walk Steps Tell Are Both Drawn
     MINI_CHECK(nearest_on_curves(r, Point(15, -0.05, 0)) <= 1e-6);
 }
 
-/// Build a sheet z = slope * x * y over y in [0, 2] wrapped in a single-face shell and solid.
+/// A sheet z = slope * x * y over y in [0, 2], a solid of one face.
 static BRep shared_rim_sheet(double slope) {
     const std::vector<Point> points = {
         Point(-10, 0, 0),
@@ -3857,7 +3860,7 @@ static BRep shared_rim_sheet(double slope) {
     return b;
 }
 
-/// Two sheets sharing rim y = 0 cross along x = 0 and cut the shared rim where the section begins.
+/// Two sheets that cross along x = 0 cut the rim they share where the section begins.
 MINI_TEST("Bop FF", "A Section That Begins On A Shared Bound Cuts It") {
     const bop::DS ds = bop::fill(shared_rim_sheet(4e-5), shared_rim_sheet(-4e-5), 1e-7);
 
