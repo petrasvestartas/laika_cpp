@@ -8,7 +8,7 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 2,329 / 2,329 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
+| unit suite, from the repo root | 2,331 / 2,331 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
 | score key (30 booleans) | 30 equal by counts / 30 by geometry / 30 draw correctly (`100.0%` across all three: `0` undrawn, `0` wrong of 1,389 faces; `0` volume-only, `0` different, `0` fail; 4 / 4 dual-oracle) |
 | score subset (143 judged) | 137 equal by counts (`95.8%`) / 133 by geometry (`93.0%`) / 143 draw correctly (`100.0%`: `0` undrawn, `0` wrong of 10,027 faces; 5 volume-only, 1 different, `0` fail, `0` timeout; 40 / 40 dual-oracle where OCCT and SMLib agree) |
 | score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
@@ -33,13 +33,21 @@ differences from OCCT). In `open_rows.tsv` only 8 `where=occt` refusals remain, 
 volume identities or Monte Carlo (`00290572_chamfer_12#rot5z` 3, `bottle_from_brep#rot5z` 5). The five
 `threaded_rod_cutter#rot5z` booleans are solved: ray-proven against the operands with `0` wrong stretches.
 
-**No silent wrong result is known.** `00096099_fillet_8` shifted by its own tolerance (1.84e-6) along an axis gave all
-5 booleans as `ok` with a-b 0.0031 where at least 0.0050 must remain; the worker who fixed it saw the fault at
-`d39b1a0` already. A block of pieces that no shared edge gave a side took it from one point. Every such piece is now
-checked, and a-b is 0.00572 of 0.00578. Pieces looked at for that reason alone are held within their loosest edge.
-`crank_cap.prt.hh.sat.stp` at `shift_1e-5` oblique needs that: its 5 booleans are right in volume (a-b 0.0028276 of a
-swept slab of 0.0028240) but not ray-clean. 5 to 29 of about 20,000 ray stretches per operation are wrong, by up to
-1.5e-6, on faces whose edges have a tolerance of 8.8e-5.
+**Silent wrong results are known, and their volumes fit, so the gate did not see them.** A check of `87f93a7` by rays
+against the operands, beyond all tolerances, found 45 wrong rows. Only `45278456#rot5z` (intersection, union, a-b, b-a;
+4.7e-4) and `16P-03303` at `shift_1e-5` oblique (union; 1.3e-6) are off by more than 1e-6; the five of
+`00096099_fillet_8` are fixed (below), the other 35 lie between 2e-9 and 1e-6. Two more, `00071814_fillet_15#rot5z` and
+`chamber#rot5z` b-a, are covered only by a vertex tolerance that grew (0.038 to 3.48 in the first). `comp-13920` at
+`shift_tol` oblique came later: intersection, union and a-b. Of today's code, `45278456` and `comp-13920` were run again
+and are still wrong at the recorded points. Refusals of the larger ones are the next change.
+
+`00096099_fillet_8` shifted by its own tolerance (1.84e-6) along an axis gave all 5 booleans as `ok` with a-b 0.0031
+where at least 0.0050 must remain; the worker who fixed it saw the fault at `d39b1a0` already. A block of pieces that
+no shared edge gave a side took it from one point. Every such piece is now checked, and a-b is 0.00572 of 0.00578.
+Pieces looked at for that reason alone are held within their loosest edge. `crank_cap.prt.hh.sat.stp` at `shift_1e-5`
+oblique needs that: its 5 booleans are right in volume (a-b 0.0028276 of a swept slab of 0.0028240) but not ray-clean.
+5 to 29 of about 20,000 ray stretches per operation are wrong, by up to 1.5e-6, on faces whose edges have a tolerance
+of 8.8e-5.
 
 That check alone refused 44 rows of the 147 parts that had been solved, all beyond the 52 cheapest, so the sweep did not
 show it. 42 of them came back with the two commits after it (rippled faces, loosest edge). The other 2, of
@@ -72,6 +80,15 @@ Planar faces whose rings cross or touch closer than the integer grid tells apart
 refused with their whole part. The 28 rows known for it have 84 -> 0 undrawn faces and 2 wrong ones as before. Of 448
 rows of the 10x tiers that did not draw, 25 instead of 50 still refuse, with 1,802 undrawn faces instead of 4,297. The
 wrong faces stay at 100 and no row has more of them.
+
+A new vertex nearly in line with a wall of its cavity, but beyond the end of that wall, made no triangle there. On a
+face ten thousand long in one parameter that took short steps of the boundary, left a hole and lost an edge, so
+`Pump_TopCover#rot30x` was not drawn at all in four of its five booleans. Only a wall the vertex lies on makes none now.
+`face_meshes` also tries every face before it throws: `FaceMeshError`, a `runtime_error`, holds the index and reason of
+each face that failed and the meshes of the others. The same 448 rows now have 26 undrawn faces instead of 1,802, 22
+rows with an error instead of 25, and 102 wrong faces; the two new ones are tiny and were not drawn before. `mesh()`,
+which gives extents and winding as well as a picture, and `tessellate()`, which checks closed edges, still throw: a
+caller that only draws catches `FaceMeshError` and shows `.meshes`. The Rust triangulator never had the wider bound.
 
 Of 146 cases whose STEP operands once read as invalid, 104 now read valid; the other 42 still do not.
 `2dff4077` is refused in all 35 booleans of the other regimes: its operand crosses itself, so that is right.
