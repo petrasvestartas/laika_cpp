@@ -20,7 +20,8 @@
 // Picture dumps mesh the faces coarsely (edges and vertices only where meshing throws, or with SCORE_NOMESH=1); "ftri" is
 // the number of triangles per face, "farea" their area, "fcen" their centroid and "fedge" the drawn edges of each face, for pics.py to mark the
 // faces without a mesh or with a wrong one.
-// A spec is step=<path> (the shell of largest volume) or step=<path>#<i>, box=sx,sy,sz (centred), cyl=r,h, cone=r,h
+// A spec is step=<path> (the shell of largest volume; refused where copies share that volume, as the reference was made on
+// one of them) or step=<path>#<i>, box=sx,sy,sz (centred), cyl=r,h, cone=r,h
 // or sph=r, then |-separated moves in order: t=x,y,z, r=ax,ay,az,deg,cx,cy,cz or m=<3x4 row-major>. op: intersection
 // union a-b b-a xor.
 #include "brep.h"
@@ -80,6 +81,7 @@ static BRep largest(const std::vector<BRep>& breps) {
     for (const BRep& x : breps) if (!x.m_solids.empty()) { has_solid = true; break; }
     size_t best = 0;
     double best_volume = -1.0;
+    std::vector<double> volumes(breps.size(), -1.0);
     for (size_t i = 0; i < breps.size(); ++i) {
         if (has_solid && breps[i].m_solids.empty()) continue;
         double v = std::nan("");
@@ -93,8 +95,15 @@ static BRep largest(const std::vector<BRep>& breps) {
                 for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], p.point[k]); hi[k] = std::max(hi[k], p.point[k]); }
             v = breps[i].m_vertices.empty() ? 0.0 : (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
         }
+        volumes[i] = v;
         if (v > best_volume) { best_volume = v; best = i; }
     }
+    // equal copies: the last bits of their volumes would decide, and OCCT's (integrated to 1e-7) decide otherwise
+    std::string copies;
+    for (size_t i = 0; i < breps.size(); ++i)
+        if (best_volume > 0.0 && std::abs(volumes[i] - best_volume) <= 1e-7 * best_volume) copies += " " + std::to_string(i);
+    if (copies.size() > 1 + std::to_string(best).size())
+        throw std::runtime_error("STEP file holds equal copies of its largest shell (" + copies.substr(1) + "): name one, step=<path>#<i>");
     return breps[best];
 }
 

@@ -47,6 +47,9 @@ the same out dir resumes), `geo.py` compares each result's geometry with OCCT's 
 summary and writes `judged.tsv`; `--prev` lists what changed against an earlier run. `pick_key.py` and
 `pick_subset.py` chose the tiers once; `occt_ref.py` and `smlib_ref.py` made the references.
 
+Every STEP operand in `cases.tsv` names its shell (`step=<path>#<i>`). Without the index the driver takes the shell of
+largest volume, and refuses a file that holds equal copies of it: the reference was made on one of them.
+
 The three numbers, of the booleans where OCCT gives a valid result and our operands match OCCT's (30 of 30, 143 of 150).
 The rest is listed *apart*; so is every boolean of a case whose OCCT union is empty or whose OCCT volumes break
 ∪ = ∩ + (A−B) + (B−A), |A| = ∩ + (A−B), |B| = ∩ + (B−A), ∪ = |A| + |B| − ∩ or xor = (A−B) + (B−A) by over 1e-4

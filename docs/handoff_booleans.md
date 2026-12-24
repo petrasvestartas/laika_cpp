@@ -115,6 +115,11 @@ trusted sets `Report::failure`; a wrong solid is never returned silently. When O
 (U = I + (A-B) + (B-A), |A| = I + (A-B), |B| = I + (B-A), U = |A| + |B| - I, X = (A-B) + (B-A)) or a Monte Carlo
 count, the reference is wrong: say so and go on.
 
+Before calling a row wrong, check which operand it read. A STEP file can hold equal copies of its largest solid, and
+the last bit of a volume then decides which one a driver takes: ours and OCCT's need not agree, and a change in the
+integrator moves ours. `score_drv.cpp` refuses such a file unless the spec names the copy (`step=<path>#<i>`); name
+the one whose booleans give the reference volumes.
+
 Tools in `tests/validation/debug/` (compile the `.cpp` like `score/link.sh` does `score_drv.cpp`, into `$TOOLS`):
 
 | file | does |
