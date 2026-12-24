@@ -2605,7 +2605,14 @@ bool Delaunay2D::on_constraint(double x, double y) const {
         const Vertex2D& a = vertices[tri.v[(k + 1) % 3]];
         const Vertex2D& b = vertices[tri.v[(k + 2) % 3]];
         const double len2 = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y);
-        const double o = orient2d(x, y, a.x, a.y, b.x, b.y);
+        const double o = orient2d(
+            x,
+            y,
+            a.x,
+            a.y,
+            b.x,
+            b.y
+        );
         const double dot = (a.x - x) * (b.x - x) + (a.y - y) * (b.y - y);
 
         if (std::abs(o) <= uv_collinear_tol(a, b, len2) && dot <= 1e-12 * len2)
@@ -3117,7 +3124,14 @@ void Delaunay2D::walk_crossed(
             return;
         }
 
-        const double o = orient2d(a.x, a.y, b.x, b.y, vertices[i_vopo].x, vertices[i_vopo].y);
+        const double o = orient2d(
+            a.x,
+            a.y,
+            b.x,
+            b.y,
+            vertices[i_vopo].x,
+            vertices[i_vopo].y
+        );
 
         if (o < 0) {
             if (i_vopo != v1)

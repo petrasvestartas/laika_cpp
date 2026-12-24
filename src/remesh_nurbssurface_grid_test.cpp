@@ -342,29 +342,55 @@ MINI_TEST("RemeshNurbsSurfaceGrid", "Double-Curved Triangle") {
     MINI_CHECK(mesh.number_of_faces() == 98);
 }
 
+/// The area of a surface over the unit square by the midpoint rule.
+double midpoint_area(const NurbsSurface& surface) {
+
+    constexpr int n = 200;
+    constexpr double h = 1e-6;
+    double area = 0.0;
+
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j) {
+            const double u = (i + 0.5) / n;
+            const double v = (j + 0.5) / n;
+            const Vector du = surface.point_at(u + h, v) - surface.point_at(u - h, v);
+            const Vector dv = surface.point_at(u, v + h) - surface.point_at(u, v - h);
+            area += du.cross(dv).magnitude() / (4.0 * h * h * n * n);
+        }
+
+    return area;
+}
+
+/// The normals at the ends of a cubic span that waves up and down agree, so they show no turn.
 MINI_TEST("RemeshNurbsSurfaceGrid", "Turn Inside A Span Is Sampled") {
-    // one cubic span waves up and down between flat ends: the normals at the span's ends agree, so a turn read from
-    // them alone leaves the span whole and the grid short of the surface's area in every pose
     const Xform turned = Xform::rotation(Vector(1, 2, 0), 40, true) * Xform::translation(5, 1, -3);
+    const std::array<double, 4> heights = {0.0, 0.6, -0.6, 0.0};
+
     for (const Xform& pose : {Xform::identity(), turned}) {
-        const double heights[4] = {0, .6, -.6, 0};
         std::vector<Point> points;
+
         for (int j = 0; j < 4; ++j)
             for (int i = 0; i < 4; ++i)
                 points.push_back(Point(i / 3.0, j / 3.0, heights[i]).transformed(pose));
-        const NurbsSurface wave = NurbsSurface::create(false, false, 3, 3, 4, 4, points);
-        double area = 0;
-        const int n = 200;
-        const double h = 1e-6;
-        for (int i = 0; i < n; ++i)
-            for (int j = 0; j < n; ++j) {
-                const double u = (i + .5) / n, v = (j + .5) / n;
-                const Vector du = (wave.point_at(u + h, v) - wave.point_at(u - h, v)) / (2 * h);
-                const Vector dv = (wave.point_at(u, v + h) - wave.point_at(u, v - h)) / (2 * h);
-                area += du.cross(dv).magnitude() / (n * n);
-            }
-        const Mesh grid = RemeshNurbsSurfaceGrid::from_u_v_q(wave, 0, 0, 20, .005);
-        MINI_CHECK(std::abs(grid.area() / area - 1) < .01);
+
+        const NurbsSurface wave = NurbsSurface::create(
+            false,
+            false,
+            3,
+            3,
+            4,
+            4,
+            points
+        );
+        const Mesh grid = RemeshNurbsSurfaceGrid::from_u_v_q(
+            wave,
+            0,
+            0,
+            20,
+            0.005
+        );
+
+        MINI_CHECK(std::abs(grid.area() / midpoint_area(wave) - 1.0) < 0.01);
     }
 }
 

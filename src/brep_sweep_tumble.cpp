@@ -4524,7 +4524,14 @@ void verify_span_curvature_regularity(
         for (int i = 0; i < kth; ++i) {
             const size_t ui = static_cast<size_t>(i);
             const Carried::Curv f =
-                c.curvatures_at_circle(e_vec[ui], de_vec[ui], ma, mb, wa, wb);
+                c.curvatures_at_circle(
+                    e_vec[ui],
+                    de_vec[ui],
+                    ma,
+                    mb,
+                    wa,
+                    wb
+                );
             require(
                 f.area > 1e-6 * major * speed,
                 "not built: brep_sweep::tumble: a point of the torus's center circle moves along "
@@ -5109,9 +5116,24 @@ struct SpanTileHash {
         for (size_t tid = 0; tid < n; ++tid) {
             const std::array<double, 3>& sc = tiles[tid].s_center;
             const std::uint64_t ck = pack_spatial_cell_key(
-                spatial_cell_coord(sc, lo, cell_h, 0),
-                spatial_cell_coord(sc, lo, cell_h, 1),
-                spatial_cell_coord(sc, lo, cell_h, 2)
+                spatial_cell_coord(
+                    sc,
+                    lo,
+                    cell_h,
+                    0
+                ),
+                spatial_cell_coord(
+                    sc,
+                    lo,
+                    cell_h,
+                    1
+                ),
+                spatial_cell_coord(
+                    sc,
+                    lo,
+                    cell_h,
+                    2
+                )
             );
             keys[tid] = ck;
             const size_t sl = slot(ck);
@@ -5359,14 +5381,44 @@ void query_span_tile_candidates(
         ta.p_center[us][2] + rq,
     };
     const std::int64_t x0 =
-        std::max<std::int64_t>(0, spatial_cell_coord(q0, thash.lo, thash.cell_h, 0));
-    const std::int64_t x1 = spatial_cell_coord(q1, thash.lo, thash.cell_h, 0);
+        std::max<std::int64_t>(0, spatial_cell_coord(
+            q0,
+            thash.lo,
+            thash.cell_h,
+            0
+        ));
+    const std::int64_t x1 = spatial_cell_coord(
+        q1,
+        thash.lo,
+        thash.cell_h,
+        0
+    );
     const std::int64_t y0 =
-        std::max<std::int64_t>(0, spatial_cell_coord(q0, thash.lo, thash.cell_h, 1));
-    const std::int64_t y1 = spatial_cell_coord(q1, thash.lo, thash.cell_h, 1);
+        std::max<std::int64_t>(0, spatial_cell_coord(
+            q0,
+            thash.lo,
+            thash.cell_h,
+            1
+        ));
+    const std::int64_t y1 = spatial_cell_coord(
+        q1,
+        thash.lo,
+        thash.cell_h,
+        1
+    );
     const std::int64_t z0 =
-        std::max<std::int64_t>(0, spatial_cell_coord(q0, thash.lo, thash.cell_h, 2));
-    const std::int64_t z1 = spatial_cell_coord(q1, thash.lo, thash.cell_h, 2);
+        std::max<std::int64_t>(0, spatial_cell_coord(
+            q0,
+            thash.lo,
+            thash.cell_h,
+            2
+        ));
+    const std::int64_t z1 = spatial_cell_coord(
+        q1,
+        thash.lo,
+        thash.cell_h,
+        2
+    );
     for (std::int64_t x = x0; x <= x1; ++x) {
         for (std::int64_t y = y0; y <= y1; ++y) {
             for (std::int64_t z = z0; z <= z1; ++z)

@@ -1564,7 +1564,12 @@ void refine_shared_boundaries(
          boundary.basis) {
         const int edge = entry.first;
         const std::vector<double>& parameters = std::get<2>(entry.second);
-        if (!edge_bounds_curved_cdt(b, edge, face_direct, rebuild_grid)
+        if (!edge_bounds_curved_cdt(
+            b,
+            edge,
+            face_direct,
+            rebuild_grid
+        )
             && boundary.scale_cap.count(edge) == 0)
             continue;
 
@@ -4646,7 +4651,13 @@ void ruled_boundaries(
                 edge_scale(boundary, edges[2].index, scale)
             );
             spans[fi] = ruled_spans(srf);
-            counts[fi] = ruled_counts(srf, spans[fi], local_scale, angle, chord);
+            counts[fi] = ruled_counts(
+                srf,
+                spans[fi],
+                local_scale,
+                angle,
+                chord
+            );
         }
     }
 
@@ -4671,7 +4682,12 @@ void ruled_boundaries(
             const int f_idx = static_cast<int>(fi);
             const BRepRef er = ruled_edges(b, f_idx, face_ruled[fi])[k];
             const std::vector<std::tuple<double, Point, Point>> lifted =
-                ruled_lift(b, f_idx, er, boundary);
+                ruled_lift(
+                    b,
+                    f_idx,
+                    er,
+                    boundary
+                );
             std::vector<Point>& points = boundary.points[er.index];
             if (lifted.size() == points.size()) {
                 points.clear();

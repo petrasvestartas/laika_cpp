@@ -1187,6 +1187,7 @@ std::vector<std::array<std::array<int64_t, 2>, 3>> Delaunay::execute(const std::
 // ═══════════════════════════════════════════════════════════════════════════
 // Triangulation
 // ═══════════════════════════════════════════════════════════════════════════
+
 /// Centered integer scaling frame keeping all coordinates within exact int128 headroom.
 CdtFrame cdt_frame(
     const std::vector<std::pair<double, double>>& border_2d,
