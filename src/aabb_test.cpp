@@ -1,5 +1,7 @@
 #include "mini_test.h"
 #include "aabb.h"
+#include "brep_area.h"
+#include "brep_sweep.h"
 #include "color.h"
 #include "line.h"
 #include "mesh.h"
@@ -12,6 +14,7 @@
 #include "tolerance.h"
 #include "vector.h"
 #include "xform.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <string>
@@ -264,6 +267,140 @@ namespace laika_cpp {
         MINI_CHECK(TOLERANCE.is_close(tight.max_point()[1], 4.0 / 3.0));
         MINI_CHECK(TOLERANCE.is_close(boundary.hy, 0.5));
         MINI_CHECK(TOLERANCE.is_close(boundary.cy, 0.5));
+    }
+
+    /// The most a curve leaves a box by, sampled in every span.
+    static double leaves(const AABB& box, const NurbsCurve& curve) {
+
+        const Point low = box.min_point();
+        const Point high = box.max_point();
+        const std::vector<double> knots = curve.get_span_vector();
+        double most = 0.0;
+
+        for (size_t s = 1; s < knots.size(); s++)
+            for (int k = 0; k <= 50; k++) {
+                const double t = knots[s - 1] + (knots[s] - knots[s - 1]) * k / 50;
+                const Point p = curve.point_at(t);
+
+                for (int d = 0; d < 3; d++)
+                    most = std::max({most, low[d] - p[d], p[d] - high[d]});
+            }
+
+        return most;
+    }
+
+    /// A symmetric curve of one span that turns back along x halfway.
+    static NurbsCurve bulb(int degree, double middle, double side) {
+
+        std::vector<Point> points = {Point(0.0, -2.0, 0.0)};
+
+        for (int i = 1; i < degree; i++) {
+            if (2 * i < degree)
+                points.push_back(Point(4.0, -side, 0.0));
+            else if (2 * i > degree)
+                points.push_back(Point(4.0, side, 0.0));
+            else
+                points.push_back(Point(middle, 0.0, 0.0));
+        }
+
+        points.push_back(Point(0.0, 2.0, 0.0));
+
+        return NurbsCurve::create(false, degree, points);
+    }
+
+    /// A curve that runs along x over spans of even length and waves along y and z.
+    static NurbsCurve wave(int degree, int count) {
+
+        std::vector<Point> points;
+
+        for (int i = 0; i < count; i++)
+            points.push_back(Point(i, 3.0 + std::sin(2.1 * i), std::cos(1.3 * i)));
+
+        return NurbsCurve::create(false, degree, points);
+    }
+
+    MINI_TEST("AABB", "From Nurbscurve Tight Halfway Turn") {
+        for (int degree = 3; degree <= 8; degree++)
+            for (int middle = 1; middle <= 12; middle++)
+                for (int side = 1; side <= 12; side++)
+                    for (double end : {1.0, 1.3, 1.7}) {
+                        NurbsCurve curve = bulb(degree, middle, side);
+
+                        MINI_CHECK(curve.set_domain(0.0, end));
+                        MINI_CHECK(leaves(AABB::from_nurbscurve(curve, 0.0, true), curve) < 1e-9);
+                    }
+
+        const AABB exact = AABB::from_nurbscurve(bulb(4, 6.0, 5.0), 0.0, true);
+
+        MINI_CHECK(TOLERANCE.is_close(exact.max_point()[0], 4.25));
+        MINI_CHECK(TOLERANCE.is_close(exact.max_point()[1], std::sqrt(8.0)));
+        MINI_CHECK(TOLERANCE.is_close(exact.min_point()[0], 0.0));
+    }
+
+    MINI_TEST("AABB", "From Nurbscurve Tight Many Spans") {
+        for (int degree = 2; degree <= 5; degree++)
+            for (int count : {8, 24, 48, 96}) {
+                const NurbsCurve curve = wave(degree, count);
+                const AABB hull = AABB::from_nurbscurve(curve, 0.0, false);
+                const AABB tight = AABB::from_nurbscurve(curve, 0.0, true);
+
+                MINI_CHECK(leaves(tight, curve) < 1e-9);
+                MINI_CHECK(tight.hy < hull.hy);
+            }
+    }
+
+    MINI_TEST("AABB", "From Nurbscurve Tight Turn Before A Kink") {
+        for (double rise : {1.001, 1.005, 1.02}) {
+            const NurbsCurve curve = NurbsCurve::create_from_parameters(
+                {
+                    Point(0.0, 0.0, 0.0),
+                    Point(1.0, rise, 0.0),
+                    Point(2.0, 1.0, 0.0),
+                    Point(3.0, 1.0 + 1e-9, 0.0),
+                    Point(4.0, 0.0, 0.0),
+                },
+                std::vector<double>(5, 1.0),
+                {0.0, 0.5, 1.0},
+                {3, 2, 3},
+                2
+            );
+            const AABB tight = AABB::from_nurbscurve(curve, 0.0, true);
+            const double top = rise * rise / (2.0 * rise - 1.0);
+
+            MINI_CHECK(std::abs(tight.max_point()[1] - top) < 1e-12);
+        }
+    }
+
+    MINI_TEST("AABB", "Swept Volume") {
+        const Curve back = Curve::line(Point(0.0, 2.0, 0.0), Point(0.0, -2.0, 0.0));
+        const BRep narrow = brep_sweep::face({Curve(bulb(4, 6.0, 5.0)), back});
+        const BRep wide = brep_sweep::face({Curve(bulb(4, 8.0, 6.0)), back});
+        const BRep narrow_bar = brep_sweep::extrude(narrow, Vector(0.0, 0.0, 3.0));
+        const BRep wide_bar = brep_sweep::extrude(wide, Vector(0.0, 0.0, 3.0));
+
+        MINI_CHECK(std::abs(narrow_bar.volume_exact(1e-9) - 3.0 * 712.0 / 35.0) < 1e-6);
+        MINI_CHECK(std::abs(wide_bar.volume_exact(1e-9) - 3.0 * 928.0 / 35.0) < 1e-6);
+
+        for (int count : {24, 48}) {
+            NurbsCurve top = wave(3, count);
+
+            MINI_CHECK(top.transform(Xform::scale_xyz(1.0, 1.0, 0.0)));
+
+            const Point first = top.point_at_start();
+            const Point last = top.point_at_end();
+            const Point right(last[0], 0.0, 0.0);
+            const Point left(first[0], 0.0, 0.0);
+            const BRep profile = brep_sweep::face({
+                Curve(top),
+                Curve::line(last, right),
+                Curve::line(right, left),
+                Curve::line(left, first),
+            });
+            const BRep bar = brep_sweep::extrude(profile, Vector(0.0, 0.0, 2.0));
+            const double area = brep_area::face(profile, 0);
+
+            MINI_CHECK(std::abs(bar.volume_exact(1e-9) - 2.0 * area) < 1e-6);
+        }
     }
 
 } // namespace laika_cpp

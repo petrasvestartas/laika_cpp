@@ -86,38 +86,43 @@ AABB AABB::from_nurbscurve(const NurbsCurve& curve, double inflate, bool tight) 
         return from_points(points, inflate);
     }
 
-    const double t0 = curve.domain_start();
-    const double t1 = curve.domain_end();
+    const std::vector<double> knots = curve.get_span_vector();
 
-    points.push_back(curve.point_at(t0));
-    points.push_back(curve.point_at(t1));
+    for (const double t : knots)
+        points.push_back(curve.point_at(t));
 
-    for (const double t : curve.get_span_vector())
-        if (t > t0 && t < t1)
-            points.push_back(curve.point_at(t));
+    for (size_t s = 1; s < knots.size(); s++) {
+        const double dt = (knots[s] - knots[s - 1]) / NUM_SAMPLES;
+        double t_start = knots[s - 1];
+        std::vector<Vector> deriv_start = curve.evaluate(t_start, 1);
 
-    const double dt = (t1 - t0) / NUM_SAMPLES;
+        for (int i = 1; i <= NUM_SAMPLES; i++) {
+            double t_end = knots[s - 1] + i * dt;
 
-    for (int i = 0; i < NUM_SAMPLES; i++) {
-        const double t_start = t0 + i * dt;
-        const double t_end = t_start + dt;
-        const std::vector<Vector> deriv_start = curve.evaluate(t_start, 1);
-        const std::vector<Vector> deriv_end = curve.evaluate(t_end, 1);
+            if (i == NUM_SAMPLES)
+                t_end = std::nextafter(knots[s], knots[s - 1]);
 
-        if (deriv_start.size() < 2 || deriv_end.size() < 2)
-            continue;
+            const std::vector<Vector> deriv_end = curve.evaluate(t_end, 1);
 
-        for (int axis = 0; axis < 3; axis++) {
-            const double d_start = deriv_start[1][axis];
-            const double d_end = deriv_end[1][axis];
+            for (int axis = 0; axis < 3; axis++) {
+                const double d_start = deriv_start[1][axis];
+                const double d_end = deriv_end[1][axis];
 
-            if (d_start * d_end < 0) {
-                const double t_root = compute_extremum(curve, axis, t_start, t_end, d_start);
-                points.push_back(curve.point_at(t_root));
-            } else if (d_start == 0.0 && d_end != 0.0)
-                points.push_back(curve.point_at(t_start));
-            else if (d_end == 0.0 && d_start != 0.0)
-                points.push_back(curve.point_at(t_end));
+                if (d_start * d_end < 0) {
+                    const double t_root = compute_extremum(
+                        curve,
+                        axis,
+                        t_start,
+                        t_end,
+                        d_start
+                    );
+                    points.push_back(curve.point_at(t_root));
+                } else if (d_end == 0.0 && d_start != 0.0)
+                    points.push_back(curve.point_at(t_end));
+            }
+
+            t_start = t_end;
+            deriv_start = deriv_end;
         }
     }
 
