@@ -685,6 +685,147 @@ double cylinder_crossing(double gap, double radius) {
     return -1.0;
 }
 
+/// The heights of the control points of a + b t + c t^2 over a range of t.
+std::vector<double> parabola(
+    double a,
+    double b,
+    double c,
+    const std::array<double, 2>& range
+) {
+    const double from = range[0];
+    const double to = range[1];
+
+    return {
+        a + from * (b + c * from),
+        a + 0.5 * b * (from + to) + c * from * to,
+        a + to * (b + c * to)
+    };
+}
+
+/// A patch over a rectangle whose height is the sum of a profile along x and one along y.
+BRep sum_patch(
+    const std::array<double, 4>& box,
+    int degree,
+    const std::vector<double>& along,
+    const std::vector<double>& across
+) {
+    const int rows = static_cast<int>(along.size());
+    const int columns = static_cast<int>(across.size());
+    std::vector<Point> points;
+
+    for (int i = 0; i < rows; ++i)
+        for (int j = 0; j < columns; ++j)
+            points.push_back(Point(
+                box[0] + (box[1] - box[0]) * i / (rows - 1),
+                box[2] + (box[3] - box[2]) * j / (columns - 1),
+                along[i] + across[j]
+            ));
+
+    return patch(
+        NurbsSurface::create(
+            false,
+            false,
+            degree,
+            columns - 1,
+            rows,
+            columns,
+            points
+        )
+    );
+}
+
+/// A sheet of 40 spans and a ridge whose foot ripples through it, cutting five ovals.
+std::array<BRep, 2> rippled_ridge(double wave, double ripple, double curvature) {
+    std::vector<double> sheet;
+    std::vector<double> foot;
+
+    for (int i = 0; i < 43; ++i) {
+        sheet.push_back(wave * std::sin(Tolerance::PI * i / 8));
+        foot.push_back(sheet.back() + ripple * std::sin(Tolerance::PI * i / 4));
+    }
+
+    return {
+        sum_patch(
+            {0, 20, -1, 1},
+            3,
+            foot,
+            parabola(0, 0, curvature, {-1, 1})
+        ),
+        sum_patch(
+            {0, 20, -5, 5},
+            3,
+            sheet,
+            {0, 0}
+        )
+    };
+}
+
+/// The length of the ovals a ridge cuts in a sheet, from how deep its foot lies below it.
+double oval_length(const std::array<BRep, 2>& pair, double curvature) {
+    const NurbsSurface ridge = pair[0].m_surfaces[0].nurbs();
+    const NurbsSurface sheet = pair[1].m_surfaces[0].nurbs();
+    const double end = sheet.domain(0).second;
+    Point last = sheet.point_at(0, 0.5);
+    double sum = 0.0;
+
+    for (int i = 0; i <= 20000; ++i) {
+        const Point low = sheet.point_at(end * i / 20000, 0.5);
+        const double depth = low[2] - ridge.point_at(end * i / 20000, 0.5)[2];
+        const Point p(low[0], std::sqrt(std::max(0.0, depth) / curvature), low[2]);
+
+        if (p[1] > 0.0 || last[1] > 0.0)
+            sum += p.distance(last);
+
+        last = p;
+    }
+
+    return 2 * sum;
+}
+
+/// The sections of two patches that cross at a slope where y meets a parabola along x.
+bop_ff::Result crossed_along(
+    const std::array<double, 3>& path,
+    const std::array<double, 2>& range,
+    double slope,
+    const Xform& pose
+) {
+    const BRep tilted = sum_patch(
+        {0, 10, 0, 1.5},
+        2,
+        parabola(
+            -slope * path[0],
+            -slope * path[1],
+            -slope * path[2],
+            range
+        ),
+        parabola(0, slope, 0.02, {0, 1.5})
+    );
+    const BRep sheet = sum_patch(
+        {0, 10, 0, 1},
+        2,
+        {0, 0, 0},
+        parabola(0, 0, 0.02, {0, 1})
+    );
+
+    return bop_ff::intersect(
+        tilted.transformed(pose),
+        0,
+        sheet.transformed(pose),
+        0,
+        3e-7
+    );
+}
+
+/// A few ways to lie in space.
+std::vector<Xform> poses() {
+    std::vector<Xform> out;
+
+    for (double turn : {0.0, 33.0, 74.0, 121.0})
+        out.push_back(Xform::rotation_x(turn, true) * Xform::rotation_z(0.6 * turn, true));
+
+    return out;
+}
+
 }
 
 MINI_TEST("Bop FF", "Plane Plane Coincident Offset") {
@@ -3894,4 +4035,99 @@ MINI_TEST("Bop FF", "Folded Sheet Shares The Leg On A Plane") {
 
         MINI_CHECK(r.same_domain);
     }
+}
+
+/// A ridge that barely cuts a sheet leaves an oval at each ripple, none run into the next.
+MINI_TEST("Bop FF", "Ovals Along A Rippled Ridge Are Drawn One By One") {
+    const Xform hair = Xform::translation(8.7e-8, 4.4e-8, -2.2e-8);
+
+    for (double wave : {0.0, 0.5})
+        for (const auto& [ripple, curvature] : {std::pair{3e-6, 0.5}, {1e-5, 0.5}, {1e-5, 0.05}}) {
+            const std::array<BRep, 2> pair = rippled_ridge(wave, ripple, curvature);
+            const double expected = oval_length(pair, curvature);
+
+            for (const Xform& pose : poses())
+                for (const Xform& move : {Xform::identity(), hair}) {
+                    const BRep ridge = pair[0].transformed(pose);
+                    const BRep sheet = pair[1].transformed(pose * move);
+                    const bop_ff::Result r = bop_ff::intersect(
+                        ridge,
+                        0,
+                        sheet,
+                        0,
+                        3e-7
+                    );
+
+                    int ovals = 0;
+
+                    for (const bop_ff::Curve& curve : r.curves)
+                        ovals += curve.closed;
+
+                    MINI_CHECK(ovals == 5);
+                    MINI_CHECK(std::abs(length(r) - expected) < 0.01 * expected);
+                    MINI_CHECK(worst_fit(ridge, 0, sheet, 0, r) <= 1.0);
+                }
+        }
+}
+
+/// Faces of many spans moved by 1e-7 against each other are crossed without circling.
+MINI_TEST("Bop FF", "Multi Span Ridge Moved By 1e-7 Is Crossed In Time") {
+    const std::array<BRep, 2> pair = rippled_ridge(0.5, 1e-5, 0.05);
+    const Xform hair = Xform::translation(8.7e-8, 4.4e-8, -2.2e-8);
+
+    for (const Xform& pose : poses()) {
+        const BRep ridge = pair[0].transformed(pose);
+        const BRep sheet = pair[1].transformed(pose * hair);
+        const std::clock_t start = std::clock();
+        const bop_ff::Result r = bop_ff::intersect(
+            ridge,
+            0,
+            sheet,
+            0,
+            3e-7
+        );
+        const double elapsed_ms = 1000.0 * (std::clock() - start) / CLOCKS_PER_SEC;
+
+        MINI_CHECK(r.curves.size() == 5);
+        MINI_CHECK(elapsed_ms < 250.0);
+    }
+}
+
+/// A section that leaves a face over a bound it nearly runs along ends where it leaves.
+MINI_TEST("Bop FF", "A Section Leaving Over A Bound At A Narrow Angle Is Kept") {
+    for (double bend : {0.0, 2e-4})
+        for (double climb : {1e-3, 3e-3, 6e-3, 9e-3, 2e-2}) {
+            const double inside = std::min(6.0, climb / std::max(bend, 1e-9));
+
+            for (double slope : {0.1, 1e-3})
+                for (const Xform& pose : poses()) {
+                    const bop_ff::Result r = crossed_along(
+                        {1.0, climb, bend},
+                        {-6, 4},
+                        slope,
+                        pose
+                    );
+
+                    MINI_CHECK(r.curves.size() == 1);
+                    MINI_CHECK(std::abs(length(r) - inside) < 5e-3);
+                }
+        }
+}
+
+/// A section that bulges out over a bound and comes back is two, none along the bound.
+MINI_TEST("Bop FF", "A Section Bulging Out Over A Bound Is Cut In Two") {
+    for (const auto& [under, slope] : {std::pair{1e-4, 0.1}, {2e-3, 0.1}, {2e-3, 1e-3}})
+        for (double ratio : {2.0, 6.0})
+            for (const Xform& pose : poses()) {
+                const bop_ff::Result r = crossed_along(
+                    {1.0 + under * (ratio - 1.0), 0.0, -under * ratio / 25},
+                    {-5, 5},
+                    slope,
+                    pose
+                );
+                const double expected = 10 * (1 - std::sqrt(1 - 1 / ratio));
+
+                MINI_CHECK(r.curves.size() == 2);
+                MINI_CHECK(std::abs(length(r) - expected) < 0.01 * expected);
+            }
 }

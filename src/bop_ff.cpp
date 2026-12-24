@@ -15,6 +15,7 @@
 #include <numbers>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 
 namespace laika_cpp::bop_ff {
 namespace {
@@ -1686,6 +1687,8 @@ struct Contact {
     double l2 = 0.0; // Second principal value.
     xyz v1{}; // First principal direction.
     xyz v2{}; // Second principal direction.
+    double g1 = 0.0; // Slope of the gap along the first direction.
+    double g2 = 0.0; // Slope of the gap along the second direction.
 };
 
 /// Find the second fundamental form in a frame of the tangent plane; false where singular.
@@ -1767,6 +1770,10 @@ bool contact(const Context& c, const std::array<double, 4>& x, Contact& k) {
     k.v2 = e2 * cs - e1 * sn;
     k.l1 = D[0] * cs * cs + 2 * D[1] * cs * sn + D[2] * sn * sn;
     k.l2 = D[0] * sn * sn - 2 * D[1] * cs * sn + D[2] * cs * cs;
+    const xyz nb = unit(jb[3].cross(jb[1]));
+    const double w = nb.dot(k.v1.cross(k.v2));
+    k.g1 = nb.dot(k.v1) / w;
+    k.g2 = nb.dot(k.v2) / w;
 
     return true;
 }
@@ -1782,16 +1789,13 @@ bool touch(const Context& c, Node& n) {
         if (!contact(c, x, k) || !(k.l1 * k.l2 < 0))
             return false;
 
-        const Jet j = jet_on(c, x, 1);
-        const xyz nb = unit(j.du.cross(j.dv));
-        const double w = nb.dot(k.v1.cross(k.v2));
-        const double g1 = nb.dot(k.v1) / w;
-        const double g2 = nb.dot(k.v2) / w;
+        const double off1 = k.g1 / k.l1;
+        const double off2 = k.g2 / k.l2;
 
-        if (it == 0 && !(std::max(std::abs(g1 * g1 / k.l1), std::abs(g2 * g2 / k.l2)) <= 2 * c.tol))
+        if (it == 0 && !(std::max(std::abs(k.g1 * off1), std::abs(k.g2 * off2)) <= 2 * c.tol))
             return false;
 
-        x = predict(c, x, k.v1 * (-g1 / k.l1) - k.v2 * (g2 / k.l2));
+        x = predict(c, x, k.v1 * -off1 - k.v2 * off2);
         const std::array<double, 4> foot = predict(c, x, between(c, x));
         x[2] = foot[2];
         x[3] = foot[3];
@@ -2029,10 +2033,15 @@ struct Walker {
     double sine = 0.0; // Sine of the angle between the surfaces at cur.
     bool against = false; // Whether the normals' cross product points back.
     bool moved = false; // Whether the walk left cur.
+    bool deep = false; // Whether the surfaces were seen to cut deeper than the tolerance.
+    double last_squared = 0.0; // Square of the sine at the node before cur.
+    size_t mark = 0; // Node a walk that circles is to come back to.
+    xyz mark_dir{}; // Direction the walk left it in.
 
     /// Take the last node to step from, and the direction there.
     void start_step() {
 
+        const double step = (nodes.back().p - cur.p).length();
         cur = nodes.back();
         moved = false;
         t = tangent(c, cur.uv, sine);
@@ -2042,6 +2051,56 @@ struct Walker {
             t = dir;
         else if (against)
             t = -t;
+
+        slow_down(step);
+        set_mark();
+    }
+
+    /// Go on to a point near a node where the surfaces touch and two branches cross, if any.
+    bool cross_touch(const Node& from) {
+
+        Node at = from;
+
+        if (!touch(c, at) || !((at.p - cur.p).dot(t) > c.hmin))
+            return false;
+
+        end.last = unit(at.p - cur.p);
+        move_to(at, end.last * (2 * t.dot(end.last)) - t);
+
+        return true;
+    }
+
+    /// Shorten the next step to end before surfaces that cut into each other turn parallel.
+    void slow_down(double step) {
+
+        Contact k;
+        const double squared = sine * sine;
+        const double before = std::exchange(last_squared, squared);
+        deep = deep || sine >= 0.1;
+
+        if (sine < c.flat || sine >= 0.1 || !contact(c, cur.uv, k))
+            return;
+
+        const double fall = -2 * (k.g1 * k.l1 * k.v1.dot(t) + k.g2 * k.l2 * k.v2.dot(t));
+        deep = deep || squared > 2 * c.tol * std::max(std::abs(k.l1), std::abs(k.l2));
+
+        if (!deep || !(fall > 0.0) || (nodes.size() > 1 && before - squared < 0.25 * fall * step))
+            return;
+
+        if (!cross_touch(cur))
+            h = std::max(c.hmin, std::min(h, 0.5 * squared / fall));
+    }
+
+    /// Mark a node each time the walk has doubled, to tell when it circles past its start.
+    void set_mark() {
+
+        const size_t last = nodes.size() - 1;
+
+        if (last < 256 || (last & (last - 1)) != 0)
+            return;
+
+        mark = last;
+        mark_dir = t;
     }
 
     /// Move on to a node, and the direction after it.
@@ -2128,14 +2187,9 @@ struct Walker {
         Node own = cur;
         Node other{y, p};
         const bool apart = part_branches(own, other);
-        Node at = own;
 
-        if (touch(c, at) && (at.p - cur.p).dot(t) > c.hmin) {
-            end.last = unit(at.p - cur.p);
-            move_to(at, end.last * (2 * t.dot(end.last)) - t);
-
+        if (cross_touch(own))
             return Cut::Taken;
-        }
 
         if (!apart)
             return Cut::None;
@@ -2232,7 +2286,7 @@ struct Walker {
             }
     }
 
-    /// Step onto the bound a guess crosses; true where the section ends there.
+    /// Step onto the bound a guess crosses, but once from on it; true where the section ends there.
     bool step_to_bound(const std::array<double, 4>& guess, const BoundCrossing& at) {
 
         std::array<double, 4> y;
@@ -2281,6 +2335,9 @@ struct Walker {
 
         h *= 0.5;
 
+        if (!(at.f > 0.0))
+            h = 0.0;
+
         return false;
     }
 
@@ -2294,6 +2351,32 @@ struct Walker {
 
         return along >= 0 && along <= 1 &&
             (cur.p + d * along - loop->p).length() <= 0.05 * len + 2 * c.tol;
+    }
+
+    /// Whether a step to y runs through the marked node, the section there but once.
+    bool passes_mark(const std::array<double, 4>& y, const xyz& p) const {
+
+        const xyz d = p - cur.p;
+
+        if (mark == 0 || nodes.size() < mark + 3 || !(mark_dir.dot(d) > 0.9 * d.length()))
+            return false;
+
+        const double f = (nodes[mark].p - cur.p).dot(d) / d.dot(d);
+
+        if (!(f >= 0.0 && f <= 1.0) ||
+            (cur.p + d * f - nodes[mark].p).length() > 0.05 * d.length() + 2 * c.tol)
+            return false;
+
+        Node at;
+
+        return between_nodes(
+            c,
+            cur,
+            {y, p},
+            f,
+            at
+        ) &&
+            (at.p - nodes[mark].p).length() <= 2 * c.tol;
     }
 
     /// Correct a guess a step away onto both surfaces, or onto the bound it came to.
@@ -2375,6 +2458,14 @@ struct Walker {
             return true;
         }
 
+        if (passes_mark(y, p)) {
+            nodes.erase(nodes.begin(), nodes.begin() + mark);
+            nodes.push_back(nodes.front());
+            end.stop = Stop::Closed;
+
+            return true;
+        }
+
         move_to({y, p}, next);
         end.last = d / len;
         const int k = touched(c, cur.uv, y);
@@ -2398,10 +2489,59 @@ struct Walker {
         return false;
     }
 
+    /// Whether the section leaves over a bound at a narrow angle, though it may be back at y.
+    bool leaves_slowly(const std::array<double, 4>& ahead, std::array<double, 4> y) const {
+
+        const std::array<double, 4> held = y;
+        const bool landed = land(y);
+        const Node next{y, point(c, y)};
+
+        for (int i = 0; i < 4; ++i) {
+            const double out = std::abs(ahead[i] - cur.uv[i]);
+            const double back = std::abs(ahead[i] - y[i]);
+            Node top;
+
+            if (!(travel(
+                c,
+                cur.uv,
+                i,
+                ahead[i] - held[i]
+            ) > c.tol))
+                continue;
+
+            if (!landed || (out < 2 * back &&
+                !between_nodes(
+                    c,
+                    cur,
+                    next,
+                    0.5 * out / back,
+                    top
+                )))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// End a section that leaves over a bound at a narrow angle on it, or step there first.
+    bool leave_over(const std::array<double, 4>& ahead) {
+
+        const BoundCrossing at = crossing(c, cur.uv, ahead);
+
+        if (at.f > 0.0)
+            return step_to_bound(ahead, at);
+
+        end.stop = Stop::Exit;
+        end.exit = at.k;
+
+        return true;
+    }
+
     /// Try one step; true where the section ends.
     bool step() {
 
-        std::array<double, 4> guess = predict(c, cur.uv, t * h);
+        const std::array<double, 4> ahead = predict(c, cur.uv, t * h);
+        std::array<double, 4> guess = ahead;
 
         for (int i = 0; i < 4; ++i) {
             const bool out = guess[i] < bound(c, i, 0) || guess[i] > bound(c, i, 1);
@@ -2420,6 +2560,9 @@ struct Walker {
 
         if (at.k >= 0)
             return step_to_bound(guess, at);
+
+        if (guess != ahead && leaves_slowly(ahead, guess))
+            return leave_over(ahead);
 
         return step_inside(guess);
     }
@@ -3831,10 +3974,21 @@ struct LineFit {
             (next.p - node.p).length() <= c.tol;
     }
 
-    /// Take the walked points that tell; false where they are too few for a curve.
+    /// The longest step between points.
+    static double longest_step(const std::vector<Node>& nodes) {
+
+        double longest = 0.0;
+
+        for (size_t i = 1; i < nodes.size(); ++i)
+            longest = std::max(longest, (nodes[i].p - nodes[i - 1].p).length());
+
+        return longest;
+    }
+
+    /// Take the walked points an interpolation can tell apart; false where they make no curve.
     bool take(const std::vector<Node>& nodes) {
 
-        const double least = 1e-9 * c.size;
+        const double least = std::max(1e-9 * c.size, 4e-8 * longest_step(nodes));
         size_t from = 0;
         size_t to = nodes.size();
 
@@ -4416,7 +4570,9 @@ struct Start {
 struct Marcher {
     const Context& c; // The pair.
     std::vector<MarchedLine> lines{}; // Lines walked.
+    std::vector<MarchedLine> repeats{}; // Walks that came to lie on those lines.
     std::vector<Node> touching{}; // Points where the surfaces only touch.
+    std::vector<xyz> flats{}; // Places taken where the surfaces run parallel.
     std::vector<Start> queue{}; // Places left to walk from.
     std::vector<std::pair<xyz, double>> stuck{}; // Non-hyperbolic stuck grazing balls.
 
@@ -4459,6 +4615,28 @@ struct Marcher {
         return false;
     }
 
+    /// Whether a seed the surfaces cross at lies on a line, or on a walk that repeated one.
+    bool walked(const Seed& seed) const {
+
+        if (seed.sine < c.flat)
+            return false;
+
+        const Nearness itself = {infinity, true};
+
+        return on_lines(
+            c,
+            lines,
+            seed.node.p,
+            itself
+        ) ||
+            on_lines(
+                c,
+                repeats,
+                seed.node.p,
+                itself
+            );
+    }
+
     /// Go on across a seam a walk ended at.
     void wrap(const Node& end, const Walked& walked) {
 
@@ -4478,6 +4656,16 @@ struct Marcher {
         queue.push_back({next, walked.last, false});
     }
 
+    /// Whether a place the surfaces run parallel at was taken before, but for the tolerance.
+    bool taken(const xyz& p) const {
+
+        for (const xyz& flat : flats)
+            if ((flat - p).length() <= c.tol)
+                return true;
+
+        return false;
+    }
+
     /// Take a seed on no known line to walk from, or as a point where the surfaces touch.
     void take(const Seed& seed) {
 
@@ -4489,6 +4677,11 @@ struct Marcher {
 
             return;
         }
+
+        if (taken(seed.node.p))
+            return;
+
+        flats.push_back(seed.node.p);
 
         for (const xyz& dir : branches(c, seed.node.uv, reach)) {
             Node ahead;
@@ -4547,7 +4740,110 @@ struct Marcher {
         );
     }
 
-    /// Walk from a place both ways and keep the line unless it is known.
+    /// The nodes of a walk ahead and one behind in order, a loop's alone where one closed.
+    static std::vector<Node> joined(
+        std::vector<Node> forward,
+        const Walked& ahead,
+        const std::vector<Node>& backward,
+        const Walked& behind
+    ) {
+
+        if (ahead.stop == Stop::Closed)
+            return forward;
+
+        if (behind.stop == Stop::Closed)
+            return backward;
+
+        std::vector<Node> nodes(backward.rbegin(), backward.rend());
+        nodes.insert(nodes.end(), forward.begin() + 1, forward.end());
+
+        return nodes;
+    }
+
+    /// Whether the surfaces cross at a node that is on no line already walked.
+    bool fresh(const Node& node, double length) const {
+
+        double sine = 0.0;
+        tangent(c, node.uv, sine);
+
+        return sine >= c.flat && met(c, node.uv) &&
+            !on_lines(
+                c,
+                lines,
+                node.p,
+                {length, false}
+            );
+    }
+
+    /// Whether a walk ends inside both faces and nowhere on it surfaces at an angle meet anew.
+    bool leads_nowhere(
+        const std::vector<Node>& nodes,
+        const Walked& ahead,
+        const Walked& behind
+    ) const {
+
+        for (const Walked* walked : {&ahead, &behind})
+            if (walked->stop == Stop::Exit || walked->stop == Stop::Closed)
+                return false;
+
+        for (const Node& node : nodes) {
+            double sine = 0.0;
+            tangent(c, node.uv, sine);
+
+            if (sine < c.flat || (met(c, node.uv) && !walked({node, sine})))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// The end of a line already walked on the step between two nodes, or the first of them.
+    Node junction(const Node& from, const Node& next) const {
+
+        for (const MarchedLine& line : lines)
+            for (const Node& end : {line.nodes.front(), line.nodes.back()})
+                if (segment_gap(end.p, from.p, next.p) <= 0.05 * (next.p - from.p).length())
+                    return end;
+
+        return from;
+    }
+
+    /// Keep the stretches of a repeated walk where the surfaces cross off every line.
+    void keep_fresh(
+        const std::vector<Node>& nodes,
+        double length,
+        const Walked& ahead,
+        const Walked& behind
+    ) {
+
+        std::vector<MarchedLine> kept;
+
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            if (!fresh(nodes[i], length))
+                continue;
+
+            std::vector<Node> stretch;
+
+            if (i > 0)
+                stretch.push_back(junction(nodes[i - 1], nodes[i]));
+            else
+                wrap(nodes.front(), behind);
+
+            while (i < nodes.size() && fresh(nodes[i], length))
+                stretch.push_back(nodes[i++]);
+
+            if (i < nodes.size())
+                stretch.push_back(junction(nodes[i], nodes[i - 1]));
+            else
+                wrap(nodes.back(), ahead);
+
+            kept.push_back({std::move(stretch)});
+        }
+
+        lines.insert(lines.end(), kept.begin(), kept.end());
+    }
+
+    /// Walk from a place both ways and keep what of the line is not known.
     void walk_from(const Start& start, bool exact) {
 
         std::vector<Node> forward = {start.node};
@@ -4557,7 +4853,7 @@ struct Marcher {
         if (start.both)
             loop = &start.node;
 
-        const Walked ahead = walk(
+        Walked ahead = walk(
             c,
             forward,
             start.dir,
@@ -4573,8 +4869,15 @@ struct Marcher {
                 nullptr
             );
 
-        std::vector<Node> nodes(backward.rbegin(), backward.rend());
-        nodes.insert(nodes.end(), forward.begin() + 1, forward.end());
+        if (behind.stop == Stop::Closed)
+            ahead.exit = -1;
+
+        std::vector<Node> nodes = joined(
+            std::move(forward),
+            ahead,
+            backward,
+            behind
+        );
         std::vector<double> at = {0.0};
 
         for (size_t i = 1; i < nodes.size(); ++i)
@@ -4586,25 +4889,35 @@ struct Marcher {
             return;
         }
 
-        if (known(
-                nodes,
-                at,
-                0.5,
-                exact
-            ) &&
+        const bool repeated = known(
+            nodes,
+            at,
+            0.5,
+            exact
+        ) &&
             known(
                 nodes,
                 at,
                 0.25,
                 exact
-            )) {
+            );
+
+        if (repeated || leads_nowhere(nodes, ahead, behind)) {
+            keep_fresh(
+                nodes,
+                at.back(),
+                ahead,
+                behind
+            );
+            repeats.push_back({std::move(nodes)});
+
             return;
         }
 
         const bool bridge = ahead.stop == Stop::Exit && (!start.both || behind.stop == Stop::Exit);
+        wrap(nodes.back(), ahead);
+        wrap(nodes.front(), behind);
         lines.push_back({std::move(nodes), {}, bridge});
-        wrap(forward.back(), ahead);
-        wrap(backward.back(), behind);
     }
 
     /// Whether a line runs through a point a section is known to pass.
@@ -4688,15 +5001,7 @@ void march(const Context& c, const std::vector<Seed>& found, Result& result) {
     Marcher marcher{c};
 
     for (const Seed& seed : found) {
-        const bool already_on_line = seed.sine >= c.flat &&
-            on_lines(
-                c,
-                marcher.lines,
-                seed.node.p,
-                {infinity, true}
-            );
-
-        if (marcher.on_stuck(seed) || already_on_line) {
+        if (marcher.on_stuck(seed) || marcher.walked(seed)) {
             continue;
         }
 
