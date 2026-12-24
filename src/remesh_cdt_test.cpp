@@ -617,4 +617,142 @@ MINI_TEST("RemeshCDT", "A Ring Thinner Than The Grid Is Refused") {
     }
 }
 
+/// The area of a ring by its vertices.
+double ring_area(const std::vector<std::pair<double, double>>& ring) {
+    double area = 0.0;
+
+    for (size_t i = 0; i < ring.size(); ++i) {
+        const std::pair<double, double>& a = ring[i];
+        const std::pair<double, double>& b = ring[(i + 1) % ring.size()];
+        area += 0.5 * (a.first * b.second - b.first * a.second);
+    }
+
+    return std::abs(area);
+}
+
+/// A ring turned and moved.
+std::vector<std::pair<double, double>> posed(
+    const Pose& pose,
+    const std::vector<std::pair<double, double>>& ring
+) {
+    std::vector<std::pair<double, double>> out;
+
+    for (const std::pair<double, double>& p : ring)
+        out.push_back(pose.at(p.first, p.second));
+
+    return out;
+}
+
+/// The area of the triangles of a border with holes over the area the rings enclose.
+double covered(
+    const std::vector<std::pair<double, double>>& border,
+    const std::vector<std::vector<std::pair<double, double>>>& holes,
+    double enclosed
+) {
+    std::vector<std::pair<double, double>> all = border;
+
+    for (const std::vector<std::pair<double, double>>& hole : holes)
+        all.insert(all.end(), hole.begin(), hole.end());
+
+    return triangles_area(all, cdt_triangulate(border, holes)) / enclosed;
+}
+
+/// The nearest edge under the hole is the leaning one beside it, and the way to its far end
+/// runs through the corner of the border above the hole.
+MINI_TEST("RemeshCDT", "A Hole Is Not Joined Through A Vertex") {
+    const std::vector<std::pair<double, double>> border = {
+        {0, 0}, {558, 0}, {558, 525.74}, {548, 635.82}, {548, 558}, {0, 558}
+    };
+    const std::vector<std::pair<double, double>> hole = {
+        {548, 548}, {548, 284}, {284, 284}, {284, 548}
+    };
+    const double enclosed = ring_area(border) - ring_area(hole);
+
+    for (int p = 0; p < 4; ++p) {
+        const Pose pose{p * 0.5 * Tolerance::PI, p * 11.0, -p * 5.0};
+
+        MINI_CHECK(
+            std::abs(covered(posed(pose, border), {posed(pose, hole)}, enclosed) - 1.0) < 1e-9
+        );
+    }
+}
+
+/// Three holes start on one row: the fan of one must not run through the others.
+MINI_TEST("RemeshCDT", "Holes Starting On One Row") {
+    const std::vector<std::pair<double, double>> border = {{0, 0}, {78, 0}, {78, 30}, {0, 30}};
+    const std::vector<std::vector<std::pair<double, double>>> holes = {
+        {{34.5, 12}, {29.5, 12}, {29.5, 18}, {34.5, 18}},
+        {{10, 18}, {12, 20}, {14, 18}},
+        {{46.5, 12}, {41.5, 12}, {41.5, 18}, {46.5, 18}}
+    };
+    const double enclosed = 78.0 * 30.0 - 30.0 - 4.0 - 30.0;
+
+    for (int p = 0; p < 4; ++p) {
+        const Pose pose{p * 0.5 * Tolerance::PI, p * 3.0, p * 2.0};
+        std::vector<std::vector<std::pair<double, double>>> turned;
+
+        for (const std::vector<std::pair<double, double>>& hole : holes)
+            turned.push_back(posed(pose, hole));
+
+        MINI_CHECK(std::abs(covered(posed(pose, border), turned, enclosed) - 1.0) < 1e-9);
+    }
+}
+
+/// Two circles touching inside meet in a cusp whose sides, sampled apart, cross under the grid.
+MINI_TEST("RemeshCDT", "A Cusp Thinner Than The Grid Is Cut Off") {
+    std::vector<std::pair<double, double>> crescent;
+
+    for (int i = 0; i <= 2170; ++i) {
+        const double a = 0.5 * Tolerance::PI * i / 2170;
+        crescent.push_back({35.002 * std::cos(a) - 0.002, 35.002 * std::sin(a)});
+    }
+
+    for (int i = 3000; i > 0; --i) {
+        const double a = 0.5 * Tolerance::PI * i / 3000;
+        crescent.push_back({35.0 * std::cos(a), 35.0 * std::sin(a)});
+    }
+
+    for (int p = 0; p < 3; ++p) {
+        const Pose pose{p * 0.7, p * 3.5, -p * 2.0};
+        const std::vector<std::pair<double, double>> border = posed(pose, crescent);
+
+        MINI_CHECK(std::abs(covered(border, {}, ring_area(border)) - 1.0) < 1e-2);
+    }
+}
+
+/// A hole reaching a hair over the border takes a bite out of it.
+MINI_TEST("RemeshCDT", "A Hole Across The Border Is Joined To It") {
+    const std::vector<std::pair<double, double>> border = {{0, 0}, {10, 0}, {10, 10}, {0, 10}};
+    const std::vector<std::pair<double, double>> hole = {
+        {9, 4}, {9, 6}, {10.001, 6}, {10.001, 4}
+    };
+
+    for (int p = 0; p < 3; ++p) {
+        const Pose pose{p * 0.7, p * 3.5, -p * 2.0};
+
+        MINI_CHECK(std::abs(covered(posed(pose, border), {posed(pose, hole)}, 98.0) - 1.0) < 1e-2);
+    }
+}
+
+/// A hole on the row of another keeps the vertex it shares with a third when it is nudged.
+MINI_TEST("RemeshCDT", "Holes On One Row Keep A Shared Vertex") {
+    const std::vector<std::pair<double, double>> border = {{0, 0}, {70, 0}, {70, 40}, {0, 40}};
+    const std::vector<std::vector<std::pair<double, double>>> holes = {
+        {{10, 30}, {10, 32}, {20, 32}, {20, 30}},
+        {{30, 30}, {30, 32}, {37, 32}, {44, 32}, {44, 30}},
+        {{37, 32}, {35, 34}, {37, 36}, {39, 34}}
+    };
+    const double enclosed = 70.0 * 40.0 - 20.0 - 28.0 - 8.0;
+
+    for (int p = 0; p < 4; ++p) {
+        const Pose pose{p * 0.5 * Tolerance::PI, p * 3.0, p * 2.0};
+        std::vector<std::vector<std::pair<double, double>>> turned;
+
+        for (const std::vector<std::pair<double, double>>& hole : holes)
+            turned.push_back(posed(pose, hole));
+
+        MINI_CHECK(std::abs(covered(posed(pose, border), turned, enclosed) - 1.0) < 1e-9);
+    }
+}
+
 } // namespace laika_cpp
