@@ -8,7 +8,7 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 2,324 / 2,324 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
+| unit suite, from the repo root | 2,329 / 2,329 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
 | score key (30 booleans) | 30 equal by counts / 30 by geometry / 30 draw correctly (`100.0%` across all three: `0` undrawn, `0` wrong of 1,389 faces; `0` volume-only, `0` different, `0` fail; 4 / 4 dual-oracle) |
 | score subset (143 judged) | 137 equal by counts (`95.8%`) / 133 by geometry (`93.0%`) / 143 draw correctly (`100.0%`: `0` undrawn, `0` wrong of 10,027 faces; 5 volume-only, 1 different, `0` fail, `0` timeout; 40 / 40 dual-oracle where OCCT and SMLib agree) |
 | score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
@@ -57,6 +57,11 @@ band (2.0e-7 before the change), and `6bc868bf` a-b, 1.3e-8 beyond it; the fuzzy
 thin lenses are only sampled by the score driver and can even come out negative (`00007872_fillet_4` a-b: -0.0018,
 though all 14 lenses are the right way round and hold 0.0085). A refusal now costs up to 1.7 times as long, as its
 cuts are mended twice.
+
+Planar faces whose rings cross or touch closer than the integer grid tells apart are cut there and drawn, no longer
+refused with their whole part. The 28 rows known for it have 84 -> 0 undrawn faces and 2 wrong ones as before. Of 448
+rows of the 10x tiers that did not draw, 25 instead of 50 still refuse, with 1,802 undrawn faces instead of 4,297. The
+wrong faces stay at 100 and no row has more of them.
 
 Of 146 cases whose STEP operands once read as invalid, 104 now read valid; the other 42 still do not.
 `2dff4077` is refused in all 35 booleans of the other regimes: its operand crosses itself, so that is right.
