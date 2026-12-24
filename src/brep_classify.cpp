@@ -1643,6 +1643,28 @@ bool near_edge(
     return false;
 }
 
+/// Project query onto surface s and return 3D distance to the closest surface point.
+double closest_surface_uv(
+    const Surface& s,
+    const Point& query,
+    const xyz& q,
+    double& u,
+    double& v
+) {
+    if (s.kind() == Surface::Kind::Nurbs) {
+        const NurbsSurface& ns = s.nurbs();
+        const std::tuple<double, double, double> nearest = Closest::surface_point(ns, query);
+        u = std::get<0>(nearest);
+        v = std::get<1>(nearest);
+        return ns.point(u, v).distance(q);
+    }
+
+    const std::pair<double, double> uv = s.closest_parameters(query);
+    u = uv.first;
+    v = uv.second;
+    return s.point_at(u, v).distance(query);
+}
+
 /// Test one candidate face in native mode for boundary hit or grazed untrimmed support.
 State check_native_face_boundary(
     const Solid& solid,
@@ -1653,36 +1675,33 @@ State check_native_face_boundary(
     double tolerance,
     std::vector<std::pair<int, Vector>>& grazed
 ) {
-    const BRep& brep = solid.brep;
     double u = 0.0;
     double v = 0.0;
-    if (s.kind() == Surface::Kind::Nurbs) {
-        const NurbsSurface& ns = s.nurbs();
-        const std::tuple<double, double, double> nearest = Closest::surface_point(ns, query);
-        u = std::get<0>(nearest);
-        v = std::get<1>(nearest);
-        if (ns.point(u, v).distance(q) > tolerance)
-            return State::Outside;
-    } else {
-        const std::pair<double, double> uv = s.closest_parameters(query);
-        u = uv.first;
-        v = uv.second;
-        if (s.point_at(u, v).distance(query) > tolerance)
-            return State::Outside;
+    const double dist = closest_surface_uv(
+        s,
+        query,
+        q,
+        u,
+        v
+    );
+    const bool on_edge = near_edge_native(
+        solid.brep,
+        face,
+        query,
+        tolerance
+    );
+    if (dist > tolerance) {
+        if (on_edge)
+            return State::Boundary;
+        return State::Outside;
     }
 
     const std::vector<Vector> d = s.evaluate(u, v, 1);
     const double su = d[2].magnitude();
     const double sv = d[1].magnitude();
     if (!(std::max(su, sv) > 0.0)) {
-        if (near_edge_native(
-                brep,
-                face,
-                query,
-                tolerance
-            )) {
+        if (on_edge)
             return State::Boundary;
-        }
         return State::Unknown;
     }
 
@@ -1693,18 +1712,72 @@ State check_native_face_boundary(
         sv,
         tolerance
     );
-    if (trim == State::Inside || near_edge_native(
-            brep,
-            face,
-            query,
-            tolerance
-        )) {
+    if (trim == State::Inside || on_edge)
         return State::Boundary;
-    }
     if (trim == State::Unknown)
         return State::Unknown;
 
     Vector normal = d[2].cross(d[1]);
+    if (normal.normalize_self())
+        grazed.push_back({face, normal});
+
+    return State::Outside;
+}
+
+/// Test one candidate NURBS face in certified mode for boundary hit or grazed support.
+State check_nurbs_face_boundary(
+    const Solid& solid,
+    int face,
+    const NurbsSurface& surface,
+    const Point& query,
+    const xyz& q,
+    double tolerance,
+    std::vector<std::pair<int, Vector>>& grazed
+) {
+    const std::tuple<double, double, double> nearest = Closest::surface_point(surface, query);
+    const double u = std::get<0>(nearest);
+    const double v = std::get<1>(nearest);
+    const bool on_edge = near_edge(
+        solid.brep,
+        face,
+        query,
+        tolerance
+    );
+    if (surface.point(u, v).distance(q) > tolerance) {
+        if (on_edge)
+            return State::Boundary;
+        return State::Outside;
+    }
+
+    std::array<xyz, 6> values;
+    if (!surface.jet(
+            u,
+            v,
+            1,
+            values
+        )) {
+        return State::Unknown;
+    }
+
+    const double speed = std::max(values[1].length(), values[2].length());
+    if (!(speed > 0.0)) {
+        if (on_edge)
+            return State::Boundary;
+        return State::Unknown;
+    }
+
+    const State trim = face_uv(
+        solid,
+        face,
+        {u, v, 0.0},
+        tolerance / speed
+    );
+    if (trim == State::Inside || on_edge)
+        return State::Boundary;
+    if (trim == State::Unknown)
+        return State::Unknown;
+
+    Vector normal(values[1].cross(values[2]));
     if (normal.normalize_self())
         grazed.push_back({face, normal});
 
@@ -1731,10 +1804,10 @@ State boundary_state(
     std::sort(candidates.begin(), candidates.end());
 
     for (int face : candidates) {
-        const int support = brep.m_faces[face].surface_index;
-        const Surface& s = brep.m_surfaces[support];
+        const Surface& s = brep.m_surfaces[brep.m_faces[face].surface_index];
+        State res = State::Outside;
         if (solid.native || s.kind() != Surface::Kind::Nurbs) {
-            const State native_res = check_native_face_boundary(
+            res = check_native_face_boundary(
                 solid,
                 face,
                 s,
@@ -1743,61 +1816,19 @@ State boundary_state(
                 tolerance,
                 grazed
             );
-            if (native_res != State::Outside)
-                return native_res;
-            continue;
-        }
-
-        const NurbsSurface& surface = s.nurbs();
-        const std::tuple<double, double, double> nearest = Closest::surface_point(surface, query);
-        const double u = std::get<0>(nearest);
-        const double v = std::get<1>(nearest);
-        if (surface.point(u, v).distance(q) > tolerance)
-            continue;
-
-        std::array<xyz, 6> values;
-        if (!surface.jet(
-                u,
-                v,
-                1,
-                values
-            )) {
-            return State::Unknown;
-        }
-
-        const double speed = std::max(values[1].length(), values[2].length());
-        if (!(speed > 0.0)) {
-            if (near_edge(
-                    brep,
-                    face,
-                    query,
-                    tolerance
-                )) {
-                return State::Boundary;
-            }
-            return State::Unknown;
-        }
-
-        const State trim = face_uv(
-            solid,
-            face,
-            {u, v, 0.0},
-            tolerance / speed
-        );
-        if (trim == State::Inside || near_edge(
-                brep,
+        } else {
+            res = check_nurbs_face_boundary(
+                solid,
                 face,
+                s.nurbs(),
                 query,
-                tolerance
-            )) {
-            return State::Boundary;
+                q,
+                tolerance,
+                grazed
+            );
         }
-        if (trim == State::Unknown)
-            return State::Unknown;
-
-        Vector normal(values[1].cross(values[2]));
-        if (normal.normalize_self())
-            grazed.push_back({face, normal});
+        if (res != State::Outside)
+            return res;
     }
 
     return State::Outside;
@@ -1928,6 +1959,11 @@ Solid::Solid(const BRep& model, double tolerance, bool trusted_solid)
                 }
             }
             b = boxes[support];
+            const double pad = brep.m_faces[i].tolerance;
+            for (int d = 0; d < 3; ++d) {
+                b[0][d] -= pad;
+                b[1][d] += pad;
+            }
         }
         items.push_back({{b[0][0], b[0][1], b[0][2]}, {b[1][0], b[1][1], b[1][2]}, i});
     }

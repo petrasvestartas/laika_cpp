@@ -211,14 +211,54 @@ double winding(const Mesh& mesh, const Point& p) {
 
 namespace {
 
-/// Compute inward face tangent vector slightly offset from an edge midpoint.
-Vector face_inward_on_edge(
+/// Return true when face use runs reversed relative to the edge direction.
+bool use_runs_against(const FaceUse& fu) {
+    return brep_compose(fu.face.orientation, fu.use) == BRepOrientation::Reversed;
+}
+
+/// Sampled edge-midpoint geometry and inward tangent frame of one face use.
+struct EdgeFaceSample {
+    Point uv; // Surface UV coordinates at edge midpoint.
+    Point on; // 3D surface point at uv.
+    Vector su; // First partial derivative dS/du at uv.
+    Vector sv; // First partial derivative dS/dv at uv.
+    Vector inward; // Unit first-order inward tangent vector perpendicular to axis.
+    double angle = 0.0; // Signed angle in (-pi, pi] around axis.
+    double height = 0.0; // Transverse offset used to order co-tangent clusters.
+    bool against = false; // True when composed face-edge orientation is Reversed.
+    int index = 0; // Original index into uses.
+};
+
+/// Order edge face samples by increasing primary radial angle around the edge.
+struct EdgeAngleOrder {
+
+    /// Return true when sample a precedes sample b in primary radial angle.
+    bool operator()(const EdgeFaceSample& a, const EdgeFaceSample& b) const {
+        if (a.angle != b.angle)
+            return a.angle < b.angle;
+        return a.index < b.index;
+    }
+};
+
+/// Order co-tangent edge face samples by increasing counter-clockwise transverse height.
+struct EdgeHeightOrder {
+
+    /// Return true when sample a precedes sample b along transverse direction.
+    bool operator()(const EdgeFaceSample& a, const EdgeFaceSample& b) const {
+        if (a.height != b.height)
+            return a.height < b.height;
+        return a.index < b.index;
+    }
+};
+
+/// Sample exact first-order inward tangent and surface derivatives of fu at edge midpoint.
+EdgeFaceSample sample_face_on_edge(
     const BRep& brep,
     int edge,
-    const Span& c,
     const Point& p,
     const Vector& axis,
-    const FaceUse& fu
+    const FaceUse& fu,
+    int index
 ) {
     const BRepFace& face = brep.m_faces[fu.face.index];
     const Span pc = pcurve_span(
@@ -228,37 +268,168 @@ Vector face_inward_on_edge(
         fu.use
     );
     const Surface& s = brep.m_surfaces[face.surface_index];
-    Point uv;
+    EdgeFaceSample sample;
+    sample.index = index;
+    sample.against = use_runs_against(fu);
+
     if (pc.curve) {
-        uv = pc.at(0.5);
+        sample.uv = pc.at(0.5);
     } else {
         const std::pair<double, double> cp = s.closest_parameters(p);
-        uv = Point(cp.first, cp.second, 0);
+        sample.uv = Point(cp.first, cp.second, 0.0);
     }
 
-    Vector normal = s.normal_at(uv[0], uv[1]);
+    sample.on = s.point_at(sample.uv[0], sample.uv[1]);
+    const std::vector<Vector> d = s.evaluate(sample.uv[0], sample.uv[1], 1);
+    if (d.size() >= 3) {
+        sample.sv = d[1];
+        sample.su = d[2];
+    }
+
+    Vector normal = s.normal_at(sample.uv[0], sample.uv[1]);
     if (!normal.normalize_self())
         normal = Vector(0, 0, 0);
     if (fu.face.orientation == BRepOrientation::Reversed)
         normal *= -1.0;
 
     double sense = 1.0;
-    if (brep_compose(fu.face.orientation, fu.use) == BRepOrientation::Reversed)
+    if (sample.against)
         sense = -1.0;
 
-    Vector inward = normal.cross(axis * sense);
-    const Point on = s.point_at(uv[0], uv[1]);
-    const double step = 1e-3 * c.at(0.0).distance(p);
-    const Point in = s.closest_point(on + inward * step);
-    if (in.distance(on) > 0.0)
-        inward = Vector(in[0] - on[0], in[1] - on[1], in[2] - on[2]);
+    sample.inward = normal.cross(axis * sense);
+    if (!sample.inward.normalize_self())
+        sample.inward = Vector(0, 0, 0);
 
-    return inward;
+    return sample;
 }
 
-/// Return true when face use runs reversed relative to the edge direction.
-bool use_runs_against(const FaceUse& fu) {
-    return brep_compose(fu.face.orientation, fu.use) == BRepOrientation::Reversed;
+/// Evaluate surface point stepped from sample.uv along 3D tangent dir by distance step.
+Point step_point_on_surface(
+    const Surface& s,
+    const EdgeFaceSample& sample,
+    const Vector& dir,
+    double step
+) {
+    const double ee = sample.su.dot(sample.su);
+    const double ff = sample.su.dot(sample.sv);
+    const double gg = sample.sv.dot(sample.sv);
+    const double trace = ee + gg;
+    const double det = ee * gg - ff * ff;
+    if (det > 1e-24 * trace * trace) {
+        const Vector delta = dir * step;
+        const double bu = delta.dot(sample.su);
+        const double bv = delta.dot(sample.sv);
+        const double du = (gg * bu - ff * bv) / det;
+        const double dv = (ee * bv - ff * bu) / det;
+        return s.point_at(sample.uv[0] + du, sample.uv[1] + dv);
+    }
+
+    return s.closest_point(sample.on + dir * step);
+}
+
+/// Sort samples radially around axis and rotate cyclic order past the widest angular gap.
+void sort_and_rotate_samples(std::vector<EdgeFaceSample>& samples, const Vector& axis) {
+    const Vector reference = samples[0].inward;
+    for (EdgeFaceSample& s : samples) {
+        const double y = reference.cross(s.inward).dot(axis);
+        const double x = reference.dot(s.inward);
+        s.angle = std::atan2(y, x);
+    }
+
+    std::sort(samples.begin(), samples.end(), EdgeAngleOrder{});
+
+    const size_t n = samples.size();
+    double widest_gap = -1.0;
+    size_t start = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const EdgeFaceSample& cur = samples[i];
+        const EdgeFaceSample& nxt = samples[(i + 1) % n];
+        double gap = nxt.angle - cur.angle;
+        if (i + 1 == n)
+            gap += 2.0 * std::numbers::pi;
+        if (gap > widest_gap) {
+            widest_gap = gap;
+            start = (i + 1) % n;
+        }
+    }
+
+    if (start > 0) {
+        const std::ptrdiff_t offset = static_cast<std::ptrdiff_t>(start);
+        std::rotate(samples.begin(), samples.begin() + offset, samples.end());
+    }
+}
+
+/// Return true when two adjacent inward vectors belong to one co-tangent cluster.
+bool cotangent_pair(const EdgeFaceSample& a, const EdgeFaceSample& b, const Vector& axis) {
+    if (a.inward.dot(b.inward) < 1.0 - 5e-9)
+        return false;
+
+    return std::abs(a.inward.cross(b.inward).dot(axis)) <= 1e-4;
+}
+
+/// Order co-tangent clusters by exact stepped surface offset along axis x inward.
+void refine_cotangent_clusters(
+    const BRep& brep,
+    const Point& p,
+    const Vector& axis,
+    double step,
+    const std::vector<FaceUse>& uses,
+    std::vector<EdgeFaceSample>& samples
+) {
+    const size_t n = samples.size();
+    size_t start = 0;
+    while (start < n) {
+        size_t end = start + 1;
+        while (end < n && cotangent_pair(samples[start], samples[end], axis))
+            ++end;
+
+        if (end - start >= 2) {
+            Vector dir(0, 0, 0);
+            for (size_t k = start; k < end; ++k)
+                dir += samples[k].inward;
+
+            if (dir.normalize_self()) {
+                const Vector transverse = axis.cross(dir);
+                for (size_t k = start; k < end; ++k) {
+                    const int fi = uses[samples[k].index].face.index;
+                    const Surface& s = brep.m_surfaces[brep.m_faces[fi].surface_index];
+                    const Point q = step_point_on_surface(
+                        s,
+                        samples[k],
+                        dir,
+                        step
+                    );
+                    samples[k].height = (q - p).dot(transverse);
+                }
+                std::sort(
+                    samples.begin() + static_cast<ptrdiff_t>(start),
+                    samples.begin() + static_cast<ptrdiff_t>(end),
+                    EdgeHeightOrder{}
+                );
+            }
+        }
+        start = end;
+    }
+}
+
+/// Return true when oriented edge uses in cut have equal forward and reversed counts.
+bool cut_balanced(
+    const std::vector<BRepRef>& faces,
+    const std::vector<std::pair<int, BRepOrientation>>& cut
+) {
+    int balance = 0;
+    for (const std::pair<int, BRepOrientation>& entry : cut) {
+        const BRepOrientation composed = brep_compose(
+            faces[entry.first].orientation,
+            entry.second
+        );
+        if (composed == BRepOrientation::Reversed)
+            --balance;
+        else
+            ++balance;
+    }
+
+    return balance == 0;
 }
 
 /// Follow union-find parent pointers with path halving.
@@ -284,7 +455,7 @@ std::vector<std::vector<BRepRef>> split_into_shells(
     std::map<int, std::array<std::vector<std::pair<int, BRepOrientation>>, 2>> by_edge;
     for (size_t k = 0; k < n; ++k) {
         for (const BRepRef& wire : result.m_faces[faces[k].index].wires) {
-            for (const BRepRef& use : result.m_wires[wire.index].edges) {
+            for (const BRepRef& use : result.wire_edges(wire)) {
                 const bool non_boundary = use.orientation == BRepOrientation::Internal ||
                     use.orientation == BRepOrientation::External;
                 if (!result.m_edges[use.index].degenerated && !non_boundary) {
@@ -301,7 +472,7 @@ std::vector<std::vector<BRepRef>> split_into_shells(
          by_edge) {
         const int edge = kv.first;
         std::array<std::vector<std::pair<int, BRepOrientation>>, 2>& cuts = kv.second;
-        if (cuts[0].size() % 2 != 0 || cuts[1].size() % 2 != 0) {
+        if (!cut_balanced(faces, cuts[0]) || !cut_balanced(faces, cuts[1])) {
             cuts[0].insert(cuts[0].end(), cuts[1].begin(), cuts[1].end());
             cuts[1].clear();
         }
@@ -375,7 +546,7 @@ bool is_shell_closed(const BRep& result, const std::vector<BRepRef>& shell) {
     std::map<int, int> count;
     for (const BRepRef& face : shell) {
         for (const BRepRef& wire : result.m_faces[face.index].wires) {
-            for (const BRepRef& use : result.m_wires[wire.index].edges) {
+            for (const BRepRef& use : result.wire_edges(wire)) {
                 const bool non_boundary = use.orientation == BRepOrientation::Internal ||
                     use.orientation == BRepOrientation::External;
                 if (!result.m_edges[use.index].degenerated && !non_boundary)
@@ -632,8 +803,10 @@ std::vector<std::array<int, 2>> face_pairs(
     const std::vector<FaceUse>& uses
 ) {
     const int n = static_cast<int>(uses.size());
-    if (n <= 2)
-        return std::vector<std::array<int, 2>>(std::min(n, 1), {0, n - 1});
+    if (n < 2)
+        return {};
+    if (n == 2)
+        return {{0, 1}};
 
     const Span c = edge_span(brep, edge);
     const Point p = c.at(0.5);
@@ -641,37 +814,47 @@ std::vector<std::array<int, 2>> face_pairs(
     if (!axis.normalize_self())
         axis = Vector(0, 0, 0);
 
-    std::vector<std::pair<double, int>> around;
-    Vector reference;
+    std::vector<EdgeFaceSample> samples;
+    samples.reserve(static_cast<size_t>(n));
     for (int i = 0; i < n; ++i) {
-        const Vector inward = face_inward_on_edge(
+        samples.push_back(sample_face_on_edge(
             brep,
             edge,
-            c,
             p,
             axis,
-            uses[i]
-        );
-        if (i == 0)
-            reference = inward;
-
-        const double angle = std::atan2(reference.cross(inward).dot(axis), reference.dot(inward));
-        around.push_back({angle, i});
+            uses[i],
+            i
+        ));
     }
 
-    std::sort(around.begin(), around.end());
+    sort_and_rotate_samples(samples, axis);
+
+    const double chord = std::max({
+        c.at(0.0).distance(p),
+        c.at(0.25).distance(p),
+        c.at(1.0).distance(p),
+        1e-6
+    });
+    refine_cotangent_clusters(
+        brep,
+        p,
+        axis,
+        1e-4 * chord,
+        uses,
+        samples
+    );
 
     std::vector<std::array<int, 2>> pairs;
-    std::vector<bool> closed(n, false);
+    std::vector<bool> closed(static_cast<size_t>(n), false);
     for (int i = 0; i < n; ++i) {
-        if (!use_runs_against(uses[around[i].second]))
+        if (!samples[static_cast<size_t>(i)].against)
             continue;
 
         for (int k = 1; k < n; ++k) {
-            const int next = (i + k) % n;
-            if (!use_runs_against(uses[around[next].second]) && !closed[next]) {
+            const size_t next = static_cast<size_t>((i + k) % n);
+            if (!samples[next].against && !closed[next]) {
                 closed[next] = true;
-                pairs.push_back({around[i].second, around[next].second});
+                pairs.push_back({samples[static_cast<size_t>(i)].index, samples[next].index});
                 break;
             }
         }

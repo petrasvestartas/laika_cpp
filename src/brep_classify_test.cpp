@@ -1,4 +1,6 @@
 #include "bop.h"
+#include "bop_builder_solid.h"
+#include "brep_check.h"
 #include "brep_classify.h"
 #include "brep_face_boundary.h"
 #include "nurbs_memo.h"
@@ -1463,4 +1465,259 @@ MINI_TEST("BRep Native Classification", "Duplicate NURBS Supports Share One Cano
 
     MINI_CHECK(brep_classify::point(solid, {0.1, -0.1, 0.2}, 1e-7) == brep_classify::State::Inside);
     MINI_CHECK(brep_classify::point(solid, {3.0, 0.0, 0.0}, 1e-7) == brep_classify::State::Outside);
+}
+
+namespace {
+
+/// Own 2D line segment from p to q in owned and append its samples to loop and arcs.
+void append_crescent_cap(
+    const Point& p,
+    const Point& q,
+    std::vector<std::shared_ptr<Curve>>& owned,
+    std::vector<xyz>& loop,
+    std::vector<bop::Region::Arc>& arcs
+) {
+    const std::array<double, 2> zero_turn{0.0, 0.0};
+    owned.push_back(std::make_shared<Curve>(Curve2d::line(
+        p[0],
+        p[1],
+        q[0],
+        q[1]
+    )));
+    const Curve& cap = *owned.back();
+    bop::sample(
+        cap,
+        cap.domain().first,
+        cap.domain().second,
+        zero_turn,
+        loop,
+        arcs
+    );
+}
+
+/// Own circular 2D arc in owned and append its samples from t0 to t1 onto loop and arcs.
+void append_crescent_arc(
+    const Point& origin,
+    double r,
+    double t0,
+    double t1,
+    std::vector<std::shared_ptr<Curve>>& owned,
+    std::vector<xyz>& loop,
+    std::vector<bop::Region::Arc>& arcs
+) {
+    const std::array<double, 2> zero_turn{0.0, 0.0};
+    const double lo = std::min(t0, t1);
+    const double hi = std::max(t0, t1);
+    owned.push_back(std::make_shared<Curve>(Curve::circle(
+        origin,
+        Vector(1.0, 0.0, 0.0),
+        Vector(0.0, 1.0, 0.0),
+        r,
+        lo,
+        hi
+    )));
+    bop::sample(
+        *owned.back(),
+        t0,
+        t1,
+        zero_turn,
+        loop,
+        arcs
+    );
+}
+
+/// Build a crescent UV region whose underlying 2D curves are kept alive in owned.
+bop::Region build_shifted_crescent_region(
+    double r,
+    double delta,
+    double angle,
+    std::vector<std::shared_ptr<Curve>>& owned
+) {
+    const double t_lo = angle + 0.6 * Tolerance::PI;
+    const double t_hi = angle + 1.4 * Tolerance::PI;
+    const Point c0(0.0, 0.0, 0.0);
+    const Point c1(delta * std::cos(angle), delta * std::sin(angle), 0.0);
+    std::vector<xyz> loop;
+    std::vector<bop::Region::Arc> arcs;
+
+    append_crescent_arc(
+        c0,
+        r,
+        t_lo,
+        t_hi,
+        owned,
+        loop,
+        arcs
+    );
+    const Curve& outer = *owned[0];
+    const Point q_hi(c1[0] + r * std::cos(t_hi), c1[1] + r * std::sin(t_hi), 0.0);
+    const Point q_lo(c1[0] + r * std::cos(t_lo), c1[1] + r * std::sin(t_lo), 0.0);
+    append_crescent_cap(
+        outer.point_at(t_hi),
+        q_hi,
+        owned,
+        loop,
+        arcs
+    );
+    append_crescent_arc(
+        c1,
+        r,
+        t_hi,
+        t_lo,
+        owned,
+        loop,
+        arcs
+    );
+    append_crescent_cap(
+        q_lo,
+        outer.point_at(t_lo),
+        owned,
+        loop,
+        arcs
+    );
+    if (bop::met(loop.back(), loop.front()))
+        loop.pop_back();
+
+    bop::Region region;
+    region.eps = 1e-7;
+    region.add_loop(std::move(loop), -1, std::move(arcs));
+    return region;
+}
+
+}
+
+MINI_TEST("BRep Native Classification", "Pole Of Inaccessibility Finds Crescent Interior") {
+    const double r = 10.0;
+    const double delta = 1e-5;
+    for (double angle : {0.0, 0.5, Tolerance::HALF_PI, 2.3, 3.9, 5.4}) {
+        std::vector<std::shared_ptr<Curve>> owned;
+        const bop::Region region = build_shifted_crescent_region(
+            r,
+            delta,
+            angle,
+            owned
+        );
+        Point pole;
+        std::vector<Point> spread;
+
+        MINI_CHECK(region.interior(pole));
+        MINI_CHECK(region.state(pole) == 1);
+
+        const double dist_outer = std::abs(std::hypot(pole[0], pole[1]) - r);
+        const double dx = pole[0] - delta * std::cos(angle);
+        const double dy = pole[1] - delta * std::sin(angle);
+        const double dist_inner = std::abs(std::hypot(dx, dy) - r);
+
+        MINI_CHECK(std::min(dist_outer, dist_inner) >= 2.5e-6);
+        MINI_CHECK(region.interior(pole, &spread));
+        MINI_CHECK(!spread.empty());
+
+        for (const Point& sample_pt : spread)
+            MINI_CHECK(region.state(sample_pt) == 1);
+    }
+
+    bop::Region pocket;
+    pocket.eps = 1e-7;
+    pocket.add_loop({
+        xyz{0.0, 0.0, 0.0},
+        xyz{10.0, 0.0, 0.0},
+        xyz{10.0, 4e-7, 0.0},
+        xyz{1e-3, 4e-7, 0.0},
+        xyz{1e-3, 1e-3, 0.0},
+        xyz{0.0, 1e-3, 0.0}
+    });
+    Point pocket_pole;
+
+    MINI_CHECK(pocket.interior(pocket_pole));
+    MINI_CHECK(pocket.state(pocket_pole) == 1);
+    MINI_CHECK(pocket_pole[0] > 2e-4 && pocket_pole[0] < 8e-4);
+    MINI_CHECK(pocket_pole[1] > 2e-4 && pocket_pole[1] < 8e-4);
+}
+
+MINI_TEST("BRep Native Classification", "Loose Seam Edge Stays On Boundary Across Poses") {
+    const std::array<Xform, 3> poses = {
+        Xform::identity(),
+        Xform::translation(12.5, -7.25, 4.0) * Xform::rotation(Vector(1.0, 2.0, 3.0), 0.65),
+        Xform::translation(-45.0, 19.0, 83.0) * Xform::rotation_z(1.1)
+    };
+
+    for (const Xform& pose : poses) {
+        BRep cube = BRep::create_box(2.0, 2.0, 2.0).as_nurbs();
+        for (int fi = 0; fi < cube.face_count(); ++fi) {
+            NurbsSurface ns = cube.m_surfaces[cube.m_faces[fi].surface_index].nurbs();
+            if (std::abs(ns.point_at(0.5, 0.5)[2] - 1.0) < 1e-9) {
+                ns.transform(Xform::translation(0.0, 0.0, 5e-5));
+                cube.m_surfaces[cube.m_faces[fi].surface_index] = Surface(ns);
+                cube.m_faces[fi].tolerance = 1e-4;
+            }
+        }
+        for (BRepEdge& edge : cube.m_edges)
+            edge.tolerance = 1e-4;
+        for (BRepVertex& vertex : cube.m_vertices)
+            vertex.tolerance = 1e-4;
+
+        cube.transform(pose);
+
+        const brep_classify::Solid native_solid(cube, 1e-7, true);
+        const brep_classify::Solid cert_solid(cube, false);
+        const Point on_edge = Point(1.0, 0.2, 1.0 + 1e-7).transformed(pose);
+        const Point deep_in = Point(0.2, -0.3, 0.5).transformed(pose);
+        const Point deep_out = Point(0.2, -0.3, 1.5).transformed(pose);
+
+        MINI_CHECK(
+            brep_classify::point(native_solid, on_edge, 2e-7) == brep_classify::State::Boundary
+        );
+        MINI_CHECK(
+            brep_classify::point(cert_solid, on_edge, 2e-7) == brep_classify::State::Boundary
+        );
+        MINI_CHECK(
+            brep_classify::point(native_solid, deep_in, 2e-7) == brep_classify::State::Inside
+        );
+        MINI_CHECK(
+            brep_classify::point(native_solid, deep_out, 2e-7) == brep_classify::State::Outside
+        );
+    }
+}
+
+MINI_TEST("BRep Native Classification", "Cotangent Sliver Shells Separate Under Xor Across Poses") {
+    const std::array<Xform, 3> poses = {
+        Xform::identity(),
+        Xform::translation(7.0, -3.5, 2.25) * Xform::rotation(Vector(1.0, -1.0, 2.0), 0.42),
+        Xform::translation(-15.0, 9.0, -6.0) * Xform::rotation_x(0.85)
+    };
+
+    for (const Xform& pose : poses) {
+        const BRep a = BRep::create_cylinder(2.0, 4.0).transformed(pose);
+        const Vector shift = pose.transform_vector(Vector(1e-5, 0.0, 0.0));
+        const BRep b = a.transformed(Xform::translation(shift[0], shift[1], shift[2]));
+
+        bop::Report rep_ab;
+        const BRep ab = bop::apply(
+            a,
+            b,
+            bop::Operation::Difference,
+            1e-7,
+            &rep_ab
+        );
+        bop::Report rep_xor;
+        const BRep xr = bop::apply(
+            a,
+            b,
+            bop::Operation::Xor,
+            1e-7,
+            &rep_xor
+        );
+
+        MINI_CHECK(rep_ab.failure.empty());
+        MINI_CHECK(rep_xor.failure.empty());
+        MINI_CHECK(rep_xor.solid);
+        MINI_CHECK(brep_check::check(xr).valid());
+        MINI_CHECK(xr.m_solids.size() == 2);
+
+        const double vol_ab = brep_check::solid_volume(ab);
+        const double vol_xr = brep_check::solid_volume(xr);
+
+        MINI_CHECK(vol_ab > 0.0);
+        MINI_CHECK(std::abs(vol_xr - 2.0 * vol_ab) <= 1e-3 * vol_xr);
+    }
 }
