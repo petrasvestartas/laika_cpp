@@ -1178,6 +1178,46 @@ bool beyond(const NurbsCurve& curve, const xyz& point, double distance) {
     return false;
 }
 
+/// Return true when a point surely lies farther than distance from another, by one coordinate.
+bool apart_by_axis(const Point& p, const Point& q, double distance) {
+    const double epsilon = std::numeric_limits<double>::epsilon();
+    for (int d = 0; d < 3; ++d) {
+        const double margin = 64.0 * epsilon * std::max(std::abs(p[d]), std::abs(q[d]));
+        if (std::abs(p[d] - q[d]) > distance + margin)
+            return true;
+    }
+
+    return false;
+}
+
+/// Return true when a conic surely runs farther than distance from point, by its plane and radii.
+bool conic_beyond(const Curve& c, const xyz& point, double distance) {
+    const xyz d = point - xyz(c.origin());
+    const xyz x = c.x();
+    const xyz y = c.y();
+    const double u = d.dot(x);
+    const double v = d.dot(y);
+    const double h = d.dot(x.cross(y));
+    const double radius = std::abs(c.radius());
+    const double minor = std::abs(c.minor());
+    const double sign = std::copysign(1.0, c.radius());
+    double in_plane = 0.0;
+    if (c.kind() == Curve::Kind::Circle)
+        in_plane = std::abs(std::sqrt(u * u + v * v) - radius);
+    else if (c.kind() == Curve::Kind::Ellipse)
+        in_plane = std::sqrt(u * u + v * v) - std::max(radius, minor);
+    else if (c.kind() == Curve::Kind::Hyperbola)
+        in_plane = radius - u * sign;
+    else
+        in_plane = -u * sign;
+    in_plane = std::max(0.0, in_plane);
+
+    const double bound = std::sqrt(h * h + in_plane * in_plane);
+    const double margin =
+        64.0 * std::numeric_limits<double>::epsilon() * (d.length() + radius + minor);
+    return bound > distance + margin;
+}
+
 /// Return true when query lies within tolerance of any native 3D edge or vertex of face.
 bool near_edge_native(
     const BRep& brep,
@@ -1186,10 +1226,12 @@ bool near_edge_native(
     double tolerance
 ) {
     for (const BRepRef& wire : brep.m_faces[face].wires) {
-        for (const BRepRef& use : brep.wire_edges(wire)) {
+        for (const BRepRef& use : brep.m_wires[wire.index].edges) {
             const BRepEdge& edge = brep.m_edges[use.index];
-            if (brep.m_vertices[edge.start_vertex].point.distance(query) <= tolerance ||
-                brep.m_vertices[edge.end_vertex].point.distance(query) <= tolerance) {
+            const Point& start = brep.m_vertices[edge.start_vertex].point;
+            const Point& end = brep.m_vertices[edge.end_vertex].point;
+            if ((!apart_by_axis(start, query, tolerance) && start.distance(query) <= tolerance) ||
+                (!apart_by_axis(end, query, tolerance) && end.distance(query) <= tolerance)) {
                 return true;
             }
             if (edge.degenerated || edge.curve_3d_index < 0)
@@ -1203,6 +1245,8 @@ bool near_edge_native(
                 if (c.point_at(t).distance(query) <= tolerance)
                     return true;
             } else if (c.kind() != Curve::Kind::Nurbs) {
+                if (conic_beyond(c, query, tolerance))
+                    continue;
                 const double t = bop::parameter(
                     c,
                     query,

@@ -1775,3 +1775,32 @@ MINI_TEST("BRep Native Classification", "Duplicate Elementary Supports Share One
         MINI_CHECK(brep_classify::point(solid, outside, 1e-7) == brep_classify::State::Outside);
     }
 }
+
+MINI_TEST("BRep Native Classification", "Queries Beside Conic Edges Keep Their States") {
+    const std::array<Xform, 3> poses = {
+        Xform::identity(),
+        Xform::rotation_y(30, true) * Xform::translation(7, -3, 2),
+        Xform::rotation_z(-20, true) * Xform::rotation_x(45, true) * Xform::translation(-50, 9, 1)
+    };
+
+    for (const Xform& pose : poses) {
+        BRep plate = bop::apply(
+            BRep::create_box(10, 10, 2),
+            BRep::create_cylinder(2, 6).transformed(Xform::translation(0, 0, -3)),
+            bop::Operation::Difference
+        );
+        plate.transform(pose);
+        const brep_classify::Solid solid(plate, 1e-7, true);
+        const Point on_rim = pose.transform_point(Point(2, 0, 1));
+        const Point beside_rim = pose.transform_point(Point(2 + 0.5e-7, 0, 1));
+        const Point off_rim = pose.transform_point(Point(2 + 1e-3, 0, 1 + 1e-3));
+        const Point in_hole = pose.transform_point(Point(1.5, 0.2, 0));
+        const Point in_plate = pose.transform_point(Point(3.5, 0.2, 0));
+
+        MINI_CHECK(brep_classify::point(solid, on_rim, 1e-7) == brep_classify::State::Boundary);
+        MINI_CHECK(brep_classify::point(solid, beside_rim, 1e-7) == brep_classify::State::Boundary);
+        MINI_CHECK(brep_classify::point(solid, off_rim, 1e-7) == brep_classify::State::Outside);
+        MINI_CHECK(brep_classify::point(solid, in_hole, 1e-7) == brep_classify::State::Outside);
+        MINI_CHECK(brep_classify::point(solid, in_plate, 1e-7) == brep_classify::State::Inside);
+    }
+}
