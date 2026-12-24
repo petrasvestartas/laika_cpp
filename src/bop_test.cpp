@@ -10572,3 +10572,168 @@ MINI_TEST("BRep BOP", "Turned Boss With A Rounded Foot Keeps The Slab It Sweeps"
             ));
     }
 }
+
+
+/// A barrel wall whose radius waves along the angle, wider half way up than at its rims.
+static NurbsSurface waving_wall(
+    double radius,
+    double height,
+    double wave,
+    int waves
+) {
+    const int spans = std::max(96, 8 * waves);
+    const double step = 2.0 * Tolerance::PI / spans;
+    std::vector<Point> points;
+
+    for (int i = 0; i < spans + 3; ++i) {
+        const double angle = (i - 1) * step;
+        const double ripple = wave * std::cos(waves * angle) * 3.0 / (2.0 + std::cos(waves * step));
+
+        for (int j = 0; j < 3; ++j) {
+            const double inner = j % 2;
+            const double r = (radius + 0.1 * height * inner) * 3.0 / (2.0 + std::cos(step)) +
+                ripple * (1.0 + 2.0 * inner);
+            points.push_back(Point(r * std::cos(angle), r * std::sin(angle), 0.5 * j * height));
+        }
+    }
+
+    NurbsSurface wall = NurbsSurface::create(
+        true,
+        false,
+        3,
+        2,
+        spans + 3,
+        3,
+        points
+    );
+    wall.set_domain(0, 0.0, 2.0 * Tolerance::PI);
+    wall.set_domain(1, 0.0, height);
+
+    return wall;
+}
+
+/// A drum inside a waving wall that holds its circular rims to little more than the wave.
+static BRep waving_drum(
+    double radius,
+    double height,
+    double wave,
+    int waves
+) {
+    const NurbsSurface wall = waving_wall(
+        radius,
+        height,
+        wave,
+        waves
+    );
+    BRep body = BRep::create_cylinder(radius, height);
+
+    for (Surface& surface : body.m_surfaces)
+        if (surface.kind() == Surface::Kind::Cylinder)
+            surface = Surface(wall);
+
+    for (BRepEdge& edge : body.m_edges) {
+        edge.tolerance = 1.1 * wave + 1e-7;
+
+        if (edge.start_vertex != edge.end_vertex)
+            edge.curve_3d_index = body.add_curve_3d(Curve(wall.iso_curve(1, 0.0)));
+    }
+
+    for (BRepVertex& vertex : body.m_vertices)
+        vertex.tolerance = 1.1 * wave + 1e-7;
+
+    return body;
+}
+
+/// The volume between a waving drum and itself turned, on one side.
+static double waving_lens(
+    double radius,
+    double height,
+    double wave,
+    double sweep
+) {
+    return 4.0 * (radius * 5.0 / 3.0 + 0.06 * height) * height * wave *
+        std::abs(std::sin(0.5 * sweep * Tolerance::PI / 180.0));
+}
+
+/// Whether the part common to two drums lacks one side's lenses, and what remains is as many.
+static bool lenses_part(
+    const BRep& a,
+    const BRep& b,
+    double lens,
+    int lenses
+) {
+    bop::Report report;
+    const BRep common = bop::apply(
+        a,
+        b,
+        bop::Operation::Intersection,
+        1e-7,
+        &report
+    );
+
+    if (!report.failure.empty() ||
+        std::abs(a.volume_exact(1e-9) - common.volume_exact(1e-9) - lens) > 0.01 * lens)
+        return false;
+
+    const BRep rest = bop::apply(
+        a,
+        b,
+        bop::Operation::Difference,
+        1e-7,
+        &report
+    );
+
+    return report.failure.empty() && brep_check::check(rest).issues.empty() &&
+        rest.face_count() >= 2 * lenses;
+}
+
+/// A wall that waves through its own turned copy between the same rims is cut at every crossing.
+MINI_TEST("BRep BOP", "Waving Wall Turned Between Its Own Rims") {
+    for (const Point& pose : {Point(1.0, 0.3, 2e-6), Point(10.0, 1.0, 2e-6)}) {
+        const BRep body = waving_drum(
+            pose[0],
+            pose[1],
+            pose[2],
+            5
+        );
+        const BRep turned = body.transformed(Xform::rotation_z(11.0, true));
+        const double lens = waving_lens(
+            pose[0],
+            pose[1],
+            pose[2],
+            5 * 11.0
+        );
+
+        MINI_CHECK(brep_check::check(body).issues.empty());
+        MINI_CHECK(lenses_part(
+            body,
+            turned,
+            lens,
+            5
+        ));
+    }
+}
+
+/// Crossings closer together than a fixed number of samples along a rim are all seen.
+MINI_TEST("BRep BOP", "Waving Wall With More Waves Than Samples") {
+    const BRep body = waving_drum(
+        1.0,
+        0.3,
+        2e-6,
+        24
+    );
+    const BRep turned = body.transformed(Xform::rotation_z(4.0, true));
+    const double lens = waving_lens(
+        1.0,
+        0.3,
+        2e-6,
+        24 * 4.0
+    );
+
+    MINI_CHECK(lenses_part(
+        body,
+        turned,
+        lens,
+        24
+    ));
+}

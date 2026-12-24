@@ -1036,6 +1036,7 @@ struct CutDrawer {
     DS& ds; // Data structure to draw them in.
     std::array<int, 2> faces; // Face of the first operand and face of the second.
     bool loose = false; // Whether crossings end at the first stop that is as good as on them.
+    bool rough = false; // Whether few samples do and the faces may part on the way to a vertex.
     double size = 0.0; // Longest side of the boxes of the faces.
     std::vector<int> shared{}; // Vertices both faces hold.
     std::vector<Stop> stops{}; // Places a crossing may start and end at.
@@ -1123,9 +1124,33 @@ struct CutDrawer {
         return true;
     }
 
+    /// Whether the way between two points leads through the inside of both faces.
+    bool across(const Point& p, const Point& q) const {
+
+        const Point middle = p + (q - p) * 0.5;
+
+        for (int side : {0, 1})
+            if (ds.faces[faces[side]].region.state(foot(side, middle)) != 1)
+                return false;
+
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // Stops
     // ═══════════════════════════════════════════════════════════════════════════
+
+    /// Whether two stops are one place: as good as one, and not on opposite rims of the faces.
+    bool one_place(const Stop& known, const Stop& stop) const {
+
+        if (stop.vertex >= 0 && known.vertex == stop.vertex)
+            return true;
+
+        if (known.place.p.distance(stop.place.p) > play(stop.place))
+            return false;
+
+        return known.edge == stop.edge || !across(known.place.p, stop.place.p);
+    }
 
     /// Let crossings end at the vertices both faces hold that are as good as on one.
     void add_vertex_stops() {
@@ -1191,6 +1216,28 @@ struct CutDrawer {
         return found;
     }
 
+    /// Whether the faces stay in touch along a block from a place on it to one of its ends.
+    bool touch_as_far_as(const PaveBlock& block, const Point& p, int end) const {
+
+        const double from = parameter(
+            ds.block_curve(block),
+            p,
+            std::min(block.first.t, block.last.t),
+            std::max(block.first.t, block.last.t)
+        );
+        double to = block.last.t;
+
+        if (ds.real(block.first.vertex) == end)
+            to = block.first.t;
+
+        for (int k = 1; k <= 8; ++k)
+            if (std::abs(height(ds.block_curve(block).point_at(std::lerp(from, to, k / 8.0)))) >
+                2.0 * std::max(ds.fuzzy, confusion))
+                return false;
+
+        return true;
+    }
+
     /// The vertex that stands for a place on a block, one of its ends first, -1 for none.
     int vertex_at(const PaveBlock& block, const Place& place) const {
 
@@ -1203,7 +1250,8 @@ struct CutDrawer {
             if (off <= vertex.tolerance + loose + play(place))
                 return v;
 
-            if (off <= 0.1 * size && touching(v, loose))
+            if (off <= 0.1 * size && touching(v, loose) &&
+                (rough || touch_as_far_as(block, place.p, v)))
                 return v;
         }
 
@@ -1223,9 +1271,8 @@ struct CutDrawer {
 
         for (size_t i = 0; i < stops.size(); ++i) {
             Stop& known = stops[i];
-            const bool same = stop.vertex >= 0 && known.vertex == stop.vertex;
 
-            if (!same && known.place.p.distance(stop.place.p) > play(stop.place))
+            if (!one_place(known, stop))
                 continue;
 
             if (known.vertex < 0)
@@ -1241,10 +1288,26 @@ struct CutDrawer {
         return static_cast<int>(stops.size()) - 1;
     }
 
+    /// Number of steps along a rim to see its ripples by, four per NURBS control point up to 384.
+    int ripple_steps() const {
+
+        int most = 8;
+
+        if (rough)
+            return 4 * most;
+
+        for (int side : {0, 1})
+            if (surface(side).kind() == Surface::Kind::Nurbs)
+                for (int axis : {0, 1})
+                    most = std::max(most, surface(side).nurbs().cv_count(axis));
+
+        return std::min(4 * most, 384);
+    }
+
     /// The heights along a block of a rim, 0 where the other face does not reach or both touch.
     std::vector<double> heights(const PaveBlock& block, int other, bool shared) const {
 
-        constexpr int n = 32;
+        const int n = ripple_steps();
         std::vector<double> result(n + 1, 0.0);
 
         for (int i = 0; i <= n; ++i) {
@@ -2324,12 +2387,17 @@ bool drop_doubled(DS& ds, int face) {
 }
 
 /// Draw the cuts missing where two faces of the operands pass through each other.
-bool draw_cuts(DS& ds, bool loose) {
+bool draw_cuts(DS& ds, bool loose, bool rough) {
 
     const size_t before = ds.blocks.size();
 
     for (const std::array<int, 2>& pair : pairs_that_meet(ds)) {
-        CutDrawer drawer{ds, pair, loose};
+        CutDrawer drawer{
+            ds,
+            pair,
+            loose,
+            rough
+        };
         drawer.run();
     }
 
@@ -2338,15 +2406,15 @@ bool draw_cuts(DS& ds, bool loose) {
 
 }
 
-bool draw_missing_cuts(DS& ds) {
-    return draw_cuts(ds, false);
+bool draw_missing_cuts(DS& ds, bool rough) {
+    return draw_cuts(ds, false, rough);
 }
 
-bool draw_loose_cuts(DS& ds) {
-    return draw_cuts(ds, true);
+bool draw_loose_cuts(DS& ds, bool rough) {
+    return draw_cuts(ds, true, rough);
 }
 
-bool join_cuts(DS& ds) {
+bool join_cuts(DS& ds, bool) {
 
     bool changed = false;
 

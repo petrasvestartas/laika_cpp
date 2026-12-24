@@ -1474,6 +1474,38 @@ struct Builder {
         return Parting::OneSide;
     }
 
+    /// Whether a crossing of the faces of two pieces bounds the first piece.
+    bool crossed_between(const Piece& a, const Piece& b) const {
+
+        for (int image : a.images)
+            for (int k : ds.family(image)) {
+                const int curve = ds.blocks[k].curve;
+
+                if (curve < 0)
+                    continue;
+
+                const int fa = ds.curves[curve].face_a;
+                const int fb = ds.curves[curve].face_b;
+
+                if (std::minmax(fa, fb) == std::minmax(a.face, b.face))
+                    return true;
+            }
+
+        return false;
+    }
+
+    /// The most two pieces lie apart by as one, no more than stated where their faces cross.
+    double tight_between(const Piece& a, const Piece& b) const {
+
+        const Face& fa = ds.faces[a.face];
+        const Face& fb = ds.faces[b.face];
+
+        if (crossed_between(a, b))
+            return fa.tolerance + fb.tolerance + std::max(ds.fuzzy, 1e-7);
+
+        return tight_gap(ds, fa, fb);
+    }
+
     /// How two pieces with the same bounds lie to each other, noting the side each lies on.
     Parting apart(Piece& a, Piece& b) {
 
@@ -1484,7 +1516,7 @@ struct Builder {
         const Face& fb = ds.faces[b.face];
         const Surface& sa = ds.surface_of(fa);
         const Surface& sb = ds.surface_of(fb);
-        const double tight = tight_gap(ds, fa, fb);
+        const double tight = tight_between(a, b);
         bool above = false;
         bool below = false;
 
@@ -4423,6 +4455,198 @@ std::vector<int> section_edges(const Builder& builder) {
     return sections;
 }
 
+/// The result edges that stand for edges of both operands.
+std::vector<int> shared_edges(const Builder& builder) {
+
+    std::vector<int> shared;
+
+    for (const std::pair<const int, int>& image : builder.edge_image) {
+        const std::vector<int> family = builder.ds.family(image.first);
+
+        if (family.size() > 1 && !builder.ds.degenerated(builder.ds.blocks[image.first]))
+            shared.push_back(image.second);
+    }
+
+    return shared;
+}
+
+/// Runs a pcurve in step with the curve of its edge without moving it.
+struct StepKeeper {
+    const Surface& surface; // Surface the pcurve lies on.
+    const Curve2d& pcurve; // The pcurve.
+    std::pair<double, double> range; // Its range.
+    Span edge; // The curve of the edge.
+
+    /// The largest distance between the edge and a curve on the surface over a range.
+    double off(const Curve2d& curve, const std::pair<double, double>& over) const {
+
+        double worst = 0.0;
+
+        for (int i = 0; i <= 32; ++i) {
+            const Point uv = curve.point_at(std::lerp(over.first, over.second, i / 32.0));
+            worst = std::max(worst, surface.point_at(uv[0], uv[1]).distance(edge.at(i / 32.0)));
+        }
+
+        return worst;
+    }
+
+    /// The parameter of the pcurve near a guess whose point is nearest to the edge at s.
+    double foot(double s, double guess) const {
+
+        const Point p = edge.at(s);
+
+        for (int k = 0; k < 20; ++k) {
+            const std::vector<Vector> uv = pcurve.evaluate(guess, 1);
+            const std::vector<Vector> on = surface.evaluate(uv[0][0], uv[0][1], 1);
+            const Vector along = on[2] * uv[1][0] + on[1] * uv[1][1];
+            const Vector off = p - Point(on[0][0], on[0][1], on[0][2]);
+            const double square = along.dot(along);
+
+            if (!(square > 0.0))
+                return guess;
+
+            const double next = std::clamp(
+                guess + off.dot(along) / square,
+                range.first,
+                range.second
+            );
+            const bool settled = std::abs(next - guess) <= 1e-14 * (range.second - range.first);
+            guess = next;
+
+            if (settled)
+                return guess;
+        }
+
+        return guess;
+    }
+
+    /// The feet of n + 1 even places of the edge, the ends of the pcurve at its ends.
+    std::vector<double> feet(int n) const {
+
+        std::vector<double> result{range.first};
+
+        for (int i = 1; i < n; ++i) {
+            double guess = std::lerp(range.first, range.second, static_cast<double>(i) / n);
+
+            if (i > 1)
+                guess = std::min(2.0 * result[i - 1] - result[i - 2], range.second);
+
+            result.push_back(foot(static_cast<double>(i) / n, guess));
+        }
+
+        result.push_back(range.second);
+
+        return result;
+    }
+
+    /// A curve through the points of the pcurve at its feet, at the parameters of the edge.
+    Curve2d through(const std::vector<double>& at) const {
+
+        const double n = static_cast<double>(at.size() - 1);
+        std::vector<Point> points;
+        std::vector<double> steps;
+
+        for (size_t i = 0; i < at.size(); ++i) {
+            points.push_back(pcurve.point_at(at[i]));
+            steps.push_back(std::lerp(edge.t0, edge.t1, static_cast<double>(i) / n));
+        }
+
+        return Curve2d(NurbsCurve::create_interpolated(points, steps));
+    }
+
+    /// The largest distance between that curve and the pcurve half way between the feet.
+    double strays(const Curve2d& curve, const std::vector<double>& at) const {
+
+        const double n = static_cast<double>(at.size() - 1);
+        double worst = 0.0;
+
+        for (size_t i = 0; i + 1 < at.size(); ++i) {
+            const double s = (static_cast<double>(i) + 0.5) / n;
+            const Point uv = curve.point_at(std::lerp(edge.t0, edge.t1, s));
+            const Point own = pcurve.point_at(foot(s, 0.5 * (at[i] + at[i + 1])));
+            const double off = surface.point_at(uv[0], uv[1])
+                .distance(surface.point_at(own[0], own[1]));
+            worst = std::max(worst, off);
+        }
+
+        return worst;
+    }
+
+    /// The pcurve run in step with the edge, moved by no more than a tolerance, or nothing.
+    std::optional<Curve2d> run(double tolerance) const {
+
+        for (int n = 16; n <= 512; n *= 2) {
+            const std::vector<double> at = feet(n);
+            const Curve2d curve = through(at);
+
+            if (strays(curve, at) <= tolerance)
+                return curve;
+        }
+
+        return std::nullopt;
+    }
+};
+
+/// Put a pcurve of an edge in step with its curve where that brings the two closer.
+void put_in_step(
+    BRep& b,
+    int edge,
+    BRepCurveOnSurface& pc,
+    bool second
+) {
+
+    int* index = &pc.curve_2d_index;
+    std::array<double, 2>* range = &pc.range;
+
+    if (second) {
+        index = &pc.curve_2d_index_2;
+        range = &pc.range_2;
+    }
+
+    if (*index < 0)
+        return;
+
+    const std::pair<double, double> ends = b.edge_range(edge);
+    const Curve2d pcurve = b.m_curves_2d[*index];
+    const StepKeeper keeper{
+        b.m_surfaces[pc.surface_index],
+        pcurve,
+        b.pcurve_range(pc, second),
+        borrowed(
+            b.m_curves_3d[b.m_edges[edge].curve_3d_index],
+            ends.first,
+            ends.second
+        )
+    };
+
+    if (keeper.off(pcurve, keeper.range) <= 1e-7)
+        return;
+
+    const std::optional<Curve2d> made = keeper.run(1e-8);
+
+    if (!made || !(keeper.off(*made, made->domain()) < keeper.off(pcurve, keeper.range)))
+        return;
+
+    *index = b.add_curve_2d(*made);
+    *range = {0.0, 0.0};
+}
+
+/// SameParameter: run the pcurves of an edge in step with its curve where they are not.
+void keep_in_step(BRep& b, int edge) {
+
+    if (brep_check::deviation(b, edge) <= b.m_edges[edge].tolerance + 1e-7)
+        return;
+
+    for (BRepCurveOnSurface& pc : b.m_edges[edge].pcurves)
+        for (bool second : {false, true})
+            put_in_step(
+                b,
+                edge,
+                pc,
+                second
+            );
+}
+
 /// Join the two edges at every joint between section pieces.
 void join_sections(const Builder& builder, double fuzzy, BRep& result) {
 
@@ -4450,6 +4674,10 @@ void join_sections(const Builder& builder, double fuzzy, BRep& result) {
 BRep finished(const Builder& builder, double fuzzy, Report& out) {
 
     BRep result = builder.result;
+
+    for (int edge : shared_edges(builder))
+        keep_in_step(result, edge);
+
     settle_ends(result, section_edges(builder), operand_tolerance(builder.ds));
 
     try {
@@ -4578,7 +4806,7 @@ bool completed(
     return true;
 }
 
-/// The judged boolean; where refused, the cuts it lacks are drawn, then those as good as one joined.
+/// The judged boolean; where refused, the cuts it lacks are drawn, at last from a rough reading.
 BRep mended(
     const Origins& origins,
     const DS& ds,
@@ -4600,19 +4828,21 @@ BRep mended(
     if (out.failure.empty())
         return result;
 
-    DS more = ds;
+    for (bool rough : {false, true}) {
+        DS more = ds;
 
-    for (bool (*step)(DS&) : {draw_missing_cuts, draw_loose_cuts, join_cuts})
-        if (step(more) && completed(
-                origins,
-                more,
-                operation,
-                fuzzy,
-                volumes,
-                result,
-                out
-            ))
-            return result;
+        for (bool (*step)(DS&, bool) : {draw_missing_cuts, draw_loose_cuts, join_cuts})
+            if (step(more, rough) && completed(
+                    origins,
+                    more,
+                    operation,
+                    fuzzy,
+                    volumes,
+                    result,
+                    out
+                ))
+                return result;
+    }
 
     return result;
 }
