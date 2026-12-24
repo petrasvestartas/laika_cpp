@@ -1721,3 +1721,57 @@ MINI_TEST("BRep Native Classification", "Cotangent Sliver Shells Separate Under 
         MINI_CHECK(std::abs(vol_xr - 2.0 * vol_ab) <= 1e-3 * vol_xr);
     }
 }
+
+MINI_TEST("BRep Native Classification", "Duplicate Elementary Supports Share One Canonical Slot") {
+    const std::array<Xform, 3> poses = {
+        Xform::identity(),
+        Xform::rotation_z(30, true) * Xform::translation(5, -3, 2),
+        Xform::rotation_x(5, true) * Xform::translation(-100, 20, 7)
+    };
+
+    for (const Xform& pose : poses) {
+        BRep cut = bop::apply(
+            BRep::create_sphere(2.0),
+            BRep::create_box(2.4, 2.4, 2.4),
+            bop::Operation::Intersection
+        );
+        cut.transform(pose);
+        const int base_srf = cut.m_faces[0].surface_index;
+        int duplicated = 0;
+
+        MINI_CHECK(cut.m_surfaces[base_srf].kind() == Surface::Kind::Sphere);
+
+        for (int i = 1; i < cut.face_count(); ++i)
+            if (cut.m_faces[i].surface_index == base_srf) {
+                const int dup = cut.add_surface(cut.m_surfaces[base_srf]);
+
+                for (BRepEdge& e : cut.m_edges)
+                    for (size_t k = 0, n = e.pcurves.size(); k < n; ++k)
+                        if (e.pcurves[k].surface_index == base_srf)
+                            e.pcurves.push_back({
+                                dup,
+                                e.pcurves[k].curve_2d_index,
+                                e.pcurves[k].curve_2d_index_2,
+                                e.pcurves[k].range,
+                                e.pcurves[k].range_2
+                            });
+
+                cut.m_faces[i].surface_index = dup;
+
+                MINI_CHECK(
+                    brep_classify::Solid(cut, 1e-7, true).canonical_support[dup] == base_srf
+                );
+
+                ++duplicated;
+            }
+
+        MINI_CHECK(duplicated > 0);
+
+        const brep_classify::Solid solid(cut, 1e-7, true);
+        const Point inside = pose.transform_point(Point(0.1, -0.1, 0.2));
+        const Point outside = pose.transform_point(Point(3.0, 0.0, 0.0));
+
+        MINI_CHECK(brep_classify::point(solid, inside, 1e-7) == brep_classify::State::Inside);
+        MINI_CHECK(brep_classify::point(solid, outside, 1e-7) == brep_classify::State::Outside);
+    }
+}

@@ -1255,7 +1255,7 @@ void intersect_analytic_face_native(
     }
 
     const std::pair<std::map<int, intersection_analytic::Result>::iterator, bool> ins =
-        ana_met.try_emplace(support);
+        ana_met.try_emplace(solid.canonical_support[support]);
     if (ins.second) {
         const Curve ray_line = Curve::line(
             frame.origin,
@@ -1888,6 +1888,29 @@ void init_face_orientations(const BRep& brep, std::vector<Face>& faces) {
     }
 }
 
+/// The parameters of an elementary surface as a key, empty for the other kinds.
+std::vector<double> elementary_key(const Surface& s) {
+    std::vector<double> key;
+    if (s.kind() < Surface::Kind::Plane || s.kind() > Surface::Kind::Torus)
+        return key;
+
+    key.push_back(static_cast<double>(s.kind()));
+    for (int d = 0; d < 3; ++d) {
+        key.push_back(s.origin()[d]);
+        key.push_back(s.x()[d]);
+        key.push_back(s.y()[d]);
+        key.push_back(s.z()[d]);
+    }
+    for (int d = 0; d < 2; ++d) {
+        key.push_back(s.domain(d).first);
+        key.push_back(s.domain(d).second);
+    }
+    key.push_back(s.radius());
+    key.push_back(s.minor());
+
+    return key;
+}
+
 /// Compute control-point bounding box of NURBS surface ns.
 std::array<xyz, 2> compute_nurbs_control_box(const NurbsSurface& ns) {
     xyz lo = ns.control(0, 0);
@@ -1930,6 +1953,7 @@ Solid::Solid(const BRep& model, double tolerance, bool trusted_solid)
 
     std::vector<bool> has_box(boxes.size(), false);
     std::vector<int> nurbs_supports;
+    std::map<std::vector<double>, int> elementary_supports;
     std::vector<FlatBvh::Item> items;
     items.reserve(brep.face_count());
 
@@ -1940,6 +1964,12 @@ Solid::Solid(const BRep& model, double tolerance, bool trusted_solid)
         const Surface& s = brep.m_surfaces[support];
         std::array<xyz, 2> b;
         if (is_analytic_surface(s.kind())) {
+            const std::vector<double> key = elementary_key(s);
+            if (!key.empty()) {
+                const std::pair<std::map<std::vector<double>, int>::iterator, bool> kept =
+                    elementary_supports.try_emplace(key, support);
+                canonical_support[support] = kept.first->second;
+            }
             b = fast_analytic_face_box(*this, i);
         } else {
             if (!has_box[support]) {
