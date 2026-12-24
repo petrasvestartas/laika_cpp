@@ -4405,11 +4405,14 @@ double ruled_excess(
     double u1,
     int count,
     double cosine,
-    double tolerance
+    const std::array<double, 2>& tolerances
 ) {
     const std::pair<double, double> dv = srf.domain(1);
+    const std::array<double, 2> ends = {dv.first, dv.second};
     double excess = -1.0;
-    for (const double v : {dv.first, dv.second}) {
+    for (const int end : {0, 1}) {
+        const double v = ends[end];
+        const double tolerance = tolerances[end];
         for (int k = 0; k < count; ++k) {
             const double ua = u0 + (u1 - u0) * k / count;
             const double ub = u0 + (u1 - u0) * (k + 1) / count;
@@ -4446,11 +4449,11 @@ double ruled_excess(
 std::vector<int> ruled_counts(
     const NurbsSurface& srf,
     const std::vector<double>& spans,
-    double scale,
+    const std::array<double, 2>& scales,
     double angle,
     double chord
 ) {
-    const double tolerance = scale * chord;
+    const std::array<double, 2> tolerance = {scales[0] * chord, scales[1] * chord};
     const double cosine = std::cos(std::clamp(angle, 0.1, 179.0) * std::numbers::pi / 180.0);
     std::vector<int> counts(spans.size() - 1, 1);
     int total = static_cast<int>(counts.size());
@@ -4630,6 +4633,31 @@ bool extend_one_ruled_face_boundaries(
     return ext0 || ext2;
 }
 
+/// Chord scale at each v end of ruled surface `srf`, taken from the rail that lies along it.
+std::array<double, 2> rail_scales(
+    const BRep& b,
+    const NurbsSurface& srf,
+    const std::vector<BRepRef>& edges,
+    const EdgeBoundary& boundary,
+    double scale
+) {
+    const std::pair<double, double> du = srf.domain(0);
+    const std::pair<double, double> dv = srf.domain(1);
+    const double um = 0.5 * (du.first + du.second);
+    std::array<double, 2> scales = {scale, scale};
+    for (const int k : {0, 2}) {
+        const Curve rail = b.edge_curve(edges[k].index);
+        const std::pair<double, double> dom = rail.domain();
+        const Point middle = rail.point_at(0.5 * (dom.first + dom.second));
+        int end = 0;
+        if (middle.distance(srf.point_at(um, dv.second))
+            < middle.distance(srf.point_at(um, dv.first)))
+            end = 1;
+        scales[end] = std::min(scales[end], edge_scale(boundary, edges[k].index, scale));
+    }
+    return scales;
+}
+
 /// Propagates ruling `u` stations across adjacent ruled faces until shared boundaries agree.
 void ruled_boundaries(
     const BRep& b,
@@ -4646,15 +4674,18 @@ void ruled_boundaries(
             const int f_idx = static_cast<int>(fi);
             const NurbsSurface& srf = b.m_surfaces[b.m_faces[f_idx].surface_index].nurbs();
             const std::vector<BRepRef> edges = ruled_edges(b, f_idx, face_ruled[fi]);
-            const double local_scale = std::min(
-                edge_scale(boundary, edges[0].index, scale),
-                edge_scale(boundary, edges[2].index, scale)
-            );
             spans[fi] = ruled_spans(srf);
+            const std::array<double, 2> scales = rail_scales(
+                b,
+                srf,
+                edges,
+                boundary,
+                scale
+            );
             counts[fi] = ruled_counts(
                 srf,
                 spans[fi],
-                local_scale,
+                scales,
                 angle,
                 chord
             );
@@ -6672,7 +6703,8 @@ double face_loosest_tolerance(const BRep& b, int fi) {
     return loosest;
 }
 
-/// Tightens per-edge chord scale caps on curved edges bounding thin planar annuli or crescents.
+/// Tightens chord scale caps on curved edges of thin planar annuli or crescents; a slit thinner
+/// than its tolerance has nothing to draw and gets none.
 void populate_thin_face_scale_caps(
     const BRep& b,
     double scale,
@@ -6693,8 +6725,9 @@ void populate_thin_face_scale_caps(
         if (fine.second <= 0.0)
             continue;
         const double thickness = 2.0 * fine.first / fine.second;
-        const double target_tol = std::max(0.03 * thickness, face_loosest_tolerance(b, fi));
-        if (target_tol >= global_tol)
+        const double loosest = face_loosest_tolerance(b, fi);
+        const double target_tol = std::max(0.03 * thickness, loosest);
+        if (thickness <= loosest || target_tol >= global_tol)
             continue;
         const double cap = target_tol / chord;
         for (const BRepRef& wr : b.m_faces[fi].wires) {
