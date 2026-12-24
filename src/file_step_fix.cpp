@@ -2424,11 +2424,10 @@ void BRepBuilder::fix_intersecting_edges(
     const Point pnt = brep.m_vertices[v].point;
     const Point before = brep.m_vertices[far1].point;
     const bool closed = far1 == far2;
-    const double max_tolerance = std::max(1.0, r.uncertainty());
+    const double edge_lim = 0.3 * std::min(w1.nurbs().length(), w2.nurbs().length());
+    const double max_tolerance = std::max(edge_lim, r.uncertainty());
     const double held = 1.0000001 * brep.m_vertices[v].tolerance;
     double tol = held;
-    double range1 = INFINITY;
-    double range2 = INFINITY;
     const double tolt = std::min(tol, std::max({e1.tolerance, e2.tolerance, r.uncertainty()}));
 
     for (const curve_intersection::Hit& hit :
@@ -2450,20 +2449,19 @@ void BRepBuilder::fix_intersecting_edges(
 
         const Point pi1 = w1.point_at(remap_edge_param(erange1, d1, t1));
         const Point pi2 = w2.point_at(remap_edge_param(erange2, d2, t2));
+        const Point psrf = brep.m_surfaces[si].point_at(hit.point[0], hit.point[1]);
         const Point pint(
             0.5 * (pi1[0] + pi2[0]),
             0.5 * (pi1[1] + pi2[1]),
             0.5 * (pi1[2] + pi2[2])
         );
-        const double dist = std::max(pi1.distance(pnt), pi2.distance(pnt));
-        const double near1 = std::abs(end1 - t1);
-        const double near2 = std::abs(end2 - t2);
-        if (dist <= tolt || (closed && dist >= pint.distance(before)) ||
-            (near1 > range1 && near2 > range2))
+        const double srf_need = 0.505 * psrf.distance(pnt);
+        const double dist = std::max({pi1.distance(pnt), pi2.distance(pnt), psrf.distance(pnt)});
+        if ((dist <= tolt && srf_need <= tol) || (closed && dist >= pint.distance(before)))
             continue;
 
         const double rad = 0.5 * pi1.distance(pi2);
-        double newtol = 1.0001 * (pnt.distance(pint) + rad);
+        double newtol = 1.0001 * std::max(pnt.distance(pint) + rad, srf_need);
         const double te1 = rad + local_chord_deviation(
             w1,
             pint,
@@ -2499,14 +2497,13 @@ void BRepBuilder::fix_intersecting_edges(
                     );
                 }
             }
-            newtol = 1.000001 * std::max(te1, te2);
+            newtol = std::max(1.000001 * std::max(te1, te2), srf_need);
+        } else if (newtol > max_tolerance && srf_need <= max_tolerance) {
+            newtol = srf_need;
         }
 
-        if (newtol <= max_tolerance) {
-            range1 = near1;
-            range2 = near2;
+        if (newtol <= max_tolerance)
             tol = std::max(tol, newtol);
-        }
     }
 
     if (tol > held)
@@ -5111,6 +5108,39 @@ static void convert_edges_3d_to_analytic(
     }
 }
 
+/// Repair local corner pcurve crossings across all wires and surfaces of brep.
+static void fix_all_intersecting_wire_edges(BRepBuilder& builder, const BRep& brep) {
+    bool current = false;
+    for (const BRepFace& f : brep.m_faces) {
+        for (const BRepRef& wr : f.wires) {
+            const std::vector<BRepRef>& edges = brep.m_wires[wr.index].edges;
+            if (edges.size() < 2)
+                continue;
+
+            for (size_t i = 0; i < edges.size(); ++i) {
+                if (brep.m_edges[edges[i].index].degenerated)
+                    continue;
+
+                size_t j = (i + 1) % edges.size();
+                size_t steps = 1;
+                while (steps < edges.size() && brep.m_edges[edges[j].index].degenerated) {
+                    j = (j + 1) % edges.size();
+                    ++steps;
+                }
+                if (steps >= edges.size() || edges[i].index == edges[j].index)
+                    continue;
+
+                builder.fix_intersecting_edges(
+                    f.surface_index,
+                    edges[i],
+                    edges[j],
+                    current
+                );
+            }
+        }
+    }
+}
+
 /// Replace temporary rational NURBS charts with exact analytic surfaces and curves.
 void BRepBuilder::to_analytic(const StepIds& ids) {
     std::vector<NurbsCurve> orig_3d(brep.m_edges.size());
@@ -5200,7 +5230,6 @@ void BRepBuilder::to_analytic(const StepIds& ids) {
         }
     }
 
-    std::vector<std::array<int, 3>> exact;
     for (const BRepFace& f : brep.m_faces) {
         if (forms.count(f.surface_index) == 0)
             continue;
@@ -5228,11 +5257,8 @@ void BRepBuilder::to_analytic(const StepIds& ids) {
                 const Curve::Kind k2 = brep.m_curves_2d[*idx2].kind();
                 const bool conic1 = k1 != Curve::Kind::Nurbs && k1 != Curve::Kind::Line;
                 const bool conic2 = k2 != Curve::Kind::Nurbs && k2 != Curve::Kind::Line;
-                if ((k1 != Curve::Kind::Nurbs && k2 != Curve::Kind::Nurbs) || conic1 || conic2) {
-                    if (edges.size() > 1)
-                        exact.push_back({f.surface_index, wr.index, static_cast<int>(i)});
+                if ((k1 != Curve::Kind::Nurbs && k2 != Curve::Kind::Nurbs) || conic1 || conic2)
                     continue;
-                }
 
                 NurbsCurve c1 = brep.m_curves_2d[*idx1].nurbs();
                 NurbsCurve c2 = brep.m_curves_2d[*idx2].nurbs();
@@ -5271,17 +5297,7 @@ void BRepBuilder::to_analytic(const StepIds& ids) {
         }
     }
 
-    bool current = false;
-    for (const std::array<int, 3>& triple : exact) {
-        const std::vector<BRepRef>& edges = brep.m_wires[triple[1]].edges;
-        const size_t idx = static_cast<size_t>(triple[2]);
-        fix_intersecting_edges(
-            triple[0],
-            edges[idx],
-            edges[(idx + 1) % edges.size()],
-            current
-        );
-    }
+    fix_all_intersecting_wire_edges(*this, brep);
 }
 
 /// Refine cone apex or radius when STEP face bounds constrain cone geometry.

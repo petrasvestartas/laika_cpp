@@ -5679,4 +5679,86 @@ MINI_TEST("FileStep", "Seamless Spherical Ring Splits Interior Seam Crossing") {
         }
     }
 }
+
+/// Build a freeform-bottomed box at scale whose bottom corner edge hooks across its neighbor.
+static BRep build_corner_crossing_nurbs_box(double scale, const Xform& pose) {
+    BRep box = BRep::create_box(6.0 * scale, 6.0 * scale, 4.0 * scale);
+    int top_fi = -1;
+    for (int fi = 0; fi < box.face_count(); ++fi) {
+        const Point c = box.m_surfaces[box.m_faces[fi].surface_index].origin();
+        if (c[2] > 1.9 * scale)
+            top_fi = fi;
+    }
+    MINI_CHECK(top_fi >= 0);
+
+    const double lim = 5.0 * scale;
+    const double z = 2.0 * scale;
+    NurbsSurface patch;
+    patch.create_raw(
+        3,
+        false,
+        2,
+        2,
+        2,
+        2
+    );
+    patch.m_nurbsknot[0] = {-lim, lim};
+    patch.m_nurbsknot[1] = {-lim, lim};
+    patch.set_cv(0, 0, Point(-lim, -lim, z));
+    patch.set_cv(1, 0, Point(lim, -lim, z));
+    patch.set_cv(0, 1, Point(-lim, lim, z));
+    patch.set_cv(1, 1, Point(lim, lim, z));
+    box.m_surfaces[box.m_faces[top_fi].surface_index] = Surface(patch);
+
+    const BRepWire& w = box.m_wires[box.m_faces[top_fi].wires[0].index];
+    for (const BRepRef& er : w.edges) {
+        BRepEdge& e = box.m_edges[er.index];
+        const Point ps = box.m_vertices[e.start_vertex].point;
+        const Point pe = box.m_vertices[e.end_vertex].point;
+        e.pcurves.clear();
+        if (std::abs(ps[1] + 3.0 * scale) < 1e-6 && std::abs(pe[1] + 3.0 * scale) < 1e-6) {
+            Point p0 = ps;
+            Point p3 = pe;
+            double dir = 1.0;
+            if (p0[0] > p3[0])
+                dir = -1.0;
+            const Point p1(p3[0] - dir * 1.0 * scale, -3.0 * scale, z);
+            const Point p2(p3[0] + dir * 0.04 * scale, -2.55 * scale, z - 0.04 * scale);
+            const NurbsCurve hook3 = NurbsCurve::create(
+                false,
+                2,
+                {p0, p1, p2, p3}
+            );
+            e.curve_3d_index = box.add_curve_3d(Curve(hook3));
+            e.range = {0.0, 0.0};
+        }
+    }
+    return box.transformed(pose);
+}
+
+/// STEP reader covers local corner pcurve crossings on freeform faces at any geometric scale.
+MINI_TEST("FileStep", "Freeform Corner PCurve Crossings Repaired At Any Scale") {
+    const std::vector<Xform> poses = {
+        Xform::identity(),
+        Xform::translation(5.0, -4.0, 3.0) * Xform::rotation_x(0.5) * Xform::rotation_z(0.9),
+    };
+    for (double scale : {0.5, 5.0}) {
+        const double expected_vol = 144.0 * scale * scale * scale;
+        const double vol_tol = 2.0 * scale * scale * scale;
+        for (size_t pi = 0; pi < poses.size(); ++pi) {
+            const BRep hooked = build_corner_crossing_nurbs_box(scale, poses[pi]);
+            const std::string path = serialization_path(
+                "test_corner_cross_" + std::to_string(pi) + ".step"
+            );
+            MINI_CHECK(file_step::write_file_step_brep(hooked, path));
+            const std::vector<BRep> read = file_step::read_file_step_breps(path);
+            std::filesystem::remove(path);
+
+            MINI_CHECK(read.size() == 1);
+            MINI_CHECK(read[0].is_valid());
+            MINI_CHECK(read[0].is_solid());
+            MINI_CHECK(std::abs(read[0].volume_exact() - expected_vol) < vol_tol);
+        }
+    }
+}
 }
