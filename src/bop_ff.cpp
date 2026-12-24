@@ -4302,9 +4302,13 @@ bool bound_projection(
     return (at - node.p).length() <= c.h0;
 }
 
-/// Whether a line of this length is too short to tell from a touch.
-bool brief(const Context& c, double length) {
-    return length < std::max(10 * c.tol, 1e-5 * c.size);
+/// Whether a line is longer than the surfaces stay within the tolerance beside it.
+bool stands_out(const Context& c, const MarchedLine& line) {
+
+    double sine = 0.0;
+    tangent(c, line.nodes[line.nodes.size() / 2].uv, sine);
+
+    return sine * line.length() > c.tol;
 }
 
 /// Whether a line runs beside a bound that lies on the other surface, both tangent there.
@@ -4319,7 +4323,7 @@ bool beside_bound(
     const size_t last = nodes.size() - 1;
     const size_t step = std::max<size_t>(1, nodes.size() / 16);
     const double span = bound(c, k, 1) - bound(c, k, 0);
-    const bool across = line.bridge && !brief(c, line.length());
+    const bool across = line.bridge && stands_out(c, line);
     xyz first_at{};
     xyz prev_at{};
     double on_bound = 0.0;
@@ -5096,8 +5100,9 @@ struct Marcher {
         for (MarchedLine& line : lines) {
             const double length = line.length();
             const bool edge = restriction(c, line);
+            const bool brief = length < std::max(10 * c.tol, 1e-5 * c.size);
 
-            if (brief(c, length) && !((line.bridge || passes_known(line)) && length > 2 * c.tol)) {
+            if (brief && !((line.bridge || passes_known(line)) && length > 2 * c.tol)) {
                 if (!edge)
                     touching.push_back(line.nodes[line.nodes.size() / 2]);
 

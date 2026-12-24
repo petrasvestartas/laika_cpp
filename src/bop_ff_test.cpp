@@ -4299,3 +4299,51 @@ MINI_TEST("Bop FF", "A Section Along A Folded Bound Is Followed Round The Folds"
             }
         }
 }
+
+/// The side of a solid over a curve closed by its chord.
+static BRep walled(const NurbsCurve& top) {
+    return brep_sweep::extrude(
+        brep_sweep::face({Curve(top), Curve::line(top.point_at_end(), top.point_at_start())}),
+        Vector(0, 0, 3)
+    );
+}
+
+/// Two long walls a few tolerances apart meet at the noise of their curves, not in sections.
+MINI_TEST("Bop FF", "Walls A Hair Apart Are Not Crossed Ruling By Ruling") {
+    for (double size : {60.0, 80.0}) {
+        NurbsCurve top = NurbsCurve::create(
+            false,
+            3,
+            {
+                Point(5 * size, 0, 0),
+                Point(5 * size, 6 * size, 0),
+                Point(-5 * size, 6 * size, 0),
+                Point(-5 * size, 0, 0)
+            }
+        );
+        top.set_domain(0, 1);
+        const BRep whole = walled(top);
+        top.transform(Xform::translation(0, -4e-7, 1));
+
+        for (int k = -2; k <= 2; ++k)
+            top.insert_nurbsknot(0.3 + 5e-4 * k, 1);
+
+        top.set_cv(4, top.get_cv(4) + Vector(0, 0.06 * size, 0));
+        top.trim(0.05, 0.95);
+        const BRep bar = walled(top);
+
+        for (double tol : {1e-7, 3e-7})
+            for (int i = 0; i < bar.face_count(); ++i)
+                for (int j = 0; j < whole.face_count(); ++j) {
+                    const bop_ff::Result r = bop_ff::intersect(
+                        bar,
+                        i,
+                        whole,
+                        j,
+                        tol
+                    );
+
+                    MINI_CHECK(r.curves.size() <= 3);
+                }
+    }
+}
