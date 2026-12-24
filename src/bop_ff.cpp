@@ -5969,6 +5969,18 @@ std::vector<laika_cpp::Point> coplanar_circle_hits(
     return out;
 }
 
+/// Where two curves meet, found on their NURBS.
+std::vector<curve_intersection::Hit> nurbs_crossings(
+    const laika_cpp::Curve& a,
+    const laika_cpp::Curve& b,
+    double tol
+) {
+    if (!bop::nurbs_spans_overlap(a.nurbs(), b.nurbs(), tol))
+        return {};
+
+    return curve_intersection::intersect(a.nurbs(), b.nurbs(), tol).points;
+}
+
 /// The points where two curves meet, found on their NURBS.
 std::vector<laika_cpp::Point> nurbs_hits(
     const laika_cpp::Curve& a,
@@ -5978,11 +5990,7 @@ std::vector<laika_cpp::Point> nurbs_hits(
 
     std::vector<laika_cpp::Point> out;
 
-    if (!bop::nurbs_spans_overlap(a.nurbs(), b.nurbs(), tol))
-        return out;
-
-    for (const curve_intersection::Hit& hit :
-        curve_intersection::intersect(a.nurbs(), b.nurbs(), tol).points)
+    for (const curve_intersection::Hit& hit : nurbs_crossings(a, b, tol))
         out.push_back(hit.point);
 
     return out;
@@ -7150,6 +7158,23 @@ struct PieceEmitter {
     }
 };
 
+/// Where two sections cross each other, with the parameters on both.
+std::vector<curve_intersection::Hit> crossings(
+    const laika_cpp::Curve& a,
+    const laika_cpp::Curve& b,
+    double tol
+) {
+    if (a.kind() == laika_cpp::Curve::Kind::Nurbs && b.kind() == laika_cpp::Curve::Kind::Nurbs)
+        return nurbs_crossings(a, b, tol);
+
+    std::vector<curve_intersection::Hit> out;
+
+    for (const laika_cpp::Point& p : conic_hits(a, b, tol))
+        out.push_back({p, a.closest_parameter(p), b.closest_parameter(p), false});
+
+    return out;
+}
+
 /// Cut two sections where they cross each other; a search that fails cuts them no further.
 void cut_where_crossing(
     const laika_cpp::Curve& a,
@@ -7159,13 +7184,9 @@ void cut_where_crossing(
     SectionCuts& in_b
 ) {
     try {
-        for (const laika_cpp::Point& p : conic_hits(a, b, tol)) {
-            in_a.cuts.push_back(
-                laika_cpp::Curve::wrapped(a.closest_parameter(p), a.domain().first, a.period())
-            );
-            in_b.cuts.push_back(
-                laika_cpp::Curve::wrapped(b.closest_parameter(p), b.domain().first, b.period())
-            );
+        for (const curve_intersection::Hit& hit : crossings(a, b, tol)) {
+            in_a.cuts.push_back(laika_cpp::Curve::wrapped(hit.a, a.domain().first, a.period()));
+            in_b.cuts.push_back(laika_cpp::Curve::wrapped(hit.b, b.domain().first, b.period()));
         }
     } catch (const std::exception&) {
         return;
