@@ -2387,11 +2387,25 @@ bool bends(const Sight& sight) {
     return contraction > 2.001;
 }
 
-/// Bisect a cell across its wider normalized side and push both halves onto work.
+/// Return how far across the ray the control points of a cell bound its travel along one parameter.
+double travel(const Sight& sight, int direction) {
+    return std::hypot(
+        nurbs_interval::magnitude(slopes(sight.f[0], direction)),
+        nurbs_interval::magnitude(slopes(sight.f[1], direction))
+    );
+}
+
+/// Bisect a cell along the parameter that moves it most and push both halves onto work.
 bool split_cell(const Cell& cell, const std::array<double, 4>& domain, std::vector<Cell>& work) {
-    const double u_width = (cell.rectangle[1] - cell.rectangle[0]) / (domain[1] - domain[0]);
-    const double v_width = (cell.rectangle[3] - cell.rectangle[2]) / (domain[3] - domain[2]);
-    const int d = u_width < v_width ? 1 : 0;
+    std::array<double, 2> size = {
+        (cell.rectangle[1] - cell.rectangle[0]) / (domain[1] - domain[0]),
+        (cell.rectangle[3] - cell.rectangle[2]) / (domain[3] - domain[2])
+    };
+
+    if (cell.sight)
+        size = {travel(*cell.sight, 0), travel(*cell.sight, 1)};
+
+    const int d = size[0] < size[1];
     const double middle = std::midpoint(cell.rectangle[2 * d], cell.rectangle[2 * d + 1]);
 
     if (!(middle > cell.rectangle[2 * d] && middle < cell.rectangle[2 * d + 1]))

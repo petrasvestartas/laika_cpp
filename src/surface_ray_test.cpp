@@ -1094,7 +1094,7 @@ MINI_TEST("Surface Ray", "Thread Flank Of Many High Degree Spans") {
     }
 
     MINI_CHECK(roots == 123);
-    MINI_CHECK(cells > 10000);
+    MINI_CHECK(cells < 4000);
 
     for (int k = 0; k < 400; k += 10) {
         const NurbsCurve line = NurbsCurve::create(
@@ -1140,7 +1140,40 @@ MINI_TEST("Surface Ray", "Thread Flank Of Many High Degree Spans") {
 
     const double each = static_cast<double>(std::clock() - blossoming) / 4000.0;
 
-    MINI_CHECK(search < 0.7 * each * static_cast<double>(cells));
+    MINI_CHECK(search < 7000.0 * each);
+}
+
+MINI_TEST("Surface Ray", "Knots A Hair Apart Do Not Slice The Other Parameter") {
+    NurbsSurface scroll = plane();
+
+    MINI_CHECK(scroll.increase_degree(0, 4) && scroll.increase_degree(1, 6));
+
+    for (int k = 1; k < 9; ++k)
+        MINI_CHECK(scroll.insert_nurbsknot(1, scroll.domain(1).first + 0.4 + 2e-8 * k, 6));
+
+    const int last = scroll.cv_count(1) - 1;
+
+    for (int i = 0; i < scroll.cv_count(0); ++i)
+        for (int j = 0; j <= last; ++j) {
+            const double turn = 3.0 * Tolerance::TWO_PI * j / last;
+            const double radius = 1.0 + 0.1 * turn + 0.05 * i * i;
+            const Point control(i, radius * std::cos(turn), radius * std::sin(turn));
+            MINI_CHECK(scroll.set_cv(i, j, control));
+        }
+
+    for (int k = 0; k < 24; ++k) {
+        const Xform pose = Xform::rotation_x(0.7 * k) * Xform::rotation_z(1.1 * k);
+        const Point origin = Point(1.0 + 0.08 * k, 0.0, 0.0).transformed(pose);
+        const Vector across(0.1, std::cos(k + 0.5), std::sin(k + 0.5));
+        const surface_ray::Result hit = surface_ray::intersect(
+            scroll.transformed(pose),
+            origin,
+            across.transformed(pose)
+        );
+
+        MINI_CHECK(hit.complete && hit.roots.size() == 3);
+        MINI_CHECK(hit.cells < 1000);
+    }
 }
 
 MINI_TEST("Surface Ray", "Invalid Inputs") {
