@@ -849,6 +849,12 @@ public:
     /// Find existing vertex near point p among edges of bound_refs, or create one.
     int bound_vertex(const std::vector<int>& bound_refs, const Point& p);
 
+    /// Weld zero-area two-edge duplicate-curve digon faces onto a single shared edge.
+    void weld_digon_sliver_faces(StepIds& ids);
+
+    /// Collapse tolerance-subsumed spot micro-edges into their midpoint vertex ball.
+    void collapse_spot_micro_edges();
+
     /// Remove split parent edges from exported StepIds mapping.
     void drop_split_edges(StepIds& ids);
 

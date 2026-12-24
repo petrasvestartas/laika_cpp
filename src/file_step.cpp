@@ -5281,6 +5281,11 @@ BRep BRepBuilder::build_from_shell(
         ids.edges[std::get<1>(kv.second)] = neg_id;
     }
 
+    if (sent->has("CLOSED_SHELL")) {
+        weld_digon_sliver_faces(ids);
+        collapse_spot_micro_edges();
+    }
+
     drop_split_edges(ids);
     if (sent->has("CLOSED_SHELL"))
         orient_shell(brep, face_refs);

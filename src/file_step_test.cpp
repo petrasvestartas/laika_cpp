@@ -5761,4 +5761,239 @@ MINI_TEST("FileStep", "Freeform Corner PCurve Crossings Repaired At Any Scale") 
         }
     }
 }
+
+/// Insert a zero-area two-edge duplicate-curve planar digon face along edge 0 of box b.
+static void inject_digon_sliver_face(BRep& b) {
+    const int e1 = 0;
+    const int sv = b.m_edges[e1].start_vertex;
+    const int ev = b.m_edges[e1].end_vertex;
+    const Curve rev_crv = Curve::line(b.m_vertices[ev].point, b.m_vertices[sv].point);
+    const int e2 = b.add_edge(b.add_curve_3d(rev_crv), ev, sv);
+
+    for (BRepRef& fr : b.m_shells[0].faces) {
+        BRepFace& f = b.m_faces[fr.index];
+        BRepWire& w = b.m_wires[f.wires[0].index];
+        for (BRepRef& er : w.edges) {
+            if (er.index != e1)
+                continue;
+
+            const BRepOrientation composed = brep_compose(
+                fr.orientation,
+                 brep_compose(f.wires[0].orientation, er.orientation)
+            );
+            er.index = e2;
+            er.orientation = brep_reverse(er.orientation);
+
+            const int s_dup = b.add_surface(b.m_surfaces[f.surface_index]);
+            const int w_dup = b.add_wire({{e1, composed}, {e2, composed}});
+            const int f_dup = b.add_face(s_dup, {{w_dup, BRepOrientation::Forward}});
+            b.m_shells[0].faces.push_back({f_dup, BRepOrientation::Forward});
+            for (BRepEdge& edge : b.m_edges)
+                edge.pcurves.clear();
+            return;
+        }
+    }
+}
+
+/// STEP reader welds zero-area two-edge duplicate-curve digon faces into clean manifold edges.
+MINI_TEST("FileStep", "Zero Area Duplicate Curve Digon Sliver Faces Welded") {
+    const std::vector<Xform> poses = {
+        Xform::identity(),
+        Xform::translation(-3.0, 2.0, 4.0) * Xform::rotation_x(0.7) * Xform::rotation_z(1.2),
+    };
+    for (double scale : {0.5, 3.0}) {
+        const BRep clean = BRep::create_box(6.0 * scale, 4.0 * scale, 3.0 * scale);
+        const double expected_vol = clean.volume_exact();
+        const double vol_tol = 1e-6 * scale * scale * scale;
+
+        for (size_t pi = 0; pi < poses.size(); ++pi) {
+            BRep slivered = clean.transformed(poses[pi]);
+            inject_digon_sliver_face(slivered);
+            MINI_CHECK(slivered.face_count() == 7);
+
+            const std::string path = serialization_path(
+                "test_digon_weld_" + std::to_string(pi) + ".step"
+            );
+            MINI_CHECK(file_step::write_file_step_brep(slivered, path));
+            const std::vector<BRep> read = file_step::read_file_step_breps(path);
+            std::filesystem::remove(path);
+
+            MINI_CHECK(read.size() == 1);
+            MINI_CHECK(read[0].is_valid());
+            MINI_CHECK(read[0].is_solid());
+            MINI_CHECK(read[0].face_count() == 6);
+            MINI_CHECK(read[0].edge_count() == 12);
+            MINI_CHECK(read[0].vertex_count() == 8);
+            MINI_CHECK(std::abs(read[0].volume_exact() - expected_vol) < vol_tol);
+        }
+    }
+}
+
+/// Insert a tolerance-subsumed spot micro-edge at a lifted freeform corner of box.
+static void inject_spot_micro_edge_into_wires(
+    BRep& box,
+    int top_fi,
+    int front_fi,
+    int e_target,
+    int v_corner,
+    int e_spot
+) {
+    const std::array<int, 2> faces = {top_fi, front_fi};
+    for (int fi : faces) {
+        BRepWire& w = box.m_wires[box.m_faces[fi].wires[0].index];
+        for (size_t k = 0; k < w.edges.size(); ++k) {
+            if (w.edges[k].index != e_target)
+                continue;
+
+            const bool rev = w.edges[k].orientation == BRepOrientation::Reversed;
+            const bool target_ends_at_corner =
+                (!rev && box.m_edges[e_target].end_vertex == v_corner) ||
+                (rev && box.m_edges[e_target].start_vertex == v_corner);
+            BRepOrientation spot_ori = BRepOrientation::Forward;
+            size_t insert_at = k + 1;
+            if (!target_ends_at_corner) {
+                spot_ori = BRepOrientation::Reversed;
+                insert_at = k;
+            }
+            w.edges.insert(
+                w.edges.begin() + static_cast<ptrdiff_t>(insert_at),
+                {e_spot, spot_ori}
+            );
+            break;
+        }
+    }
+}
+
+/// Build an outward bilinear top patch lifted slightly at the (+hx, -hy) corner.
+static Surface make_lifted_top_patch(
+    double hx,
+    double hy,
+    double hz,
+    double lift
+) {
+    NurbsSurface patch;
+    patch.create_raw(
+        3,
+        false,
+        2,
+        2,
+        2,
+        2
+    );
+    patch.m_nurbsknot[0] = {-hx, hx};
+    patch.m_nurbsknot[1] = {-hy, hy};
+    patch.set_cv(0, 0, Point(-hx, -hy, hz));
+    patch.set_cv(1, 0, Point(hx, -hy, hz + lift));
+    patch.set_cv(0, 1, Point(-hx, hy, hz));
+    patch.set_cv(1, 1, Point(hx, hy, hz));
+    return Surface(patch);
+}
+
+/// Find front-top edge and its +X corner vertex on a 2*hx by 2*hy by 2*hz box.
+static std::pair<int, int> find_front_top_edge(
+    const BRep& box,
+    double hy,
+    double hz
+) {
+    for (int ei = 0; ei < box.edge_count(); ++ei) {
+        const Point ps = box.m_vertices[box.m_edges[ei].start_vertex].point;
+        const Point pe = box.m_vertices[box.m_edges[ei].end_vertex].point;
+        if (std::abs(ps[1] + hy) < 1e-6 && std::abs(pe[1] + hy) < 1e-6 &&
+            std::abs(ps[2] - hz) < 1e-6 && std::abs(pe[2] - hz) < 1e-6) {
+            int vc = box.m_edges[ei].end_vertex;
+            if (ps[0] > pe[0])
+                vc = box.m_edges[ei].start_vertex;
+            return {ei, vc};
+        }
+    }
+    return {-1, -1};
+}
+
+/// Build a freeform-topped box with a duplicate-vertex micro-edge shorter than its gap tolerance.
+static BRep build_spot_micro_edge_box(double scale, const Xform& pose) {
+    BRep box = BRep::create_box(6.0 * scale, 4.0 * scale, 3.0 * scale);
+    int top_fi = -1;
+    int front_fi = -1;
+    for (int fi = 0; fi < box.face_count(); ++fi) {
+        const Vector n = box.normal_at(fi, 0.0, 0.0);
+        if (n[2] > 0.9)
+            top_fi = fi;
+        if (n[1] < -0.9)
+            front_fi = fi;
+    }
+
+    const double hx = 3.0 * scale;
+    const double hy = 2.0 * scale;
+    const double hz = 1.5 * scale;
+    box.m_surfaces[box.m_faces[top_fi].surface_index] = make_lifted_top_patch(
+        hx,
+        hy,
+        hz,
+        4e-4 * scale
+    );
+
+    const std::pair<int, int> tv = find_front_top_edge(box, hy, hz);
+    const int e_target = tv.first;
+    const int v_corner = tv.second;
+    const Point p_micro(hx - 1.5e-4 * scale, -hy, hz);
+    const int v_micro = box.add_vertex(p_micro);
+    const NurbsCurve spot_crv = NurbsCurve::create(
+        false,
+        1,
+        {p_micro, box.m_vertices[v_corner].point}
+    );
+    const int e_spot = box.add_edge(box.add_curve_3d(Curve(spot_crv)), v_micro, v_corner);
+    inject_spot_micro_edge_into_wires(
+        box,
+        top_fi,
+        front_fi,
+        e_target,
+        v_corner,
+        e_spot
+    );
+    if (box.m_edges[e_target].end_vertex == v_corner)
+        box.m_edges[e_target].end_vertex = v_micro;
+    else
+        box.m_edges[e_target].start_vertex = v_micro;
+
+    const Point pa = box.m_vertices[box.m_edges[e_target].start_vertex].point;
+    const Point pb = box.m_vertices[box.m_edges[e_target].end_vertex].point;
+    box.m_edges[e_target].curve_3d_index = box.add_curve_3d(Curve::line(pa, pb));
+    box.m_edges[e_target].range = {0.0, 0.0};
+    for (BRepEdge& edge : box.m_edges)
+        edge.pcurves.clear();
+
+    return box.transformed(pose);
+}
+
+/// STEP reader collapses tolerance-subsumed spot micro-edges into their midpoint vertex ball.
+MINI_TEST("FileStep", "Tolerance Subsumed Spot Micro Edges Collapsed") {
+    const std::vector<Xform> poses = {
+        Xform::identity(),
+        Xform::translation(2.0, -5.0, 1.0) * Xform::rotation_y(0.6) * Xform::rotation_z(0.8),
+    };
+    for (double scale : {0.5, 3.0}) {
+        const double expected_vol = 72.0 * scale * scale * scale;
+        const double vol_tol = 2e-2 * scale * scale * scale;
+        for (size_t pi = 0; pi < poses.size(); ++pi) {
+            const BRep micro = build_spot_micro_edge_box(scale, poses[pi]);
+            MINI_CHECK(micro.edge_count() == 13);
+
+            const std::string path = serialization_path(
+                "test_spot_micro_" + std::to_string(pi) + ".step"
+            );
+            MINI_CHECK(file_step::write_file_step_brep(micro, path));
+            const std::vector<BRep> read = file_step::read_file_step_breps(path);
+            std::filesystem::remove(path);
+
+            MINI_CHECK(read.size() == 1);
+            MINI_CHECK(read[0].is_valid());
+            MINI_CHECK(read[0].is_solid());
+            MINI_CHECK(read[0].face_count() == 6);
+            MINI_CHECK(read[0].edge_count() == 12);
+            MINI_CHECK(read[0].vertex_count() == 8);
+            MINI_CHECK(std::abs(read[0].volume_exact() - expected_vol) < vol_tol);
+        }
+    }
+}
 }

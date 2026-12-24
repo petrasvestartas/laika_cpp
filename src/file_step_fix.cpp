@@ -3328,6 +3328,407 @@ int BRepBuilder::bound_vertex(const std::vector<int>& bound_refs, const Point& p
     return brep.add_vertex(p);
 }
 
+/// Return true when wire-oriented pcurves of two-edge face f retrace the same UV curve.
+static bool digon_pcurves_coincide(
+    const BRep& brep,
+    int si,
+    const BRepRef& er1,
+    const BRepRef& er2
+) {
+    const BRepCurveOnSurface* u1 = brep.find_pcurve(er1.index, si);
+    const BRepCurveOnSurface* u2 = brep.find_pcurve(er2.index, si);
+    if (u1 == nullptr || u2 == nullptr)
+        return false;
+
+    const int i1 = u1->index_for(er1.orientation);
+    const int i2 = u2->index_for(er2.orientation);
+    if (i1 < 0 || i2 < 0)
+        return false;
+
+    const NurbsCurve& pc1 = brep.m_curves_2d[i1].nurbs();
+    const NurbsCurve& pc2 = brep.m_curves_2d[i2].nurbs();
+    double span = 0.0;
+    double gap = 0.0;
+    for (int k = 0; k <= 16; ++k) {
+        const double s = static_cast<double>(k) / 16.0;
+        double s1 = s;
+        if (er1.orientation == BRepOrientation::Reversed)
+            s1 = 1.0 - s;
+        double s2 = 1.0 - s;
+        if (er2.orientation == BRepOrientation::Reversed)
+            s2 = s;
+        const Point q1 = pc1.point_at(
+            pc1.domain_start() + (pc1.domain_end() - pc1.domain_start()) * s1
+        );
+        const Point q2 = pc2.point_at(
+            pc2.domain_start() + (pc2.domain_end() - pc2.domain_start()) * s2
+        );
+        span = std::max(span, q1.distance(pc1.point_at_start()));
+        gap = std::max(gap, q1.distance(q2));
+    }
+
+    return gap <= 1e-4 * (1.0 + span);
+}
+
+/// Return true when two-edge face f encloses zero UV area and coincident 3D curves.
+static bool is_coincident_digon_face(
+    const BRep& brep,
+    const BRepFace& f,
+    double base_tol,
+    bool& same_dir
+) {
+    if (f.wires.size() != 1)
+        return false;
+
+    const BRepWire& w = brep.m_wires[f.wires[0].index];
+    if (w.edges.size() != 2 || w.edges[0].index == w.edges[1].index)
+        return false;
+
+    const BRepRef er1 = w.edges[0];
+    const BRepRef er2 = w.edges[1];
+    const BRepEdge& be1 = brep.m_edges[er1.index];
+    const BRepEdge& be2 = brep.m_edges[er2.index];
+    if (be1.degenerated || be2.degenerated || be1.curve_3d_index < 0 || be2.curve_3d_index < 0 ||
+        be1.start_vertex == be1.end_vertex)
+        return false;
+
+    same_dir = be1.start_vertex == be2.start_vertex && be1.end_vertex == be2.end_vertex;
+    const bool opp_dir = be1.start_vertex == be2.end_vertex && be1.end_vertex == be2.start_vertex;
+    if (!same_dir && !opp_dir)
+        return false;
+
+    const NurbsCurve& c1 = brep.m_curves_3d[be1.curve_3d_index].nurbs();
+    const NurbsCurve& c2 = brep.m_curves_3d[be2.curve_3d_index].nurbs();
+    const double tol3 = 2.0 * std::max({base_tol, be1.tolerance, be2.tolerance});
+    for (int k = 0; k <= 16; ++k) {
+        const double f1 = static_cast<double>(k) / 16.0;
+        double f2 = 1.0 - f1;
+        if (same_dir)
+            f2 = f1;
+        const double t1 = c1.domain_start() + (c1.domain_end() - c1.domain_start()) * f1;
+        const double t2 = c2.domain_start() + (c2.domain_end() - c2.domain_start()) * f2;
+        if (c1.point_at(t1).distance(c2.point_at(t2)) > tol3)
+            return false;
+    }
+
+    return digon_pcurves_coincide(
+        brep,
+        f.surface_index,
+        er1,
+        er2
+    );
+}
+
+/// Transfer pcurves and wire references from duplicate digon edge e2 onto surviving edge e1.
+static void merge_digon_duplicate_edge(
+    BRep& brep,
+    int digon_wire,
+    int digon_srf,
+    int e1,
+    int e2,
+    bool same_dir
+) {
+    brep.m_edges[e1].tolerance = std::max(brep.m_edges[e1].tolerance, brep.m_edges[e2].tolerance);
+    const std::vector<BRepCurveOnSurface> e2_pcs = brep.m_edges[e2].pcurves;
+    for (const BRepCurveOnSurface& pc : e2_pcs) {
+        if (pc.surface_index == digon_srf || pc.curve_2d_index < 0 ||
+            brep.find_pcurve(e1, pc.surface_index) != nullptr)
+            continue;
+
+        NurbsCurve c2 = brep.m_curves_2d[pc.curve_2d_index].nurbs();
+        if (!same_dir && !c2.reverse())
+            continue;
+
+        brep.add_pcurve(e1, pc.surface_index, brep.add_curve_2d(c2));
+    }
+
+    std::vector<BRepCurveOnSurface>& e1_pcs = brep.m_edges[e1].pcurves;
+    for (size_t k = 0; k < e1_pcs.size(); ++k) {
+        if (e1_pcs[k].surface_index == digon_srf) {
+            e1_pcs.erase(e1_pcs.begin() + static_cast<ptrdiff_t>(k));
+            break;
+        }
+    }
+
+    for (size_t wi = 0; wi < brep.m_wires.size(); ++wi) {
+        if (static_cast<int>(wi) == digon_wire)
+            continue;
+
+        for (BRepRef& er : brep.m_wires[wi].edges) {
+            if (er.index == e2) {
+                er.index = e1;
+                if (!same_dir)
+                    er.orientation = brep_reverse(er.orientation);
+            }
+        }
+    }
+}
+
+/// Compact removed faces and wires after welding zero-area digon sliver faces.
+static void compact_welded_faces_and_wires(
+    BRep& brep,
+    std::vector<BRepRef>& face_refs,
+    StepIds& ids,
+    const std::vector<bool>& dead_face,
+    const std::vector<bool>& dead_wire
+) {
+    std::vector<int> wire_map(brep.m_wires.size(), -1);
+    int w_count = 0;
+    for (size_t wi = 0; wi < brep.m_wires.size(); ++wi) {
+        if (!dead_wire[wi]) {
+            wire_map[wi] = w_count;
+            if (static_cast<int>(wi) != w_count)
+                brep.m_wires[w_count] = std::move(brep.m_wires[wi]);
+            ++w_count;
+        }
+    }
+    brep.m_wires.resize(w_count);
+
+    std::vector<int> face_map(brep.m_faces.size(), -1);
+    int f_count = 0;
+    for (size_t fi = 0; fi < brep.m_faces.size(); ++fi) {
+        if (dead_face[fi])
+            continue;
+
+        for (BRepRef& wr : brep.m_faces[fi].wires)
+            wr.index = wire_map[wr.index];
+
+        face_map[fi] = f_count;
+        if (static_cast<int>(fi) != f_count) {
+            brep.m_faces[f_count] = std::move(brep.m_faces[fi]);
+            ids.faces[f_count] = ids.faces[fi];
+        }
+        ++f_count;
+    }
+    brep.m_faces.resize(f_count);
+    ids.faces.resize(f_count);
+
+    std::vector<BRepRef> kept_refs;
+    for (const BRepRef& fr : face_refs) {
+        if (fr.index >= 0 && face_map[fr.index] >= 0)
+            kept_refs.push_back({face_map[fr.index], fr.orientation});
+    }
+    face_refs = std::move(kept_refs);
+}
+
+/// Return true when any active wire other than dw references both e1 and e2.
+static bool any_other_wire_has_both(
+    const BRep& brep,
+    const std::vector<bool>& dead_wire,
+    int dw,
+    int e1,
+    int e2
+) {
+    for (size_t wi = 0; wi < brep.m_wires.size(); ++wi) {
+        if (static_cast<int>(wi) == dw || dead_wire[wi])
+            continue;
+
+        bool has1 = false;
+        bool has2 = false;
+        for (const BRepRef& er : brep.m_wires[wi].edges) {
+            has1 = has1 || er.index == e1;
+            has2 = has2 || er.index == e2;
+        }
+        if (has1 && has2)
+            return true;
+    }
+
+    return false;
+}
+
+/// Weld zero-area two-edge duplicate-curve digon faces onto a single shared edge.
+void BRepBuilder::weld_digon_sliver_faces(StepIds& ids) {
+    if (brep.m_faces.size() <= 2)
+        return;
+
+    const double base_tol = std::max(tolerance, r.uncertainty());
+    std::vector<bool> dead_face(brep.m_faces.size(), false);
+    std::vector<bool> dead_wire(brep.m_wires.size(), false);
+    bool welded = false;
+
+    for (size_t fi = 0; fi < brep.m_faces.size(); ++fi) {
+        bool same_dir = false;
+        const bool is_digon = is_coincident_digon_face(
+            brep,
+            brep.m_faces[fi],
+            base_tol,
+            same_dir
+        );
+        if (!is_digon)
+            continue;
+
+        const int dw = brep.m_faces[fi].wires[0].index;
+        const int e1 = brep.m_wires[dw].edges[0].index;
+        const int e2 = brep.m_wires[dw].edges[1].index;
+        const bool shared = any_other_wire_has_both(
+            brep,
+            dead_wire,
+            dw,
+            e1,
+            e2
+        );
+        if (shared)
+            continue;
+
+        merge_digon_duplicate_edge(
+            brep,
+            dw,
+            brep.m_faces[fi].surface_index,
+            e1,
+            e2,
+            same_dir
+        );
+        dead_face[fi] = true;
+        dead_wire[dw] = true;
+        welded = true;
+    }
+
+    if (welded) {
+        compact_welded_faces_and_wires(
+            brep,
+            face_refs,
+            ids,
+            dead_face,
+            dead_wire
+        );
+    }
+}
+
+/// Return true when edge ei has point-like UV span on wire edges of surface si.
+static bool is_wire_uv_spot(
+    const BRep& brep,
+    int si,
+    const std::vector<BRepRef>& edges,
+    int ei
+) {
+    int count = 0;
+    for (const BRepRef& er : edges) {
+        if (er.index == ei)
+            ++count;
+    }
+    if (count == 0)
+        return true;
+    if (count > 1 || edges.size() < 4)
+        return false;
+
+    double perim = 0.0;
+    double self_uv = 0.0;
+    for (const BRepRef& er : edges) {
+        const BRepCurveOnSurface* pc = brep.find_pcurve(er.index, si);
+        if (pc == nullptr || pc->index_for(er.orientation) < 0)
+            return false;
+
+        const NurbsCurve& c2 = brep.m_curves_2d[pc->index_for(er.orientation)].nurbs();
+        const double seg = c2.length();
+        perim += seg;
+        if (er.index == ei)
+            self_uv = seg;
+    }
+
+    return perim > 0.0 && self_uv <= 1e-3 * perim;
+}
+
+/// Return true when edge ei is a tolerance-subsumed UV spot on every incident face wire.
+static bool is_spot_micro_edge(const BRep& brep, int ei) {
+    const BRepEdge& e = brep.m_edges[ei];
+    if (e.degenerated || e.curve_3d_index < 0 || e.start_vertex == e.end_vertex ||
+        !(e.tolerance > 0.0))
+        return false;
+
+    if (!(brep.m_curves_3d[e.curve_3d_index].nurbs().length() < e.tolerance))
+        return false;
+
+    for (size_t oi = 0; oi < brep.m_edges.size(); ++oi) {
+        if (static_cast<int>(oi) == ei || brep.m_edges[oi].degenerated)
+            continue;
+
+        const BRepEdge& oe = brep.m_edges[oi];
+        const bool same_pair =
+            (oe.start_vertex == e.start_vertex && oe.end_vertex == e.end_vertex) ||
+            (oe.start_vertex == e.end_vertex && oe.end_vertex == e.start_vertex);
+        if (same_pair)
+            return false;
+    }
+
+    bool referenced = false;
+    for (const BRepFace& f : brep.m_faces) {
+        for (const BRepRef& wr : f.wires) {
+            const std::vector<BRepRef>& edges = brep.m_wires[wr.index].edges;
+            for (const BRepRef& er : edges) {
+                if (er.index == ei)
+                    referenced = true;
+            }
+            const bool ok = is_wire_uv_spot(
+                brep,
+                f.surface_index,
+                edges,
+                ei
+            );
+            if (!ok)
+                return false;
+        }
+    }
+
+    return referenced;
+}
+
+/// Collapse tolerance-subsumed spot micro-edges into their midpoint vertex ball.
+void BRepBuilder::collapse_spot_micro_edges() {
+    bool progress = true;
+    while (progress) {
+        progress = false;
+        for (size_t ei = 0; ei < brep.m_edges.size(); ++ei) {
+            if (!is_spot_micro_edge(brep, static_cast<int>(ei)))
+                continue;
+
+            const BRepEdge& e = brep.m_edges[ei];
+            const int v_keep = e.start_vertex;
+            const int v_drop = e.end_vertex;
+            const Point p_keep = brep.m_vertices[v_keep].point;
+            const Point p_drop = brep.m_vertices[v_drop].point;
+            const Point p_mid(
+                0.5 * (p_keep[0] + p_drop[0]),
+                0.5 * (p_keep[1] + p_drop[1]),
+                0.5 * (p_keep[2] + p_drop[2])
+            );
+            const double half = 0.5 * p_keep.distance(p_drop);
+            const double tol_keep = std::max({
+                vertex_tolerance(v_keep) + half,
+                vertex_tolerance(v_drop) + half,
+                e.tolerance + half,
+            });
+            brep.m_vertices[v_keep].point = p_mid;
+            brep.m_vertices[v_keep].tolerance = std::max(
+                brep.m_vertices[v_keep].tolerance,
+                tol_keep
+            );
+            held_tolerance[v_keep] = std::max(held_tolerance[v_keep], tol_keep);
+            reach[v_keep] = std::max(reach[v_keep], tol_keep);
+
+            for (BRepWire& w : brep.m_wires) {
+                for (size_t k = 0; k < w.edges.size();) {
+                    if (w.edges[k].index == static_cast<int>(ei))
+                        w.edges.erase(w.edges.begin() + static_cast<ptrdiff_t>(k));
+                    else
+                        ++k;
+                }
+            }
+
+            for (size_t oi = 0; oi < brep.m_edges.size(); ++oi) {
+                if (oi == ei)
+                    continue;
+                if (brep.m_edges[oi].start_vertex == v_drop)
+                    brep.m_edges[oi].start_vertex = v_keep;
+                if (brep.m_edges[oi].end_vertex == v_drop)
+                    brep.m_edges[oi].end_vertex = v_keep;
+            }
+
+            progress = true;
+            break;
+        }
+    }
+}
+
 /// Remove split parent and unreferenced edges from exported StepIds mapping.
 void BRepBuilder::drop_split_edges(StepIds& ids) {
     int initial = 0;
