@@ -10925,3 +10925,66 @@ MINI_TEST("BRep BOP", "Loosely Held Boss Moved Less Than Its Edges Allow") {
         MINI_CHECK(std::abs(either.volume_exact(1e-7) - whole) < swept);
     }
 }
+
+/// A step held within 5e-3 meets itself moved as far: results from mended cuts hold the slab.
+MINI_TEST("BRep BOP", "Loosely Held Step Moved As Far As Its Edges Are Held") {
+    const BRep plate = moved(
+        BRep::create_box(6, 4, 1),
+        0,
+        0,
+        0.5
+    );
+    const BRep riser = moved(
+        BRep::create_box(3, 4, 1),
+        -1.5,
+        0,
+        1.5
+    );
+    const BRep tight = rounded(
+        bop::apply(plate, riser, bop::Operation::Union),
+        1,
+        0.01,
+        0.3
+    );
+    const BRep step = loosened(tight, 5e-3);
+    const double whole = tight.volume_exact(1e-9);
+    const double swept = 5e-3 * 8;
+    const std::array<bop::Operation, 5> operations = {
+        bop::Operation::Intersection,
+        bop::Operation::Union,
+        bop::Operation::Difference,
+        bop::Operation::ReverseDifference,
+        bop::Operation::Xor
+    };
+    const std::array<double, 5> volumes = {whole - swept, whole + swept, swept, swept, 2 * swept};
+
+    for (const Xform& pose : tumbled_poses()) {
+        const BRep a = step.transformed(pose);
+        const BRep b = step.transformed(Xform::translation(5e-3, 0, 0)).transformed(pose);
+        bop::Report met;
+        bop::Report joint;
+        bop::apply(
+            a,
+            b,
+            bop::Operation::Intersection,
+            1e-7,
+            &met
+        );
+        bop::apply(
+            a,
+            b,
+            bop::Operation::Union,
+            1e-7,
+            &joint
+        );
+        MINI_CHECK(met.failure.empty() && joint.failure.empty());
+        for (int i = 0; i < 5; ++i)
+            MINI_CHECK(honest(
+                a,
+                b,
+                operations[i],
+                volumes[i],
+                0.25 * swept
+            ));
+    }
+}

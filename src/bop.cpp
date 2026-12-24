@@ -440,6 +440,7 @@ struct Builder {
     std::map<const Curve*, int> curve_image; // Shared 3D curve to result curve.
     std::map<const Curve*, int> pcurve_image; // Shared pcurve to result pcurve.
     bool parted = false; // Whether two faces with the same bounds meet and lie apart elsewhere.
+    bool mended = false; // Whether cuts were drawn in the data structure after a refusal.
 
     /// Start from a filled data structure.
     Builder(const DS& source, Report& out, const Origins& given = {})
@@ -2089,7 +2090,7 @@ struct Builder {
     /// Whether anything on the way says that a section may be missing.
     bool sections_doubtful() const {
 
-        if (parted)
+        if (parted || mended)
             return true;
 
         for (const std::string& line : ds.log)
@@ -4772,6 +4773,7 @@ BRep built(
     Operation operation,
     double fuzzy,
     const std::array<double, 2>& volumes,
+    bool mended,
     Report& out
 ) {
 
@@ -4779,6 +4781,7 @@ BRep built(
     const BRep& b = ds.brep(1);
     out.log.insert(out.log.end(), ds.log.begin(), ds.log.end());
     Builder builder(ds, out, origins);
+    builder.mended = mended;
     builder.split_faces();
     builder.same_domain();
     builder.classify();
@@ -4807,6 +4810,7 @@ bool completed(
         operation,
         fuzzy,
         volumes,
+        true,
         whole
     );
 
@@ -4839,6 +4843,7 @@ BRep mended(
         operation,
         fuzzy,
         volumes,
+        false,
         out
     );
 
