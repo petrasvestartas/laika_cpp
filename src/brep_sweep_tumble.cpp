@@ -223,6 +223,9 @@ Jet dot(const std::array<Jet, 3>& a, const std::array<Jet, 3>& b, int order) {
 Jet rsqrt(const Jet& g, int order) {
     Jet f;
     f.c[0][0] = 1.0 / std::sqrt(g.c[0][0]);
+    if (order == 0)
+        return f;
+
     Jet three;
     three.c[0][0] = 3.0;
     for (int it = 0; it < 4; ++it) {
@@ -296,6 +299,15 @@ struct Carried {
         std::array<std::array<double, 3>, 3> m{}; // Composed rotation.
     };
 
+    /// Direct-mapped cache entry holding a previously evaluated Motion at t up to order.
+    struct MotionSlot {
+        double t = NAN; // Roll parameter t.
+        int order = -1; // Highest Taylor order populated in move.
+        Motion move{}; // Cached composed rigid motion series.
+    };
+
+    mutable std::vector<MotionSlot> recent_motions{}; // Cached motions by hashed roll parameter.
+
     /// Evaluate carried spine point S(theta, t).
     std::array<double, 3> at(double theta, double t) const {
         const std::array<double, 3> p =
@@ -359,6 +371,21 @@ struct Carried {
         return out;
     }
 
+    /// Return motion(t, order), reused from recent_motions when the hash slot still holds it.
+    const Motion& motion_at(double t, int order = N) const {
+        if (recent_motions.empty())
+            recent_motions.resize(size_t{1} << 11);
+
+        const std::uint64_t key = std::bit_cast<std::uint64_t>(t) * 0x9E3779B97F4A7C15ULL;
+        MotionSlot& slot = recent_motions[static_cast<size_t>(key >> 53)];
+        if (slot.t != t || slot.order < order) {
+            slot.t = t;
+            slot.order = order;
+            slot.move = motion(t, order);
+        }
+        return slot.move;
+    }
+
     /// Return the i-th Taylor coefficient in dtheta of the spine circle before the motion.
     std::array<double, 3> circle_term(double theta, int i, double fact) const {
         const double c_ang = std::cos(theta + i * 1.5707963267948966);
@@ -375,7 +402,7 @@ struct Carried {
         double t,
         int order = N
     ) const {
-        const Motion move = motion(t, order);
+        const Motion& move = motion_at(t, order);
         std::array<std::array<std::array<double, 3>, N + 1>, N + 1> s{};
         double fact = 1.0;
         for (int i = 0; i <= order; ++i) {
@@ -431,16 +458,15 @@ struct Carried {
         return {dot(er, st), dot(zt, st)};
     }
 
-    /// Evaluate area element and principal curvatures at theta for precomputed rotations.
-    Curv curvatures(
-        double theta,
+    /// Evaluate area element and principal curvatures from precomputed circle vectors e and de.
+    Curv curvatures_at_circle(
+        const std::array<double, 3>& e,
+        const std::array<double, 3>& de,
         const std::array<std::array<double, 3>, 3>& ma,
         const std::array<std::array<double, 3>, 3>& mb,
         const std::array<double, 3>& wa,
         const std::array<double, 3>& wb
     ) const {
-        const std::array<double, 3> e = x * std::cos(theta) + y * std::sin(theta);
-        const std::array<double, 3> de = y * std::cos(theta) - x * std::sin(theta);
         const std::array<double, 3> q = a.origin + mul(ma, center + e * radius - a.origin);
         const std::array<double, 3> s = b.origin + mul(mb, q - b.origin);
         const std::array<double, 3> qv = cross(wa, q - a.origin);
@@ -470,6 +496,26 @@ struct Carried {
         const double mean_h = (e_ff * n_sf - 2.0 * f_ff * m_sf + g_ff * l_sf) / (2.0 * den);
         const double disc = std::sqrt(std::max(0.0, mean_h * mean_h - gauss_k));
         return {area, mean_h + disc, mean_h - disc};
+    }
+
+    /// Evaluate area element and principal curvatures at theta for precomputed rotations.
+    Curv curvatures(
+        double theta,
+        const std::array<std::array<double, 3>, 3>& ma,
+        const std::array<std::array<double, 3>, 3>& mb,
+        const std::array<double, 3>& wa,
+        const std::array<double, 3>& wb
+    ) const {
+        const std::array<double, 3> e = x * std::cos(theta) + y * std::sin(theta);
+        const std::array<double, 3> de = y * std::cos(theta) - x * std::sin(theta);
+        return curvatures_at_circle(
+            e,
+            de,
+            ma,
+            mb,
+            wa,
+            wb
+        );
     }
 
     /// Evaluate area element and principal curvatures at (theta, t).
@@ -638,9 +684,15 @@ struct Notch {
     Curve2d flat_k1; // Second 2D pcurve half of split torus cut.
     NurbsCurve line; // Full iso-theta 3D curve through swallowtail angle.
     std::array<NurbsSurface, 2> half; // Two sub-strip NURBS surfaces parted along line.
+    double u_lo = -1e300; // Minimum unwrapped u coordinate of outline.
+    double u_hi = 1e300; // Maximum unwrapped u coordinate of outline.
+    double t_lo = -1e300; // Minimum roll t coordinate of outline.
+    double t_hi = 1e300; // Maximum roll t coordinate of outline.
 
     /// Return true when (theta, t) lies inside the excised notch UV polygon outline.
     bool inside(double theta, double t) const {
+        if (t < t_lo || t > t_hi || theta < u_lo || theta > u_hi)
+            return false;
         bool in = false;
         for (size_t i = 0, j = outline.size() - 1; i < outline.size(); j = i++) {
             const bool straddles = (outline[i][1] > t) != (outline[j][1] > t);
@@ -671,18 +723,29 @@ struct Fold {
         double t,
         std::array<std::array<double, 3>, 5>* d = nullptr
     ) const {
-        int order = 0;
-        if (d != nullptr)
-            order = 2;
-
-        const Carried::Frame f = c.frame(theta, t, order);
-        if (d != nullptr) {
-            (*d)[0] = part(f.s, 1, 0) + part(f.n, 1, 0) * sigma;
-            (*d)[1] = part(f.s, 0, 1) + part(f.n, 0, 1) * sigma;
-            (*d)[2] = (part(f.s, 2, 0) + part(f.n, 2, 0) * sigma) * 2.0;
-            (*d)[3] = part(f.s, 1, 1) + part(f.n, 1, 1) * sigma;
-            (*d)[4] = (part(f.s, 0, 2) + part(f.n, 0, 2) * sigma) * 2.0;
+        if (d == nullptr) {
+            const Carried::Motion& move = c.motion_at(t, 1);
+            const double cs = std::cos(theta);
+            const double sn = std::sin(theta);
+            const std::array<double, 3> e = c.x * cs + c.y * sn;
+            const std::array<double, 3> de = c.y * cs - c.x * sn;
+            const std::array<double, 3> p0 = c.center + e * c.radius;
+            const std::array<double, 3> s = mul(move.l[0], p0) + move.g[0];
+            const std::array<double, 3> sth = mul(move.l[0], de) * c.radius;
+            const std::array<double, 3> st = mul(move.l[1], p0) + move.g[1];
+            const std::array<double, 3> nn = cross(sth, st);
+            const double area = norm(nn);
+            if (!(area > 1e-12))
+                return s;
+            return s + nn * (sigma / area);
         }
+
+        const Carried::Frame f = c.frame(theta, t, 2);
+        (*d)[0] = part(f.s, 1, 0) + part(f.n, 1, 0) * sigma;
+        (*d)[1] = part(f.s, 0, 1) + part(f.n, 0, 1) * sigma;
+        (*d)[2] = (part(f.s, 2, 0) + part(f.n, 2, 0) * sigma) * 2.0;
+        (*d)[3] = part(f.s, 1, 1) + part(f.n, 1, 1) * sigma;
+        (*d)[4] = (part(f.s, 0, 2) + part(f.n, 0, 2) * sigma) * 2.0;
         return value(f.s) + value(f.n) * sigma;
     }
 
@@ -1742,6 +1805,263 @@ std::array<double, 3> frame_offset_jet(
     };
 }
 
+/// Return order-2 Carried::Frame at (u, t), memoized across adaptive grid refinement rounds.
+const Carried::Frame& cached_order2_frame(
+    const Carried& c,
+    double u,
+    double t,
+    std::map<std::array<double, 2>, Carried::Frame>& cache
+) {
+    const std::array<double, 2> key{u, t};
+    std::map<std::array<double, 2>, Carried::Frame>::iterator it = cache.find(key);
+    if (it == cache.end())
+        it = cache.emplace(key, c.frame(u, t, 2)).first;
+    return it->second;
+}
+
+/// Extract 3 offset Taylor terms (0, ord, 2*ord) at grid index (a, b) along one axis.
+void load_grid_endpoint_jet(
+    const std::vector<Carried::Frame>& frames,
+    int na,
+    int nv,
+    bool periodic_u,
+    int a,
+    int b,
+    int ord_u,
+    int ord_t,
+    double sr,
+    std::array<double, 3>& p,
+    std::array<double, 3>& d,
+    std::array<double, 3>& s
+) {
+    p = frame_offset_jet(
+        frames,
+        na,
+        nv,
+        periodic_u,
+        a,
+        b,
+        sr,
+        0,
+        0
+    );
+    d = frame_offset_jet(
+        frames,
+        na,
+        nv,
+        periodic_u,
+        a,
+        b,
+        sr,
+        ord_u,
+        ord_t
+    );
+    s = frame_offset_jet(
+        frames,
+        na,
+        nv,
+        periodic_u,
+        a,
+        b,
+        sr,
+        2 * ord_u,
+        2 * ord_t
+    );
+}
+
+/// Evaluate quintic Hermite midpoint prediction between grid indices (a0, b0) and (a1, b1).
+std::array<double, 3> predict_grid_step_mid(
+    const std::vector<Carried::Frame>& frames,
+    int na,
+    int nv,
+    bool periodic_u,
+    int a0,
+    int b0,
+    int a1,
+    int b1,
+    int ord_u,
+    int ord_t,
+    double sr,
+    double h
+) {
+    std::array<double, 3> p0{};
+    std::array<double, 3> d0{};
+    std::array<double, 3> s0{};
+    std::array<double, 3> p1{};
+    std::array<double, 3> d1{};
+    std::array<double, 3> s1{};
+    load_grid_endpoint_jet(
+        frames,
+        na,
+        nv,
+        periodic_u,
+        a0,
+        b0,
+        ord_u,
+        ord_t,
+        sr,
+        p0,
+        d0,
+        s0
+    );
+    load_grid_endpoint_jet(
+        frames,
+        na,
+        nv,
+        periodic_u,
+        a1,
+        b1,
+        ord_u,
+        ord_t,
+        sr,
+        p1,
+        d1,
+        s1
+    );
+    return (p0 + p1) * 0.5 + (d0 - d1) * (5.0 * h / 32.0) + (s0 + s1) * (h * h / 32.0);
+}
+
+/// Mark split_u intervals exceeding 0.5 * fit along u for offset sr.
+void mark_grid_u_splits(
+    const Carried& c,
+    const std::vector<Carried::Frame>& frames,
+    const std::vector<double>& un,
+    const std::vector<double>& tn,
+    bool periodic_u,
+    int s_idx,
+    double sr,
+    double fit,
+    const std::function<bool(int, double, double)>& skip,
+    std::vector<char>& split_u
+) {
+    const int na = static_cast<int>(un.size()) - 1;
+    const int nv = static_cast<int>(tn.size()) - 1;
+    for (int a = 0; a < na; ++a) {
+        const size_t ua = static_cast<size_t>(a);
+        const double h = un[ua + 1] - un[ua];
+        const double um = 0.5 * (un[ua] + un[ua + 1]);
+        for (int bq = 0; bq <= nv && !split_u[ua]; ++bq) {
+            const size_t ub = static_cast<size_t>(bq);
+            if (skip && skip(s_idx, un[ua], tn[ub]) &&
+                skip(s_idx, um, tn[ub]) && skip(s_idx, un[ua + 1], tn[ub]))
+                continue;
+            const std::array<double, 3> mid = predict_grid_step_mid(
+                frames,
+                na,
+                nv,
+                periodic_u,
+                a,
+                bq,
+                a + 1,
+                bq,
+                1,
+                0,
+                sr,
+                h
+            );
+            if (norm(mid - exact_carried_offset(
+                    c,
+                    um,
+                    tn[ub],
+                    sr
+                )) > 0.5 * fit)
+                split_u[ua] = 1;
+        }
+    }
+}
+
+/// Mark split_t intervals exceeding 0.5 * fit along t for offset sr.
+void mark_grid_t_splits(
+    const Carried& c,
+    const std::vector<Carried::Frame>& frames,
+    const std::vector<double>& un,
+    const std::vector<double>& tn,
+    bool periodic_u,
+    int nu_eval,
+    int s_idx,
+    double sr,
+    double fit,
+    const std::function<bool(int, double, double)>& skip,
+    std::vector<char>& split_t
+) {
+    const int na = static_cast<int>(un.size()) - 1;
+    const int nv = static_cast<int>(tn.size()) - 1;
+    for (int bq = 0; bq < nv; ++bq) {
+        const size_t ub = static_cast<size_t>(bq);
+        const double h = tn[ub + 1] - tn[ub];
+        const double vm = 0.5 * (tn[ub] + tn[ub + 1]);
+        for (int a = 0; a < nu_eval && !split_t[ub]; ++a) {
+            const size_t ua = static_cast<size_t>(a);
+            if (skip && skip(s_idx, un[ua], tn[ub]) &&
+                skip(s_idx, un[ua], vm) && skip(s_idx, un[ua], tn[ub + 1]))
+                continue;
+            const std::array<double, 3> mid = predict_grid_step_mid(
+                frames,
+                na,
+                nv,
+                periodic_u,
+                a,
+                bq,
+                a,
+                bq + 1,
+                0,
+                1,
+                sr,
+                h
+            );
+            if (norm(mid - exact_carried_offset(
+                    c,
+                    un[ua],
+                    vm,
+                    sr
+                )) > 0.5 * fit)
+                split_t[ub] = 1;
+        }
+    }
+}
+
+/// Mark split_u and split_t intervals exceeding 0.5 * fit for offset srs[s_idx].
+void mark_grid_splits_for_offset(
+    const Carried& c,
+    const std::vector<Carried::Frame>& frames,
+    const std::vector<double>& un,
+    const std::vector<double>& tn,
+    bool periodic_u,
+    int nu_eval,
+    int s_idx,
+    double sr,
+    double fit,
+    const std::function<bool(int, double, double)>& skip,
+    std::vector<char>& split_u,
+    std::vector<char>& split_t
+) {
+    mark_grid_u_splits(
+        c,
+        frames,
+        un,
+        tn,
+        periodic_u,
+        s_idx,
+        sr,
+        fit,
+        skip,
+        split_u
+    );
+    mark_grid_t_splits(
+        c,
+        frames,
+        un,
+        tn,
+        periodic_u,
+        nu_eval,
+        s_idx,
+        sr,
+        fit,
+        skip,
+        split_t
+    );
+}
+
 /// Refine parameter grids un and tn until quintic Hermite offset error stays within 0.5 * fit.
 void refine_grid(
     const Carried& c,
@@ -1753,6 +2073,7 @@ void refine_grid(
     std::vector<Carried::Frame>& frames,
     const std::function<bool(int, double, double)>& skip = {}
 ) {
+    std::map<std::array<double, 2>, Carried::Frame> frame_cache;
     for (int round = 0; round <= 24; ++round) {
         require(
             round < 24 && un.size() <= 1024 && tn.size() <= 4096,
@@ -1764,218 +2085,38 @@ void refine_grid(
         if (periodic_u)
             nu_eval = na;
 
-        frames.assign(static_cast<size_t>(nu_eval) * static_cast<size_t>(nv + 1), {});
-        for (int a = 0; a < nu_eval; ++a) {
-            for (int bq = 0; bq <= nv; ++bq) {
+        frames.resize(static_cast<size_t>(nu_eval) * static_cast<size_t>(nv + 1));
+        for (int bq = 0; bq <= nv; ++bq) {
+            const double tb = tn[static_cast<size_t>(bq)];
+            for (int a = 0; a < nu_eval; ++a) {
                 const size_t idx =
                     static_cast<size_t>(a) * static_cast<size_t>(nv + 1) + static_cast<size_t>(bq);
-                frames[idx] = c.frame(un[static_cast<size_t>(a)], tn[static_cast<size_t>(bq)]);
+                frames[idx] = cached_order2_frame(
+                    c,
+                    un[static_cast<size_t>(a)],
+                    tb,
+                    frame_cache
+                );
             }
         }
 
         std::vector<char> split_u(static_cast<size_t>(na), 0);
         std::vector<char> split_t(static_cast<size_t>(nv), 0);
         for (int s_idx = 0; s_idx < static_cast<int>(srs.size()); ++s_idx) {
-            const double sr = srs[static_cast<size_t>(s_idx)];
-            for (int a = 0; a < na; ++a) {
-                const size_t ua = static_cast<size_t>(a);
-                for (int bq = 0; bq <= nv && !split_u[ua]; ++bq) {
-                    const size_t ub = static_cast<size_t>(bq);
-                    const double um = 0.5 * (un[ua] + un[ua + 1]);
-                    if (skip &&
-                        skip(s_idx, un[ua], tn[ub]) &&
-                        skip(s_idx, um, tn[ub]) &&
-                        skip(s_idx, un[ua + 1], tn[ub]))
-                        continue;
-
-                    const double h = un[ua + 1] - un[ua];
-                    const std::array<double, 3> p0 =
-                        frame_offset_jet(
-                            frames,
-                            na,
-                            nv,
-                            periodic_u,
-                            a,
-                            bq,
-                            sr,
-                            0,
-                            0
-                        );
-                    const std::array<double, 3> p1 =
-                        frame_offset_jet(
-                            frames,
-                            na,
-                            nv,
-                            periodic_u,
-                            a + 1,
-                            bq,
-                            sr,
-                            0,
-                            0
-                        );
-                    const std::array<double, 3> d0 =
-                        frame_offset_jet(
-                            frames,
-                            na,
-                            nv,
-                            periodic_u,
-                            a,
-                            bq,
-                            sr,
-                            1,
-                            0
-                        );
-                    const std::array<double, 3> d1 =
-                        frame_offset_jet(
-                            frames,
-                            na,
-                            nv,
-                            periodic_u,
-                            a + 1,
-                            bq,
-                            sr,
-                            1,
-                            0
-                        );
-                    const std::array<double, 3> s0 =
-                        frame_offset_jet(
-                            frames,
-                            na,
-                            nv,
-                            periodic_u,
-                            a,
-                            bq,
-                            sr,
-                            2,
-                            0
-                        );
-                    const std::array<double, 3> s1 =
-                        frame_offset_jet(
-                            frames,
-                            na,
-                            nv,
-                            periodic_u,
-                            a + 1,
-                            bq,
-                            sr,
-                            2,
-                            0
-                        );
-                    const std::array<double, 3> mid =
-                        (p0 + p1) * 0.5 +
-                        (d0 - d1) * (5.0 * h / 32.0) +
-                        (s0 + s1) * (h * h / 32.0);
-                    const std::array<double, 3> exact =
-                        exact_carried_offset(
-                            c,
-                            um,
-                            tn[ub],
-                            sr
-                        );
-                    if (norm(mid - exact) > 0.5 * fit)
-                        split_u[ua] = 1;
-                }
-            }
-
-            for (int bq = 0; bq < nv; ++bq) {
-                const size_t ub = static_cast<size_t>(bq);
-                for (int a = 0; a < nu_eval && !split_t[ub]; ++a) {
-                    const size_t ua = static_cast<size_t>(a);
-                    const double vm = 0.5 * (tn[ub] + tn[ub + 1]);
-                    if (skip &&
-                        skip(s_idx, un[ua], tn[ub]) &&
-                        skip(s_idx, un[ua], vm) &&
-                        skip(s_idx, un[ua], tn[ub + 1]))
-                        continue;
-
-                    const double h = tn[ub + 1] - tn[ub];
-                    const std::array<double, 3> p0 =
-                        frame_offset_jet(
-                            frames,
-                            na,
-                            nv,
-                            periodic_u,
-                            a,
-                            bq,
-                            sr,
-                            0,
-                            0
-                        );
-                    const std::array<double, 3> p1 =
-                        frame_offset_jet(
-                            frames,
-                            na,
-                            nv,
-                            periodic_u,
-                            a,
-                            bq + 1,
-                            sr,
-                            0,
-                            0
-                        );
-                    const std::array<double, 3> d0 =
-                        frame_offset_jet(
-                            frames,
-                            na,
-                            nv,
-                            periodic_u,
-                            a,
-                            bq,
-                            sr,
-                            0,
-                            1
-                        );
-                    const std::array<double, 3> d1 =
-                        frame_offset_jet(
-                            frames,
-                            na,
-                            nv,
-                            periodic_u,
-                            a,
-                            bq + 1,
-                            sr,
-                            0,
-                            1
-                        );
-                    const std::array<double, 3> s0 =
-                        frame_offset_jet(
-                            frames,
-                            na,
-                            nv,
-                            periodic_u,
-                            a,
-                            bq,
-                            sr,
-                            0,
-                            2
-                        );
-                    const std::array<double, 3> s1 =
-                        frame_offset_jet(
-                            frames,
-                            na,
-                            nv,
-                            periodic_u,
-                            a,
-                            bq + 1,
-                            sr,
-                            0,
-                            2
-                        );
-                    const std::array<double, 3> mid =
-                        (p0 + p1) * 0.5 +
-                        (d0 - d1) * (5.0 * h / 32.0) +
-                        (s0 + s1) * (h * h / 32.0);
-                    const std::array<double, 3> exact =
-                        exact_carried_offset(
-                            c,
-                            un[ua],
-                            vm,
-                            sr
-                        );
-                    if (norm(mid - exact) > 0.5 * fit)
-                        split_t[ub] = 1;
-                }
-            }
+            mark_grid_splits_for_offset(
+                c,
+                frames,
+                un,
+                tn,
+                periodic_u,
+                nu_eval,
+                s_idx,
+                srs[static_cast<size_t>(s_idx)],
+                fit,
+                skip,
+                split_u,
+                split_t
+            );
         }
 
         const bool any_u = std::find(split_u.begin(), split_u.end(), 1) != split_u.end();
@@ -2753,11 +2894,20 @@ bool lens_samples_close(
     size_t k
 ) {
     const size_t stride = static_cast<size_t>(nt + 1);
-    const double ua = 2.0 * PI * static_cast<double>(a / stride) / nth;
-    const double uk = 2.0 * PI * static_cast<double>(k / stride) / nth;
+    const int ia = static_cast<int>(a / stride);
+    const int ja = static_cast<int>(a % stride);
+    const int ik = static_cast<int>(k / stride);
+    const int jk = static_cast<int>(k % stride);
+    const int di = std::min(std::abs(ia - ik), nth - std::abs(ia - ik));
+    const int dj = std::abs(ja - jk);
+    if (di * (2.0 * PI * c.radius / nth) < 2.9 * r && dj == 0)
+        return true;
+
+    const double ua = 2.0 * PI * ia / nth;
+    const double uk = 2.0 * PI * ik / nth;
     const double ub = ua + std::remainder(uk - ua, 2.0 * PI);
-    const double ta = from + (to - from) * static_cast<double>(a % stride) / nt;
-    const double tb = from + (to - from) * static_cast<double>(k % stride) / nt;
+    const double ta = from + (to - from) * ja / nt;
+    const double tb = from + (to - from) * jk / nt;
     double length = 0.0;
     std::array<double, 3> last = s[a];
     for (int i = 1; i <= 8; ++i) {
@@ -4071,6 +4221,16 @@ bool span_point_removed(
     double theta,
     double t
 ) {
+    bool any_t = false;
+    for (const Notch& notch : cuts) {
+        if (notch.side == side && t >= notch.t_lo && t <= notch.t_hi) {
+            any_t = true;
+            break;
+        }
+    }
+    if (!any_t)
+        return false;
+
     const double u = wind_angle_from(theta, first);
     for (const Notch& notch : cuts) {
         if (notch.side == side && notch.inside(u, t))
@@ -4099,20 +4259,6 @@ bool span_point_taken(
                 ))
                 return true;
         }
-    }
-
-    return false;
-}
-
-/// Return true when 3D point p lies within reach[i] of any notch bounding center feet[i].
-bool span_point_near_notch(
-    const std::vector<std::array<double, 3>>& feet,
-    const std::vector<double>& reach,
-    const std::array<double, 3>& p
-) {
-    for (size_t i = 0; i < feet.size(); ++i) {
-        if (norm(p - feet[i]) < reach[i])
-            return true;
     }
 
     return false;
@@ -4250,14 +4396,99 @@ void prepare_span_notches(
         }
 
         std::array<double, 3> mean{0.0, 0.0, 0.0};
+        notch.u_lo = 1e300;
+        notch.u_hi = -1e300;
+        notch.t_lo = 1e300;
+        notch.t_hi = -1e300;
         const double inv_count = 1.0 / static_cast<double>(notch.outline.size());
-        for (const std::array<double, 2>& p : notch.outline)
+        for (const std::array<double, 2>& p : notch.outline) {
             mean = mean + c.at(p[0], p[1]) * inv_count;
+            notch.u_lo = std::min(notch.u_lo, p[0]);
+            notch.u_hi = std::max(notch.u_hi, p[0]);
+            notch.t_lo = std::min(notch.t_lo, p[1]);
+            notch.t_hi = std::max(notch.t_hi, p[1]);
+        }
         double far = 0.0;
         for (const std::array<double, 2>& p : notch.outline)
             far = std::max(far, norm(c.at(p[0], p[1]) - mean));
         feet.push_back(mean);
         reach.push_back(far + 3.5 * r);
+    }
+}
+
+/// Verify 9x9 local sub-cell regularity when a coarse curvature sample dips below 0.1.
+void verify_curvature_subcell(
+    const Carried& c,
+    const std::vector<Notch>& cuts,
+    double first,
+    int side,
+    double sr,
+    double theta,
+    double t,
+    double from,
+    double to,
+    int kth,
+    int kt
+) {
+    for (int a = -4; a <= 4; ++a) {
+        for (int bq = -4; bq <= 4; ++bq) {
+            const double u = theta + 2.0 * PI / kth * a / 9.0;
+            const double v = std::clamp(t + (to - from) / kt * bq / 9.0, from, to);
+            const bool ok =
+                regular(c.curvatures(u, v), sr) > 1e-3 ||
+                span_point_taken(
+                    cuts,
+                    first,
+                    side,
+                    u,
+                    v
+                );
+            require(ok, FOLDED);
+        }
+    }
+}
+
+/// Verify both offset sides at one spine sample f, refining locally when regular(f, sr) <= 0.1.
+void verify_sample_sides_regularity(
+    const Carried& c,
+    const std::vector<Notch>& cuts,
+    const Carried::Curv& f,
+    double first,
+    double r,
+    double theta,
+    double t,
+    double from,
+    double to,
+    int kth,
+    int kt
+) {
+    for (int side = 0; side < 2; ++side) {
+        double sr = -r;
+        if (side == 0)
+            sr = r;
+        if (regular(f, sr) > 0.1)
+            continue;
+        if (span_point_taken(
+                cuts,
+                first,
+                side,
+                theta,
+                t
+            ))
+            continue;
+        verify_curvature_subcell(
+            c,
+            cuts,
+            first,
+            side,
+            sr,
+            theta,
+            t,
+            from,
+            to,
+            kth,
+            kt
+        );
     }
 }
 
@@ -4278,63 +4509,48 @@ void verify_span_curvature_regularity(
     const int kt = std::max(4, nt / 2);
     const std::array<double, 3> wa = c.a.axis * c.a.rate;
     const std::array<double, 3> wb = c.b.axis * c.b.rate;
-
+    std::vector<std::array<double, 3>> e_vec(static_cast<size_t>(kth));
+    std::vector<std::array<double, 3>> de_vec(static_cast<size_t>(kth));
+    for (int i = 0; i < kth; ++i) {
+        const size_t ui = static_cast<size_t>(i);
+        const double ang = 2.0 * PI * i / kth;
+        e_vec[ui] = c.x * std::cos(ang) + c.y * std::sin(ang);
+        de_vec[ui] = c.y * std::cos(ang) - c.x * std::sin(ang);
+    }
     for (int j = 0; j <= kt; ++j) {
         const double t = from + (to - from) * j / kt;
         const std::array<std::array<double, 3>, 3> ma = rotation(c.a.axis, c.a.rate * t);
         const std::array<std::array<double, 3>, 3> mb = rotation(c.b.axis, c.b.rate * t);
         for (int i = 0; i < kth; ++i) {
-            const double theta = 2.0 * PI * i / kth;
-            const Carried::Curv f = c.curvatures(
-                theta,
-                ma,
-                mb,
-                wa,
-                wb
-            );
+            const size_t ui = static_cast<size_t>(i);
+            const Carried::Curv f =
+                c.curvatures_at_circle(e_vec[ui], de_vec[ui], ma, mb, wa, wb);
             require(
                 f.area > 1e-6 * major * speed,
                 "not built: brep_sweep::tumble: a point of the torus's center circle moves along "
                 "the circle, so the swept envelope has a singular point"
             );
-            for (int side = 0; side < 2; ++side) {
-                double sr = -r;
-                if (side == 0)
-                    sr = r;
-                if (regular(f, sr) > 0.1 || span_point_taken(
-                        cuts,
-                        first,
-                        side,
-                        theta,
-                        t
-                    ))
-                    continue;
-
-                for (int a = -4; a <= 4; ++a) {
-                    for (int bq = -4; bq <= 4; ++bq) {
-                        const double u = theta + 2.0 * PI / kth * a / 9.0;
-                        const double v = std::clamp(t + (to - from) / kt * bq / 9.0, from, to);
-                        const bool ok =
-                            regular(c.curvatures(u, v), sr) > 1e-3 ||
-                            span_point_taken(
-                                cuts,
-                                first,
-                                side,
-                                u,
-                                v
-                            );
-                        require(ok, FOLDED);
-                    }
-                }
-            }
+            verify_sample_sides_regularity(
+                c,
+                cuts,
+                f,
+                first,
+                r,
+                2.0 * PI * i / kth,
+                t,
+                from,
+                to,
+                kth,
+                kt
+            );
         }
     }
 }
 
-/// Return true when spine chord distance between grid samples a and k is under 3 * r.
-bool span_samples_close(
+/// Return true when spine chord distance between grid indices (ia, ja) and (ik, jk) is < 3 * r.
+bool span_samples_close_ij(
     const Carried& c,
-    const std::vector<std::array<double, 3>>& s,
+    const std::array<double, 3>& sa,
     double major,
     double r,
     double from,
@@ -4342,14 +4558,11 @@ bool span_samples_close(
     double speed,
     int nth,
     int nt,
-    size_t a,
-    size_t k
+    int ia,
+    int ja,
+    int ik,
+    int jk
 ) {
-    const size_t stride = static_cast<size_t>(nt + 1);
-    const int ia = static_cast<int>(a / stride);
-    const int ja = static_cast<int>(a % stride);
-    const int ik = static_cast<int>(k / stride);
-    const int jk = static_cast<int>(k % stride);
     const int di = std::min(std::abs(ia - ik), nth - std::abs(ia - ik));
     const int dj = std::abs(ja - jk);
     if (di * (2.0 * PI * major / nth) + dj * (speed * (to - from) / nt) < 2.9 * r)
@@ -4360,7 +4573,7 @@ bool span_samples_close(
     const double ta = from + (to - from) * ja / nt;
     const double tb = from + (to - from) * jk / nt;
     double length = 0.0;
-    std::array<double, 3> last = s[a];
+    std::array<double, 3> last = sa;
     for (int i = 1; i <= 8; ++i) {
         const std::array<double, 3> next_p =
             c.at(ua + (ub - ua) * i / 8.0, ta + (tb - ta) * i / 8.0);
@@ -4371,102 +4584,848 @@ bool span_samples_close(
     return length < 3.0 * r;
 }
 
-/// Spatial hash grid verifying global absence of distant spine self-intersections in tumble_span.
-struct SpanSpatialHash {
-    std::vector<std::array<double, 3>> s; // Sampled spine points.
-    std::vector<std::array<double, 3>> n; // Sampled spine unit normals.
-    std::vector<std::array<double, 3>> out; // Sampled outward rim vectors at j = 0 and j = nt.
-    std::array<double, 3> lo{1e300, 1e300, 1e300}; // Minimum spine coordinate corner.
-    std::vector<std::uint64_t> cell_key; // Packed 64-bit spatial cell key per sample.
-    std::vector<std::int32_t> head; // Hash bucket heads (-1 when empty).
-    std::vector<std::int32_t> next; // Intrusive next-sample links per sample.
-    size_t hmask = 0; // Hash table bitmask (hcap - 1).
-    int hbits = 10; // Log2 of hash table capacity.
+/// Precomputed affine circle basis for spine S, S_theta, and S_t at one roll sample j.
+struct SpanRowKin {
+    std::array<double, 3> p0{}; // Center position term at roll sample j.
+    std::array<double, 3> px{}; // Cosine position vector term.
+    std::array<double, 3> py{}; // Sine position vector term.
+    std::array<double, 3> v0{}; // Center velocity term.
+    std::array<double, 3> vx{}; // Cosine velocity vector term.
+    std::array<double, 3> vy{}; // Sine velocity vector term.
+
+    /// Evaluate spine position sv at circle trig pair (cs_i, sn_i).
+    std::array<double, 3> spine_at(double cs_i, double sn_i) const {
+        return p0 + px * cs_i + py * sn_i;
+    }
+
+    /// Evaluate spine position, unit normal, and optional end-rim vector at (cs_i, sn_i).
+    void frame_at(
+        double cs_i,
+        double sn_i,
+        int j,
+        int nt,
+        std::array<double, 3>& sv,
+        std::array<double, 3>& n_unit,
+        std::array<double, 3>& rim_out
+    ) const {
+        sv = p0 + px * cs_i + py * sn_i;
+        const std::array<double, 3> d1 = py * cs_i - px * sn_i;
+        const std::array<double, 3> d2 = v0 + vx * cs_i + vy * sn_i;
+        const std::array<double, 3> nn = cross(d1, d2);
+        n_unit = nn * (1.0 / norm(nn));
+        if (j == 0 || j == nt) {
+            double end_sign = 1.0;
+            if (j == 0)
+                end_sign = -1.0;
+            rim_out = cross(n_unit, d1) * (end_sign / norm(d1));
+        }
+    }
+};
+
+/// Build affine circle kinematics rows[0..nt] across [from, to].
+std::vector<SpanRowKin> build_span_row_kinematics(
+    const Carried& c,
+    double from,
+    double to,
+    int nt
+) {
+    const std::array<double, 3> wa = c.a.axis * c.a.rate;
+    const std::array<double, 3> wb = c.b.axis * c.b.rate;
+    std::vector<SpanRowKin> rows(static_cast<size_t>(nt + 1));
+    for (int j = 0; j <= nt; ++j) {
+        const double t = from + (to - from) * j / nt;
+        const std::array<std::array<double, 3>, 3> ma = rotation(c.a.axis, c.a.rate * t);
+        const std::array<std::array<double, 3>, 3> mb = rotation(c.b.axis, c.b.rate * t);
+        const std::array<double, 3> qa0 = mul(ma, c.center - c.a.origin);
+        const std::array<double, 3> qax = mul(ma, c.x * c.radius);
+        const std::array<double, 3> qay = mul(ma, c.y * c.radius);
+        const std::array<double, 3> sb0 = mul(mb, c.a.origin + qa0 - c.b.origin);
+        SpanRowKin& row = rows[static_cast<size_t>(j)];
+        row.p0 = c.b.origin + sb0;
+        row.px = mul(mb, qax);
+        row.py = mul(mb, qay);
+        row.v0 = cross(wb, sb0) + mul(mb, cross(wa, qa0));
+        row.vx = cross(wb, row.px) + mul(mb, cross(wa, qax));
+        row.vy = cross(wb, row.py) + mul(mb, cross(wa, qay));
+    }
+    return rows;
+}
+
+/// 4x4 parameter-grid tile storing oriented disc-slab bounds of spine samples and offset probes.
+struct SpanTile {
+    std::array<double, 3> n_ref{0.0, 0.0, 1.0}; // Reference unit normal of first tile sample.
+    std::array<double, 3> s_ref{}; // First spine sample in tile.
+    std::array<double, 3> s_center{}; // Centered spine disc origin.
+    double sh_lo = 1e300; // Minimum normal offset of spine samples from s_ref.
+    double sh_hi = -1e300; // Maximum normal offset of spine samples from s_ref.
+    double sh_half = 0.0; // Spine slab half-thickness along n_ref.
+    double st_rad = 0.0; // Maximum tangent radius of spine samples orthogonal to n_ref.
+    double s_rad = 0.0; // Bounding-sphere radius of spine samples around s_center.
+    std::array<std::array<double, 3>, 2> p_ref{}; // First probe sample per side.
+    std::array<std::array<double, 3>, 2> p_center{}; // Centered probe disc origin per side.
+    std::array<double, 2> ph_lo{1e300, 1e300}; // Minimum probe normal offset per side.
+    std::array<double, 2> ph_hi{-1e300, -1e300}; // Maximum probe normal offset per side.
+    std::array<double, 2> ph_half{0.0, 0.0}; // Probe slab half-thickness per side.
+    std::array<double, 2> pt_rad{0.0, 0.0}; // Probe tangent radius per side.
+    std::array<double, 2> p_rad{0.0, 0.0}; // Probe bounding-sphere radius per side.
+    std::array<std::array<double, 3>, 2> p_lo{
+        {{1e300, 1e300, 1e300}, {1e300, 1e300, 1e300}}
+    }; // Minimum probe coordinates per side.
+    std::array<std::array<double, 3>, 2> p_hi{
+        {{-1e300, -1e300, -1e300}, {-1e300, -1e300, -1e300}}
+    }; // Maximum probe coordinates per side.
+    bool has_spine = false; // True once first spine sample is recorded.
+    std::array<bool, 2> has_probes{false, false}; // True when side has active probes.
+    bool any_beside = false; // True when any sample in tile lies near an excised notch.
+};
+
+/// Expand 3D bounding box [lo, hi] to enclose point p.
+void expand_span_box(
+    std::array<double, 3>& lo,
+    std::array<double, 3>& hi,
+    const std::array<double, 3>& p
+) {
+    for (int d = 0; d < 3; ++d) {
+        const size_t ud = static_cast<size_t>(d);
+        lo[ud] = std::min(lo[ud], p[ud]);
+        hi[ud] = std::max(hi[ud], p[ud]);
+    }
+}
+
+/// Accumulate spine point sv and unit normal n_unit into oriented disc-slab bounds of tile.
+void record_tile_spine_sample(
+    SpanTile& tile,
+    const std::array<double, 3>& sv,
+    const std::array<double, 3>& n_unit
+) {
+    if (!tile.has_spine) {
+        tile.has_spine = true;
+        tile.n_ref = n_unit;
+        tile.s_ref = sv;
+        tile.sh_lo = 0.0;
+        tile.sh_hi = 0.0;
+        return;
+    }
+    const std::array<double, 3> d = sv - tile.s_ref;
+    const double h = dot(d, tile.n_ref);
+    const double t2 = std::max(0.0, dot(d, d) - h * h);
+    tile.sh_lo = std::min(tile.sh_lo, h);
+    tile.sh_hi = std::max(tile.sh_hi, h);
+    tile.st_rad = std::max(tile.st_rad, t2);
+}
+
+/// Accumulate probe point py on side us into oriented disc-slab and AABB bounds of tile.
+void record_tile_probe_sample(
+    SpanTile& tile,
+    size_t us,
+    const std::array<double, 3>& py
+) {
+    expand_span_box(tile.p_lo[us], tile.p_hi[us], py);
+    if (!tile.has_probes[us]) {
+        tile.has_probes[us] = true;
+        tile.p_ref[us] = py;
+        tile.ph_lo[us] = 0.0;
+        tile.ph_hi[us] = 0.0;
+        return;
+    }
+    const std::array<double, 3> d = py - tile.p_ref[us];
+    const double h = dot(d, tile.n_ref);
+    const double t2 = std::max(0.0, dot(d, d) - h * h);
+    tile.ph_lo[us] = std::min(tile.ph_lo[us], h);
+    tile.ph_hi[us] = std::max(tile.ph_hi[us], h);
+    tile.pt_rad[us] = std::max(tile.pt_rad[us], t2);
+}
+
+/// Finalize centered disc-slab origins and radii for all tiles and compute global bounds.
+void finalize_span_tiles(
+    std::vector<SpanTile>& tiles,
+    std::array<double, 3>& global_lo,
+    double& max_s_rad
+) {
+    max_s_rad = 0.0;
+    for (SpanTile& tile : tiles) {
+        const double sh_mid = 0.5 * (tile.sh_lo + tile.sh_hi);
+        tile.sh_half = 0.5 * (tile.sh_hi - tile.sh_lo);
+        tile.s_center = tile.s_ref + tile.n_ref * sh_mid;
+        const double st2 = tile.st_rad;
+        tile.st_rad = std::sqrt(st2);
+        tile.s_rad = std::sqrt(tile.sh_half * tile.sh_half + st2);
+        max_s_rad = std::max(max_s_rad, tile.s_rad);
+        for (size_t d = 0; d < 3; ++d)
+            global_lo[d] = std::min(global_lo[d], tile.s_center[d]);
+        for (size_t us = 0; us < 2; ++us) {
+            if (!tile.has_probes[us])
+                continue;
+            const double ph_mid = 0.5 * (tile.ph_lo[us] + tile.ph_hi[us]);
+            tile.ph_half[us] = 0.5 * (tile.ph_hi[us] - tile.ph_lo[us]);
+            tile.p_center[us] = tile.p_ref[us] + tile.n_ref * ph_mid;
+            const double pt2 = tile.pt_rad[us];
+            tile.pt_rad[us] = std::sqrt(pt2);
+            tile.p_rad[us] = std::sqrt(tile.ph_half[us] * tile.ph_half[us] + pt2);
+        }
+    }
+}
+
+/// Compute end-cap angular probe window (low, high) at rim index e and angle theta.
+void compute_span_cap_window(
+    const std::vector<Notch>& cuts,
+    double first,
+    int e,
+    double theta,
+    double& low,
+    double& high
+) {
+    low = -1.0;
+    high = 4.0;
+    if (cuts.empty())
+        return;
+
+    const double w_theta = wind_angle_from(theta, first);
+    for (const Notch& notch : cuts) {
+        if (notch.end == e && (w_theta - notch.ua) * (w_theta - notch.uw) < 0.0) {
+            const double x =
+                (w_theta - notch.ua) / (notch.uw - notch.ua) *
+                static_cast<double>(notch.lift.size() - 1);
+            const size_t i = std::min(static_cast<size_t>(x), notch.lift.size() - 2);
+            const double lift =
+                notch.lift[i] +
+                (notch.lift[i + 1] - notch.lift[i]) * (x - static_cast<double>(i));
+            if (notch.side == 0)
+                low = lift + 0.03;
+            else
+                high = lift - 0.03;
+        }
+    }
+}
+
+/// Shared read-only kinematics and grid geometry for tile-pruned span clearance checks.
+struct SpanReachCtx {
+    const Carried& c; // Swept circle motion.
+    const std::vector<Notch>& cuts; // Excised rim notches.
+    const std::vector<std::array<double, 3>>& feet; // 3D centers of excised notches.
+    const std::vector<double>& reach; // Reach radii around feet.
+    std::vector<double> reach_sq{}; // Squared reach radii around feet.
+    std::vector<SpanRowKin> rows{}; // Affine circle kinematics per roll row j.
+    std::vector<double> cs{}; // Cosines of major-circle sample angles.
+    std::vector<double> sn{}; // Sines of major-circle sample angles.
+    double first = 0.0; // Unwrapped base angle of strips.
+    double major = 1.0; // Major torus radius.
+    double r = 0.1; // Minor tube radius.
+    double rho = 0.11; // Expanded clearance probe radius.
+    double from = 0.0; // Roll start parameter.
+    double to = 1.0; // Roll end parameter.
+    double speed = 1.0; // Upper bound on spine roll speed.
+    double du_step = 0.0; // Arc-length step along u per grid sample.
+    double dt_step = 0.0; // Arc-length step along t per grid sample.
+    double max_s_rad = 0.0; // Maximum spine disc-slab bounding radius across tiles.
+    int nth = 16; // Sample count around major circle.
+    int nt = 4; // Interval count along roll parameter.
+    int tile_sz = 4; // Grid samples per tile axis.
+    int nti = 4; // Tile count around major circle.
+    int ntj = 2; // Tile count along roll parameter.
+};
+
+/// Return true when point p lies within reach_sq[i] of any notch center feet[i].
+bool span_point_near_notch_sq(
+    const std::vector<std::array<double, 3>>& feet,
+    const std::vector<double>& reach_sq,
+    const std::array<double, 3>& p
+) {
+    for (size_t i = 0; i < feet.size(); ++i) {
+        const std::array<double, 3> d = p - feet[i];
+        if (dot(d, d) < reach_sq[i])
+            return true;
+    }
+    return false;
+}
+
+/// Emit end-cap semi-circle probe points at rim index e and angle theta into fixed stack buffers.
+void collect_span_cap_probes(
+    const SpanReachCtx& ctx,
+    const std::array<double, 3>& sv,
+    const std::array<double, 3>& n_unit,
+    const std::array<double, 3>& rim,
+    double theta,
+    double probe_rad,
+    int e,
+    std::array<std::array<std::array<double, 3>, 17>, 2>& probes,
+    std::array<int, 2>& n_probes
+) {
+    double low = -1.0;
+    double high = 4.0;
+    compute_span_cap_window(
+        ctx.cuts,
+        ctx.first,
+        e,
+        theta,
+        low,
+        high
+    );
+    for (int w = 0; w <= 16; ++w) {
+        const double ang = PI * w / 16.0;
+        if (ang > low && ang < high) {
+            const std::array<double, 3> cap_pt =
+                sv + (n_unit * std::cos(ang) + rim * std::sin(ang)) * probe_rad;
+            size_t us = 0;
+            if (w > 8)
+                us = 1;
+            probes[us][static_cast<size_t>(n_probes[us])] = cap_pt;
+            ++n_probes[us];
+        }
+    }
+}
+
+/// Emit interior-row offset probes for sample (i, j) when j lies strictly between 0 and nt.
+void collect_span_interior_probes(
+    const SpanReachCtx& ctx,
+    const std::array<double, 3>& sv,
+    const std::array<double, 3>& n_unit,
+    const std::array<bool, 2>& row_has_notch,
+    double probe_rad,
+    int i,
+    int j,
+    std::array<std::array<std::array<double, 3>, 17>, 2>& probes,
+    std::array<int, 2>& n_probes
+) {
+    if (!row_has_notch[0] && !row_has_notch[1]) {
+        const std::array<double, 3> off_v = n_unit * probe_rad;
+        probes[0][0] = sv + off_v;
+        probes[1][0] = sv - off_v;
+        n_probes = {1, 1};
+        return;
+    }
+    const double theta = 2.0 * PI * i / ctx.nth;
+    const double t = ctx.from + (ctx.to - ctx.from) * j / ctx.nt;
+    for (int side = 0; side < 2; ++side) {
+        const size_t us = static_cast<size_t>(side);
+        if (row_has_notch[us] &&
+            span_point_removed(
+                ctx.cuts,
+                ctx.first,
+                side,
+                theta,
+                t
+            ))
+            continue;
+        double sgn = -1.0;
+        if (side == 0)
+            sgn = 1.0;
+        probes[us][0] = sv + n_unit * (sgn * probe_rad);
+        n_probes[us] = 1;
+    }
+}
+
+/// Emit active probe points for sample (i, j) into fixed stack buffers without heap allocation.
+void collect_span_sample_probes_fast(
+    const SpanReachCtx& ctx,
+    int i,
+    int j,
+    bool row_near_feet,
+    const std::array<bool, 2>& row_has_notch,
+    std::array<double, 3>& sv_out,
+    std::array<double, 3>& n_out,
+    bool& beside_out,
+    std::array<std::array<std::array<double, 3>, 17>, 2>& probes,
+    std::array<int, 2>& n_probes
+) {
+    n_probes = {0, 0};
+    const size_t ui = static_cast<size_t>(i);
+    std::array<double, 3> rim_out{};
+    ctx.rows[static_cast<size_t>(j)].frame_at(
+        ctx.cs[ui],
+        ctx.sn[ui],
+        j,
+        ctx.nt,
+        sv_out,
+        n_out,
+        rim_out
+    );
+    beside_out = row_near_feet && span_point_near_notch_sq(ctx.feet, ctx.reach_sq, sv_out);
+    double probe_rad = ctx.rho;
+    if (beside_out)
+        probe_rad = ctx.r;
+    if (j == 0 || j == ctx.nt) {
+        int e = 1;
+        if (j == 0)
+            e = 0;
+        collect_span_cap_probes(
+            ctx,
+            sv_out,
+            n_out,
+            rim_out,
+            2.0 * PI * i / ctx.nth,
+            probe_rad,
+            e,
+            probes,
+            n_probes
+        );
+        return;
+    }
+    collect_span_interior_probes(
+        ctx,
+        sv_out,
+        n_out,
+        row_has_notch,
+        probe_rad,
+        i,
+        j,
+        probes,
+        n_probes
+    );
+}
+
+/// Accumulate spine and probe samples across circle row j into 4x4 SpanTile disc-slabs.
+void populate_span_tile_row(
+    const SpanReachCtx& ctx,
+    int j,
+    bool row_near_feet,
+    const std::array<bool, 2>& row_has_notch,
+    std::vector<SpanTile>& tiles
+) {
+    const int tj = j / ctx.tile_sz;
+    std::array<std::array<std::array<double, 3>, 17>, 2> probes{};
+    std::array<int, 2> n_probes{0, 0};
+    for (int i = 0; i < ctx.nth; ++i) {
+        SpanTile& tile = tiles[static_cast<size_t>((i / ctx.tile_sz) * ctx.ntj + tj)];
+        std::array<double, 3> sv{};
+        std::array<double, 3> n_unit{};
+        bool beside = false;
+        collect_span_sample_probes_fast(
+            ctx,
+            i,
+            j,
+            row_near_feet,
+            row_has_notch,
+            sv,
+            n_unit,
+            beside,
+            probes,
+            n_probes
+        );
+        record_tile_spine_sample(tile, sv, n_unit);
+        if (beside)
+            tile.any_beside = true;
+        for (size_t us = 0; us < 2; ++us) {
+            for (int pk = 0; pk < n_probes[us]; ++pk)
+                record_tile_probe_sample(tile, us, probes[us][static_cast<size_t>(pk)]);
+        }
+    }
+}
+
+/// Populate 4x4 SpanTile disc-slabs over (nth x (nt + 1)) and compute global spine radius bound.
+std::vector<SpanTile> build_span_tiles(
+    SpanReachCtx& ctx,
+    std::array<double, 3>& global_lo
+) {
+    std::vector<SpanTile> tiles(
+        static_cast<size_t>(ctx.nti) * static_cast<size_t>(ctx.ntj)
+    );
+    for (int j = 0; j <= ctx.nt; ++j) {
+        const SpanRowKin& row = ctx.rows[static_cast<size_t>(j)];
+        const double t = ctx.from + (ctx.to - ctx.from) * j / ctx.nt;
+        bool row_near_feet = false;
+        for (size_t fi = 0; fi < ctx.feet.size(); ++fi) {
+            if (norm(row.p0 - ctx.feet[fi]) < ctx.reach[fi] + ctx.major * 1.05) {
+                row_near_feet = true;
+                break;
+            }
+        }
+        std::array<bool, 2> row_has_notch{false, false};
+        for (const Notch& notch : ctx.cuts) {
+            if (t >= notch.t_lo && t <= notch.t_hi)
+                row_has_notch[static_cast<size_t>(notch.side)] = true;
+        }
+        populate_span_tile_row(
+            ctx,
+            j,
+            row_near_feet,
+            row_has_notch,
+            tiles
+        );
+    }
+    finalize_span_tiles(tiles, global_lo, ctx.max_s_rad);
+    return tiles;
+}
+
+/// Return true when every sample pair in tile_a x tile_b provably has chord bound < 2.9 * r.
+bool span_tile_pair_all_close(
+    const SpanReachCtx& ctx,
+    int ti_a,
+    int tj_a,
+    int ti_b,
+    int tj_b
+) {
+    const int ia0 = ti_a * ctx.tile_sz;
+    const int ia1 = std::min(ctx.nth, ia0 + ctx.tile_sz) - 1;
+    const int ib0 = ti_b * ctx.tile_sz;
+    const int ib1 = std::min(ctx.nth, ib0 + ctx.tile_sz) - 1;
+    const int m0 = std::max(std::abs(ia1 - ib0), std::abs(ia0 - ib1));
+    const int mp = std::max(std::abs(ia1 - ib0 + ctx.nth), std::abs(ia0 - ib1 + ctx.nth));
+    const int mm = std::max(std::abs(ia1 - ib0 - ctx.nth), std::abs(ia0 - ib1 - ctx.nth));
+    const int di_max = std::min({m0, mp, mm});
+
+    const int ja0 = tj_a * ctx.tile_sz;
+    const int ja1 = std::min(ctx.nt + 1, ja0 + ctx.tile_sz) - 1;
+    const int jb0 = tj_b * ctx.tile_sz;
+    const int jb1 = std::min(ctx.nt + 1, jb0 + ctx.tile_sz) - 1;
+    const int dj_max = std::max(std::abs(ja1 - jb0), std::abs(ja0 - jb1));
+    return di_max * ctx.du_step + dj_max * ctx.dt_step < 2.9 * ctx.r * (1.0 - 1e-12);
+}
+
+/// Single-cell spatial hash indexing each SpanTile once by its spine center s_center.
+struct SpanTileHash {
+    std::array<double, 3> lo{}; // Minimum corner of tile spine centers.
+    double cell_h = 1.0; // Spatial cell width >= 2 * max query radius.
+    int hbits = 10; // Log2 of bucket table size.
+    size_t hmask = 1023; // Bucket bitmask (hcap - 1).
+    std::vector<std::uint64_t> keys{}; // Packed cell key per tile.
+    std::vector<std::int32_t> head{}; // First tile index per hash bucket.
+    std::vector<std::int32_t> next{}; // Next tile index per tile.
 
     /// Hash packed 64-bit cell key k into bucket index in [0, hmask].
     size_t slot(std::uint64_t k) const {
         return static_cast<size_t>((k * 11400714819323198485ull) >> (64 - hbits)) & hmask;
     }
 
-    /// Return true when ball around y contains no non-local spine sample closer than tube radius.
-    bool empty(
-        const Carried& c,
-        double major,
-        double r,
-        double rho,
-        double from,
-        double to,
-        double speed,
-        int nth,
-        int nt,
-        const std::array<double, 3>& y,
-        bool beside,
-        size_t self
-    ) const {
-        double limit = rho * rho * (1.0 - 1e-9);
-        if (beside)
-            limit = r * r * (1.0 - 1e-4);
-
-        const std::int64_t cx = spatial_cell_coord(
-            y,
-            lo,
-            rho,
-            0
-        );
-        const std::int64_t cy = spatial_cell_coord(
-            y,
-            lo,
-            rho,
-            1
-        );
-        const std::int64_t cz = spatial_cell_coord(
-            y,
-            lo,
-            rho,
-            2
-        );
-        for (std::int64_t x = cx - 1; x <= cx + 1; ++x) {
-            for (std::int64_t yy = cy - 1; yy <= cy + 1; ++yy) {
-                for (std::int64_t z = cz - 1; z <= cz + 1; ++z) {
-                    if (x < 0 || yy < 0 || z < 0)
-                        continue;
-                    const std::uint64_t want = pack_spatial_cell_key(x, yy, z);
-                    for (std::int32_t idx = head[slot(want)];
-                         idx >= 0;
-                         idx = next[static_cast<size_t>(idx)]) {
-                        const size_t uidx = static_cast<size_t>(idx);
-                        if (cell_key[uidx] != want)
-                            continue;
-                        const std::array<double, 3> d = s[uidx] - y;
-                        if (dot(d, d) < limit) {
-                            const bool conflict =
-                                beside ||
-                                !span_samples_close(
-                                    c,
-                                    s,
-                                    major,
-                                    r,
-                                    from,
-                                    to,
-                                    speed,
-                                    nth,
-                                    nt,
-                                    self,
-                                    uidx
-                                );
-                            if (conflict)
-                                return false;
-                        }
-                    }
-                }
-            }
+    /// Insert each tile's center s_center into exactly one hash cell of width h_in.
+    void build(
+        const std::vector<SpanTile>& tiles,
+        const std::array<double, 3>& global_lo,
+        double h_in
+    ) {
+        lo = global_lo;
+        cell_h = std::max(1e-9, h_in);
+        const size_t n = tiles.size();
+        size_t hcap = 1024;
+        hbits = 10;
+        while (hcap < n * 2) {
+            hcap <<= 1;
+            ++hbits;
         }
-
-        return true;
+        hmask = hcap - 1;
+        keys.resize(n);
+        head.assign(hcap, -1);
+        next.assign(n, -1);
+        for (size_t tid = 0; tid < n; ++tid) {
+            const std::array<double, 3>& sc = tiles[tid].s_center;
+            const std::uint64_t ck = pack_spatial_cell_key(
+                spatial_cell_coord(sc, lo, cell_h, 0),
+                spatial_cell_coord(sc, lo, cell_h, 1),
+                spatial_cell_coord(sc, lo, cell_h, 2)
+            );
+            keys[tid] = ck;
+            const size_t sl = slot(ck);
+            next[tid] = head[sl];
+            head[sl] = static_cast<std::int32_t>(tid);
+        }
     }
 };
 
-/// Build spatial hash over (nth x (nt + 1)) spine grid and verify global tube clearance.
+/// Return true when oriented disc-slabs of (ta, us) and tb are separated by more than max_reach.
+bool span_disc_slabs_separated(
+    const SpanTile& ta,
+    size_t us,
+    const SpanTile& tb,
+    double max_reach
+) {
+    const std::array<double, 3> dc = ta.p_center[us] - tb.s_center;
+    const double d2 = dot(dc, dc);
+    const double r_sum = ta.p_rad[us] + tb.s_rad + max_reach;
+    if (d2 > r_sum * r_sum)
+        return true;
+    if (!(d2 > 1e-30))
+        return false;
+
+    const double dist_c = std::sqrt(d2);
+    const std::array<double, 3> u = dc * (1.0 / dist_c);
+    const double ca = std::abs(dot(ta.n_ref, u));
+    const double cb = std::abs(dot(tb.n_ref, u));
+    const double sa = std::sqrt(std::max(0.0, 1.0 - ca * ca));
+    const double sb = std::sqrt(std::max(0.0, 1.0 - cb * cb));
+    const double proj_ext =
+        ta.ph_half[us] * ca + tb.sh_half * cb + ta.pt_rad[us] * sa + tb.st_rad * sb;
+    return dist_c - proj_ext > max_reach;
+}
+
+/// Indexed spine point candidate collected from surviving tiles near tile_a's probe box.
+struct SpanSpineCand {
+    int ik = 0; // Circle index i in [0, nth).
+    int jk = 0; // Roll index j in [0, nt].
+    std::array<double, 3> s{}; // 3D spine point S(u_ik, t_jk).
+};
+
+/// Gather spine samples from cand_tiles lying inside pad-expanded probe box of (tile_a, side).
+void gather_tile_spine_candidates(
+    const SpanReachCtx& ctx,
+    const SpanTile& tile_a,
+    const std::vector<int>& cand_tiles,
+    int side,
+    std::vector<SpanSpineCand>& cands
+) {
+    const size_t us = static_cast<size_t>(side);
+    const double pad = ctx.rho * (1.0 + 1e-6);
+    const std::array<double, 3> q_lo{
+        tile_a.p_lo[us][0] - pad,
+        tile_a.p_lo[us][1] - pad,
+        tile_a.p_lo[us][2] - pad,
+    };
+    const std::array<double, 3> q_hi{
+        tile_a.p_hi[us][0] + pad,
+        tile_a.p_hi[us][1] + pad,
+        tile_a.p_hi[us][2] + pad,
+    };
+    for (int tid_b : cand_tiles) {
+        const int ib0 = (tid_b / ctx.ntj) * ctx.tile_sz;
+        const int ib1 = std::min(ctx.nth, ib0 + ctx.tile_sz);
+        const int jb0 = (tid_b % ctx.ntj) * ctx.tile_sz;
+        const int jb1 = std::min(ctx.nt + 1, jb0 + ctx.tile_sz);
+        for (int jb = jb0; jb < jb1; ++jb) {
+            const SpanRowKin& rb = ctx.rows[static_cast<size_t>(jb)];
+            for (int ib = ib0; ib < ib1; ++ib) {
+                const size_t uib = static_cast<size_t>(ib);
+                const std::array<double, 3> sb = rb.spine_at(ctx.cs[uib], ctx.sn[uib]);
+                if (sb[0] >= q_lo[0] && sb[0] <= q_hi[0] &&
+                    sb[1] >= q_lo[1] && sb[1] <= q_hi[1] &&
+                    sb[2] >= q_lo[2] && sb[2] <= q_hi[2])
+                    cands.push_back({ib, jb, sb});
+            }
+        }
+    }
+}
+
+/// Verify all emitted probes at sample (ia, ja) against collected spine candidates cands.
+void check_probes_against_spine_cands(
+    const SpanReachCtx& ctx,
+    const std::array<double, 3>& sa,
+    const std::array<std::array<double, 3>, 17>& side_probes,
+    int count,
+    bool beside,
+    int ia,
+    int ja,
+    const std::vector<SpanSpineCand>& cands
+) {
+    double limit = ctx.rho * ctx.rho * (1.0 - 1e-9);
+    if (beside)
+        limit = ctx.r * ctx.r * (1.0 - 1e-4);
+    for (int pk = 0; pk < count; ++pk) {
+        const std::array<double, 3>& y = side_probes[static_cast<size_t>(pk)];
+        for (const SpanSpineCand& cand : cands) {
+            const std::array<double, 3> d = cand.s - y;
+            if (dot(d, d) < limit) {
+                const bool ok =
+                    !beside &&
+                    span_samples_close_ij(
+                        ctx.c,
+                        sa,
+                        ctx.major,
+                        ctx.r,
+                        ctx.from,
+                        ctx.to,
+                        ctx.speed,
+                        ctx.nth,
+                        ctx.nt,
+                        ia,
+                        ja,
+                        cand.ik,
+                        cand.jk
+                    );
+                require(ok, THROUGH);
+            }
+        }
+    }
+}
+
+/// Verify all active probes of (tile_a, side) against surviving candidate tiles cand_tiles.
+void verify_span_tile_candidates(
+    const SpanReachCtx& ctx,
+    const SpanTile& tile_a,
+    const std::vector<int>& cand_tiles,
+    int ti_a,
+    int tj_a,
+    int side,
+    std::vector<SpanSpineCand>& cands
+) {
+    cands.clear();
+    gather_tile_spine_candidates(
+        ctx,
+        tile_a,
+        cand_tiles,
+        side,
+        cands
+    );
+    if (cands.empty())
+        return;
+
+    const size_t us = static_cast<size_t>(side);
+    const int ia0 = ti_a * ctx.tile_sz;
+    const int ia1 = std::min(ctx.nth, ia0 + ctx.tile_sz);
+    const int ja0 = tj_a * ctx.tile_sz;
+    const int ja1 = std::min(ctx.nt + 1, ja0 + ctx.tile_sz);
+    std::array<std::array<std::array<double, 3>, 17>, 2> probes{};
+    std::array<int, 2> n_probes{0, 0};
+    const std::array<bool, 2> check_notch{!ctx.cuts.empty(), !ctx.cuts.empty()};
+    for (int ja = ja0; ja < ja1; ++ja) {
+        for (int ia = ia0; ia < ia1; ++ia) {
+            std::array<double, 3> sa{};
+            std::array<double, 3> n_unused{};
+            bool beside = false;
+            collect_span_sample_probes_fast(
+                ctx,
+                ia,
+                ja,
+                tile_a.any_beside,
+                check_notch,
+                sa,
+                n_unused,
+                beside,
+                probes,
+                n_probes
+            );
+            check_probes_against_spine_cands(
+                ctx,
+                sa,
+                probes[us],
+                n_probes[us],
+                beside,
+                ia,
+                ja,
+                cands
+            );
+        }
+    }
+}
+
+/// Append non-pruned tiles stored in cell ck of thash to cand_tiles.
+void append_cell_tile_candidates(
+    const SpanReachCtx& ctx,
+    const SpanTileHash& thash,
+    const std::vector<SpanTile>& tiles,
+    const SpanTile& ta,
+    std::uint64_t ck,
+    int ti_a,
+    int tj_a,
+    size_t us,
+    double max_reach,
+    std::vector<int>& cand_tiles
+) {
+    for (std::int32_t tid_b = thash.head[thash.slot(ck)];
+         tid_b >= 0;
+         tid_b = thash.next[static_cast<size_t>(tid_b)]) {
+        const size_t ub = static_cast<size_t>(tid_b);
+        if (thash.keys[ub] != ck)
+            continue;
+        if (!ta.any_beside &&
+            span_tile_pair_all_close(
+                ctx,
+                ti_a,
+                tj_a,
+                tid_b / ctx.ntj,
+                tid_b % ctx.ntj
+            ))
+            continue;
+        if (!span_disc_slabs_separated(
+                ta,
+                us,
+                tiles[ub],
+                max_reach
+            ))
+            cand_tiles.push_back(tid_b);
+    }
+}
+
+/// Collect non-pruned candidate tile indices overlapping (tile_a, side) from thash.
+void query_span_tile_candidates(
+    const SpanReachCtx& ctx,
+    const SpanTileHash& thash,
+    const std::vector<SpanTile>& tiles,
+    const SpanTile& ta,
+    int ti_a,
+    int tj_a,
+    int side,
+    std::vector<int>& cand_tiles
+) {
+    const size_t us = static_cast<size_t>(side);
+    const double max_reach = ctx.rho * (1.0 + 1e-11);
+    const double rq = ta.p_rad[us] + ctx.max_s_rad + max_reach;
+    cand_tiles.clear();
+    const std::array<double, 3> q0{
+        ta.p_center[us][0] - rq,
+        ta.p_center[us][1] - rq,
+        ta.p_center[us][2] - rq,
+    };
+    const std::array<double, 3> q1{
+        ta.p_center[us][0] + rq,
+        ta.p_center[us][1] + rq,
+        ta.p_center[us][2] + rq,
+    };
+    const std::int64_t x0 =
+        std::max<std::int64_t>(0, spatial_cell_coord(q0, thash.lo, thash.cell_h, 0));
+    const std::int64_t x1 = spatial_cell_coord(q1, thash.lo, thash.cell_h, 0);
+    const std::int64_t y0 =
+        std::max<std::int64_t>(0, spatial_cell_coord(q0, thash.lo, thash.cell_h, 1));
+    const std::int64_t y1 = spatial_cell_coord(q1, thash.lo, thash.cell_h, 1);
+    const std::int64_t z0 =
+        std::max<std::int64_t>(0, spatial_cell_coord(q0, thash.lo, thash.cell_h, 2));
+    const std::int64_t z1 = spatial_cell_coord(q1, thash.lo, thash.cell_h, 2);
+    for (std::int64_t x = x0; x <= x1; ++x) {
+        for (std::int64_t y = y0; y <= y1; ++y) {
+            for (std::int64_t z = z0; z <= z1; ++z)
+                append_cell_tile_candidates(
+                    ctx,
+                    thash,
+                    tiles,
+                    ta,
+                    pack_spatial_cell_key(x, y, z),
+                    ti_a,
+                    tj_a,
+                    us,
+                    max_reach,
+                    cand_tiles
+                );
+        }
+    }
+}
+
+/// Query and verify all active tile sides against spatial hash thash.
+void verify_all_hashed_span_tiles(
+    const SpanReachCtx& ctx,
+    const std::vector<SpanTile>& tiles,
+    const SpanTileHash& thash
+) {
+    std::vector<int> cand_tiles;
+    std::vector<SpanSpineCand> cands;
+    for (size_t tid_a = 0; tid_a < tiles.size(); ++tid_a) {
+        const SpanTile& ta = tiles[tid_a];
+        const int ti_a = static_cast<int>(tid_a) / ctx.ntj;
+        const int tj_a = static_cast<int>(tid_a) % ctx.ntj;
+        for (int side = 0; side < 2; ++side) {
+            if (!ta.has_probes[static_cast<size_t>(side)])
+                continue;
+            query_span_tile_candidates(
+                ctx,
+                thash,
+                tiles,
+                ta,
+                ti_a,
+                tj_a,
+                side,
+                cand_tiles
+            );
+            if (!cand_tiles.empty())
+                verify_span_tile_candidates(
+                    ctx,
+                    ta,
+                    cand_tiles,
+                    ti_a,
+                    tj_a,
+                    side,
+                    cands
+                );
+        }
+    }
+}
+
+/// Build tile-pruned spatial index over (nth x (nt + 1)) spine grid and verify tube clearance.
 void verify_span_spatial_reach(
     const Carried& c,
     const std::vector<Notch>& cuts,
@@ -4482,178 +5441,50 @@ void verify_span_spatial_reach(
     int nth,
     int nt
 ) {
-    const size_t stride = static_cast<size_t>(nt + 1);
-    const size_t total = static_cast<size_t>(nth) * stride;
-    SpanSpatialHash grid;
-    grid.s.resize(total);
-    grid.n.resize(total);
-    grid.out.resize(total);
-
-    const std::array<double, 3> wa = c.a.axis * c.a.rate;
-    const std::array<double, 3> wb = c.b.axis * c.b.rate;
-    std::vector<double> cs(static_cast<size_t>(nth));
-    std::vector<double> sn(static_cast<size_t>(nth));
+    constexpr int TILE_SZ = 4;
+    SpanReachCtx ctx{
+        c,
+        cuts,
+        feet,
+        reach,
+        std::vector<double>(reach.size()),
+        build_span_row_kinematics(
+            c,
+            from,
+            to,
+            nt
+        ),
+        std::vector<double>(static_cast<size_t>(nth)),
+        std::vector<double>(static_cast<size_t>(nth)),
+        first,
+        major,
+        r,
+        rho,
+        from,
+        to,
+        speed,
+        2.0 * PI * major / nth,
+        speed * (to - from) / nt,
+        0.0,
+        nth,
+        nt,
+        TILE_SZ,
+        (nth + TILE_SZ - 1) / TILE_SZ,
+        nt / TILE_SZ + 1,
+    };
     for (int i = 0; i < nth; ++i) {
         const size_t ui = static_cast<size_t>(i);
-        cs[ui] = std::cos(2.0 * PI * i / nth);
-        sn[ui] = std::sin(2.0 * PI * i / nth);
+        ctx.cs[ui] = std::cos(2.0 * PI * i / nth);
+        ctx.sn[ui] = std::sin(2.0 * PI * i / nth);
     }
+    for (size_t fi = 0; fi < reach.size(); ++fi)
+        ctx.reach_sq[fi] = reach[fi] * reach[fi];
 
-    for (int j = 0; j <= nt; ++j) {
-        const double t = from + (to - from) * j / nt;
-        const std::array<std::array<double, 3>, 3> ma = rotation(c.a.axis, c.a.rate * t);
-        const std::array<std::array<double, 3>, 3> mb = rotation(c.b.axis, c.b.rate * t);
-        const std::array<std::array<double, 3>, 3> mba = mul(mb, ma);
-        for (int i = 0; i < nth; ++i) {
-            const size_t ui = static_cast<size_t>(i);
-            const std::array<double, 3> e = c.x * cs[ui] + c.y * sn[ui];
-            const std::array<double, 3> de = c.y * cs[ui] - c.x * sn[ui];
-            const std::array<double, 3> q =
-                c.a.origin + mul(ma, c.center + e * c.radius - c.a.origin);
-            const std::array<double, 3> sv = c.b.origin + mul(mb, q - c.b.origin);
-            const std::array<double, 3> d1 = mul(mba, de) * c.radius;
-            const std::array<double, 3> d2 =
-                cross(wb, sv - c.b.origin) + mul(mb, cross(wa, q - c.a.origin));
-            const size_t k = ui * stride + static_cast<size_t>(j);
-            grid.s[k] = sv;
-            const std::array<double, 3> nn = cross(d1, d2);
-            grid.n[k] = nn * (1.0 / norm(nn));
-            if (j == 0 || j == nt) {
-                double end_sign = 1.0;
-                if (j == 0)
-                    end_sign = -1.0;
-                grid.out[k] = cross(grid.n[k], d1) * (end_sign / norm(d1));
-            }
-            for (int a = 0; a < 3; ++a)
-                grid.lo[static_cast<size_t>(a)] = std::min(grid.lo[static_cast<size_t>(a)], sv[a]);
-        }
-    }
-
-    size_t hcap = 1024;
-    grid.hbits = 10;
-    while (hcap < total * 2) {
-        hcap <<= 1;
-        ++grid.hbits;
-    }
-    grid.hmask = hcap - 1;
-    grid.cell_key.resize(total);
-    grid.head.assign(hcap, -1);
-    grid.next.assign(total, -1);
-    for (size_t k = 0; k < total; ++k) {
-        const std::uint64_t ck = pack_spatial_cell_key(
-            spatial_cell_coord(
-                grid.s[k],
-                grid.lo,
-                rho,
-                0
-            ),
-            spatial_cell_coord(
-                grid.s[k],
-                grid.lo,
-                rho,
-                1
-            ),
-            spatial_cell_coord(
-                grid.s[k],
-                grid.lo,
-                rho,
-                2
-            )
-        );
-        grid.cell_key[k] = ck;
-        const size_t sl = grid.slot(ck);
-        grid.next[k] = grid.head[sl];
-        grid.head[sl] = static_cast<std::int32_t>(k);
-    }
-
-    for (size_t k = 0; k < total; ++k) {
-        const int j = static_cast<int>(k % stride);
-        int e = 1;
-        if (j == 0)
-            e = 0;
-        const double theta = 2.0 * PI * static_cast<double>(k / stride) / nth;
-        const double t = from + (to - from) * j / nt;
-        const bool beside = span_point_near_notch(feet, reach, grid.s[k]);
-        double probe_rad = rho;
-        if (beside)
-            probe_rad = r;
-
-        if (j != 0 && j != nt) {
-            for (int side = 0; side < 2; ++side) {
-                double sgn = -1.0;
-                if (side == 0)
-                    sgn = 1.0;
-                const std::array<double, 3> normal = grid.n[k] * sgn;
-                const bool ok =
-                    span_point_removed(
-                        cuts,
-                        first,
-                        side,
-                        theta,
-                        t
-                    ) ||
-                    grid.empty(
-                        c,
-                        major,
-                        r,
-                        rho,
-                        from,
-                        to,
-                        speed,
-                        nth,
-                        nt,
-                        grid.s[k] + normal * probe_rad,
-                        beside,
-                        k
-                    );
-                require(ok, THROUGH);
-            }
-            continue;
-        }
-
-        double low = -1.0;
-        double high = 4.0;
-        const double w_theta = wind_angle_from(theta, first);
-        for (const Notch& notch : cuts) {
-            if (notch.end == e && (w_theta - notch.ua) * (w_theta - notch.uw) < 0.0) {
-                const double x =
-                    (w_theta - notch.ua) / (notch.uw - notch.ua) *
-                    static_cast<double>(notch.lift.size() - 1);
-                const size_t i = std::min(static_cast<size_t>(x), notch.lift.size() - 2);
-                const double lift =
-                    notch.lift[i] +
-                    (notch.lift[i + 1] - notch.lift[i]) * (x - static_cast<double>(i));
-                if (notch.side == 0)
-                    low = lift + 0.03;
-                else
-                    high = lift - 0.03;
-            }
-        }
-
-        for (int w = 0; w <= 16; ++w) {
-            const double ang = PI * w / 16.0;
-            if (ang > low && ang < high) {
-                const std::array<double, 3> cap_pt =
-                    grid.s[k] +
-                    (grid.n[k] * std::cos(ang) + grid.out[k] * std::sin(ang)) * probe_rad;
-                const bool ok = grid.empty(
-                    c,
-                    major,
-                    r,
-                    rho,
-                    from,
-                    to,
-                    speed,
-                    nth,
-                    nt,
-                    cap_pt,
-                    beside,
-                    k
-                );
-                require(ok, THROUGH);
-            }
-        }
-    }
+    std::array<double, 3> global_lo{1e300, 1e300, 1e300};
+    const std::vector<SpanTile> tiles = build_span_tiles(ctx, global_lo);
+    SpanTileHash thash;
+    thash.build(tiles, global_lo, 2.0 * (ctx.max_s_rad + rho * (1.0 + 1e-9)));
+    verify_all_hashed_span_tiles(ctx, tiles, thash);
 }
 
 /// Insert split angle u_val into sorted grid un, snapping non-boundary nodes closer than 1e-3.
@@ -4735,6 +5566,56 @@ void init_span_parameter_grid(
     }
 }
 
+/// Compute per-interval u subdivision factors so notched sub-strips match longitudinal v density.
+bool compute_notched_u_multipliers(
+    const std::vector<Notch>& cuts,
+    const std::vector<double>& side_un,
+    int side,
+    int quarters,
+    double first,
+    int nv0,
+    std::vector<int>& mult
+) {
+    const int na0 = static_cast<int>(side_un.size()) - 1;
+    std::vector<int> starts0;
+    for (int a = 0; a <= na0; ++a) {
+        if (std::abs(std::remainder(side_un[static_cast<size_t>(a)] - first, 2.0 * PI / quarters)) <
+            1e-12)
+            starts0.push_back(a);
+    }
+    mult.assign(static_cast<size_t>(na0), 1);
+    bool any_sub = false;
+    for (const Notch& notch : cuts) {
+        if (notch.side != side)
+            continue;
+        for (int q = 0; q < quarters; ++q) {
+            const int st = starts0[static_cast<size_t>(q)];
+            const int ed = starts0[static_cast<size_t>(q + 1)];
+            if (notch.a[0][0] <= side_un[static_cast<size_t>(st)] ||
+                notch.a[0][0] >= side_un[static_cast<size_t>(ed)])
+                continue;
+            const int g = static_cast<int>(
+                std::find(side_un.begin(), side_un.end(), notch.a[0][0]) - side_un.begin()
+            );
+            const std::array<std::pair<int, int>, 2> ranges = {
+                std::pair<int, int>{st, g},
+                std::pair<int, int>{g, ed},
+            };
+            for (const std::pair<int, int>& rng : ranges) {
+                const int span_len = rng.second - rng.first;
+                if (span_len > 0 && span_len < nv0) {
+                    const int m = (nv0 + span_len - 1) / span_len;
+                    for (int a = rng.first; a < rng.second; ++a) {
+                        mult[static_cast<size_t>(a)] = std::max(mult[static_cast<size_t>(a)], m);
+                        any_sub = true;
+                    }
+                }
+            }
+        }
+    }
+    return any_sub;
+}
+
 /// Densify narrow notched sub-strips along u so u-span count matches longitudinal v-span count.
 void subdivide_notched_strip_u(
     const Carried& c,
@@ -4748,45 +5629,16 @@ void subdivide_notched_strip_u(
 ) {
     const int na0 = static_cast<int>(side_un.size()) - 1;
     const int nv0 = static_cast<int>(side_tn.size()) - 1;
-    std::vector<int> starts0;
-    for (int a = 0; a <= na0; ++a) {
-        if (std::abs(std::remainder(side_un[static_cast<size_t>(a)] - first, 2.0 * PI / quarters)) <
-            1e-12)
-            starts0.push_back(a);
-    }
-
-    std::vector<int> mult(static_cast<size_t>(na0), 1);
-    bool any_sub = false;
-    for (const Notch& notch : cuts) {
-        if (notch.side != side)
-            continue;
-        for (int q = 0; q < quarters; ++q) {
-            const int st = starts0[static_cast<size_t>(q)];
-            const int ed = starts0[static_cast<size_t>(q + 1)];
-            if (notch.a[0][0] > side_un[static_cast<size_t>(st)] &&
-                notch.a[0][0] < side_un[static_cast<size_t>(ed)]) {
-                const int g = static_cast<int>(
-                    std::find(side_un.begin(), side_un.end(), notch.a[0][0]) - side_un.begin()
-                );
-                const std::array<std::pair<int, int>, 2> ranges = {
-                    std::pair<int, int>{st, g},
-                    std::pair<int, int>{g, ed},
-                };
-                for (const std::pair<int, int>& rng : ranges) {
-                    const int span_len = rng.second - rng.first;
-                    if (span_len > 0 && span_len < nv0) {
-                        const int m = (nv0 + span_len - 1) / span_len;
-                        for (int a = rng.first; a < rng.second; ++a) {
-                            mult[static_cast<size_t>(a)] =
-                                std::max(mult[static_cast<size_t>(a)], m);
-                            any_sub = true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (!any_sub)
+    std::vector<int> mult;
+    if (!compute_notched_u_multipliers(
+            cuts,
+            side_un,
+            side,
+            quarters,
+            first,
+            nv0,
+            mult
+        ))
         return;
 
     std::vector<double> un2;
@@ -4804,7 +5656,7 @@ void subdivide_notched_strip_u(
             const double us = side_un[ua] + (side_un[ua + 1] - side_un[ua]) * s / mult[ua];
             un2.push_back(us);
             for (int bq = 0; bq <= nv0; ++bq)
-                frames2.push_back(c.frame(us, side_tn[static_cast<size_t>(bq)]));
+                frames2.push_back(c.frame(us, side_tn[static_cast<size_t>(bq)], 2));
         }
     }
     un2.push_back(side_un[static_cast<size_t>(na0)]);
@@ -7691,11 +8543,11 @@ struct CrossedWarpParams {
         double jab[2][2] = nullptr
     ) const {
         if (jab == nullptr)
-            return c->normal_velocity(th, c->motion(t, 1), z0);
+            return c->normal_velocity(th, c->motion_at(t, 1), z0);
 
         return c->normal_velocity(
             th,
-            c->motion(t, 2),
+            c->motion_at(t, 2),
             z0,
             jab
         );
@@ -8133,7 +8985,11 @@ struct CrossedBuilder {
     /// Compute signed distance from point p to the torus surface at pose ps.
     double d_pose(const std::array<double, 3>& p, const CrossedPose& ps) const {
         const std::array<double, 3> v = p - ps.c;
-        return std::hypot(std::hypot(dot(v, ps.x), dot(v, ps.y)) - major, dot(v, ps.z)) - r;
+        const double vx = dot(v, ps.x);
+        const double vy = dot(v, ps.y);
+        const double vz = dot(v, ps.z);
+        const double dr = std::sqrt(vx * vx + vy * vy) - major;
+        return std::sqrt(dr * dr + vz * vz) - r;
     }
 
     /// Minimize d_pose(p, make_pose(t)) over [ta, tb] by 28 steps of ternary search.
@@ -8250,6 +9106,149 @@ struct CrossedBuilder {
         return best;
     }
 
+    /// Return true if ternary search of d_pose over [ta, tb] stays >= thresh (with Lipschitz stop).
+    bool collar_stays_above(
+        const std::array<double, 3>& p,
+        double ta,
+        double tb,
+        double t_self,
+        int collar_dir,
+        double speed_p,
+        double thresh
+    ) const {
+        for (int it = 0; it < 28; ++it) {
+            if (collar_dir < 0 && ta >= t_self - 1e-4)
+                return true;
+            if (collar_dir > 0 && tb <= t_self + 1e-4)
+                return true;
+            const double w = tb - ta;
+            const double m1 = ta + w / 3.0;
+            const double m2 = tb - w / 3.0;
+            const double d1 = d_pose(p, pose_at(m1));
+            const double d2 = d_pose(p, pose_at(m2));
+            if (std::min(d1, d2) - speed_p * (w / 3.0) >= thresh)
+                return true;
+            if (d1 < d2) {
+                if (d1 < thresh && (collar_dir == 0 || (collar_dir < 0 && m2 < t_self - 1e-4) ||
+                    (collar_dir > 0 && ta > t_self + 1e-4)))
+                    return false;
+                tb = m2;
+            } else {
+                if (d2 < thresh && (collar_dir == 0 || (collar_dir < 0 && tb < t_self - 1e-4) ||
+                    (collar_dir > 0 && m1 > t_self + 1e-4)))
+                    return false;
+                ta = m1;
+            }
+        }
+        const double tr = 0.5 * (ta + tb);
+        if (collar_dir < 0 && !(tr < t_self - 1e-4))
+            return true;
+        if (collar_dir > 0 && !(tr > t_self + 1e-4))
+            return true;
+        return d_pose(p, pose_at(tr)) >= thresh;
+    }
+
+    /// Scan sampled poses outside exclude_dt with Lipschitz skipping against thresh + step.
+    bool scan_distant_poses_fast(
+        const std::array<double, 3>& p,
+        double t_self,
+        double exclude_dt,
+        double speed_p,
+        double thresh,
+        int& hint_k,
+        int& bk_out,
+        double& best_out
+    ) const {
+        const int n = static_cast<int>(poses.size()) - 1;
+        const double step = speed_p * (to - from) / n + 1e-12;
+        if (hint_k >= 0 && hint_k <= n) {
+            const CrossedPose& ph = poses[static_cast<size_t>(hint_k)];
+            if (std::abs(ph.t - t_self) >= exclude_dt && d_pose(p, ph) < thresh - step)
+                return false;
+        }
+        const double upper = thresh + step + 1e-9;
+        best_out = 1e300;
+        bk_out = -1;
+        for (int k = 0; k <= n; ++k) {
+            const CrossedPose& pk = poses[static_cast<size_t>(k)];
+            const double d = d_pose(p, pk);
+            if (d > upper) {
+                const double clear = std::min((d - upper) / step, static_cast<double>(n));
+                k += std::max(0, static_cast<int>(clear) - 1);
+                continue;
+            }
+            if (std::abs(pk.t - t_self) >= exclude_dt) {
+                if (d < thresh - step) {
+                    hint_k = k;
+                    return false;
+                }
+                if (d < best_out) {
+                    best_out = d;
+                    bk_out = k;
+                }
+            }
+        }
+        return true;
+    }
+
+    /// Fast exact boolean test equivalent to min_other_d(p, t_self, tw, exclude_dt) >= thresh.
+    bool survives_other_poses(
+        const std::array<double, 3>& p,
+        double t_self,
+        double exclude_dt,
+        double thresh,
+        int& hint_k
+    ) const {
+        const double dt = (to - from) / static_cast<double>(poses.size() - 1);
+        const double speed_p = compute_distance_speed(p);
+        int bk = -1;
+        double best = 1e300;
+        if (!scan_distant_poses_fast(
+                p,
+                t_self,
+                exclude_dt,
+                speed_p,
+                thresh,
+                hint_k,
+                bk,
+                best
+            ))
+            return false;
+        if (bk >= 0) {
+            hint_k = bk;
+            const double tb = poses[static_cast<size_t>(bk)].t;
+            if (!collar_stays_above(
+                    p,
+                    std::max(from, tb - dt),
+                    std::min(to, tb + dt),
+                    t_self,
+                    0,
+                    speed_p,
+                    thresh
+                ))
+                return false;
+        }
+        if (t_self - 1e-4 > from && !collar_stays_above(
+                p,
+                std::max(from, t_self - exclude_dt * 1.2),
+                t_self - 2e-5,
+                t_self,
+                -1,
+                speed_p,
+                thresh
+            ))
+            return false;
+        return !(t_self + 1e-4 < to) || collar_stays_above(
+            p,
+            t_self + 2e-5,
+            std::min(to, t_self + exclude_dt * 1.2),
+            t_self,
+            1,
+            speed_p,
+            thresh
+        );
+    }
+
     /// Evaluate normal-plane velocity (a, b) = (er . S_t, zt . S_t) and optional 2x2 Jacobian.
     std::pair<double, double> eval_ab(
         double th,
@@ -8257,11 +9256,11 @@ struct CrossedBuilder {
         double jab[2][2] = nullptr
     ) const {
         if (jab == nullptr)
-            return c.normal_velocity(th, c.motion(t, 1), z0);
+            return c.normal_velocity(th, c.motion_at(t, 1), z0);
 
         return c.normal_velocity(
             th,
-            c.motion(t, 2),
+            c.motion_at(t, 2),
             z0,
             jab
         );
@@ -9627,6 +10626,27 @@ struct CrossedBuilder {
         edges.push_back(std::move(e));
     }
 
+    /// Fast boolean survival test on rim (side, th, te) updating witness pose index hint_k.
+    bool rim_survives_fast(
+        int side,
+        double th,
+        double te,
+        int& hint_k
+    ) const {
+        double sigma = -r;
+        if (side == 0)
+            sigma = r;
+        const Fold fold{c, sigma, te, 1.0};
+        const std::array<double, 3> p = fold.offset(th, te);
+        return survives_other_poses(
+            p,
+            te,
+            0.015,
+            -1e-7,
+            hint_k
+        );
+    }
+
     /// Scan one rim circle (e_idx, side) for transition events and emit surviving Rim arcs.
     void scan_cap_rim_side(
         int e_idx,
@@ -9638,22 +10658,21 @@ struct CrossedBuilder {
         if (side == 0)
             sigma = r;
         const int m_steps = 1440;
-        double tau0 = 0.0;
-        bool prev = rim_survives_at(
+        int hint_k = -1;
+        bool prev = rim_survives_fast(
             side,
             0.0,
             te,
-            tau0
+            hint_k
         );
         std::vector<int> ev_indices;
         for (int i = 1; i <= m_steps; ++i) {
             const double th = 2.0 * PI * i / m_steps;
-            double tau_c = 0.0;
-            const bool cur = rim_survives_at(
+            const bool cur = rim_survives_fast(
                 side,
                 th,
                 te,
-                tau_c
+                hint_k
             );
             if (cur != prev) {
                 const CrossedRimEvent rev = detect_rim_event(
@@ -10619,6 +11638,72 @@ struct CrossedBuilder {
         );
     }
 
+    /// Fast boolean survival test on side sheet (fold, th, t) updating witness pose index hint_k.
+    bool lens_survives_fast(
+        const Fold& fold,
+        double th,
+        double t,
+        int& hint_k
+    ) const {
+        if (in_bridge_oval(th, t) >= 0)
+            return true;
+        const std::array<double, 3> p = fold.offset(th, t);
+        return survives_other_poses(
+            p,
+            t,
+            0.015,
+            -1e-7,
+            hint_k
+        );
+    }
+
+    /// Bisect a lens survival transition in [lo, hi] and trace an uncovered non-local closed lens.
+    void bisect_and_trace_lens_seed(
+        int side,
+        const Fold& fold,
+        double lo,
+        double hi,
+        double t,
+        bool p_s,
+        bool c_s,
+        int& hint_k
+    ) {
+        for (int it = 0; it < 28; ++it) {
+            const double mid = 0.5 * (lo + hi);
+            if (lens_survives_fast(
+                    fold,
+                    mid,
+                    t,
+                    hint_k
+                ) == p_s)
+                lo = mid;
+            else
+                hi = mid;
+        }
+        const double th_z = 0.5 * (lo + hi);
+        if (in_bridge_oval(lo, t) >= 0 || in_bridge_oval(hi, t) >= 0 ||
+            in_bridge_oval(th_z, t) >= 0 || near_traced_side_uv(side, th_z, t))
+            return;
+        double probe_th = hi + 1e-4;
+        if (c_s)
+            probe_th = lo - 1e-4;
+        double tw = t;
+        lens_survives_at(
+            side,
+            probe_th,
+            t,
+            tw
+        );
+        if (std::abs(tw - t) >= 0.12)
+            trace_closed_lens_from_seed(
+                side,
+                fold,
+                th_z,
+                t,
+                tw
+            );
+    }
+
     /// Scan both offset side sheets for isolated closed self-intersection lenses between two SWs.
     void discover_closed_lenses() {
         for (int side = 0; side < 2; ++side) {
@@ -10628,65 +11713,34 @@ struct CrossedBuilder {
             const Fold fold{c, sigma, to, -1.0};
             const int nt_s = 120;
             const int nu_s = 180;
+            int hint_k = -1;
             for (int jt = 1; jt < nt_s; ++jt) {
                 const double t = from + (to - from) * jt / nt_s;
-                double tw0 = 0.0;
-                bool p_s = lens_survives_at(
-                    side,
+                bool p_s = lens_survives_fast(
+                    fold,
                     0.0,
                     t,
-                    tw0
+                    hint_k
                 );
                 for (int iu = 1; iu <= nu_s; ++iu) {
                     const double th = 2.0 * PI * iu / nu_s;
-                    double tw1 = 0.0;
-                    const bool c_s = lens_survives_at(
-                        side,
+                    const bool c_s = lens_survives_fast(
+                        fold,
                         th,
                         t,
-                        tw1
+                        hint_k
                     );
-                    if (c_s != p_s) {
-                        double lo = 2.0 * PI * (iu - 1) / nu_s;
-                        double hi = th;
-                        double tw = t;
-                        for (int it = 0; it < 28; ++it) {
-                            const double mid = 0.5 * (lo + hi);
-                            if (lens_survives_at(
-                                    side,
-                                    mid,
-                                    t,
-                                    tw
-                                ) == p_s)
-                                lo = mid;
-                            else
-                                hi = mid;
-                        }
-                        const double th_z = 0.5 * (lo + hi);
-                        const bool in_br =
-                            in_bridge_oval(lo, t) >= 0 ||
-                            in_bridge_oval(hi, t) >= 0 ||
-                            in_bridge_oval(th_z, t) >= 0;
-                        if (!in_br && !near_traced_side_uv(side, th_z, t)) {
-                            double probe_th = hi + 1e-4;
-                            if (c_s)
-                                probe_th = lo - 1e-4;
-                            lens_survives_at(
-                                side,
-                                probe_th,
-                                t,
-                                tw
-                            );
-                            if (std::abs(tw - t) >= 0.12)
-                                trace_closed_lens_from_seed(
-                                    side,
-                                    fold,
-                                    th_z,
-                                    t,
-                                    tw
-                                );
-                        }
-                    }
+                    if (c_s != p_s)
+                        bisect_and_trace_lens_seed(
+                            side,
+                            fold,
+                            2.0 * PI * (iu - 1) / nu_s,
+                            th,
+                            t,
+                            p_s,
+                            c_s,
+                            hint_k
+                        );
                     p_s = c_s;
                 }
             }
@@ -12694,6 +13748,7 @@ struct CrossedBuilder {
                 tn.push_back(t_lo + (t_hi - t_lo) * j / nt0);
         }
 
+        std::map<std::array<double, 2>, Carried::Frame> frame_cache;
         std::vector<Carried::Frame> frames;
         for (int round = 0;; ++round) {
             require(
@@ -12702,13 +13757,19 @@ struct CrossedBuilder {
             );
             const int na = static_cast<int>(un.size()) - 1;
             const int nv = static_cast<int>(tn.size()) - 1;
-            frames.assign(static_cast<size_t>(na + 1) * static_cast<size_t>(nv + 1), {});
-            for (int a = 0; a <= na; ++a) {
-                for (int bq = 0; bq <= nv; ++bq) {
+            frames.resize(static_cast<size_t>(na + 1) * static_cast<size_t>(nv + 1));
+            for (int bq = 0; bq <= nv; ++bq) {
+                const double tb = tn[static_cast<size_t>(bq)];
+                for (int a = 0; a <= na; ++a) {
                     const size_t idx =
                         static_cast<size_t>(a) * static_cast<size_t>(nv + 1) +
                         static_cast<size_t>(bq);
-                    frames[idx] = c.frame(un[static_cast<size_t>(a)], tn[static_cast<size_t>(bq)]);
+                    frames[idx] = cached_order2_frame(
+                        c,
+                        un[static_cast<size_t>(a)],
+                        tb,
+                        frame_cache
+                    );
                     require(frames[idx].area > 1e-8, "side patch hit umbilic pole");
                 }
             }
@@ -13078,6 +14139,7 @@ struct CrossedBuilder {
                 vn.push_back(s_lo + (s_hi - s_lo) * j / 4);
         }
 
+        std::map<std::array<double, 2>, std::array<std::array<std::array<double, 3>, 3>, 3>> cache;
         std::vector<std::array<std::array<std::array<double, 3>, 3>, 3>> grid;
         for (int round = 0;; ++round) {
             require(
@@ -13086,18 +14148,31 @@ struct CrossedBuilder {
             );
             const int na = static_cast<int>(un.size()) - 1;
             const int nv = static_cast<int>(vn.size()) - 1;
-            grid.assign(static_cast<size_t>(na + 1) * static_cast<size_t>(nv + 1), {});
+            grid.resize(static_cast<size_t>(na + 1) * static_cast<size_t>(nv + 1));
             for (int a = 0; a <= na; ++a) {
                 for (int bq = 0; bq <= nv; ++bq) {
                     const size_t idx =
                         static_cast<size_t>(a) * static_cast<size_t>(nv + 1) +
                         static_cast<size_t>(bq);
-                    eval_bridge_jet9(
-                        chart,
+                    const std::array<double, 2> key{
                         un[static_cast<size_t>(a)],
                         vn[static_cast<size_t>(bq)],
-                        grid[idx]
-                    );
+                    };
+                    std::map<
+                        std::array<double, 2>,
+                        std::array<std::array<std::array<double, 3>, 3>, 3>
+                    >::iterator it = cache.find(key);
+                    if (it == cache.end()) {
+                        std::array<std::array<std::array<double, 3>, 3>, 3> j9{};
+                        eval_bridge_jet9(
+                            chart,
+                            key[0],
+                            key[1],
+                            j9
+                        );
+                        it = cache.emplace(key, j9).first;
+                    }
+                    grid[idx] = it->second;
                 }
             }
 
@@ -13348,6 +14423,7 @@ struct CrossedBuilder {
                 vn.push_back(s_lo + (s_hi - s_lo) * j / nv0);
         }
 
+        std::map<std::array<double, 2>, std::array<std::array<std::array<double, 3>, 3>, 3>> cache;
         std::vector<std::array<std::array<std::array<double, 3>, 3>, 3>> grid;
         for (int round = 0;; ++round) {
             require(
@@ -13356,19 +14432,32 @@ struct CrossedBuilder {
             );
             const int na = static_cast<int>(un.size()) - 1;
             const int nv = static_cast<int>(vn.size()) - 1;
-            grid.assign(static_cast<size_t>(na + 1) * static_cast<size_t>(nv + 1), {});
+            grid.resize(static_cast<size_t>(na + 1) * static_cast<size_t>(nv + 1));
             for (int a = 0; a <= na; ++a) {
                 for (int bq = 0; bq <= nv; ++bq) {
                     const size_t idx =
                         static_cast<size_t>(a) * static_cast<size_t>(nv + 1) +
                         static_cast<size_t>(bq);
-                    eval_polar_umbilic_jet9(
-                        uz,
-                        tz,
+                    const std::array<double, 2> key{
                         un[static_cast<size_t>(a)],
                         vn[static_cast<size_t>(bq)],
-                        grid[idx]
-                    );
+                    };
+                    std::map<
+                        std::array<double, 2>,
+                        std::array<std::array<std::array<double, 3>, 3>, 3>
+                    >::iterator it = cache.find(key);
+                    if (it == cache.end()) {
+                        std::array<std::array<std::array<double, 3>, 3>, 3> j9{};
+                        eval_polar_umbilic_jet9(
+                            uz,
+                            tz,
+                            key[0],
+                            key[1],
+                            j9
+                        );
+                        it = cache.emplace(key, j9).first;
+                    }
+                    grid[idx] = it->second;
                 }
             }
 
@@ -15100,25 +16189,39 @@ struct CrossedBuilder {
                 vn_w.push_back(dom_v0 + (dom_v1 - dom_v0) * j / nv_w0);
         }
 
+        std::map<std::array<double, 2>, std::array<std::array<std::array<double, 3>, 3>, 3>> cache;
         std::vector<std::array<std::array<std::array<double, 3>, 3>, 3>> wgrid;
         for (int round = 0;; ++round) {
             if (round >= 12 || un_w.size() > 128 || vn_w.size() > 128)
                 return false;
             const int na = static_cast<int>(un_w.size()) - 1;
             const int nb = static_cast<int>(vn_w.size()) - 1;
-            wgrid.assign(static_cast<size_t>(na + 1) * static_cast<size_t>(nb + 1), {});
+            wgrid.resize(static_cast<size_t>(na + 1) * static_cast<size_t>(nb + 1));
             for (int a = 0; a <= na; ++a) {
                 for (int bq = 0; bq <= nb; ++bq) {
                     const size_t idx =
                         static_cast<size_t>(a) * static_cast<size_t>(nb + 1) +
                         static_cast<size_t>(bq);
-                    if (!wp.eval_warp_jet9(
-                            fold_w,
-                            un_w[static_cast<size_t>(a)],
-                            vn_w[static_cast<size_t>(bq)],
-                            wgrid[idx]
-                        ))
-                        return false;
+                    const std::array<double, 2> key{
+                        un_w[static_cast<size_t>(a)],
+                        vn_w[static_cast<size_t>(bq)],
+                    };
+                    std::map<
+                        std::array<double, 2>,
+                        std::array<std::array<std::array<double, 3>, 3>, 3>
+                    >::iterator it = cache.find(key);
+                    if (it == cache.end()) {
+                        std::array<std::array<std::array<double, 3>, 3>, 3> j9{};
+                        if (!wp.eval_warp_jet9(
+                                fold_w,
+                                key[0],
+                                key[1],
+                                j9
+                            ))
+                            return false;
+                        it = cache.emplace(key, j9).first;
+                    }
+                    wgrid[idx] = it->second;
                 }
             }
 
@@ -16321,7 +17424,7 @@ struct CrossedBuilder {
         }
     }
 
-    /// Evaluate 3x3 Hermite jet tensor on sheared side envelope env at (al, be).
+    /// Fill higher mixed partials ([2][1], [1][2], [2][2]) of sheared 3x3 Hermite jet tensor out.
     static void eval_sheared_jet9(
         const Fold& fold,
         const CrossedEnvPair& env,
@@ -16331,20 +17434,23 @@ struct CrossedBuilder {
         double b1,
         double al,
         double be,
-        std::array<std::array<std::array<double, 3>, 3>, 3>& out
+        std::array<std::array<std::array<double, 3>, 3>, 3>& out,
+        bool base_ready = false
     ) {
-        eval_sheared_jet2(
-            fold,
-            env,
-            al,
-            be,
-            out[0][0],
-            out[1][0],
-            out[0][1],
-            out[2][0],
-            out[1][1],
-            out[0][2]
-        );
+        if (!base_ready) {
+            eval_sheared_jet2(
+                fold,
+                env,
+                al,
+                be,
+                out[0][0],
+                out[1][0],
+                out[0][1],
+                out[2][0],
+                out[1][1],
+                out[0][2]
+            );
+        }
         const double ea = std::min(1e-5, 0.1 * (a1 - a0));
         const double eb = std::min(1e-5, 0.1 * (b1 - b0));
         const double eb2 = std::min(2e-4, 0.1 * (b1 - b0));
@@ -17069,7 +18175,8 @@ struct CrossedBuilder {
                     b1,
                     an[static_cast<size_t>(a)],
                     bn[static_cast<size_t>(bq)],
-                    grid[idx]
+                    grid[idx],
+                    true
                 );
             }
         }
@@ -18102,6 +19209,192 @@ void detect_nonlocal_roll_overlap(
     }
 }
 
+/// Return true when c has an interior spine umbilic (er . S_t == 0, zt . S_t == 0) in (from, to).
+bool has_interior_umbilic(
+    const Carried& c,
+    double major,
+    double from,
+    double to
+) {
+    const std::array<double, 3> z0 = cross(c.x, c.y);
+    const double v_scale =
+        std::max(1e-6, major * (std::abs(c.a.rate) + std::abs(c.b.rate)) / 1.7);
+    const double margin = std::min(0.05, 0.05 * (to - from));
+    for (int jt = 1; jt < 32; ++jt) {
+        const double t0 = from + (to - from) * jt / 32;
+        const Carried::Motion& m0 = c.motion_at(t0, 1);
+        for (int it = 0; it < 48; ++it) {
+            const double th0 = 2.0 * PI * it / 48;
+            const std::pair<double, double> ab0 = c.normal_velocity(th0, m0, z0);
+            if (std::hypot(ab0.first, ab0.second) > 0.16 * v_scale)
+                continue;
+
+            double th = th0;
+            double t = t0;
+            double jab[2][2] = {};
+            for (int k = 0; k < 18; ++k) {
+                const std::pair<double, double> f =
+                    c.normal_velocity(
+                        th,
+                        c.motion_at(t, 2),
+                        z0,
+                        jab
+                    );
+                if (std::hypot(f.first, f.second) < 1e-12) {
+                    if (t > from + margin && t < to - margin)
+                        return true;
+                    break;
+                }
+                const double det = jab[0][0] * jab[1][1] - jab[0][1] * jab[1][0];
+                if (!(std::abs(det) > 1e-10))
+                    break;
+                const double dth = -(f.first * jab[1][1] - jab[0][1] * f.second) / det;
+                const double dt = -(jab[0][0] * f.second - jab[1][0] * f.first) / det;
+                if (std::hypot(dth, dt) > 0.25)
+                    break;
+                th += dth;
+                t += dt;
+            }
+        }
+    }
+    return false;
+}
+
+}
+
+/// Try single-span Carried torus builder and fall back to spliced builder on THROUGH failure.
+BRep tumble_span_or_spliced(
+    const Carried& c,
+    double major,
+    double r,
+    double from,
+    double to,
+    double tolerance
+) {
+    try {
+        return tumble_span(
+            c,
+            major,
+            r,
+            from,
+            to,
+            tolerance
+        );
+    } catch (const std::runtime_error& err) {
+        if (std::string(err.what()).rfind(THROUGH, 0) == 0)
+            return tumble_spliced(
+                c,
+                major,
+                r,
+                from,
+                to,
+                tolerance
+            );
+        throw;
+    }
+}
+
+/// Try spliced or single-span Carried torus builders when no interior umbilic handled motion.
+BRep tumble_non_umbilic(
+    const Carried& c,
+    double major,
+    double r,
+    double from,
+    double to,
+    double tolerance
+) {
+    bool overlap = false;
+    bool strict_overlap = false;
+    detect_nonlocal_roll_overlap(
+        c,
+        r,
+        from,
+        to,
+        overlap,
+        strict_overlap
+    );
+    if (strict_overlap)
+        return tumble_spliced(
+            c,
+            major,
+            r,
+            from,
+            to,
+            tolerance
+        );
+    if (overlap) {
+        try {
+            return tumble_spliced(
+                c,
+                major,
+                r,
+                from,
+                to,
+                tolerance
+            );
+        } catch (const std::runtime_error&) {
+        }
+    }
+    return tumble_span_or_spliced(
+        c,
+        major,
+        r,
+        from,
+        to,
+        tolerance
+    );
+}
+
+/// Dispatch Carried torus motion across umbilic-crossed, spliced, and single-span builders.
+BRep tumble_dispatch(
+    const Carried& c,
+    double major,
+    double r,
+    double from,
+    double to,
+    double tolerance
+) {
+    if (has_interior_umbilic(
+            c,
+            major,
+            from,
+            to
+        )) {
+        try {
+            return tumble_crossed(
+                c,
+                major,
+                r,
+                from,
+                to,
+                tolerance
+            );
+        } catch (const std::runtime_error&) {
+        }
+    }
+    try {
+        return tumble_non_umbilic(
+            c,
+            major,
+            r,
+            from,
+            to,
+            tolerance
+        );
+    } catch (const std::runtime_error& first_err) {
+        try {
+            return tumble_crossed(
+                c,
+                major,
+                r,
+                from,
+                to,
+                tolerance
+            );
+        } catch (const std::runtime_error&) {
+            throw first_err;
+        }
+    }
 }
 
 /// Sweep a whole ring torus under two simultaneous rotations across roll interval [from, to].
@@ -18118,8 +19411,7 @@ BRep tumble(
     double tolerance
 ) {
     require(
-        solid.face_count() == 1 &&
-            solid.is_solid() &&
+        solid.face_count() == 1 && solid.is_solid() &&
             solid.m_surfaces[solid.m_faces[0].surface_index].kind() == Surface::Kind::Torus,
         "not built: brep_sweep::tumble sweeps a whole ring torus only"
     );
@@ -18142,75 +19434,14 @@ BRep tumble(
         {v3(origin_a), v3(axis_a.normalized()), rate_a},
         {v3(origin_b), v3(axis_b.normalized()), rate_b},
     };
-
-    try {
-        bool overlap = false;
-        bool strict_overlap = false;
-        detect_nonlocal_roll_overlap(
-            c,
-            r,
-            from,
-            to,
-            overlap,
-            strict_overlap
-        );
-        if (strict_overlap)
-            return tumble_spliced(
-                c,
-                major,
-                r,
-                from,
-                to,
-                tolerance
-            );
-        if (overlap) {
-            try {
-                return tumble_spliced(
-                    c,
-                    major,
-                    r,
-                    from,
-                    to,
-                    tolerance
-                );
-            } catch (const std::runtime_error&) {
-            }
-        }
-        try {
-            return tumble_span(
-                c,
-                major,
-                r,
-                from,
-                to,
-                tolerance
-            );
-        } catch (const std::runtime_error& err) {
-            if (std::string(err.what()).rfind(THROUGH, 0) == 0)
-                return tumble_spliced(
-                    c,
-                    major,
-                    r,
-                    from,
-                    to,
-                    tolerance
-                );
-            throw;
-        }
-    } catch (const std::runtime_error& first_err) {
-        try {
-            return tumble_crossed(
-                c,
-                major,
-                r,
-                from,
-                to,
-                tolerance
-            );
-        } catch (const std::runtime_error&) {
-            throw first_err;
-        }
-    }
+    return tumble_dispatch(
+        c,
+        major,
+        r,
+        from,
+        to,
+        tolerance
+    );
 }
 
 }

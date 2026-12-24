@@ -40,6 +40,42 @@ double largest(const std::array<double, 3>& f) {
     return std::max({std::abs(f[0]), std::abs(f[1]), std::abs(f[2])});
 }
 
+/// Compute one damped 2D Newton step on a NURBS surface jet, false when converged or singular.
+bool step_refined_foot(
+    const xyz& q,
+    const std::array<xyz, 6>& d,
+    double& du,
+    double& dv
+) {
+
+    const xyz r = q - d[0];
+    const double gu = d[3].dot(r);
+    const double gv = d[1].dot(r);
+
+    if (std::abs(gu) < 1e-14 && std::abs(gv) < 1e-14)
+        return false;
+
+    double huu = d[3].dot(d[3]) - r.dot(d[5]);
+    double huv = d[3].dot(d[1]) - r.dot(d[4]);
+    double hvv = d[1].dot(d[1]) - r.dot(d[2]);
+    double det = huu * hvv - huv * huv;
+
+    if (det <= 1e-20) {
+        huu = d[3].dot(d[3]);
+        huv = d[3].dot(d[1]);
+        hvv = d[1].dot(d[1]);
+        det = huu * hvv - huv * huv;
+
+        if (det <= 1e-30)
+            return false;
+    }
+
+    du = (hvv * gu - huv * gv) / det;
+    dv = (huu * gv - huv * gu) / det;
+
+    return true;
+}
+
 /// Return the parameters of the foot of a point on a freeform surface, stepped on by Newton.
 std::pair<double, double> refined_foot(
     const Surface& surface,
@@ -47,50 +83,37 @@ std::pair<double, double> refined_foot(
     const std::pair<double, double>& start
 ) {
 
+    const NurbsSurface& ns = surface.nurbs();
     const std::pair<double, double> u_range = surface.domain(0);
-    const double u0 = u_range.first;
-    const double u1 = u_range.second;
     const std::pair<double, double> v_range = surface.domain(1);
-    const double v0 = v_range.first;
-    const double v1 = v_range.second;
-    double u = start.first;
-    double v = start.second;
+    const xyz q{x[0], x[1], x[2]};
+    double u = std::clamp(start.first, u_range.first, u_range.second);
+    double v = std::clamp(start.second, v_range.first, v_range.second);
+    std::array<xyz, 6> d{};
 
     for (int k = 0; k < 8; ++k) {
-        const std::vector<Vector> D = surface.evaluate(u, v, 2);
-        const Vector r = x - Point(D[0][0], D[0][1], D[0][2]);
-        const Vector& Sv = D[1];
-        const Vector& Svv = D[2];
-        const Vector& Su = D[3];
-        const Vector& Suv = D[4];
-        const Vector& Suu = D[5];
-        const double gu = Su.dot(r);
-        const double gv = Sv.dot(r);
+        double du = 0.0;
+        double dv = 0.0;
 
-        if (std::abs(gu) < 1e-14 && std::abs(gv) < 1e-14)
+        if (!ns.jet(
+            u,
+            v,
+            2,
+            d
+        ) ||
+            !step_refined_foot(
+                q,
+                d,
+                du,
+                dv
+            ))
             break;
 
-        double huu = Su.dot(Su) - r.dot(Suu);
-        double huv = Su.dot(Sv) - r.dot(Suv);
-        double hvv = Sv.dot(Sv) - r.dot(Svv);
-        double det = huu * hvv - huv * huv;
+        const double un = std::clamp(u + du, u_range.first, u_range.second);
+        const double vn = std::clamp(v + dv, v_range.first, v_range.second);
 
-        if (det <= 1e-20) {
-            huu = Su.dot(Su);
-            huv = Su.dot(Sv);
-            hvv = Sv.dot(Sv);
-            det = huu * hvv - huv * huv;
-
-            if (det <= 1e-30)
-                break;
-        }
-
-        const double du = (hvv * gu - huv * gv) / det;
-        const double dv = (huu * gv - huv * gu) / det;
-        const double un = std::clamp(u + du, u0, u1);
-        const double vn = std::clamp(v + dv, v0, v1);
-
-        if (std::abs(un - u) < 1e-15 * (u1 - u0) && std::abs(vn - v) < 1e-15 * (v1 - v0))
+        if (std::abs(un - u) < 1e-15 * (u_range.second - u_range.first) &&
+            std::abs(vn - v) < 1e-15 * (v_range.second - v_range.first))
             break;
 
         u = un;
@@ -100,20 +123,97 @@ std::pair<double, double> refined_foot(
     return {u, v};
 }
 
-/// Return the distance of a point off face i along the normal out of the solid, and that normal.
-double off(
+/// Check whether a warm-started NURBS foot is orthogonal and interior within max_reach.
+bool warm_nurbs_foot_valid(
+    const Surface& surface,
+    const Point& x,
+    const std::pair<double, double>& uv,
+    double max_reach,
+    Point& foot_out,
+    Vector& normal_out
+) {
+
+    const std::pair<double, double> u_dom = surface.domain(0);
+    const std::pair<double, double> v_dom = surface.domain(1);
+    const double eps_u = 1e-11 * (u_dom.second - u_dom.first);
+    const double eps_v = 1e-11 * (v_dom.second - v_dom.first);
+
+    if (uv.first <= u_dom.first + eps_u || uv.first >= u_dom.second - eps_u ||
+        uv.second <= v_dom.first + eps_v || uv.second >= v_dom.second - eps_v)
+        return false;
+
+    std::array<xyz, 6> d{};
+
+    if (!surface.nurbs().jet(
+        uv.first,
+        uv.second,
+        1,
+        d
+    ))
+        return false;
+
+    foot_out = Point(d[0][0], d[0][1], d[0][2]);
+
+    if (foot_out.distance(x) > max_reach)
+        return false;
+
+    const xyz r = xyz{x[0], x[1], x[2]} - d[0];
+
+    if (std::abs(d[2].dot(r)) > 1e-11 * (1.0 + d[2].length()) ||
+        std::abs(d[1].dot(r)) > 1e-11 * (1.0 + d[1].length()))
+        return false;
+
+    const xyz cr = d[2].cross(d[1]);
+    const double len = cr.length();
+
+    if (!(len > 1e-12))
+        return false;
+
+    normal_out = Vector(cr[0] / len, cr[1] / len, cr[2] / len);
+
+    return true;
+}
+
+/// Return the distance of a point off face i, using a warm-started NURBS foot hint when valid.
+double off_hinted(
     const brep_edge_frame::Spine& s,
     int i,
     const Point& x,
     const Point& e,
+    double max_reach,
+    std::pair<double, double>& uv_hint,
+    bool& has_hint,
     Vector& n
 ) {
 
     const Surface& surface = s.surface[i];
+
+    if (surface.kind() == Surface::Kind::Nurbs && has_hint) {
+        const std::pair<double, double> cand = refined_foot(surface, x, uv_hint);
+        Point foot_pt;
+        Vector unit_n;
+
+        if (warm_nurbs_foot_valid(
+            surface,
+            x,
+            cand,
+            max_reach,
+            foot_pt,
+            unit_n
+        )) {
+            uv_hint = cand;
+            n = unit_n * s.out[i];
+            return (x - foot_pt).dot(n);
+        }
+    }
+
     std::pair<double, double> uv = brep_edge_frame::foot(surface, x);
 
-    if (surface.kind() == Surface::Kind::Nurbs)
+    if (surface.kind() == Surface::Kind::Nurbs) {
         uv = refined_foot(surface, x, uv);
+        uv_hint = uv;
+        has_hint = true;
+    }
 
     if (surface.kind() == Surface::Kind::Cylinder) {
         const Vector z = surface.z();
@@ -128,6 +228,30 @@ double off(
     n = surface.normal_at(uv.first, uv.second) * s.out[i];
 
     return (x - surface.point_at(uv.first, uv.second)).dot(n);
+}
+
+/// Return the distance of a point off face i along the normal out of the solid, and that normal.
+double off(
+    const brep_edge_frame::Spine& s,
+    int i,
+    const Point& x,
+    const Point& e,
+    Vector& n
+) {
+
+    std::pair<double, double> uv{0.0, 0.0};
+    bool has_hint = false;
+
+    return off_hinted(
+        s,
+        i,
+        x,
+        e,
+        0.0,
+        uv,
+        has_hint,
+        n
+    );
 }
 
 /// Newton step of a ball's centre held to two faces and to the plane square to a direction.
@@ -205,6 +329,44 @@ std::array<double, 3> ball_gaps(
     return {f0, f1, (c - from).dot(direction)};
 }
 
+/// Evaluate the ball centre's signed face offsets and section-plane residual with UV hints.
+std::array<double, 3> ball_residual_hinted(
+    const brep_edge_frame::Spine& s,
+    const brep_edge_frame::Station& st,
+    const Point& c,
+    double side,
+    double reach,
+    std::array<std::pair<double, double>, 2>& uv_hint,
+    std::array<bool, 2>& has_hint,
+    std::array<Vector, 2>& n
+) {
+
+    const double f0 = off_hinted(
+        s,
+        0,
+        c,
+        st.e,
+        reach,
+        uv_hint[0],
+        has_hint[0],
+        n[0]
+    ) -
+        side;
+    const double f1 = off_hinted(
+        s,
+        1,
+        c,
+        st.e,
+        reach,
+        uv_hint[1],
+        has_hint[1],
+        n[1]
+    ) -
+        side;
+
+    return {f0, f1, (c - st.e).dot(st.t)};
+}
+
 /// Return the section of the rolling ball at a parameter of the edge.
 brep_blend::Cross ball(
     const brep_edge_frame::Spine& s,
@@ -219,19 +381,23 @@ brep_blend::Cross ball(
         return {st.e, st.e, st.e, st.e, std::sqrt(0.5 * std::max(0.0, 1.0 + st.n[0].dot(st.n[1])))};
 
     const double side = radius * sign_of(!convex);
+    const double reach = 2.5 * radius + 1e-6;
     Point c = tangent_centre(st.e, st.n, side);
     std::array<Vector, 2> n = st.n;
+    std::array<std::pair<double, double>, 2> uv_hint{{{0.0, 0.0}, {0.0, 0.0}}};
+    std::array<bool, 2> has_hint{false, false};
     double worst = UNSET;
 
     for (int k = 0; k < 60 && worst > 1e-14 * radius; ++k) {
-        const std::array<double, 3> f = ball_gaps(
+        const std::array<double, 3> f = ball_residual_hinted(
             s,
+            st,
             c,
-            st.e,
-            st.t,
             side,
-            n[0],
-            n[1]
+            reach,
+            uv_hint,
+            has_hint,
+            n
         );
         worst = largest(f);
 

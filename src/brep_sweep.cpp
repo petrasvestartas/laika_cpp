@@ -1265,13 +1265,58 @@ Vector widest_normal(const std::vector<Point>& net) {
 
     Vector n(0, 0, 0);
 
-    for (const Point& p : net)
-        for (const Point& q : net) {
-            const Vector candidate = (p - net[0]).cross(q - net[0]);
+    if (net.size() < 3)
+        return n;
 
-            if (candidate.magnitude() > n.magnitude())
-                n = candidate;
+    double best = 0.0;
+
+    if (net.size() <= 64) {
+        for (const Point& p : net)
+            for (const Point& q : net) {
+                const Vector candidate = (p - net[0]).cross(q - net[0]);
+                const double sq = candidate.dot(candidate);
+
+                if (sq > best) {
+                    best = sq;
+                    n = candidate;
+                }
+            }
+
+        return n;
+    }
+
+    Vector far_vec(0, 0, 0);
+    double far_sq = 0.0;
+
+    for (const Point& p : net) {
+        const Vector d = p - net[0];
+        const double sq = d.dot(d);
+
+        if (sq > far_sq) {
+            far_sq = sq;
+            far_vec = d;
         }
+    }
+
+    for (size_t i = 0; i < net.size(); ++i) {
+        const Vector c0 = far_vec.cross(net[i] - net[0]);
+        const double sq0 = c0.dot(c0);
+
+        if (sq0 > best) {
+            best = sq0;
+            n = c0;
+        }
+
+        if (i + 1 < net.size()) {
+            const Vector c1 = (net[i] - net[0]).cross(net[i + 1] - net[0]);
+            const double sq1 = c1.dot(c1);
+
+            if (sq1 > best) {
+                best = sq1;
+                n = c1;
+            }
+        }
+    }
 
     return n;
 }
@@ -2098,9 +2143,13 @@ struct FreeformSweep {
             for (const NurbsCurve& c : loop) {
                 std::vector<Point> net;
                 const NurbsSurface s = swept_surface(c, spine, net);
-                const Vector n = widest_normal(net);
-                const bool flat = !c.is_closed() && n.magnitude() > tolerance * tolerance &&
-                    in_plane(net, n.normalized(), 1e-9);
+                bool flat = false;
+
+                if (!c.is_closed()) {
+                    const Vector n = widest_normal(net);
+                    flat = n.magnitude() > tolerance * tolerance &&
+                        in_plane(net, n.normalized(), 1e-9);
+                }
 
                 if (flat)
                     sheets.push_back(flat_patch(s, tolerance));

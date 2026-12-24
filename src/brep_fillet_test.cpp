@@ -758,3 +758,37 @@ MINI_TEST("BRep Fillet", "Closed Tangent Loop On Sloped Sphere") {
     MINI_CHECK(rounded.is_solid());
     MINI_CHECK(std::abs(rounded.volume_exact(1e-7) - 199664.87595429) < 1e-3);
 }
+
+/// A freeform periodic spline boss rim rounded across parameterized radii.
+MINI_TEST("BRep Fillet", "Freeform Spline Rim Parameterized Radii") {
+    const Curve loop(NurbsCurve::create(
+        true,
+        3,
+        {
+            Point(-10, -5, 0),
+            Point(0, -7, 0),
+            Point(10, -5, 0),
+            Point(12, 4, 0),
+            Point(4, 7, 0),
+            Point(0, 3, 0),
+            Point(-4, 7, 0),
+            Point(-12, 4, 0)
+        }
+    ));
+    const BRep boss = brep_sweep::extrude(brep_sweep::face({loop}), Vector(0, 0, 6));
+    double prev_volume = boss.volume_exact(1e-8);
+    const std::array<double, 2> radii{0.5, 1.0};
+
+    for (double radius : radii) {
+        const std::vector<brep_fillet::Edge> rim = at_height(boss, 6.0, radius);
+        const BRep rounded = brep_fillet::fillet(boss, rim);
+        const double vol = rounded.volume_exact(1e-8);
+
+        MINI_CHECK(brep_check::check(rounded).valid());
+        MINI_CHECK(rounded.is_solid());
+        MINI_CHECK(vol < prev_volume);
+        prev_volume = vol;
+    }
+
+    MINI_CHECK(std::abs(prev_volume - 1280.739036) < 1e-3);
+}

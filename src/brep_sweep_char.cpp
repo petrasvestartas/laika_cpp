@@ -1409,6 +1409,141 @@ Point middle_of(const std::vector<Point>& points, const std::vector<size_t>& pol
     return p;
 }
 
+/// Return the greatest distance from the middle to a corner of a polygon.
+double polygon_span(
+    const std::vector<Point>& points,
+    const std::vector<size_t>& polygon,
+    const Point& middle
+) {
+
+    double span = 0.0;
+
+    for (size_t i : polygon)
+        span = std::max(span, points[i].distance(middle));
+
+    return span;
+}
+
+/// Step a local 2D Newton foot search on a NURBS surface.
+bool step_warm_nurbs_foot(
+    const NurbsSurface& ns,
+    const Point& query,
+    double& u,
+    double& v
+) {
+
+    const std::pair<double, double> u_dom = ns.domain(0);
+    const std::pair<double, double> v_dom = ns.domain(1);
+    u = std::clamp(u, u_dom.first, u_dom.second);
+    v = std::clamp(v, v_dom.first, v_dom.second);
+    const xyz q{query[0], query[1], query[2]};
+    std::array<xyz, 6> d{};
+
+    for (int k = 0; k < 8; ++k) {
+        if (!ns.jet(
+            u,
+            v,
+            2,
+            d
+        ))
+            return false;
+
+        const xyz r = q - d[0];
+        const double gu = d[3].dot(r);
+        const double gv = d[1].dot(r);
+
+        if (std::abs(gu) < 1e-13 && std::abs(gv) < 1e-13)
+            break;
+
+        double huu = d[3].dot(d[3]) - r.dot(d[5]);
+        double huv = d[3].dot(d[1]) - r.dot(d[4]);
+        double hvv = d[1].dot(d[1]) - r.dot(d[2]);
+        double det = huu * hvv - huv * huv;
+
+        if (det <= 1e-20) {
+            huu = d[3].dot(d[3]);
+            huv = d[3].dot(d[1]);
+            hvv = d[1].dot(d[1]);
+            det = huu * hvv - huv * huv;
+
+            if (det <= 1e-30)
+                return false;
+        }
+
+        u = std::clamp(u + (hvv * gu - huv * gv) / det, u_dom.first, u_dom.second);
+        v = std::clamp(v + (huu * gv - huv * gu) / det, v_dom.first, v_dom.second);
+    }
+
+    return true;
+}
+
+/// Return whether (u, v) lies strictly inside the parameter domain of ns.
+bool warm_foot_interior(const NurbsSurface& ns, double u, double v) {
+
+    const std::pair<double, double> u_dom = ns.domain(0);
+    const std::pair<double, double> v_dom = ns.domain(1);
+    const double eps_u = 1e-11 * (u_dom.second - u_dom.first);
+    const double eps_v = 1e-11 * (v_dom.second - v_dom.first);
+
+    return u > u_dom.first + eps_u && u < u_dom.second - eps_u &&
+        v > v_dom.first + eps_v && v < v_dom.second - eps_v;
+}
+
+/// Refine a warm-started foot on a NURBS surface, false where it leaves the local basin.
+bool try_warm_nurbs_foot(
+    const NurbsSurface& ns,
+    const Point& query,
+    double max_dist,
+    std::pair<double, double>& uv,
+    Point& on_out,
+    Vector& normal_out
+) {
+
+    double u = uv.first;
+    double v = uv.second;
+
+    if (!step_warm_nurbs_foot(
+        ns,
+        query,
+        u,
+        v
+    ) || !warm_foot_interior(ns, u, v))
+        return false;
+
+    std::array<xyz, 6> d{};
+
+    if (!ns.jet(
+        u,
+        v,
+        1,
+        d
+    ))
+        return false;
+
+    on_out = Point(d[0][0], d[0][1], d[0][2]);
+
+    if (on_out.distance(query) > max_dist)
+        return false;
+
+    const xyz r = xyz{query[0], query[1], query[2]} - d[0];
+    const double ortho_u = 1e-10 * (1.0 + d[2].length());
+    const double ortho_v = 1e-10 * (1.0 + d[1].length());
+
+    if (std::abs(d[2].dot(r)) > ortho_u || std::abs(d[1].dot(r)) > ortho_v)
+        return false;
+
+    const xyz cr = d[2].cross(d[1]);
+    const double len = cr.length();
+
+    if (!(len > 1e-12))
+        return false;
+
+    uv = {u, v};
+    normal_out = Vector(cr[0] / len, cr[1] / len, cr[2] / len);
+
+    return true;
+}
+
 /// Return the range of the level, or of the normal's cosine to the velocity, over a face's mesh.
 Range lead_of(
     const BRep& b,
@@ -1418,14 +1553,40 @@ Range lead_of(
 ) {
 
     const Surface& s = b.m_surfaces[b.m_faces[f].surface_index];
+    const bool is_nurbs = s.kind() == Surface::Kind::Nurbs;
     const double out = sign_if(b.face_orientation(f) == F);
     const std::pair<std::vector<Point>, std::vector<std::vector<size_t>>> data =
         mesh.to_vertices_and_faces();
     Range range{1.0, -1.0};
+    std::pair<double, double> uv{0.0, 0.0};
+    bool has_uv = false;
 
     for (const std::vector<size_t>& polygon : data.second) {
-        const std::pair<double, double> uv = s.closest_parameters(middle_of(data.first, polygon));
-        const Point on = s.point_at(uv.first, uv.second);
+        const Point mid = middle_of(data.first, polygon);
+        Point on;
+        Vector normal;
+        bool warm_ok = false;
+
+        if (is_nurbs && has_uv) {
+            const double max_d = 2.0 * polygon_span(data.first, polygon, mid) + 1e-6;
+            warm_ok = try_warm_nurbs_foot(
+                s.nurbs(),
+                mid,
+                max_d,
+                uv,
+                on,
+                normal
+            );
+        }
+
+        if (!warm_ok) {
+            uv = s.closest_parameters(mid);
+            on = s.point_at(uv.first, uv.second);
+            has_uv = true;
+
+            if (!field.level)
+                normal = s.normal_at(uv.first, uv.second);
+        }
 
         if (field.level) {
             range.add((*field.level)(on));
@@ -1435,7 +1596,7 @@ Range lead_of(
         const Vector v = field.velocity(on);
 
         if (!(v.magnitude() < 1e-12))
-            range.add(s.normal_at(uv.first, uv.second).dot(v) * out / v.magnitude());
+            range.add(normal.dot(v) * out / v.magnitude());
     }
 
     if (field.level)

@@ -1608,3 +1608,44 @@ MINI_TEST("BRep Sweep", "Torus Tumbled By Two Turns") {
 
     MINI_CHECK(rejected);
 }
+
+/// A thin ring tumbled and two near-orthogonal rings enclosing a toroidal void.
+MINI_TEST("BRep Sweep", "Tumble Thin Tube And Weyl Void Scaling") {
+    const BRep thin = tumbled_ring(
+        3,
+        2,
+        0.015,
+        0.25,
+        Tolerance::PI / 4,
+        0.0,
+        std::sqrt(0.5),
+        75.0 * Tolerance::TO_RADIANS
+    );
+
+    MINI_CHECK(brep_check::check(thin).valid());
+    MINI_CHECK(thin.is_solid());
+    MINI_CHECK(thin.face_count() == 19);
+    MINI_CHECK(std::abs(thin.volume_exact(1e-9) - 0.6963027941) < 1e-6);
+
+    const std::array<double, 2> radii{0.08, 0.16};
+    const std::array<double, 2> volumes{13.51248020, 27.02491502};
+
+    for (size_t i = 0; i < radii.size(); ++i) {
+        const BRep voided = tumbled_ring(
+            2.02,
+            1.0,
+            radii[i],
+            1.01,
+            Tolerance::TO_RADIANS,
+            89.0 * Tolerance::TO_RADIANS,
+            0.0,
+            Tolerance::PI
+        );
+
+        MINI_CHECK(brep_check::check(voided).valid());
+        MINI_CHECK(voided.is_solid());
+        MINI_CHECK(voided.shell_count() == 2);
+        MINI_CHECK(std::abs(voided.volume_exact(1e-9) - volumes[i]) < 1e-5);
+        MINI_CHECK(std::abs(brep_area::area(voided) - 168.90545) < 2e-3);
+    }
+}

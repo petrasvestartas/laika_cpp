@@ -1033,4 +1033,31 @@ MINI_TEST("BRepOffset", "Horn Torus Sharp Polyhedron And Multi-Body Split") {
     MINI_CHECK(std::abs(split.volume_exact() - 6.0 * (49.0 + bulge)) <= 1e-4);
 }
 
+/// An elliptic cylinder shrunk before and past its tightest focal curvature.
+MINI_TEST("BRepOffset", "Inward Elliptic Cylinder Past Focal Curvature") {
+    const BRep source =
+        BRep::create_cylinder(1.0, 10.0).transformed(Xform::scale_xyz(5.0, 3.0, 1.0));
+    const std::array<double, 2> distances{-1.0, -2.5};
+    const std::array<double, 2> min_vols{150.0, 15.0};
+
+    for (size_t i = 0; i < distances.size(); ++i) {
+        const BRep shrunk = source.offset(distances[i], 1e-7);
+
+        MINI_CHECK(shrunk.is_solid());
+        MINI_CHECK(shrunk.solid_count() == 1);
+        MINI_CHECK(brep_check::check(shrunk).valid());
+        MINI_CHECK(shrunk.volume_exact(1e-9) > min_vols[i]);
+        MINI_CHECK(
+            brep_classify::point(shrunk, {0, 0, 5}, 1e-7) == brep_classify::State::Inside
+        );
+    }
+
+    const BRep swallowed = source.offset(-2.5, 1e-7);
+
+    MINI_CHECK(std::abs(swallowed.volume_exact(1e-9) - 15.3133847320) <= 1e-5);
+    MINI_CHECK(
+        brep_classify::point(swallowed, {2.35, 0, 5}, 1e-7) == brep_classify::State::Outside
+    );
+}
+
 }

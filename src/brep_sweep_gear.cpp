@@ -141,9 +141,14 @@ struct Region {
     double stride = 0.0;                                  // Twice maximum per-step corner travel
     double h = 0.0;                                       // Finite-difference time step
     std::vector<std::array<double, 2>> table;             // Pre-sampled polygon corner table
+    std::vector<std::array<double, 4>> poly_boxes;        // AABB {x0, y0, x1, y1} per sample
+    std::vector<std::array<double, 4>> block_boxes;       // AABB per 64-sample block
     std::vector<Arc> arcs;                                // Candidate boundary arcs
     std::vector<std::vector<Piece>> loops;                // Extracted outer and hole boundary loops
     mutable std::vector<double> g;                        // Scratch depth buffer per time sample
+    mutable std::vector<int> sample_mark;                 // Generation stamp per time sample
+    mutable int mark_id = 0;                              // Active query generation id
+    mutable int last_hit = 0;                             // Last sample index achieving > stop
     mutable std::vector<std::array<double, 2>> scratch;   // Scratch polygon corner buffer
 
     /// Evaluates the moved 2D polygon corners at parameter `t`.
@@ -200,44 +205,108 @@ struct Region {
         return depth(scratch.data(), n, p);
     }
 
+    /// Returns Euclidean distance of `p` outside `box` `{x0, y0, x1, y1}`, or `0` inside.
+    static double box_gap(const std::array<double, 4>& box, const std::array<double, 2>& p) {
+        double dx = 0.0;
+        if (p[0] < box[0])
+            dx = box[0] - p[0];
+        else if (p[0] > box[2])
+            dx = p[0] - box[2];
+        double dy = 0.0;
+        if (p[1] < box[1])
+            dy = box[1] - p[1];
+        else if (p[1] > box[3])
+            dy = p[1] - box[3];
+        return std::hypot(dx, dy);
+    }
+
+    /// Evaluates and memoizes polygon depth of `p` at sample `k` for the active query.
+    double sample_depth(int k, const std::array<double, 2>& p) const {
+        const size_t uk = static_cast<size_t>(k);
+        if (sample_mark[uk] != mark_id) {
+            g[uk] = depth(&table[uk * static_cast<size_t>(n)], n, p);
+            sample_mark[uk] = mark_id;
+        }
+        return g[uk];
+    }
+
+    /// Refines golden-section maximum of `depth_at` over `[lo, hi]`, stopping past `stop`.
+    double refine_depth_peak(
+        const std::array<double, 2>& p,
+        double lo,
+        double hi,
+        double stop
+    ) const {
+        constexpr double ratio = 0.6180339887498949;
+        double x1 = hi - ratio * (hi - lo);
+        double x2 = lo + ratio * (hi - lo);
+        double f1 = depth_at(x1, p);
+        double f2 = depth_at(x2, p);
+        for (int i = 0; i < 60 && hi - lo > 1e-14 * (t1 - t0); ++i) {
+            if (f1 > f2) {
+                hi = x2;
+                x2 = x1;
+                f2 = f1;
+                x1 = hi - ratio * (hi - lo);
+                f1 = depth_at(x1, p);
+            } else {
+                lo = x1;
+                x1 = x2;
+                f1 = f2;
+                x2 = lo + ratio * (hi - lo);
+                f2 = depth_at(x2, p);
+            }
+            if (std::max(f1, f2) > stop)
+                return std::max(f1, f2);
+        }
+        return std::max(f1, f2);
+    }
+
     /// Returns the maximum signed polygon depth of `p` over `[t0, t1]`, stopping past `stop`.
     double deepest(const std::array<double, 2>& p, double stop) const {
-        g.resize(samples + 1);
-        double best = -1e300;
-        for (int k = 0; k <= samples; ++k) {
-            g[k] = depth(&table[static_cast<size_t>(k) * n], n, p);
-            if (g[k] > stop)
-                return g[k];
-            best = std::max(best, g[k]);
-        }
-        constexpr double ratio = 0.6180339887498949;
-        for (int k = 0; k <= samples; ++k) {
-            if (g[k] < -stride || (k > 0 && g[k - 1] > g[k]) || (k < samples && g[k + 1] > g[k]))
+        g.resize(static_cast<size_t>(samples + 1));
+        sample_mark.resize(static_cast<size_t>(samples + 1), 0);
+        ++mark_id;
+        double best = sample_depth(last_hit, p);
+        if (best > stop)
+            return best;
+
+        std::vector<int> peaks;
+        const int n_blk = static_cast<int>(block_boxes.size());
+        for (int b = 0; b < n_blk; ++b) {
+            if (stop >= 0.0 && box_gap(block_boxes[static_cast<size_t>(b)], p) > stride)
                 continue;
-            double lo = time(std::max(k - 1, 0));
-            double hi = time(std::min(k + 1, samples));
-            double x1 = hi - ratio * (hi - lo);
-            double x2 = lo + ratio * (hi - lo);
-            double f1 = depth_at(x1, p);
-            double f2 = depth_at(x2, p);
-            for (int i = 0; i < 60 && hi - lo > 1e-14 * (t1 - t0); ++i) {
-                if (f1 > f2) {
-                    hi = x2;
-                    x2 = x1;
-                    f2 = f1;
-                    x1 = hi - ratio * (hi - lo);
-                    f1 = depth_at(x1, p);
-                } else {
-                    lo = x1;
-                    x1 = x2;
-                    f1 = f2;
-                    x2 = lo + ratio * (hi - lo);
-                    f2 = depth_at(x2, p);
+            const int k0 = b * 64;
+            const int k1 = std::min(samples, k0 + 63);
+            for (int k = k0; k <= k1; ++k) {
+                if (stop >= 0.0 && box_gap(poly_boxes[static_cast<size_t>(k)], p) > stride)
+                    continue;
+                const double gk = sample_depth(k, p);
+                if (gk > stop) {
+                    last_hit = k;
+                    return gk;
                 }
-                if (std::max(f1, f2) > stop)
-                    return std::max(f1, f2);
+                best = std::max(best, gk);
+                if (gk >= -stride)
+                    peaks.push_back(k);
             }
-            best = std::max({best, f1, f2});
+        }
+        for (int k : peaks) {
+            const double gk = g[static_cast<size_t>(k)];
+            if ((k > 0 && sample_depth(k - 1, p) > gk) ||
+                (k < samples && sample_depth(k + 1, p) > gk))
+                continue;
+            const double pk = refine_depth_peak(
+                p,
+                time(std::max(k - 1, 0)),
+                time(std::min(k + 1, samples)),
+                stop
+            );
+            if (pk > stop) {
+                last_hit = k;
+                return pk;
+            }
+            best = std::max(best, pk);
         }
         return best;
     }
@@ -306,24 +375,61 @@ struct Region {
         return in;
     }
 
+    /// Return whether the first and last sampled polygon poses share the same edge set.
+    bool end_polygons_match(
+        const std::array<double, 2>* first,
+        const std::array<double, 2>* last
+    ) const {
+        const double tol_s = 1e-9 * scale;
+        for (int i = 0; i < n; ++i) {
+            bool found = false;
+            for (int k = 0; k < n && !found; ++k) {
+                const std::array<double, 2>& a = first[k];
+                const std::array<double, 2>& b = first[(k + 1) % n];
+                const std::array<double, 2>& c = last[i];
+                const std::array<double, 2>& d = last[(i + 1) % n];
+                const bool same = length(sub2(a, c)) < tol_s && length(sub2(b, d)) < tol_s;
+                const bool rev = length(sub2(a, d)) < tol_s && length(sub2(b, c)) < tol_s;
+                found = same || rev;
+            }
+            if (!found)
+                return false;
+        }
+        return true;
+    }
+
     /// Pre-samples the moving polygon table and adds corner-path and end-polygon arcs.
     bool init_table_and_base_arcs() {
         std::vector<std::array<double, 2>> v;
         table.resize(static_cast<size_t>(samples + 1) * n);
+        poly_boxes.resize(static_cast<size_t>(samples + 1));
+        const int n_blk = samples / 64 + 1;
+        block_boxes.assign(static_cast<size_t>(n_blk), {1e300, 1e300, -1e300, -1e300});
         std::array<double, 2> low{1e300, 1e300};
         std::array<double, 2> high{-1e300, -1e300};
         for (int k = 0; k <= samples; ++k) {
             shape(time(k), v);
             need(static_cast<int>(v.size()) == n, "A moving polygon changed its number of corners");
+            std::array<double, 4> pbox{1e300, 1e300, -1e300, -1e300};
             for (int i = 0; i < n; ++i) {
                 table[static_cast<size_t>(k) * n + i] = v[i];
-                low = {std::min(low[0], v[i][0]), std::min(low[1], v[i][1])};
-                high = {std::max(high[0], v[i][0]), std::max(high[1], v[i][1])};
+                pbox[0] = std::min(pbox[0], v[i][0]);
+                pbox[1] = std::min(pbox[1], v[i][1]);
+                pbox[2] = std::max(pbox[2], v[i][0]);
+                pbox[3] = std::max(pbox[3], v[i][1]);
                 if (k > 0) {
                     const std::array<double, 2>& prev = table[static_cast<size_t>(k - 1) * n + i];
                     stride = std::max(stride, length(sub2(v[i], prev)));
                 }
             }
+            poly_boxes[static_cast<size_t>(k)] = pbox;
+            std::array<double, 4>& bbox = block_boxes[static_cast<size_t>(k / 64)];
+            bbox[0] = std::min(bbox[0], pbox[0]);
+            bbox[1] = std::min(bbox[1], pbox[1]);
+            bbox[2] = std::max(bbox[2], pbox[2]);
+            bbox[3] = std::max(bbox[3], pbox[3]);
+            low = {std::min(low[0], pbox[0]), std::min(low[1], pbox[1])};
+            high = {std::max(high[0], pbox[2]), std::max(high[1], pbox[3])};
         }
         scale = length(sub2(high, low));
         stride *= 2.0;
@@ -333,21 +439,7 @@ struct Region {
             arcs.push_back({0, i, {}, {}, t0, t1, false, {}, {}});
         const std::array<double, 2>* first = &table[0];
         const std::array<double, 2>* last = &table[static_cast<size_t>(samples) * n];
-        bool closed = true;
-        for (int i = 0; i < n && closed; ++i) {
-            bool found = false;
-            for (int k = 0; k < n && !found; ++k) {
-                const std::array<double, 2>& a = first[k];
-                const std::array<double, 2>& b = first[(k + 1) % n];
-                const std::array<double, 2>& c = last[i];
-                const std::array<double, 2>& d = last[(i + 1) % n];
-                const double tol_s = 1e-9 * scale;
-                const bool same = length(sub2(a, c)) < tol_s && length(sub2(b, d)) < tol_s;
-                const bool rev = length(sub2(a, d)) < tol_s && length(sub2(b, c)) < tol_s;
-                found = same || rev;
-            }
-            closed = found;
-        }
+        const bool closed = end_polygons_match(first, last);
         if (!closed) {
             for (const std::array<double, 2>* end : {first, last}) {
                 for (int i = 0; i < n; ++i)
@@ -357,20 +449,43 @@ struct Region {
         return closed;
     }
 
+    /// Precomputes envelope contact fractions `all_at[i][k]` across all sides and samples.
+    void sample_all_side_touches(std::vector<std::vector<double>>& all_at) const {
+        all_at.assign(static_cast<size_t>(n), std::vector<double>(samples + 1, -1.0));
+        std::vector<std::array<double, 2>> s;
+        std::vector<std::array<double, 2>> dv;
+        const std::array<double, 3> c{45.0 / 60.0, -9.0 / 60.0, 1.0 / 60.0};
+        for (int k = 0; k <= samples; ++k) {
+            const double tk = time(k);
+            dv.assign(static_cast<size_t>(n), std::array<double, 2>{});
+            for (int m = 1; m <= 3; ++m) {
+                for (double side : {1.0, -1.0}) {
+                    shape(tk + side * m * h, s);
+                    for (int i = 0; i < n; ++i)
+                        dv[i] = add2(dv[i], mul2(s[i], side * c[m - 1] / h));
+                }
+            }
+            const std::array<double, 2>* vk = &table[static_cast<size_t>(k) * n];
+            for (int i = 0; i < n; ++i) {
+                const int j = (i + 1) % n;
+                const std::array<double, 2> e = sub2(vk[j], vk[i]);
+                const std::array<double, 2> de = sub2(dv[j], dv[i]);
+                const double turning = det(e, de);
+                if (std::abs(turning) * (t1 - t0) < 1e-10 * dot(e, e))
+                    continue;
+                const double frac = -det(e, dv[i]) / turning;
+                if (frac >= 0.0 && frac <= 1.0)
+                    all_at[static_cast<size_t>(i)][static_cast<size_t>(k)] = frac;
+            }
+        }
+    }
+
     /// Detects active side-envelope intervals and appends side-envelope arcs.
     void add_side_envelope_arcs(bool closed) {
+        std::vector<std::vector<double>> all_at;
+        sample_all_side_touches(all_at);
         for (int i = 0; i < n; ++i) {
-            std::vector<double> at(samples + 1, -1.0);
-            for (int k = 0; k <= samples; ++k) {
-                std::array<double, 2> p{};
-                if (!touch(
-                    i,
-                    time(k),
-                    at[k],
-                    p
-                ) || at[k] < 0.0 || at[k] > 1.0)
-                    at[k] = -1.0;
-            }
+            const std::vector<double>& at = all_at[static_cast<size_t>(i)];
             for (int k = 0; k <= samples; ++k) {
                 if (at[k] < 0.0 || (k > 0 && at[k - 1] >= 0.0))
                     continue;
@@ -724,6 +839,42 @@ struct Region {
 // Quintic Hermite curve fitting and shell builder
 // ═══════════════════════════════════════════════════════════════════════════
 
+/// Evaluates `f(x)` with memoization across adaptive doubling rounds.
+const Point& eval_cached_1d(
+    const std::function<Point(double)>& f,
+    double x,
+    std::map<double, Point>& cache
+) {
+    const std::map<double, Point>::iterator lb = cache.lower_bound(x - 1e-15);
+    if (lb != cache.end() && std::abs(lb->first - x) <= 1e-15)
+        return lb->second;
+    return cache.emplace_hint(lb, x, f(x))->second;
+}
+
+/// Evaluates and memoizes 5-point central derivatives of `f` at `a + way * u`.
+const std::array<Vector, 2>& eval_cached_derivs_1d(
+    const std::function<Point(double)>& f,
+    double a,
+    double way,
+    double u,
+    double h,
+    const Point& p0,
+    std::map<double, Point>& cache,
+    std::map<double, std::array<Vector, 2>>& deriv_cache
+) {
+    std::map<double, std::array<Vector, 2>>::iterator dit = deriv_cache.find(u);
+    if (dit != deriv_cache.end())
+        return dit->second;
+    const Point a1 = eval_cached_1d(f, a + way * (u - h), cache);
+    const Point b1 = eval_cached_1d(f, a + way * (u + h), cache);
+    const Point a2 = eval_cached_1d(f, a + way * (u - 2.0 * h), cache);
+    const Point b2 = eval_cached_1d(f, a + way * (u + 2.0 * h), cache);
+    const Vector nd1 = ((b1 - a1) * 8.0 - (b2 - a2)) * (1.0 / (12.0 * h));
+    const Vector nd2 =
+        (((b1 - p0) + (a1 - p0)) * 16.0 - ((b2 - p0) + (a2 - p0))) * (1.0 / (12.0 * h * h));
+    return deriv_cache.emplace(u, std::array<Vector, 2>{nd1, nd2}).first->second;
+}
+
 /// Fits a quintic Hermite spline to `f` over `[a, b]` within `tolerance` with fixed endpoints.
 NurbsCurve fitted(
     const std::function<Point(double)>& f,
@@ -738,6 +889,8 @@ NurbsCurve fitted(
     double way = -1.0;
     if (b > a)
         way = 1.0;
+    std::map<double, Point> cache;
+    std::map<double, std::array<Vector, 2>> deriv_cache;
     for (int m = 2; m <= 2048; m *= 2) {
         std::vector<nurbs_hermite::QuinticSpan> spans(m);
         Point kp;
@@ -745,24 +898,27 @@ NurbsCurve fitted(
         Vector d2;
         for (int k = 0; k <= m; ++k) {
             const double u = run * k / m;
-            const Point p0 = f(a + way * u);
-            const Point a1 = f(a + way * (u - h));
-            const Point b1 = f(a + way * (u + h));
-            const Point a2 = f(a + way * (u - 2.0 * h));
-            const Point b2 = f(a + way * (u + 2.0 * h));
+            const Point p0 = eval_cached_1d(f, a + way * u, cache);
             Point np = p0;
             if (k == 0)
                 np = start;
             else if (k == m)
                 np = end;
-            const Vector nd1 = ((b1 - a1) * 8.0 - (b2 - a2)) * (1.0 / (12.0 * h));
-            const Vector nd2 =
-                (((b1 - p0) + (a1 - p0)) * 16.0 - ((b2 - p0) + (a2 - p0))) * (1.0 / (12.0 * h * h));
+            const std::array<Vector, 2>& dv = eval_cached_derivs_1d(
+                f,
+                a,
+                way,
+                u,
+                h,
+                p0,
+                cache,
+                deriv_cache
+            );
             if (k > 0)
-                spans[k - 1] = {run * (k - 1) / m, u, kp, np, d1, nd1, d2, nd2};
+                spans[k - 1] = {run * (k - 1) / m, u, kp, np, d1, dv[0], d2, dv[1]};
             kp = np;
-            d1 = nd1;
-            d2 = nd2;
+            d1 = dv[0];
+            d2 = dv[1];
         }
         const NurbsCurve curve = nurbs_hermite::quintic(spans);
         need(curve.is_valid(), "A swept boundary could not be fitted");
@@ -770,7 +926,8 @@ NurbsCurve fitted(
         for (int k = 0; k < m; ++k) {
             for (double s : {0.25, 0.5, 0.75}) {
                 const double u = run * (k + s) / m;
-                worst = std::max(worst, curve.point_at(u).distance(f(a + way * u)));
+                const Point exact = eval_cached_1d(f, a + way * u, cache);
+                worst = std::max(worst, curve.point_at(u).distance(exact));
             }
         }
         if (worst <= tolerance)
@@ -2499,16 +2656,77 @@ struct Greville {
     }
 };
 
+/// Quantizes a `[0, 1]` parameter to a 1e-14 integer key for Greville reuse.
+long long quantize_unit_site(double x) {
+    return std::llround(x * 1e14);
+}
+
+/// Evaluates `f(u, v)` with memoization across adaptive Greville surface rounds.
+const Point& eval_cached_2d(
+    const std::function<Point(double, double)>& f,
+    double u,
+    double v,
+    std::map<std::pair<long long, long long>, Point>& cache
+) {
+    const std::pair<long long, long long> key{quantize_unit_site(u), quantize_unit_site(v)};
+    std::map<std::pair<long long, long long>, Point>::iterator it = cache.find(key);
+    if (it == cache.end())
+        it = cache.emplace(key, f(u, v)).first;
+    return it->second;
+}
+
+/// Measures directional Greville midpoint errors `(off_u, off_v)` of `s` against `f`.
+std::array<double, 2> measure_greville_off(
+    const NurbsSurface& s,
+    const Greville& gu,
+    const Greville& gv,
+    const std::function<Point(double, double)>& f,
+    std::map<std::pair<long long, long long>, Point>& cache
+) {
+    std::array<double, 2> off{0.0, 0.0};
+    for (int i = 0; i + 1 < gu.size; ++i) {
+        const double u = 0.5 * (gu.sites[i] + gu.sites[i + 1]);
+        for (int j = 0; j < gv.size; j += 2) {
+            const Point exact = eval_cached_2d(
+                f,
+                u,
+                gv.sites[j],
+                cache
+            );
+            off[0] = std::max(off[0], s.point_at(u, gv.sites[j]).distance(exact));
+        }
+    }
+    for (int i = 0; i < gu.size; i += 2) {
+        for (int j = 0; j + 1 < gv.size; ++j) {
+            const double v = 0.5 * (gv.sites[j] + gv.sites[j + 1]);
+            const Point exact = eval_cached_2d(
+                f,
+                gu.sites[i],
+                v,
+                cache
+            );
+            off[1] = std::max(off[1], s.point_at(gu.sites[i], v).distance(exact));
+        }
+    }
+    return off;
+}
+
 /// Interpolates a tensor-product quintic NURBS surface through `f` on `[0, 1]^2`.
 NurbsSurface through(const std::function<Point(double, double)>& f, double tolerance) {
     std::array<int, 2> count{2, 2};
+    std::map<std::pair<long long, long long>, Point> cache;
     for (int round = 0; round < 12; ++round) {
         const Greville gu(count[0]);
         const Greville gv(count[1]);
         std::vector<std::vector<Point>> cv(gu.size, std::vector<Point>(gv.size));
         for (int i = 0; i < gu.size; ++i) {
             for (int j = 0; j < gv.size; ++j)
-                cv[i][j] = f(gu.sites[i], gv.sites[j]);
+                cv[i][j] = eval_cached_2d(
+                    f,
+                    gu.sites[i],
+                    gv.sites[j],
+                    cache
+                );
             gv.solve(cv[i]);
         }
         std::vector<Point> column(gu.size);
@@ -2533,19 +2751,13 @@ NurbsSurface through(const std::function<Point(double, double)>& f, double toler
             for (int j = 0; j < gv.size; ++j)
                 s.set_cv(i, j, cv[i][j]);
         }
-        std::array<double, 2> off{0.0, 0.0};
-        for (int i = 0; i + 1 < gu.size; ++i) {
-            for (int j = 0; j < gv.size; j += 2) {
-                const double u = 0.5 * (gu.sites[i] + gu.sites[i + 1]);
-                off[0] = std::max(off[0], s.point_at(u, gv.sites[j]).distance(f(u, gv.sites[j])));
-            }
-        }
-        for (int i = 0; i < gu.size; i += 2) {
-            for (int j = 0; j + 1 < gv.size; ++j) {
-                const double v = 0.5 * (gv.sites[j] + gv.sites[j + 1]);
-                off[1] = std::max(off[1], s.point_at(gu.sites[i], v).distance(f(gu.sites[i], v)));
-            }
-        }
+        const std::array<double, 2> off = measure_greville_off(
+            s,
+            gu,
+            gv,
+            f,
+            cache
+        );
         if (off[0] <= tolerance && off[1] <= tolerance) {
             need(s.is_valid(), "A hobbed surface could not be made");
             return s;
@@ -2560,11 +2772,12 @@ NurbsSurface through(const std::function<Point(double, double)>& f, double toler
 
 /// Interpolates a quintic NURBS curve through `f` on `[0, 1]` within `tolerance`.
 NurbsCurve curve_through(const std::function<Point(double)>& f, double tolerance) {
+    std::map<double, Point> cache;
     for (int count = 2; count <= 512; count *= 2) {
         const Greville g(count);
         std::vector<Point> cv(g.size);
         for (int i = 0; i < g.size; ++i)
-            cv[i] = f(g.sites[i]);
+            cv[i] = eval_cached_1d(f, g.sites[i], cache);
         g.solve(cv);
         NurbsCurve c(
             3,
@@ -2578,7 +2791,7 @@ NurbsCurve curve_through(const std::function<Point(double)>& f, double tolerance
         double off = 0.0;
         for (int i = 0; i + 1 < g.size; ++i) {
             const double u = 0.5 * (g.sites[i] + g.sites[i + 1]);
-            off = std::max(off, c.point_at(u).distance(f(u)));
+            off = std::max(off, c.point_at(u).distance(eval_cached_1d(f, u, cache)));
         }
         if (off <= tolerance) {
             need(c.is_valid(), "A hobbed curve could not be made");
