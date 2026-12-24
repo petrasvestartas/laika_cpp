@@ -2337,7 +2337,7 @@ struct Walker {
             const xyz p = point(c, y);
             const xyz d = p - cur.p;
 
-            if (d.dot(t) > 0.5 * d.length() && d.length() <= 2 * h && d.length() > 0) {
+            if (d.dot(t) > 0.5 * d.length() && in_reach(p) && d.length() > 0) {
                 if (was_cut(y, p))
                     return false;
 
@@ -2346,6 +2346,12 @@ struct Walker {
 
                 return true;
             }
+
+            std::array<double, 4> held = guess;
+            clamp(c, held);
+
+            if (!closes(c, at.k) && !in_reach(p) && at.f > 0.0 && !leaves_slowly(guess, held))
+                return step_inside(held);
         }
 
         h *= 0.5;
@@ -2413,7 +2419,12 @@ struct Walker {
         return true;
     }
 
-    /// Correct a guess a step away onto both surfaces, or onto the bound it came to.
+    /// Whether a point is no farther off than a step may land.
+    bool in_reach(const xyz& p) const {
+        return (p - cur.p).length() <= 2 * h;
+    }
+
+    /// Correct a guess a step away onto both surfaces, and onto a seam or a bound in reach it met.
     bool land(std::array<double, 4>& y) const {
 
         double gap = 0.0;
@@ -2428,13 +2439,23 @@ struct Walker {
 
         const int on = touched(c, cur.uv, y);
 
-        return on < 0 ||
-            correct(
-                c,
-                y,
-                on_value(on, y[on]),
-                gap
-            );
+        if (on < 0)
+            return true;
+
+        std::array<double, 4> held = y;
+
+        if (!correct(
+            c,
+            held,
+            on_value(on, y[on]),
+            gap
+        ))
+            return false;
+
+        if (closes(c, on) || in_reach(point(c, held)))
+            y = held;
+
+        return true;
     }
 
     /// Whether a surface turns back along a step on the way there, as where it folds.

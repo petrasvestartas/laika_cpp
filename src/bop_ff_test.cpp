@@ -1593,7 +1593,7 @@ MINI_TEST("Bop FF", "Section Across A Corner") {
         0.0
     );
 
-    MINI_CHECK(alone.curves.empty());
+    MINI_CHECK(std::abs(length(alone) - p.distance(q)) < 1e-7);
 
     const bop_ff::Result r = bop_ff::intersect(
         a,
@@ -4346,4 +4346,48 @@ MINI_TEST("Bop FF", "Walls A Hair Apart Are Not Crossed Ruling By Ruling") {
                     MINI_CHECK(r.curves.size() <= 3);
                 }
     }
+}
+
+/// A section that keeps just inside two bounds is walked to its end, not lost where it nears one.
+MINI_TEST("Bop FF", "A Section A Hair Inside Two Bounds Is Drawn Whole") {
+    for (double size : {1.0, 3.0})
+        for (double gap : {8e-8, 2e-7})
+            for (double lap : {5e-7, 5e-6}) {
+                const double tilt = 2.4e-6;
+                std::vector<double> foot;
+                std::vector<double> over;
+
+                for (int i = 0; i < 6; ++i) {
+                    foot.push_back(0.02 * i * (i - 1) * size);
+                    over.push_back(foot.back() + gap * (1 - i / 5.0));
+                }
+
+                const BRep a = sum_patch(
+                    {0, size, -1, 0},
+                    3,
+                    foot,
+                    {0, 0, 0}
+                );
+                const BRep b = sum_patch(
+                    {0, size, -lap, 1},
+                    3,
+                    over,
+                    {tilt * lap, 0.5 * tilt * (lap - 1), -tilt}
+                );
+                const double expected = 1.1046 * size;
+
+                for (const Xform& pose : poses()) {
+                    const bop_ff::Result r = bop_ff::intersect(
+                        a.transformed(pose),
+                        0,
+                        b.transformed(pose),
+                        0,
+                        3e-7
+                    );
+
+                    MINI_CHECK(!r.unwalked);
+                    MINI_CHECK(r.curves.size() == 1);
+                    MINI_CHECK(std::abs(length(r) - expected) < 1e-3 * expected);
+                }
+            }
 }
