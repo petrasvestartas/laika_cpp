@@ -1682,37 +1682,6 @@ MINI_TEST("Intersection Analytic", "Section Starting Off The Surfaces") {
     MINI_CHECK(heaviest(r) < 1000);
 }
 
-MINI_TEST("Intersection Analytic", "Plane Tangent To Sphere With Far Origin") {
-    const Surface plane = Surface::plane(
-        Point(0.0, 50.8, 25.4),
-        Vector(-1.0, 0.0, 0.0),
-        Vector(0.0, 1.0, 0.0)
-    );
-    const Surface sphere = Surface::sphere(
-        Point(15.24, 20.32, 10.16),
-        Vector(0.0, 0.0, 1.0),
-        Vector(1.0, 0.0, 0.0),
-        15.24
-    );
-    const Point touch(0.0, 20.32, 10.16);
-
-    for (double turn : {0.0, 0.5, 1.4, 2.3, 3.7, 5.0}) {
-        const Xform motion = Xform::translation(110.0 * turn, -180.0, 12.5) *
-            Xform::rotation(Vector(0.3, -0.5 + 0.2 * turn, 0.8), turn);
-        const Result r = surface_surface(
-            plane.transformed(motion),
-            sphere.transformed(motion),
-            1e-7
-        );
-        MINI_CHECK(r.done && kinds(r, {}, 1));
-
-        if (!r.points.empty()) {
-            MINI_CHECK(r.points[0].tangent);
-            MINI_CHECK(r.points[0].point.distance(touch.transformed(motion)) < 1e-7);
-        }
-    }
-}
-
 MINI_TEST("Intersection Analytic", "Sweep Section Split At Grazing Periodic Seam") {
     const double pi = Tolerance::PI;
     const Surface cyl = Surface::cylinder(

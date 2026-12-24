@@ -245,26 +245,7 @@ struct Quadric {
         return v - z * (k * v.dot(z));
     }
     double value(const xyz& p) const {
-
-        const xyz v = p - c;
-
-        if (r2 > 0.0) {
-            const double h = k * v.dot(z);
-            const double d = (v - z * h).length();
-            const double r = std::sqrt(r2);
-
-            return (d - r) * (d + r);
-        }
-
-        if (k > 1.0) {
-            const double h = v.dot(z);
-            const double d = (v - z * h).length();
-            const double s = std::sqrt(k - 1.0) * std::abs(h);
-
-            return (d - s) * (d + s);
-        }
-
-        return v.dot(apply(v));
+        return (p - c).dot(apply(p - c)) - r2;
     }
 };
 
@@ -277,15 +258,6 @@ Quadric quadric(const Form& s) {
         return {s.frame.o, s.frame.z, 1.0, s.radius * s.radius};
 
     return {s.centre(), s.frame.z, 1.0 / (std::cos(s.angle) * std::cos(s.angle)), 0.0};
-}
-
-/// The quadric about a point, a cylinder's centre moved along its axis next to it.
-Quadric quadric_near(const Form& s, Quadric q, const xyz& p) {
-
-    if (s.kind == FormKind::Cylinder)
-        q.c = q.c + q.z * (p - q.c).dot(q.z);
-
-    return q;
 }
 
 /// A cylinder or cone about a point of its axis: |p|^2 = radius^2 + (slope z.p - height)^2.
@@ -3388,7 +3360,6 @@ struct PlaneConic {
     const Form& plane; // The plane.
     const Form& other; // The quadric.
     Quadric q; // Its equation.
-    xyz origin; // Point of the plane nearest the quadric's centre.
     double tol; // Tolerance.
     double F; // Constant term.
     double l1; // Square of the first axis, the larger in size.
@@ -3406,11 +3377,7 @@ struct PlaneConic {
 
         const xyz& e1 = plane.frame.x;
         const xyz& e2 = plane.frame.y;
-        const xyz& n = plane.frame.z;
-        origin = q.c - n * (q.c - plane.frame.o).dot(n);
-        origin -= n * (origin - plane.frame.o).dot(n);
-        q = quadric_near(s, q, origin);
-        const xyz w = origin - q.c;
+        const xyz w = plane.frame.o - q.c;
         const double A = e1.dot(q.apply(e1));
         const double B = 2 * e1.dot(q.apply(e2));
         const double C = e2.dot(q.apply(e2));
@@ -3419,7 +3386,7 @@ struct PlaneConic {
         const double angle = 0.5 * std::atan2(B, A - C);
         const double cs = std::cos(angle);
         const double sn = std::sin(angle);
-        F = q.value(origin);
+        F = q.value(plane.frame.o);
         l1 = A * cs * cs + B * cs * sn + C * sn * sn;
         l2 = A * sn * sn - B * cs * sn + C * cs * cs;
         d1 = D * cs + E * sn;
@@ -3439,28 +3406,15 @@ struct PlaneConic {
         return std::abs(other.distance(p)) <= tol;
     }
 
-    /// Forward-error rounding bound on the signed distance between the plane and the quadric.
-    double touch_roundoff() const {
-
-        const xyz& n = plane.frame.z;
-        const xyz& po = plane.frame.o;
-        const double cond = std::abs(q.c.x * n.x) + std::abs(po.x * n.x) +
-            std::abs(q.c.y * n.y) + std::abs(po.y * n.y) +
-            std::abs(q.c.z * n.z) + std::abs(po.z * n.z) + other.radius;
-
-        return 32.0 * std::numeric_limits<double>::epsilon() * (1.0 + cond);
-    }
-
     /// Add a parabola, one line or two, where the second square is nothing.
     void add_open(Builder& out) const {
 
         const xyz& n = plane.frame.z;
         const double x0 = -d1 / (2 * l1);
-        const xyz middle = origin + v1 * x0;
-        const double fm = quadric_near(other, q, middle).value(middle);
+        const xyz middle = plane.frame.o + v1 * x0;
 
-        if (std::abs(d2) <= 1e-10 * (1.0 + (origin - q.c).length())) {
-            const double h2 = -fm / l1;
+        if (std::abs(d2) <= 1e-10 * (1.0 + (plane.frame.o - q.c).length())) {
+            const double h2 = -(F - l1 * x0 * x0) / l1;
 
             if (near(middle))
                 out.curve(
@@ -3484,7 +3438,7 @@ struct PlaneConic {
             return;
         }
 
-        const double y0 = -fm / d2;
+        const double y0 = (l1 * x0 * x0 - F) / d2;
         const xyz open = v2 * (d2 / l1 < 0 ? 1.0 : -1.0);
         const xyz normal = open.cross(v1).dot(n) > 0 ? n : -n;
         out.curve(make(
@@ -3502,10 +3456,7 @@ struct PlaneConic {
         const xyz& n = plane.frame.z;
         const double r1 = -f0 / l1;
         const double r2 = -f0 / l2;
-        const double top = std::sqrt(std::max({r1, r2, 0.0}));
-        const bool rounding_touch = std::abs(other.distance(centre)) <= touch_roundoff() &&
-            top <= std::sqrt(tol);
-        const bool small = rounding_touch || !(
+        const bool small = !(
             std::sqrt(std::max(r1, 0.0)) > tol && std::sqrt(std::max(r2, 0.0)) > tol
         );
 
@@ -3596,8 +3547,8 @@ void plane_quadric(
 
     const double x0 = -conic.d1 / (2 * conic.l1);
     const double y0 = -conic.d2 / (2 * conic.l2);
-    const xyz centre = conic.origin + conic.v1 * x0 + conic.v2 * y0;
-    const double f0 = quadric_near(other, conic.q, centre).value(centre);
+    const double f0 = conic.F - conic.l1 * x0 * x0 - conic.l2 * y0 * y0;
+    const xyz centre = plane.frame.o + conic.v1 * x0 + conic.v2 * y0;
 
     if (conic.l1 * conic.l2 > 0)
         conic.add_closed(centre, f0, out);
@@ -4451,6 +4402,15 @@ Result sections(
         );
 
     return out.result;
+}
+
+/// The quadric about a point, a cylinder's centre moved along its axis next to it.
+Quadric quadric_near(const Form& s, Quadric q, const xyz& p) {
+
+    if (s.kind == FormKind::Cylinder)
+        q.c = q.c + q.z * (p - q.c).dot(q.z);
+
+    return q;
 }
 
 /// Hits of a line or conic on a surface, as parameters marked where it only touches.
