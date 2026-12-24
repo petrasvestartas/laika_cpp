@@ -245,7 +245,26 @@ struct Quadric {
         return v - z * (k * v.dot(z));
     }
     double value(const xyz& p) const {
-        return (p - c).dot(apply(p - c)) - r2;
+
+        const xyz v = p - c;
+
+        if (r2 > 0.0) {
+            const double h = k * v.dot(z);
+            const double d = (v - z * h).length();
+            const double r = std::sqrt(r2);
+
+            return (d - r) * (d + r);
+        }
+
+        if (k > 1.0) {
+            const double h = v.dot(z);
+            const double d = (v - z * h).length();
+            const double s = std::sqrt(k - 1.0) * std::abs(h);
+
+            return (d - s) * (d + s);
+        }
+
+        return v.dot(apply(v));
     }
 };
 
@@ -258,6 +277,15 @@ Quadric quadric(const Form& s) {
         return {s.frame.o, s.frame.z, 1.0, s.radius * s.radius};
 
     return {s.centre(), s.frame.z, 1.0 / (std::cos(s.angle) * std::cos(s.angle)), 0.0};
+}
+
+/// The quadric about a point, a cylinder's centre moved along its axis next to it.
+Quadric quadric_near(const Form& s, Quadric q, const xyz& p) {
+
+    if (s.kind == FormKind::Cylinder)
+        q.c = q.c + q.z * (p - q.c).dot(q.z);
+
+    return q;
 }
 
 /// A cylinder or cone about a point of its axis: |p|^2 = radius^2 + (slope z.p - height)^2.
@@ -1837,6 +1865,111 @@ double least_key(const std::function<double(double)>& f, double lo, double hi) {
     return 0.5 * (lo + hi);
 }
 
+/// Return one of a point's two parameters on a surface.
+double surface_parameter(const Surface& s, int d, const xyz& p) {
+
+    const std::pair<double, double> uv = parameters(s, p);
+
+    if (d != 0)
+        return uv.second;
+
+    return uv.first;
+}
+
+/// Return whether a point lies within the tolerance of a pole or apex of a surface.
+bool near_singular(const Surface& s, const xyz& p, double tol) {
+
+    for (const xyz& q : singular(s))
+        if ((p - q).length() <= tol)
+            return true;
+
+    return false;
+}
+
+/// One domain-boundary or periodic-seam iso-curve of a surface.
+struct IsoTarget {
+    const Surface* s; // The surface.
+    int d; // Parameter direction (0 or 1).
+    double target; // Target parameter value.
+    double sign; // +1 for a local minimum of the offset, -1 for a local maximum.
+};
+
+/// Signed parameter offset of a point from an iso-curve target, wrapped when periodic.
+double iso_offset(const IsoTarget& iso, const xyz& p) {
+
+    const double w = surface_parameter(*iso.s, iso.d, p);
+    const double period = iso.s->period(iso.d);
+
+    if (period > 0.0)
+        return std::remainder(w - iso.target, period);
+
+    return w - iso.target;
+}
+
+/// Distance in space from a point to the nearest point on a surface's target iso-curve.
+double iso_gap(const IsoTarget& iso, const xyz& p) {
+
+    std::pair<double, double> uv = parameters(*iso.s, p);
+
+    if (iso.d == 0)
+        uv.first = iso.target;
+    else
+        uv.second = iso.target;
+
+    return (xyz(iso.s->point(uv.first, uv.second)) - p).length();
+}
+
+/// Key between lo and hi where the signed offset reaches its extremum, by slope bisection.
+double extremum_key(
+    const std::function<xyz(double)>& at,
+    const IsoTarget& iso,
+    double lo,
+    double hi
+) {
+
+    const double h = 1e-5 * std::max(1.0, hi - lo);
+
+    for (int it = 0; it < 60; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        const double slope = iso.sign *
+            (iso_offset(iso, at(mid + h)) - iso_offset(iso, at(mid - h)));
+
+        if (slope < 0.0)
+            lo = mid;
+        else
+            hi = mid;
+    }
+
+    return 0.5 * (lo + hi);
+}
+
+/// Collect the periodic-seam iso-curves of two curved surfaces.
+std::vector<IsoTarget> collect_iso_targets(const Surface& sa, const Surface& sb) {
+
+    std::vector<IsoTarget> targets;
+    const std::array<const Surface*, 2> surfaces = {&sa, &sb};
+
+    for (const Surface* s : surfaces) {
+        if (s->kind() == Surface::Kind::Plane)
+            continue;
+
+        for (int d = 0; d < 2; ++d) {
+            const std::pair<double, double> dom = s->domain(d);
+            const double period = s->period(d);
+
+            if (!(period > 0.0) || !(dom.second - dom.first > 0.9 * period))
+                continue;
+
+            targets.push_back({s, d, dom.first, 1.0});
+
+            if (dom.first < -1e-6 && dom.second > 1e-6)
+                targets.push_back({s, d, 0.0, 1.0});
+        }
+    }
+
+    return targets;
+}
+
 struct Builder;
 void plane_quadric(
     const Form& plane,
@@ -2192,6 +2325,84 @@ struct Builder {
         return stops;
     }
 
+    /// Append a stop if it does not duplicate any key or point already held.
+    void append_distinct_stop(
+        double key,
+        const xyz& p,
+        double span,
+        std::vector<std::pair<double, xyz>>& stops
+    ) const {
+
+        for (const std::pair<double, xyz>& held : stops)
+            if (std::abs(key - held.first) <= 1e-6 * span ||
+                (p - held.second).length() <= 10.0 * tol)
+                return;
+
+        stops.push_back({key, p});
+    }
+
+    /// Scan one target iso-curve for interior keys where a sampled section tangentially grazes it.
+    void scan_grazing_target(
+        const std::function<xyz(double)>& at,
+        double k0,
+        double k1,
+        const std::vector<xyz>& samples,
+        IsoTarget iso,
+        std::vector<std::pair<double, xyz>>& stops
+    ) const {
+
+        const int m = static_cast<int>(samples.size()) - 1;
+        const Surface& s = *iso.s;
+        const double period = s.period(iso.d);
+
+        for (int i = 1; i < m; ++i) {
+            if (near_singular(s, samples[i - 1], 10.0 * tol) ||
+                near_singular(s, samples[i], 10.0 * tol) ||
+                near_singular(s, samples[i + 1], 10.0 * tol))
+                continue;
+
+            const double d0 = iso_offset(iso, samples[i - 1]);
+            const double d1 = iso_offset(iso, samples[i]);
+            const double d2 = iso_offset(iso, samples[i + 1]);
+
+            if (period > 0.0 && !(std::abs(d0) < 0.25 * period &&
+                std::abs(d1) < 0.25 * period && std::abs(d2) < 0.25 * period))
+                continue;
+
+            const bool is_min = d1 <= d0 && d1 <= d2 && (d1 < d0 || d1 < d2);
+            const bool is_max = d1 >= d0 && d1 >= d2 && (d1 > d0 || d1 > d2);
+
+            if (!is_min && !is_max)
+                continue;
+
+            if (iso_gap(iso, samples[i]) > tol + 2.0 * (samples[i + 1] - samples[i - 1]).length())
+                continue;
+
+            iso.sign = 1.0;
+
+            if (is_max)
+                iso.sign = -1.0;
+
+            const double key = extremum_key(
+                at,
+                iso,
+                k0 + (k1 - k0) * (i - 1) / m,
+                k0 + (k1 - k0) * (i + 1) / m
+            );
+            const xyz p = polished(a, b, at(key));
+
+            if (key > k0 && key < k1 && iso_gap(iso, p) <= tol &&
+                iso_gap(iso, samples[std::max(0, i - 3)]) > 2.0 * tol &&
+                iso_gap(iso, samples[std::min(m, i + 3)]) > 2.0 * tol)
+                append_distinct_stop(
+                    key,
+                    p,
+                    k1 - k0,
+                    stops
+                );
+        }
+    }
+
     /// Add a section given by its points, as a conic where it is planar, otherwise fitted.
     void fitted(const std::function<xyz(double)>& at, double k0, double k1) {
 
@@ -2227,12 +2438,25 @@ struct Builder {
             return;
         }
 
-        const std::vector<std::pair<double, xyz>> stops = singular_stops(
+        std::vector<std::pair<double, xyz>> stops = singular_stops(
             at,
             k0,
             k1,
             samples
         );
+        const std::vector<IsoTarget> targets = collect_iso_targets(sa, sb);
+
+        for (const IsoTarget& iso : targets)
+            scan_grazing_target(
+                at,
+                k0,
+                k1,
+                samples,
+                iso,
+                stops
+            );
+
+        std::sort(stops.begin(), stops.end(), earlier);
 
         for (size_t i = 0; i + 1 < stops.size(); ++i)
             stretch(at, stops[i], stops[i + 1]);
@@ -3164,6 +3388,7 @@ struct PlaneConic {
     const Form& plane; // The plane.
     const Form& other; // The quadric.
     Quadric q; // Its equation.
+    xyz origin; // Point of the plane nearest the quadric's centre.
     double tol; // Tolerance.
     double F; // Constant term.
     double l1; // Square of the first axis, the larger in size.
@@ -3181,7 +3406,11 @@ struct PlaneConic {
 
         const xyz& e1 = plane.frame.x;
         const xyz& e2 = plane.frame.y;
-        const xyz w = plane.frame.o - q.c;
+        const xyz& n = plane.frame.z;
+        origin = q.c - n * (q.c - plane.frame.o).dot(n);
+        origin -= n * (origin - plane.frame.o).dot(n);
+        q = quadric_near(s, q, origin);
+        const xyz w = origin - q.c;
         const double A = e1.dot(q.apply(e1));
         const double B = 2 * e1.dot(q.apply(e2));
         const double C = e2.dot(q.apply(e2));
@@ -3190,7 +3419,7 @@ struct PlaneConic {
         const double angle = 0.5 * std::atan2(B, A - C);
         const double cs = std::cos(angle);
         const double sn = std::sin(angle);
-        F = q.value(plane.frame.o);
+        F = q.value(origin);
         l1 = A * cs * cs + B * cs * sn + C * sn * sn;
         l2 = A * sn * sn - B * cs * sn + C * cs * cs;
         d1 = D * cs + E * sn;
@@ -3210,15 +3439,28 @@ struct PlaneConic {
         return std::abs(other.distance(p)) <= tol;
     }
 
+    /// Forward-error rounding bound on the signed distance between the plane and the quadric.
+    double touch_roundoff() const {
+
+        const xyz& n = plane.frame.z;
+        const xyz& po = plane.frame.o;
+        const double cond = std::abs(q.c.x * n.x) + std::abs(po.x * n.x) +
+            std::abs(q.c.y * n.y) + std::abs(po.y * n.y) +
+            std::abs(q.c.z * n.z) + std::abs(po.z * n.z) + other.radius;
+
+        return 32.0 * std::numeric_limits<double>::epsilon() * (1.0 + cond);
+    }
+
     /// Add a parabola, one line or two, where the second square is nothing.
     void add_open(Builder& out) const {
 
         const xyz& n = plane.frame.z;
         const double x0 = -d1 / (2 * l1);
-        const xyz middle = plane.frame.o + v1 * x0;
+        const xyz middle = origin + v1 * x0;
+        const double fm = quadric_near(other, q, middle).value(middle);
 
-        if (std::abs(d2) <= 1e-10 * (1.0 + (plane.frame.o - q.c).length())) {
-            const double h2 = -(F - l1 * x0 * x0) / l1;
+        if (std::abs(d2) <= 1e-10 * (1.0 + (origin - q.c).length())) {
+            const double h2 = -fm / l1;
 
             if (near(middle))
                 out.curve(
@@ -3242,7 +3484,7 @@ struct PlaneConic {
             return;
         }
 
-        const double y0 = (l1 * x0 * x0 - F) / d2;
+        const double y0 = -fm / d2;
         const xyz open = v2 * (d2 / l1 < 0 ? 1.0 : -1.0);
         const xyz normal = open.cross(v1).dot(n) > 0 ? n : -n;
         out.curve(make(
@@ -3260,7 +3502,10 @@ struct PlaneConic {
         const xyz& n = plane.frame.z;
         const double r1 = -f0 / l1;
         const double r2 = -f0 / l2;
-        const bool small = !(
+        const double top = std::sqrt(std::max({r1, r2, 0.0}));
+        const bool rounding_touch = std::abs(other.distance(centre)) <= touch_roundoff() &&
+            top <= std::sqrt(tol);
+        const bool small = rounding_touch || !(
             std::sqrt(std::max(r1, 0.0)) > tol && std::sqrt(std::max(r2, 0.0)) > tol
         );
 
@@ -3351,8 +3596,8 @@ void plane_quadric(
 
     const double x0 = -conic.d1 / (2 * conic.l1);
     const double y0 = -conic.d2 / (2 * conic.l2);
-    const double f0 = conic.F - conic.l1 * x0 * x0 - conic.l2 * y0 * y0;
-    const xyz centre = plane.frame.o + conic.v1 * x0 + conic.v2 * y0;
+    const xyz centre = conic.origin + conic.v1 * x0 + conic.v2 * y0;
+    const double f0 = quadric_near(other, conic.q, centre).value(centre);
 
     if (conic.l1 * conic.l2 > 0)
         conic.add_closed(centre, f0, out);
@@ -4206,15 +4451,6 @@ Result sections(
         );
 
     return out.result;
-}
-
-/// The quadric about a point, a cylinder's centre moved along its axis next to it.
-Quadric quadric_near(const Form& s, Quadric q, const xyz& p) {
-
-    if (s.kind == FormKind::Cylinder)
-        q.c = q.c + q.z * (p - q.c).dot(q.z);
-
-    return q;
 }
 
 /// Hits of a line or conic on a surface, as parameters marked where it only touches.
