@@ -10737,3 +10737,67 @@ MINI_TEST("BRep BOP", "Waving Wall With More Waves Than Samples") {
         24
     ));
 }
+
+
+/// A boss held more loosely than it is moved is not refused for a dip its edges cannot tell.
+MINI_TEST("BRep BOP", "Loosely Held Boss Moved Less Than Its Edges Allow") {
+    const BRep block = moved(
+        BRep::create_box(4, 3.9, 2),
+        0,
+        0,
+        1
+    );
+    const BRep boss = rounded(
+        block,
+        1,
+        9,
+        0.28
+    );
+    const BRep plate = moved(
+        BRep::create_box(12, 12, 1),
+        0,
+        0,
+        -0.5
+    );
+    const BRep joined = bop::apply(
+        plate,
+        boss.transformed(Xform::rotation_z(21.25, true)),
+        bop::Operation::Union
+    );
+    const BRep body = loosened(
+        rounded(
+            joined,
+            0,
+            4,
+            0.45
+        ),
+        5e-6
+    );
+    const double whole = body.volume_exact(1e-7);
+    const double swept = 1.84e-6 * 23;
+
+    for (const Xform& pose : tumbled_poses()) {
+        const BRep a = body.transformed(pose);
+        const BRep b = body.transformed(Xform::translation(1.84e-6, 0, 0)).transformed(pose);
+        bop::Report met;
+        bop::Report joint;
+        const BRep both = bop::apply(
+            a,
+            b,
+            bop::Operation::Intersection,
+            1e-7,
+            &met
+        );
+        const BRep either = bop::apply(
+            a,
+            b,
+            bop::Operation::Union,
+            1e-7,
+            &joint
+        );
+
+        MINI_CHECK(met.failure.empty() && joint.failure.empty());
+        MINI_CHECK(std::abs(both.volume_exact(1e-7) - whole) < swept);
+        MINI_CHECK(std::abs(either.volume_exact(1e-7) - whole) < swept);
+    }
+}

@@ -2122,22 +2122,33 @@ struct Builder {
         return false;
     }
 
+    /// How closely a piece is held: the tolerance of its face or of its loosest edge.
+    double reach_of(const Piece& piece) const {
+
+        double reach = ds.faces[piece.face].tolerance;
+
+        for (int i : piece.images)
+            reach = std::max(reach, ds.block_tolerance(ds.blocks[i]));
+
+        return reach;
+    }
+
     /// Whether any place of a piece or middle of its own edges lies on the other side than it does.
     bool misplaced(
         const Piece& piece,
         const brep_classify::Solid& classifier,
         std::map<int, int>& shared,
+        double held,
         Operands& operands
     ) const {
 
-        const Face& f = ds.faces[piece.face];
-        const int other = 1 - f.operand;
+        const int other = 1 - ds.faces[piece.face].operand;
         brep_classify::State wrong = brep_classify::State::Inside;
 
         if (piece.state == 1)
             wrong = brep_classify::State::Outside;
 
-        const double loose = std::max(f.tolerance, 1e-7) + ds.fuzzy;
+        const double loose = std::max(held, 1e-7) + ds.fuzzy;
 
         for (const Point& p : places(piece))
             if (operands.state(
@@ -2194,9 +2205,14 @@ struct Builder {
             if (piece.twin >= 0)
                 continue;
 
-            if (!every && !unheard(piece, shared) &&
-                !crosses_any(piece, unsectioned[piece.face]))
-                continue;
+            double held = ds.faces[piece.face].tolerance;
+
+            if (!every && !crosses_any(piece, unsectioned[piece.face])) {
+                if (!unheard(piece, shared))
+                    continue;
+
+                held = reach_of(piece);
+            }
 
             const brep_classify::Solid* classifier = operands.solid(
                 1 - ds.faces[piece.face].operand
@@ -2210,6 +2226,7 @@ struct Builder {
                     piece,
                     *classifier,
                     shared,
+                    held,
                     operands
                 );
             } catch (const std::exception& error) {
