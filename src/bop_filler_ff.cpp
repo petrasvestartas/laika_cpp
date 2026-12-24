@@ -1,4 +1,5 @@
 #include "bop_filler_internal.h"
+#include "bop_gaps.h"
 #include "nurbs_implicit.h"
 #include <iterator>
 
@@ -130,6 +131,520 @@ void add_section(Filler& filler, int f, int block) {
         ds.surface_of(face)
     ));
 }
+
+/// Return whether a vertex stands on an edge that bounds a face and is no seam of it.
+bool on_boundary(const Filler& filler, int f, int v) {
+
+    const Face& face = filler.ds.faces[f];
+
+    for (int e : face.edges)
+        if (filler.has_pave(e, v) && !holds_index(face.seams, e))
+            return true;
+
+    return false;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Crossings of nearly coincident faces
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Follows the curve along which two faces pass through each other at a small angle.
+struct CrossingTrace {
+
+    /// A point both surfaces hold and the way their crossing runs there.
+    struct Place {
+        Point p; // The point.
+        Vector way; // Unit tangent of the crossing.
+    };
+
+    /// The fitted crossing and how far it leaves the surfaces.
+    struct Fit {
+        NurbsCurve world; // The crossing.
+        std::array<NurbsCurve, 2> pcurves; // Its image on each face, over the same parameter.
+        double off = 1e300; // Greatest distance between the three.
+        std::array<int, 2> ends{-1, -1}; // Vertices it joins, -1 where it leaves at none.
+    };
+
+    const Filler& filler; // Filler the faces are in.
+    std::array<int, 2> faces; // The two faces.
+    double size = 0.0; // Longest side of the boxes of the faces.
+    std::map<int, Place> stops{}; // Crossings a trace may end at, moved onto both surfaces.
+
+    /// Let a trace end at the vertices of both faces that lie near their crossing.
+    void add_stops(const std::vector<int>& vertices) {
+
+        for (int side : {0, 1}) {
+            const Box& box = filler.ds.faces[faces[side]].box;
+
+            for (int axis : {0, 1, 2})
+                size = std::max(size, box.hi[axis] - box.lo[axis]);
+        }
+
+        for (int v : vertices) {
+            const double reach = std::max(filler.ds.vertices[v].reach, filler.tol(v));
+            Place place;
+
+            if (settle(filler.at(v), std::min(reach, 0.01 * size), place))
+                stops[v] = place;
+        }
+    }
+
+    /// Return the surface of one of the faces.
+    const Surface& surface(int side) const {
+        return filler.ds.surface_of(filler.ds.faces[faces[side]]);
+    }
+
+    /// Return the parameters on one of the surfaces nearest to a point.
+    Point foot(int side, const Point& p) const {
+
+        const std::pair<double, double> uv = surface(side).closest_parameters(p);
+
+        return Point(uv.first, uv.second, 0);
+    }
+
+    /// Move a point by no more than a limit onto both surfaces, false where they do not cross.
+    bool settle(const Point& from, double limit, Place& place) const {
+
+        const Surface& a = surface(0);
+        const Surface& b = surface(1);
+        place.p = from;
+
+        for (int k = 0; k < 12; ++k) {
+            const Point ua = foot(0, place.p);
+            const Point q = a.point_at(ua[0], ua[1]);
+            const Point ub = foot(1, q);
+            const Vector na = a.normal_at(ua[0], ua[1]).normalized();
+            const Vector nb = b.normal_at(ub[0], ub[1]).normalized();
+            const Vector rise = nb - na * na.dot(nb);
+            const double slope = rise.dot(rise);
+
+            if (!(slope > 1e-22) || q.distance(from) > limit)
+                return false;
+
+            const Vector gap = q - b.point_at(ub[0], ub[1]);
+            const double height = gap.dot(nb);
+            const Vector step = rise * (-height / slope);
+            place.way = na.cross(rise).normalized();
+
+            if (step.magnitude() <= 1e-3 * confusion || (k > 3 && std::abs(height) <= 1e-13)) {
+                place.p = q;
+
+                return gap.magnitude() <= confusion;
+            }
+
+            place.p = q + step;
+        }
+
+        return false;
+    }
+
+    /// Return whether a point lies in both faces.
+    bool in_faces(const Point& p) const {
+
+        for (int side : {0, 1})
+            if (filler.ds.faces[faces[side]].region.state(foot(side, p)) < 0)
+                return false;
+
+        return true;
+    }
+
+    /// Return whether a point is on the rim of a face or beyond it.
+    bool on_rim(const Point& p) const {
+
+        for (int side : {0, 1})
+            if (filler.ds.faces[faces[side]].region.state(foot(side, p)) <= 0)
+                return true;
+
+        return false;
+    }
+
+    /// Drop the points crowded together where the steps shrank toward the end of a trace.
+    static void spread(std::vector<Point>& points) {
+
+        for (size_t n = points.size(); n > 3; n = points.size()) {
+            const double last = points[n - 1].distance(points[n - 2]);
+
+            if (last >= points[n - 2].distance(points[n - 3]))
+                return;
+
+            points.erase(points.end() - 2);
+        }
+    }
+
+    /// Return how far a point is from a step of the trace.
+    static double beside(const Point& p, const Point& from, const Point& to) {
+
+        const Vector step = to - from;
+        const double length = step.dot(step);
+
+        if (!(length > 0.0))
+            return p.distance(from);
+
+        return p.distance(from + step * std::clamp((p - from).dot(step) / length, 0.0, 1.0));
+    }
+
+    /// Return the stop a step of the trace runs through, -1 for none.
+    int stop_at(int start, const Point& from, const Point& to) const {
+
+        const double near = 0.1 * from.distance(to);
+
+        for (const std::pair<const int, Place>& stop : stops)
+            if (stop.first != start && beside(stop.second.p, from, to) <= near)
+                return stop.first;
+
+        return -1;
+    }
+
+    /// Return the stop whose vertex is nearest to the step that leaves the faces, -1 for none.
+    int exit_at(int start, const Point& from, const Point& to) const {
+
+        int found = -1;
+        double least = 0.01 * size;
+
+        for (const std::pair<const int, Place>& stop : stops) {
+            const double off = beside(filler.at(stop.first), from, to);
+
+            if (stop.first != start && off < least) {
+                found = stop.first;
+                least = off;
+            }
+        }
+
+        return found;
+    }
+
+    /// Take one step that turns little, shortened until it does; false where none is found.
+    bool advance(
+        const Place& from,
+        double sense,
+        double& step,
+        Place& to
+    ) const {
+
+        while (step > confusion) {
+            const Point ahead = from.p + from.way * (sense * step);
+
+            if (settle(ahead, 0.25 * step, to)) {
+                const double turn = to.way.dot(from.way);
+
+                if (turn > 0.995)
+                    return true;
+            }
+
+            step *= 0.5;
+        }
+
+        return false;
+    }
+
+    /// Follow the crossing one way to the next crossing, -1 where it leaves the faces at none.
+    int follow(
+        Place here,
+        int start,
+        double sense,
+        double longest,
+        std::vector<Point>& points
+    ) const {
+
+        double step = 0.25 * longest;
+        points = {here.p};
+
+        for (int k = 0; k < 1000; ++k) {
+            Place next;
+
+            if (!advance(
+                here,
+                sense,
+                step,
+                next
+            )) {
+                if (!on_rim(here.p))
+                    points.clear();
+
+                return exit_at(start, here.p, here.p);
+            }
+
+            const int stop = stop_at(start, here.p, next.p);
+
+            if (stop >= 0) {
+                points.push_back(stops.at(stop).p);
+
+                return stop;
+            }
+
+            if (!in_faces(next.p)) {
+                const int out = exit_at(start, here.p, next.p);
+
+                if (out >= 0)
+                    points.push_back(stops.at(out).p);
+                else
+                    points.push_back(next.p);
+
+                return out;
+            }
+
+            points.push_back(next.p);
+            here = next;
+            step = std::min(1.5 * step, longest);
+        }
+
+        points.clear();
+
+        return -1;
+    }
+
+    /// Return how far an end of the points is from the vertex it runs to.
+    Vector offset(int v, const Point& p) const {
+
+        if (v < 0)
+            return Vector(0.0, 0.0, 0.0);
+
+        return filler.at(v) - p;
+    }
+
+    /// Shift the points smoothly along the first surface until the ends are at their vertices.
+    void join_ends(const std::array<int, 2>& ends, std::vector<Point>& points) const {
+
+        const Vector first = offset(ends[0], points.front());
+        const Vector last = offset(ends[1], points.back());
+        const double count = static_cast<double>(points.size() - 1);
+
+        for (size_t i = 0; i < points.size(); ++i) {
+            const double s = static_cast<double>(i) / count;
+            const Point uv = foot(0, points[i] + first * (1.0 - s) + last * s);
+            points[i] = surface(0).point_at(uv[0], uv[1]);
+        }
+    }
+
+    /// Return the image of the points on one surface, without a jump at its seam.
+    std::vector<Point> images(int side, const std::vector<Point>& points) const {
+
+        const Surface& s = surface(side);
+        std::vector<Point> found;
+
+        for (const Point& p : points) {
+            Point uv = foot(side, p);
+
+            for (int dir : {0, 1}) {
+                const double period = s.period(dir);
+
+                if (period > 0.0 && !found.empty())
+                    uv[dir] -= period * std::round((uv[dir] - found.back()[dir]) / period);
+            }
+
+            found.push_back(uv);
+        }
+
+        return found;
+    }
+
+    /// Fit the crossing through its points and measure it between them.
+    void fit(const std::vector<Point>& points, Fit& made) const {
+
+        std::vector<double> places{0.0};
+        made.off = 1e300;
+
+        for (size_t i = 1; i < points.size(); ++i) {
+            const double length = points[i].distance(points[i - 1]);
+
+            if (!(length > 0.0))
+                return;
+
+            places.push_back(places.back() + length);
+        }
+
+        made.world = NurbsCurve::create_interpolated(points, places);
+
+        for (int side : {0, 1})
+            made.pcurves[side] = NurbsCurve::create_interpolated(images(side, points), places);
+
+        double worst = 0.0;
+
+        for (size_t i = 0; i + 1 < places.size(); ++i)
+            for (double s : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+                const double t = places[i] + s * (places[i + 1] - places[i]);
+                const Point p = made.world.point_at(t);
+
+                for (int side : {0, 1}) {
+                    const Point uv = made.pcurves[side].point_at(t);
+                    const Point q = surface(side).point_at(uv[0], uv[1]);
+                    const double off = q.distance(p);
+
+                    if (!(off < 1e300))
+                        return;
+
+                    worst = std::max(worst, off);
+                }
+            }
+
+        made.off = worst;
+    }
+
+    /// Trace the crossing from a vertex, finer until the fit is held, false where it is not.
+    bool run(int start, double held, Fit& best) const {
+
+        if (stops.find(start) == stops.end())
+            return false;
+
+        for (double sense : {1.0, -1.0}) {
+            double longest = 0.2 * size;
+
+            for (int k = 0; k < 9; ++k, longest *= 0.5) {
+                std::vector<Point> points;
+                const int end = follow(
+                    stops.at(start),
+                    start,
+                    sense,
+                    longest,
+                    points
+                );
+
+                if (points.size() < 3 && end < 0)
+                    break;
+
+                if (points.size() < 3)
+                    continue;
+
+                spread(points);
+                best.ends = {start, end};
+                join_ends(best.ends, points);
+                fit(points, best);
+
+                if (best.off <= held)
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// Trace the crossing both ways from a place on it, false where the fit is not held.
+    bool run_through(const Place& seed, double held, Fit& best) const {
+
+        double longest = 0.1 * size;
+
+        for (int k = 0; k < 9; ++k, longest *= 0.5) {
+            std::vector<Point> points;
+            std::vector<Point> ahead;
+            best.ends[0] = follow(
+                seed,
+                -1,
+                -1.0,
+                longest,
+                points
+            );
+            best.ends[1] = follow(
+                seed,
+                -1,
+                1.0,
+                longest,
+                ahead
+            );
+
+            if (points.empty() || ahead.empty())
+                return false;
+
+            spread(points);
+            spread(ahead);
+            std::reverse(points.begin(), points.end());
+            points.insert(points.end(), ahead.begin() + 1, ahead.end());
+
+            if (points.size() < 3)
+                continue;
+
+            join_ends(best.ends, points);
+            fit(points, best);
+
+            if (best.off <= held)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// Return how high a place of the first face is over the second, 0 where it is not over it.
+    double height(const Point& uv) const {
+
+        if (filler.ds.faces[faces[0]].region.state(uv) <= 0)
+            return 0.0;
+
+        const Point q = surface(0).point_at(uv[0], uv[1]);
+        const Point ub = foot(1, q);
+
+        if (filler.ds.faces[faces[1]].region.state(ub) < 0)
+            return 0.0;
+
+        return (q - surface(1).point_at(ub[0], ub[1]))
+            .dot(surface(1).normal_at(ub[0], ub[1]).normalized());
+    }
+
+    /// Add the place between two places of the first face where the heights change their sign.
+    void add_seed(
+        const std::pair<Point, double>& one,
+        const std::pair<Point, double>& other,
+        std::vector<Place>& found
+    ) const {
+
+        const double hu = one.second;
+        const double hw = other.second;
+
+        if (std::min(std::abs(hu), std::abs(hw)) < 0.01 * confusion || hu * hw > 0.0)
+            return;
+
+        const Point at = one.first + (other.first - one.first) * (hu / (hu - hw));
+        Place place;
+
+        if (settle(surface(0).point_at(at[0], at[1]), 0.1 * size, place))
+            found.push_back(place);
+    }
+
+    /// Return whether heights rise and fall beyond what two faces of one surface may.
+    bool passes(const std::vector<std::pair<Point, double>>& places) const {
+
+        const DS& ds = filler.ds;
+        const double tight = tight_gap(ds, ds.faces[faces[0]], ds.faces[faces[1]]);
+        bool above = false;
+        bool below = false;
+
+        for (const std::pair<Point, double>& place : places) {
+            above = above || place.second > tight;
+            below = below || place.second < -tight;
+        }
+
+        return above && below;
+    }
+
+    /// Return places where the faces pass through each other, looked for on a grid.
+    std::vector<Place> seeds() const {
+
+        constexpr int n = 16;
+        const Region& region = filler.ds.faces[faces[0]].region;
+        std::vector<std::pair<Point, double>> places;
+        std::vector<Place> found;
+
+        for (int i = 0; i <= n; ++i)
+            for (int j = 0; j <= n; ++j) {
+                const size_t k = places.size();
+                const Point uv(
+                    region.lo[0] + (region.hi[0] - region.lo[0]) * i / n,
+                    region.lo[1] + (region.hi[1] - region.lo[1]) * j / n,
+                    0
+                );
+                places.push_back({uv, height(uv)});
+
+                if (i > 0)
+                    add_seed(places[k - n - 1], places[k], found);
+
+                if (j > 0)
+                    add_seed(places[k - 1], places[k], found);
+            }
+
+        if (!passes(places))
+            found.clear();
+
+        return found;
+    }
+};
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Pairs of faces
@@ -332,6 +847,247 @@ struct PairSections {
         missed = filler.missed_sections(ia, ib, first);
     }
 
+    /// Return whether the chord between two vertices runs in both faces.
+    bool chord_in_faces(int v, int w) const {
+
+        const DS& ds = filler.ds;
+        const Point& from = filler.at(v);
+        const Vector way = filler.at(w) - from;
+
+        for (int f : {ia, ib}) {
+            const Face& face = ds.faces[f];
+            const Surface& surface = ds.surface_of(face);
+
+            for (int k = 1; k < 8; ++k) {
+                const Point p = from + way * (0.125 * k);
+                const std::pair<double, double> uv = surface.closest_parameters(p);
+                const double off = surface.point_at(uv.first, uv.second).distance(p);
+
+                if (off > face.tolerance + ds.fuzzy ||
+                    face.region.state(Point(uv.first, uv.second, 0)) < 0)
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// Return the crossings both faces hold that no block of both ends at.
+    std::vector<int> open_crossings() const {
+
+        const DS& ds = filler.ds;
+        std::vector<int> ended;
+
+        for (int b : filler.face_blocks(ds.faces[ia]))
+            if (filler.face_has(ds.faces[ib], b))
+                add_ends(ds, ds.blocks[b], ended);
+
+        std::vector<int> open;
+
+        for (int v : filler.shared_vertices(ia, ib))
+            if (ds.vertices[v].reach > 0.0 && !holds_index(ended, v))
+                open.push_back(v);
+
+        return open;
+    }
+
+    /// Return the nearest open crossing that a chord in both faces joins to one, -1 for none.
+    int chord_partner(const std::vector<int>& open, int v) const {
+
+        int partner = -1;
+        double least = 1e300;
+
+        for (int w : open) {
+            const double length = filler.at(v).distance(filler.at(w));
+
+            if (w == v || length >= least || length <= filler.tol(v) + filler.tol(w) ||
+                !chord_in_faces(v, w))
+                continue;
+
+            partner = w;
+            least = length;
+        }
+
+        return partner;
+    }
+
+    /// Return the straight pcurve of a chord over the parameters of the chord.
+    static std::shared_ptr<const Curve> chord_pcurve(const Curve& chord, const Surface& surface) {
+
+        const std::pair<double, double> range = chord.domain();
+        const Curve foot = project(
+            chord,
+            range.first,
+            range.second,
+            surface
+        );
+        const std::pair<double, double> own = foot.domain();
+        NurbsCurve line = NurbsCurve::create(
+            false,
+            1,
+            {foot.point_at(own.first), foot.point_at(own.second)}
+        );
+        line.set_domain(range.first, range.second);
+
+        return std::make_shared<const Curve>(line);
+    }
+
+    /// Make a curve between two vertices a section of the faces.
+    void put_between(int v, int w, Section c) {
+
+        DS& ds = filler.ds;
+        const std::pair<double, double> range = c.world->domain();
+        c.face_a = ia;
+        c.face_b = ib;
+        c.tolerance = std::max(
+            {c.tolerance, ds.faces[ia].tolerance, ds.faces[ib].tolerance, confusion}
+        );
+        c.reduced = c.tolerance;
+        c.paves = {{v, range.first}, {w, range.second}};
+        const Filler::PendingSection pending{ds.curves.size(), {true, true}, nullptr, {}};
+        ds.curves.push_back(std::move(c));
+        std::map<int, double> before;
+        filler.block_section(
+            pending,
+            before,
+            {v, w},
+            {}
+        );
+    }
+
+    /// Make the chord between two vertices a section of the faces.
+    void put_chord(int v, int w) {
+
+        const DS& ds = filler.ds;
+        const Curve chord = Curve::line(filler.at(v), filler.at(w));
+        Section c;
+        c.world = std::make_shared<const Curve>(chord);
+        c.pcurve_a = chord_pcurve(chord, ds.surface_of(ds.faces[ia]));
+        c.pcurve_b = chord_pcurve(chord, ds.surface_of(ds.faces[ib]));
+        put_between(v, w, std::move(c));
+    }
+
+    /// Make a traced crossing a section, cut where it leaves the faces at no vertex.
+    void put_traced(const CrossingTrace::Fit& fit) {
+
+        if (fit.ends[0] >= 0 && fit.ends[1] >= 0 && fit.ends[0] != fit.ends[1]) {
+            Section c;
+            c.world = std::make_shared<const Curve>(fit.world);
+            c.pcurve_a = std::make_shared<const Curve>(fit.pcurves[0]);
+            c.pcurve_b = std::make_shared<const Curve>(fit.pcurves[1]);
+            c.tolerance = fit.off;
+            put_between(fit.ends[0], fit.ends[1], std::move(c));
+
+            return;
+        }
+
+        std::vector<bop_ff::Curve> curves(1);
+        curves[0].curve = fit.world;
+        curves[0].pcurve_a = fit.pcurves[0];
+        curves[0].pcurve_b = fit.pcurves[1];
+        curves[0].tolerance = fit.off;
+        curves[0].bound = {fit.ends[0] >= 0, fit.ends[1] >= 0};
+        filler.make_sections(
+            ia,
+            ib,
+            curves,
+            {nullptr},
+            &ef,
+            false,
+            true
+        );
+    }
+
+    /// Return the tolerance a traced crossing is held to.
+    double trace_tolerance() const {
+        return std::max(
+            {filler.ds.faces[ia].tolerance, filler.ds.faces[ib].tolerance, 10.0 * confusion}
+        );
+    }
+
+    /// Trace the sections that crossings on no section ask for.
+    void trace_open() {
+
+        const std::vector<int> starts = missed;
+
+        for (int v : starts) {
+            if (!holds_index(open_crossings(), v))
+                continue;
+
+            CrossingTrace trace{filler, {ia, ib}};
+            trace.add_stops(filler.shared_vertices(ia, ib));
+            CrossingTrace::Fit fit;
+
+            if (trace.run(v, trace_tolerance(), fit))
+                put_traced(fit);
+        }
+
+        missed = filler.missed_sections(ia, ib, first);
+    }
+
+    /// Return whether one of the traced crossings passes a place.
+    static bool traced(const std::vector<CrossingTrace::Fit>& fits, const Point& p, double held) {
+
+        for (const CrossingTrace::Fit& fit : fits)
+            if (foot_on(Curve(fit.world), p).distance(p) <= held)
+                return true;
+
+        return false;
+    }
+
+    /// Trace the sections of faces that run along each other and yet pass through each other.
+    void trace_alike() {
+
+        CrossingTrace trace{filler, {ia, ib}};
+        trace.add_stops(filler.shared_vertices(ia, ib));
+        std::vector<CrossingTrace::Fit> fits;
+
+        for (const CrossingTrace::Place& seed : trace.seeds()) {
+            if (traced(fits, seed.p, 0.01 * trace.size))
+                continue;
+
+            CrossingTrace::Fit fit;
+
+            if (fits.size() == 4 || !trace.run_through(seed, trace_tolerance(), fit))
+                return;
+
+            fits.push_back(fit);
+        }
+
+        for (const CrossingTrace::Fit& fit : fits)
+            put_traced(fit);
+
+        missed = filler.missed_sections(ia, ib, first);
+    }
+
+    /// Join open crossings in pairs where the way between two is a section too short to walk.
+    void bridge_open() {
+
+        const std::vector<int> open = open_crossings();
+        std::vector<std::pair<int, int>> chords;
+
+        for (int v : open) {
+            const bool corner = on_boundary(filler, ia, v) && on_boundary(filler, ib, v);
+
+            if (corner)
+                continue;
+
+            const int w = chord_partner(open, v);
+
+            if (w >= 0 && chord_partner(open, w) == v)
+                chords.push_back(std::minmax(v, w));
+        }
+
+        std::sort(chords.begin(), chords.end());
+        chords.erase(std::unique(chords.begin(), chords.end()), chords.end());
+
+        for (const std::pair<int, int>& chord : chords)
+            put_chord(chord.first, chord.second);
+
+        if (!chords.empty())
+            missed = filler.missed_sections(ia, ib, first);
+    }
+
     /// Return whether a plane is not tangent to a sphere to the last digit.
     bool parted(const Surface& plane, const Surface& sphere) const {
 
@@ -497,6 +1253,15 @@ struct PairSections {
         if (!missed.empty())
             walk_missed();
 
+        if (r.alike && !r.same_domain && r.curves.empty())
+            trace_alike();
+
+        if (!r.same_domain)
+            bridge_open();
+
+        if (!r.same_domain && !missed.empty())
+            trace_open();
+
         if (r.certified)
             for (const bop_ff::Point& p : r.points)
                 touch(p);
@@ -607,18 +1372,6 @@ struct JointSpan {
     }
 };
 
-/// Return whether a vertex stands on an edge that bounds a face and is no seam of it.
-bool on_boundary(const Filler& filler, int f, int v) {
-
-    const Face& face = filler.ds.faces[f];
-
-    for (int e : face.edges)
-        if (filler.has_pave(e, v) && !holds_index(face.seams, e))
-            return true;
-
-    return false;
-}
-
 }
 
 void Filler::join_pieces(int ia, int ib, size_t first) {
@@ -662,12 +1415,11 @@ bool Filler::beside_pave(size_t first, int v) const {
     return false;
 }
 
-std::vector<int> Filler::missed_sections(int ia, int ib, size_t first) {
+std::vector<int> Filler::shared_vertices(int ia, int ib) const {
 
     std::vector<int> va = face_vertices(ds.faces[ia]);
     std::vector<int> vb = face_vertices(ds.faces[ib]);
     std::vector<int> both;
-    std::vector<int> used;
     sort_once(va);
     sort_once(vb);
     std::set_intersection(
@@ -677,6 +1429,14 @@ std::vector<int> Filler::missed_sections(int ia, int ib, size_t first) {
         vb.end(),
         std::back_inserter(both)
     );
+
+    return both;
+}
+
+std::vector<int> Filler::missed_sections(int ia, int ib, size_t first) {
+
+    const std::vector<int> both = shared_vertices(ia, ib);
+    std::vector<int> used;
 
     for (size_t k = first; k < ds.curves.size(); ++k)
         for (const Pave& p : ds.curves[k].paves)
@@ -3376,14 +4136,14 @@ struct BoundCutter {
 
 }
 
-void Filler::cut_shared_bounds(Section& c, std::set<int>& shared_crossings) {
+void Filler::cut_shared_bounds(Section& c, bool crossing, std::set<int>& shared_crossings) {
 
     const std::pair<double, double> t_range = c.world->domain();
     const double t0 = t_range.first;
     const double t1 = t_range.second;
 
-    if (section_crease(c, t0 + 0.25 * (t1 - t0)) && section_crease(c, 0.5 * (t0 + t1)) &&
-        section_crease(c, t0 + 0.75 * (t1 - t0)))
+    if (!crossing && section_crease(c, t0 + 0.25 * (t1 - t0)) &&
+        section_crease(c, 0.5 * (t0 + t1)) && section_crease(c, t0 + 0.75 * (t1 - t0)))
         return;
 
     std::set<int> theirs;
@@ -3596,7 +4356,7 @@ void Filler::put_bound_paves(PendingSection& ps, bool closed, std::vector<Sectio
     }
 
     std::set<int> shared_crossings;
-    cut_shared_bounds(c, shared_crossings);
+    cut_shared_bounds(c, ps.crossing, shared_crossings);
 
     for (const Pave& p : c.paves)
         if (p.vertex >= made)
@@ -4005,6 +4765,21 @@ struct PieceMatcher {
         };
     }
 
+    /// Return whether the middle of a block lies on both faces at their own tolerances.
+    bool on_both_faces(int b) const {
+
+        const Point p = ds.block_point(ds.blocks[b], 0.5);
+
+        for (int f : {c.face_a, c.face_b}) {
+            const double own = ds.faces[f].tolerance + ds.block_tolerance(ds.blocks[b]);
+
+            if (ds.surface_of(ds.faces[f]).distance(p) > own + ds.fuzzy)
+                return false;
+        }
+
+        return true;
+    }
+
     /// Return how far the piece's middle is off a block that stands for it, 1e300 for another.
     double distance(int b) const {
 
@@ -4033,7 +4808,7 @@ struct PieceMatcher {
 
         const double off = filler.off_block(old, mid, limit);
 
-        if (off > limit)
+        if (off > limit || (!in_both && !x.same_ends && !on_both_faces(b)))
             return 1e300;
 
         if (is_shared(b))
@@ -4404,7 +5179,8 @@ void Filler::make_sections(
     std::vector<bop_ff::Curve>& curves,
     const std::vector<const Point*>& origins,
     const std::vector<int>* ef,
-    bool allow_put_ef
+    bool allow_put_ef,
+    bool crossing
 ) {
 
     if (curves.empty())
@@ -4433,6 +5209,9 @@ void Filler::make_sections(
             ef,
             before
         ));
+
+    for (PendingSection& ps : pending)
+        ps.crossing = crossing;
 
     if (pending.size() > 1)
         filter_paves_on_curves(pending, before);

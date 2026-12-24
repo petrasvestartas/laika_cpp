@@ -106,6 +106,7 @@ struct Filler {
             bound{}; // Whether its start and its end are vertices whatever meets there.
         const Point* origin = nullptr; // Start of a closed section, where it has one.
         std::vector<std::pair<int, int>> twins; // Pairs of vertices at one place of the section.
+        bool crossing = false; // Whether the faces are known to pass through each other along it.
     };
 
     /// A pave at an end of a section.
@@ -698,6 +699,9 @@ struct Filler {
     /// Return whether a vertex lies by a pave of the sections from an index on.
     bool beside_pave(size_t first, int v) const;
 
+    /// Return the vertices both faces hold, in order.
+    std::vector<int> shared_vertices(int ia, int ib) const;
+
     /// Return the vertices both faces hold that lie on no section of theirs.
     std::vector<int> missed_sections(int ia, int ib, size_t first);
 
@@ -849,7 +853,7 @@ struct Filler {
     bool bound_covered_to_pave(const Section& c, double t) const;
 
     /// Cut a section where it crosses a bound that both faces share.
-    void cut_shared_bounds(Section& c, std::set<int>& shared_crossings);
+    void cut_shared_bounds(Section& c, bool crossing, std::set<int>& shared_crossings);
 
     /// Put vertices at the ends of a section.
     void put_bound_paves(PendingSection& ps, bool closed, std::vector<SectionBound>& bounds);
@@ -926,7 +930,8 @@ struct Filler {
         std::vector<bop_ff::Curve>& curves,
         const std::vector<const Point*>& origins,
         const std::vector<int>* ef,
-        bool allow_put_ef
+        bool allow_put_ef,
+        bool crossing = false
     );
 
     /// Return the section blocks that lie on some face.

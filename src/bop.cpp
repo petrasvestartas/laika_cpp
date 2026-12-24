@@ -1473,11 +1473,6 @@ struct Builder {
         return Parting::OneSide;
     }
 
-    /// The most two faces of one surface lie apart by.
-    double tight_gap(const Face& fa, const Face& fb) const {
-        return fa.tolerance + fb.tolerance + std::max(ds.fuzzy, 1e-7) + 1e-6;
-    }
-
     /// How two pieces with the same bounds lie to each other, noting the side each lies on.
     Parting apart(Piece& a, Piece& b) {
 
@@ -1488,7 +1483,7 @@ struct Builder {
         const Face& fb = ds.faces[b.face];
         const Surface& sa = ds.surface_of(fa);
         const Surface& sb = ds.surface_of(fb);
-        const double tight = tight_gap(fa, fb);
+        const double tight = tight_gap(ds, fa, fb);
         bool above = false;
         bool below = false;
 
@@ -2029,7 +2024,7 @@ struct Builder {
 
         const Face& fb = ds.faces[other];
         const Surface& sb = ds.surface_of(fb);
-        const double tight = tight_gap(ds.faces[piece.face], fb);
+        const double tight = tight_gap(ds, ds.faces[piece.face], fb);
         bool above = false;
         bool below = false;
 

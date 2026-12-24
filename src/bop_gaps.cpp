@@ -474,4 +474,8 @@ std::optional<BRep> without_gaps(const BRep& body) {
     return result;
 }
 
+double tight_gap(const DS& ds, const Face& fa, const Face& fb) {
+    return fa.tolerance + fb.tolerance + std::max(ds.fuzzy, 1e-7) + 1e-6;
+}
+
 }

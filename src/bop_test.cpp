@@ -82,6 +82,78 @@ bool crescents(
     return right;
 }
 
+/// The volume of a result, 0 where nothing is left.
+double held_volume(const BRep& result, double tolerance) {
+
+    if (result.face_count() == 0)
+        return 0.0;
+
+    return result.volume_exact(tolerance);
+}
+
+/// Whether the five results of a body and itself moved add up, and the move sweeps enough.
+bool adds_up(
+    const BRep& body,
+    const Vector& by,
+    const Xform& pose,
+    double least
+) {
+    const std::array<bop::Operation, 5> operations = {
+        bop::Operation::Intersection,
+        bop::Operation::Union,
+        bop::Operation::Difference,
+        bop::Operation::ReverseDifference,
+        bop::Operation::Xor
+    };
+    const BRep a = body.transformed(pose);
+    const BRep b = body.transformed(Xform::translation(by[0], by[1], by[2])).transformed(pose);
+    const double va = a.volume_exact(1e-9);
+    const double vb = b.volume_exact(1e-9);
+    std::array<double, 5> v{};
+
+    for (int i = 0; i < 5; ++i) {
+        bop::Report report;
+        const BRep result = bop::apply(
+            a,
+            b,
+            operations[i],
+            1e-7,
+            &report
+        );
+
+        if (!report.failure.empty())
+            return false;
+
+        if (i < 2)
+            v[i] = held_volume(result, 1e-9);
+        else
+            v[i] = held_volume(result, 1e-5);
+    }
+
+    const double slack = 1e-7;
+
+    return std::abs(va - v[0] - v[2]) < slack && std::abs(vb - v[0] - v[3]) < slack &&
+        std::abs(v[1] - va - vb + v[0]) < slack && std::abs(v[4] - v[2] - v[3]) < slack &&
+        v[2] >= least && v[3] >= least;
+}
+
+/// The poses a shifted pair is tried in.
+std::array<Xform, 3> tumbled_poses() {
+    return {
+        Xform::identity(),
+        Xform::rotation_x(25, true) * Xform::rotation_z(33, true),
+        Xform::translation(40, -7, 3) * Xform::rotation_y(71, true) * Xform::rotation_x(-52, true)
+    };
+}
+
+/// The moves of a length along an axis, along the other and aslant to both.
+std::array<Vector, 3> hair_moves(double length) {
+
+    const double k = length / std::sqrt(1.3125);
+
+    return {Vector(length, 0, 0), Vector(0, 0, length), Vector(k, 0.5 * k, -0.25 * k)};
+}
+
 /// Whether an operation gives no solid or one of the right volume.
 bool honest(
     const BRep& a,
@@ -9771,4 +9843,102 @@ MINI_TEST("BRep BOP", "Large Cylindrical Cavity And Nested Core Shell Hierarchy"
     MINI_CHECK(nested.solid_count() == 2);
     MINI_CHECK(nested.m_shells.size() == 3);
     MINI_CHECK(std::abs(nested.volume_exact() - expected_nested) < 1e-4);
+}
+
+/// A box moved by the tolerance or a hundred times that keeps the volume the move sweeps.
+MINI_TEST("BRep BOP", "Box Against Itself Moved By A Hair") {
+    const BRep box = BRep::create_box(4, 3, 2);
+
+    for (const Xform& pose : tumbled_poses()) {
+        for (const Vector& by : hair_moves(1e-7))
+            MINI_CHECK(adds_up(
+                box,
+                by,
+                pose,
+                0.0
+            ));
+
+        for (const Vector& by : hair_moves(1e-5)) {
+            const double swept =
+                6 * std::abs(by[0]) + 8 * std::abs(by[1]) + 12 * std::abs(by[2]);
+
+            MINI_CHECK(adds_up(
+                box,
+                by,
+                pose,
+                0.99 * swept
+            ));
+        }
+    }
+}
+
+/// A cylinder moved by the tolerance or a hundred times that keeps the volume the move sweeps.
+MINI_TEST("BRep BOP", "Cylinder Against Itself Moved By A Hair") {
+    const BRep cylinder = BRep::create_cylinder(1.5, 4);
+
+    for (const Xform& pose : tumbled_poses()) {
+        for (const Vector& by : hair_moves(1e-7))
+            MINI_CHECK(adds_up(
+                cylinder,
+                by,
+                pose,
+                0.0
+            ));
+
+        for (const Vector& by : hair_moves(1e-5)) {
+            const double swept = 12 * std::hypot(by[0], by[1]) +
+                2.25 * std::numbers::pi * std::abs(by[2]);
+
+            MINI_CHECK(adds_up(
+                cylinder,
+                by,
+                pose,
+                0.99 * swept
+            ));
+        }
+    }
+}
+
+/// Rounds a hair apart cross at so small an angle that only their edges show where they do.
+MINI_TEST("BRep BOP", "Filleted Block Against Itself Moved By A Hair") {
+    const BRep box = BRep::create_box(4, 3, 2);
+    std::vector<brep_fillet::Edge> edges;
+
+    for (int i = 0; i < box.edge_count(); ++i)
+        edges.push_back({i, 0.4});
+
+    const BRep block = brep_fillet::fillet(box, edges);
+
+    for (const Xform& pose : tumbled_poses()) {
+        for (const Vector& by : hair_moves(1e-7))
+            MINI_CHECK(adds_up(
+                block,
+                by,
+                pose,
+                0.0
+            ));
+
+        for (const Vector& by : hair_moves(1e-5))
+            MINI_CHECK(adds_up(
+                block,
+                by,
+                pose,
+                4e-5
+            ));
+    }
+}
+
+/// Freeform walls a hair apart are cut along the curve on which they pass through each other.
+MINI_TEST("BRep BOP", "Freeform Walls A Hair Apart Are Cut Where They Cross") {
+    const BRep wall = BRep::create_cylinder(2, 3).as_nurbs(false).transformed(
+        Xform::scale_xyz(1.0, 1.3, 0.8)
+    );
+
+    for (const Xform& pose : tumbled_poses())
+        MINI_CHECK(adds_up(
+            wall,
+            hair_moves(1e-5)[2],
+            pose,
+            9e-5
+        ));
 }
