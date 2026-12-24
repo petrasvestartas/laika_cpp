@@ -4223,45 +4223,115 @@ bool line_curve(const Context& c, const std::vector<Node>& nodes, Curve& out) {
     return true;
 }
 
+/// Whether parameters lie on a non-closed bound of either surface.
+bool on_open_bound(const Context& c, const std::array<double, 4>& uv) {
+
+    for (int k = 0; k < 4; ++k) {
+        if (closes(c, k))
+            continue;
+
+        for (int end = 0; end < 2; ++end)
+            if (travel(
+                c,
+                uv,
+                k,
+                uv[k] - bound(c, k, end)
+            ) <= c.tol)
+                return true;
+    }
+
+    return false;
+}
+
+/// Project a node onto a parameter bound where the surfaces meet at a shallow angle.
+bool bound_projection(
+    const Context& c,
+    const Node& node,
+    int k,
+    double b,
+    xyz& at
+) {
+
+    std::array<double, 4> y = node.uv;
+    y[k] = b;
+    double sine = 0.0;
+    double gap = 0.0;
+    tangent(c, node.uv, sine);
+
+    if (!(sine < 1e-3) ||
+        !correct(
+            c,
+            y,
+            on_value(k, b),
+            gap
+        ))
+        return false;
+
+    at = point(c, y);
+
+    return (at - node.p).length() <= c.h0;
+}
+
 /// Whether a line runs beside a bound that lies on the other surface, both tangent there.
 bool beside_bound(
     const Context& c,
-    const std::vector<Node>& nodes,
+    const MarchedLine& line,
     int k,
     double b
 ) {
 
+    const std::vector<Node>& nodes = line.nodes;
+    const size_t last = nodes.size() - 1;
     const size_t step = std::max<size_t>(1, nodes.size() / 16);
+    const double span = bound(c, k, 1) - bound(c, k, 0);
+    xyz first_at{};
+    xyz prev_at{};
+    double on_bound = 0.0;
 
-    for (size_t i = 0; i < nodes.size(); i += step) {
-        std::array<double, 4> y = nodes[i].uv;
-        y[k] = b;
-        double sine = 0.0;
-        double gap = 0.0;
-        tangent(c, nodes[i].uv, sine);
+    for (size_t sample = 0; sample < nodes.size(); ++sample) {
+        const size_t i = std::min(last, sample * step);
 
-        if (!(sine < 1e-3) ||
-            !correct(
-                c,
-                y,
-                on_value(k, b),
-                gap
-            ) ||
-            !((point(c, y) - nodes[i].p).length() <= c.h0))
+        if (line.bridge && !(std::abs(nodes[i].uv[k] - b) < 0.5 * span))
             return false;
+
+        xyz at{};
+
+        if (!bound_projection(
+            c,
+            nodes[i],
+            k,
+            b,
+            at
+        ))
+            return false;
+
+        if (i == 0)
+            first_at = at;
+        else
+            on_bound += (at - prev_at).length();
+
+        prev_at = at;
+
+        if (i == last)
+            break;
     }
 
-    return true;
+    if (!line.bridge)
+        return true;
+
+    const double chord = (nodes.back().p - nodes.front().p).length();
+
+    return on_bound >= 0.5 * line.length() && (prev_at - first_at).length() >= 0.5 * chord;
 }
 
 /// Whether a line is an edge of one face lying on the other, for edges against faces to find.
-bool restriction(const Context& c, const std::vector<Node>& nodes) {
+bool restriction(const Context& c, const MarchedLine& line) {
 
     for (int k = 0; k < 4; ++k)
         for (int end = 0; end < 2 && !closes(c, k); ++end)
             if (beside_bound(
                 c,
-                nodes,
+                line,
                 k,
                 bound(c, k, end)
             ))
@@ -4872,8 +4942,14 @@ struct Marcher {
         lines.insert(lines.end(), kept.begin(), kept.end());
     }
 
-    /// Walk from a place both ways; the nodes in order, and how each end came about.
-    std::vector<Node> walk_both(const Start& start, Walked& ahead, Walked& behind) const {
+    /// Whether one leg of a walk ended on a bound or started on an open one without stepping.
+    bool leg_at_bound(const std::vector<Node>& leg, const Walked& walked) const {
+        return walked.stop == Stop::Exit ||
+            (leg.size() == 1 && on_open_bound(c, leg.front().uv));
+    }
+
+    /// Walk from a place both ways; the line, and how each end came about.
+    MarchedLine walk_both(const Start& start, Walked& ahead, Walked& behind) const {
 
         std::vector<Node> forward = {start.node};
         std::vector<Node> backward = {start.node};
@@ -4900,12 +4976,19 @@ struct Marcher {
         if (behind.stop == Stop::Closed)
             ahead.exit = -1;
 
-        return joined(
-            std::move(forward),
-            ahead,
-            backward,
-            behind
-        );
+        const bool bridge = ahead.stop != Stop::Closed && leg_at_bound(forward, ahead) &&
+            (!start.both || leg_at_bound(backward, behind));
+
+        return {
+            joined(
+                std::move(forward),
+                ahead,
+                backward,
+                behind
+            ),
+            {},
+            bridge
+        };
     }
 
     /// Walk from a place both ways and keep what of the line is not known.
@@ -4913,7 +4996,8 @@ struct Marcher {
 
         Walked ahead;
         Walked behind;
-        std::vector<Node> nodes = walk_both(start, ahead, behind);
+        MarchedLine line = walk_both(start, ahead, behind);
+        const std::vector<Node>& nodes = line.nodes;
         std::vector<double> at = {0.0};
 
         for (size_t i = 1; i < nodes.size(); ++i)
@@ -4945,15 +5029,14 @@ struct Marcher {
                 ahead,
                 behind
             );
-            repeats.push_back({std::move(nodes)});
+            repeats.push_back(std::move(line));
 
             return;
         }
 
-        const bool bridge = ahead.stop == Stop::Exit && (!start.both || behind.stop == Stop::Exit);
         wrap(nodes.back(), ahead);
         wrap(nodes.front(), behind);
-        lines.push_back({std::move(nodes), {}, bridge});
+        lines.push_back(std::move(line));
     }
 
     /// Whether a line runs through a point a section is known to pass.
@@ -4976,7 +5059,7 @@ struct Marcher {
 
         for (MarchedLine& line : lines) {
             const double length = line.length();
-            const bool edge = restriction(c, line.nodes);
+            const bool edge = restriction(c, line);
             const bool brief = length < std::max(10 * c.tol, 1e-5 * c.size);
 
             if (brief && !((line.bridge || passes_known(line)) && length > 2 * c.tol)) {

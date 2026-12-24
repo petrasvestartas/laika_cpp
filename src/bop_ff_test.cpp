@@ -4138,3 +4138,72 @@ MINI_TEST("Bop FF", "A Section Bulging Out Over A Bound Is Cut In Two") {
                 MINI_CHECK(std::abs(length(r) - expected) < 0.01 * expected);
             }
 }
+
+/// Build a curved strip over [-10, 10] by [y0, y1] tilted by slope along x.
+static BRep shallow_bridge_strip(double y0, double y1, double slope) {
+
+    std::vector<Point> points;
+
+    for (int i = 0; i <= 6; ++i) {
+        const double x = -10.0 + 20.0 * i / 6.0;
+        const double z = 0.02 * x * x + slope * x;
+        points.push_back(Point(x, y0, z));
+        points.push_back(Point(x, y1, z));
+    }
+
+    return patch(
+        NurbsSurface::create(
+            false,
+            false,
+            3,
+            1,
+            7,
+            2,
+            points
+        )
+    );
+}
+
+/// A shallow crossing across a band narrower than one walk step is a section, not a bound edge.
+MINI_TEST("Bop FF", "Shallow Bridge Across A Narrow Band Is Never A Bound Restriction") {
+    const BRep band_base = shallow_bridge_strip(0.0, 0.08, 0.0);
+    const BRep wide_base = shallow_bridge_strip(-2.0, 2.0, 5e-4);
+
+    for (double scale : {0.25, 1.0, 8.0})
+        for (int angle : {0, 30, 135}) {
+            const Xform pose = Xform::translation(3.0 * scale, -2.0 * scale, 1.5 * scale) *
+                Xform::rotation_x(25.0, true) *
+                Xform::rotation_z(angle, true) *
+                Xform::scale_xyz(scale, scale, scale);
+            const BRep band = band_base.transformed(pose);
+            const BRep wide = wide_base.transformed(pose);
+            const std::array<const BRep*, 2> pair = {&band, &wide};
+
+            for (int swap = 0; swap < 2; ++swap) {
+                const BRep& first = *pair[swap];
+                const BRep& second = *pair[1 - swap];
+                const bop_ff::Result r = bop_ff::intersect(
+                    first,
+                    0,
+                    second,
+                    0,
+                    1e-7 * scale
+                );
+
+                MINI_CHECK(!r.same_domain);
+                MINI_CHECK(!r.alike);
+                MINI_CHECK(!r.unwalked);
+                MINI_CHECK(r.curves.size() == 1);
+                MINI_CHECK(std::abs(length(r) - 0.08 * scale) < 1e-5 * scale);
+                MINI_CHECK(
+                    worst_fit(
+                        first,
+                        0,
+                        second,
+                        0,
+                        r
+                    ) <= 1.0
+                );
+            }
+        }
+}
