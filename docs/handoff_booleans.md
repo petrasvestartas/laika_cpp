@@ -8,12 +8,12 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 2,314 / 2,314 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
+| unit suite, from the repo root | 2,317 / 2,317 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
 | score key (30 booleans) | 30 equal by counts / 30 by geometry / 30 draw correctly (`100.0%` across all three: `0` undrawn, `0` wrong of 1,389 faces; `0` volume-only, `0` different, `0` fail; 4 / 4 dual-oracle) |
 | score subset (143 judged) | 137 equal by counts (`95.8%`) / 133 by geometry (`93.0%`) / 143 draw correctly (`100.0%`: `0` undrawn, `0` wrong of 10,027 faces; 5 volume-only, 1 different, `0` fail, `0` timeout; 40 / 40 dual-oracle where OCCT and SMLib agree) |
 | score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
-| brep-bench, 581 cases | 557 pass / 24 built / `0` refused / `0` wrong / `0` crashed (`581 / 581` = `100.00%`, `0` workarounds, 314.8 s wall / 334.2 s CPU as-is on a machine under load 35. There `benchy` takes 45-64 s of its 60 s: it passed as-is, timed out in the default run and passed in one with a longer limit; both of its runs passed at `f5a3f81`; vs OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0) |
-| 12-regime geometric & shift robustness (`robustness.py`, 147 parts × 12 regimes × 5 ops = 8,820 booleans) | 7,277 valid solids / 1,543 safe near-coincident shift refusals / **`0` WRONG** across uniform scale `1e-3` & `1e3`, translation `1e6`, shifts `1e-7`, `1e-5` & tolerance-sized, and random rigid motions |
+| brep-bench, 581 cases | 556 pass / 24 built / 1 timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 325.0 s wall / 349.2 s CPU on a machine under load 30-35. The timeout is `benchy`, over its 60 s in both runs there; it passes with a longer limit in 77 s, 110 s of CPU, the same as before the last change, and passed in 60 s at `f5a3f81`; vs OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0) |
+| 12-regime geometric & shift robustness (`robustness.py`, 147 parts × 12 regimes × 5 ops = 8,820 booleans) | 7,277 valid solids / 1,543 safe near-coincident shift refusals / `0` WRONG at `d39b1a0`; **5 WRONG now: `00096099_fillet_8`, `shift_tol` along an axis (see below)**, the other parts not run again; across uniform scale `1e-3` & `1e3`, translation `1e6`, shifts `1e-7`, `1e-5` & tolerance-sized, and random rigid motions |
 | shift sweep (`robustness.py`, the 52 cheapest parts, `shift_1e-5` and `shift_tol`, 1,040 booleans) | 970 valid (was 887: 83 won, `0` lost) / 70 refused / `0` timeout / **`0` WRONG**; `ph_driver` and `rib5_done` ok in all other regimes |
 | `open_rows.tsv` (200 rows, 159 judged) | 101 equal / 23 volume-only / 25 different / 10 fail / `0` timeout; no row worse, the five `threaded_rod_cutter#rot5z` rows fail -> valid |
 | `nist_full` 10x tier (55,560 booleans across 2,411 NIST EDM STEP files; 46,657 counted + 5,507 operand-apart + 3,396 OCCT-broken) | **45,095 / 46,657 equal by counts (`96.7%`)**, **32,121 equal by geometry** (`95.7%` of 33,579 measured counted; 169 of 957 `volume-only` also geometrically equal), **33,055 draw correctly** (`98.4%` of measured counted; 739 wrong of 2,317,418 faces across 38,665 measured results), 957 volume-only, 605 different, **`0` fail, `0` timeout** (`46,657 / 46,657` = **`100.00%` valid**; 2,625 OCCT rows across 525 cases break a volume identity); **7.412 ms vs OCCT 8.0.2 14.920 ms geomean (`2.01x` faster)**, **5,090.47 s vs OCCT 15,194.47 s boolean sum (`2.98x` faster)** on 54,306 common `ok` booleans |
@@ -32,6 +32,11 @@ All 42 `where=N` failures on the 2,443 OCCT-consistent STEP corpus rows are reso
 differences from OCCT). In `open_rows.tsv` only 8 `where=occt` refusals remain, where OCCT's own reference breaks
 volume identities or Monte Carlo (`00290572_chamfer_12#rot5z` 3, `bottle_from_brep#rot5z` 5). The five
 `threaded_rod_cutter#rot5z` booleans are solved: ray-proven against the operands with `0` wrong stretches.
+
+**One silent wrong result is known.** `00096099_fillet_8` shifted by its own tolerance (1.84e-6) along an axis gives
+all 5 booleans as `ok` and `check: valid`, but a-b holds 0.00312 and b-a 0.00309 where at least 0.00501 must remain.
+The results carry vertex tolerances of up to 0.187. The part is not among the 52 of the shift sweep, whose 1,040
+booleans hold no wrong one. Reproduce it with `robustness.py` on that part alone and `--regimes shift_tol`.
 
 Of 146 cases whose STEP operands once read as invalid, 104 now read valid; the other 42 still do not.
 `2dff4077` is refused in all 35 booleans of the other regimes: its operand crosses itself, so that is right.
