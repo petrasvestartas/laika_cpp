@@ -5996,4 +5996,50 @@ MINI_TEST("FileStep", "Tolerance Subsumed Spot Micro Edges Collapsed") {
         }
     }
 }
+
+/// Build a prism whose last edge comes back to a corner almost along the first, dipping under it.
+static BRep build_dipping_prism(double dip, double scale, const Xform& pose) {
+    const Point corner(0, 0, 0);
+    const Point right(10.0 * scale, 0, 0);
+    const Point top(10.0 * scale, 10.0 * scale, 0);
+    const NurbsCurve back = NurbsCurve::create(
+        false,
+        3,
+        {top, Point(6.0 * scale, 4.0 * scale, 0), Point(3.0 * scale, -dip * scale, 0), corner}
+    );
+    const BRep profile = brep_sweep::face({
+        Curve::line(corner, right),
+        Curve::line(right, top),
+        Curve(back)
+    });
+
+    return brep_sweep::extrude(profile, Vector(0, 0, 2.0 * scale)).transformed(pose);
+}
+
+/// A crossing loosens the vertex of its edges where it is off their ends, not at their very end.
+MINI_TEST("FileStep", "Crossing At The End Of Two PCurves Does Not Loosen Their Vertex") {
+    const std::vector<Xform> poses = {
+        Xform::identity(),
+        Xform::translation(5.0, -4.0, 3.0) * Xform::rotation_x(0.5) * Xform::rotation_z(0.9),
+    };
+    for (double scale : {0.5, 5.0}) {
+        for (const Xform& pose : poses) {
+            for (double dip : {2e-4, 2e-2}) {
+                const std::string path = serialization_path("test_corner_end.step");
+                const BRep prism = build_dipping_prism(dip, scale, pose);
+                MINI_CHECK(file_step::write_file_step_brep(prism, path));
+                const std::vector<BRep> read = file_step::read_file_step_breps(path);
+                std::filesystem::remove(path);
+
+                MINI_CHECK(read.size() == 1);
+                MINI_CHECK(read[0].is_valid());
+                double widest = 0.0;
+                for (const BRepVertex& v : read[0].m_vertices)
+                    widest = std::max(widest, v.tolerance);
+
+                MINI_CHECK((widest < 0.1 * dip * scale) == (dip < 1e-3));
+            }
+        }
+    }
+}
 }

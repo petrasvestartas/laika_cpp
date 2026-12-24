@@ -749,6 +749,7 @@ public:
         int si,
         const BRepRef& er1,
         const BRepRef& er2,
+        double corner,
         bool& current
     );
 

@@ -2356,6 +2356,7 @@ void BRepBuilder::fix_intersecting_edges(
     int si,
     const BRepRef& er1,
     const BRepRef& er2,
+    double corner,
     bool& current
 ) {
     const bool r1 = er1.orientation == BRepOrientation::Reversed;
@@ -2455,7 +2456,10 @@ void BRepBuilder::fix_intersecting_edges(
             0.5 * (pi1[1] + pi2[1]),
             0.5 * (pi1[2] + pi2[2])
         );
-        const double srf_need = 0.505 * psrf.distance(pnt);
+        double srf_need = 0.0;
+        if (std::min(a.distance(hit.point), b.distance(hit.point)) >= corner)
+            srf_need = 0.505 * psrf.distance(pnt);
+
         const double dist = std::max({pi1.distance(pnt), pi2.distance(pnt), psrf.distance(pnt)});
         if ((dist <= tolt && srf_need <= tol) || (closed && dist >= pint.distance(before)))
             continue;
@@ -5509,10 +5513,38 @@ static void convert_edges_3d_to_analytic(
     }
 }
 
+/// Return how near its end in UV a pcurve of a face may cross another and still end there.
+static double corner_span(const BRep& brep, const BRepFace& f) {
+    std::array<double, 2> lo = {INFINITY, INFINITY};
+    std::array<double, 2> hi = {-INFINITY, -INFINITY};
+    for (const BRepRef& wr : f.wires) {
+        for (const BRepRef& er : brep.m_wires[wr.index].edges) {
+            std::pair<double, double> range;
+            const std::optional<Curve2d> c = oriented_face_pcurve(
+                brep,
+                f.surface_index,
+                er.index,
+                er.orientation,
+                range
+            );
+            for (int k = 0; c && k <= 16; ++k) {
+                const Point p = c->point_at(range.first + k * (range.second - range.first) / 16);
+                for (int d = 0; d < 2; ++d) {
+                    lo[d] = std::min(lo[d], p[d]);
+                    hi[d] = std::max(hi[d], p[d]);
+                }
+            }
+        }
+    }
+
+    return 1e-4 * std::hypot(hi[0] - lo[0], hi[1] - lo[1]);
+}
+
 /// Repair local corner pcurve crossings across all wires and surfaces of brep.
 static void fix_all_intersecting_wire_edges(BRepBuilder& builder, const BRep& brep) {
     bool current = false;
     for (const BRepFace& f : brep.m_faces) {
+        const double corner = corner_span(brep, f);
         for (const BRepRef& wr : f.wires) {
             const std::vector<BRepRef>& edges = brep.m_wires[wr.index].edges;
             if (edges.size() < 2)
@@ -5535,6 +5567,7 @@ static void fix_all_intersecting_wire_edges(BRepBuilder& builder, const BRep& br
                     f.surface_index,
                     edges[i],
                     edges[j],
+                    corner,
                     current
                 );
             }
