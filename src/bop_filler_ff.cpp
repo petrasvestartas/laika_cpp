@@ -5489,12 +5489,13 @@ namespace {
 /// Finds where section blocks of different pairs of faces cross.
 struct SectionCrosser {
 
-    /// Two section blocks held against each other.
+    /// A section block held against another block.
     struct Couple {
-        const PaveBlock& a; // First block.
+        const PaveBlock& a; // First block, of a section.
         const PaveBlock& b; // Second block.
-        const Section& ca; // Section of the first.
-        const Section& cb; // Section of the second.
+        const Curve& wa; // Curve of the first.
+        const Curve& wb; // Curve of the second.
+        std::vector<int> faces; // Faces of both blocks.
         double tolerance; // Distance the blocks may lie apart.
     };
 
@@ -5503,6 +5504,7 @@ struct SectionCrosser {
     std::map<int, std::vector<std::pair<double, int>>>
         cuts{}; // Places and vertices to cut each block at.
     std::vector<int> made{}; // Vertices made at crossings.
+    std::vector<std::pair<int, int>> edge_cuts{}; // Blocks of edges and vertices to cut them at.
 
     /// Add the crossing of two straight pieces to their parameters.
     void cross_lines(
@@ -5543,16 +5545,16 @@ struct SectionCrosser {
         const Point mid = qa + (qb - qa) * 0.5;
         found.push_back({
             parameter(
-                *x.ca.world,
+                x.wa,
                 mid,
-                x.a.first.t,
-                x.a.last.t
+                a0,
+                a1
             ),
             parameter(
-                *x.cb.world,
+                x.wb,
                 mid,
-                x.b.first.t,
-                x.b.last.t
+                b0,
+                b1
             )
         });
     }
@@ -5611,7 +5613,7 @@ struct SectionCrosser {
         add_ends(ds, x.a, candidates);
         add_ends(ds, x.b, candidates);
 
-        for (int f : {x.ca.face_a, x.ca.face_b, x.cb.face_a, x.cb.face_b}) {
+        for (int f : x.faces) {
             const std::vector<int> on = filler.face_vertices(ds.faces[f]);
             candidates.insert(candidates.end(), on.begin(), on.end());
 
@@ -5634,7 +5636,7 @@ struct SectionCrosser {
         return v;
     }
 
-    /// Cut both blocks at a crossing away from their ends.
+    /// Cut both blocks at a crossing away from their ends, an edge only within the section.
     void place(
         const Couple& x,
         int sa,
@@ -5643,15 +5645,15 @@ struct SectionCrosser {
         bool lines
     ) {
 
-        const Point qa = x.ca.world->point_at(at[0]);
-        const Point qb = x.cb.world->point_at(at[1]);
+        const Point qa = x.wa.point_at(at[0]);
+        const Point qb = x.wb.point_at(at[1]);
         const double d = qa.distance(qb);
 
         if (d > x.tolerance)
             return;
 
-        Vector t1 = x.ca.world->tangent_at(at[0]);
-        Vector t2 = x.cb.world->tangent_at(at[1]);
+        Vector t1 = x.wa.tangent_at(at[0]);
+        Vector t2 = x.wb.tangent_at(at[1]);
 
         if (!t1.normalize_self() || !t2.normalize_self() || t1.cross(t2).magnitude() <= 0.05)
             return;
@@ -5670,7 +5672,7 @@ struct SectionCrosser {
             x.tolerance
         );
 
-        if ((near_a && near_b) ||
+        if ((near_a && (near_b || x.b.curve < 0)) ||
             share_end(
                 x,
                 mid,
@@ -5679,7 +5681,7 @@ struct SectionCrosser {
             ))
             return;
 
-        for (int f : {x.ca.face_a, x.ca.face_b, x.cb.face_a, x.cb.face_b})
+        for (int f : x.faces)
             if (!lies_in(ds, f, mid))
                 return;
 
@@ -5688,31 +5690,23 @@ struct SectionCrosser {
         if (!near_a)
             cuts[sa].push_back({at[0], v});
 
-        if (!near_b)
-            cuts[sb].push_back({at[1], v});
-    }
-
-    /// Cut two blocks where they cross, if their sections share a face.
-    void cross(int sa, int sb) {
-
-        const PaveBlock& a = ds.blocks[sa];
-        const PaveBlock& b = ds.blocks[sb];
-        const Couple x{
-            a,
-            b,
-            ds.curves[a.curve],
-            ds.curves[b.curve],
-            ds.block_tolerance(a) + ds.block_tolerance(b) + ds.fuzzy
-        };
-        const bool first = x.ca.face_a == x.cb.face_a || x.ca.face_a == x.cb.face_b;
-
-        if (!first && x.ca.face_b != x.cb.face_a && x.ca.face_b != x.cb.face_b)
+        if (near_b)
             return;
 
-        Curve pa = *x.ca.world;
-        Curve pb = *x.cb.world;
+        if (x.b.curve >= 0)
+            cuts[sb].push_back({at[1], v});
+        else
+            edge_cuts.push_back({sb, v});
+    }
 
-        if (!pa.set_domain(a.first.t, a.last.t) || !pb.set_domain(b.first.t, b.last.t))
+    /// Cut two blocks where they cross, by their curves over their ranges.
+    void cross_blocks(const Couple& x, int sa, int sb) {
+
+        Curve pa = x.wa;
+        Curve pb = x.wb;
+
+        if (!pa.set_domain(x.a.first.t, x.a.last.t) ||
+            !pb.set_domain(std::min(x.b.first.t, x.b.last.t), std::max(x.b.first.t, x.b.last.t)))
             return;
 
         std::vector<std::array<double, 2>> found;
@@ -5742,6 +5736,49 @@ struct SectionCrosser {
                 at,
                 lines
             );
+    }
+
+    /// Cut a section block and a block of an edge lying in one of its faces where they cross
+    /// within the section.
+    void cross_inside(int sa, int b) {
+
+        const PaveBlock& a = ds.blocks[sa];
+        const PaveBlock& e = ds.blocks[b];
+        const Section& c = ds.curves[a.curve];
+        const Couple x{
+            a,
+            e,
+            *c.world,
+            ds.block_curve(e),
+            {c.face_a, c.face_b},
+            ds.block_tolerance(a) + ds.block_tolerance(e) + ds.fuzzy
+        };
+
+        cross_blocks(x, sa, b);
+    }
+
+    /// Cut two section blocks where they cross, if their sections share a face.
+    void cross(int sa, int sb) {
+
+        const PaveBlock& a = ds.blocks[sa];
+        const PaveBlock& b = ds.blocks[sb];
+        const Section& ca = ds.curves[a.curve];
+        const Section& cb = ds.curves[b.curve];
+        const bool first = ca.face_a == cb.face_a || ca.face_a == cb.face_b;
+
+        if (!first && ca.face_b != cb.face_a && ca.face_b != cb.face_b)
+            return;
+
+        const Couple x{
+            a,
+            b,
+            *ca.world,
+            *cb.world,
+            {ca.face_a, ca.face_b, cb.face_a, cb.face_b},
+            ds.block_tolerance(a) + ds.block_tolerance(b) + ds.fuzzy
+        };
+
+        cross_blocks(x, sa, sb);
     }
 };
 
@@ -5791,9 +5828,36 @@ void Filler::intersect_section_blocks() {
             if (ds.blocks[sections[i]].curve != ds.blocks[sections[j]].curve)
                 crosser.cross(sections[i], sections[j]);
         }
+
+        const Section& c = ds.curves[ds.blocks[sections[i]].curve];
+        std::vector<int> inside = ds.faces[c.face_a].in_blocks;
+        inside.insert(
+            inside.end(),
+            ds.faces[c.face_b].in_blocks.begin(),
+            ds.faces[c.face_b].in_blocks.end()
+        );
+        sort_once(inside);
+
+        for (int b : inside)
+            if (boxes[i].overlaps(section_box(b), ds.fuzzy))
+                crosser.cross_inside(sections[i], b);
     }
 
     apply_section_cuts(crosser.cuts);
+    cut_edge_blocks(crosser.edge_cuts);
+}
+
+void Filler::cut_edge_blocks(const std::vector<std::pair<int, int>>& cuts) {
+
+    for (const std::pair<int, int>& cut : cuts) {
+        const std::vector<int> blocks = ds.edges[ds.blocks[cut.first].edge].blocks;
+
+        for (int b : blocks)
+            if (cuts_block(*this, ds.blocks[b], cut.second)) {
+                split_block(b, cut.second);
+                break;
+            }
+    }
 }
 
 namespace {
@@ -5956,7 +6020,7 @@ void Filler::unify_coincident_sections() {
 
 void Filler::post_treat_ff() {
 
-    if (active_sections().size() < 2)
+    if (active_sections().empty())
         return;
 
     intersect_section_blocks();

@@ -4383,6 +4383,66 @@ MINI_TEST("BRep BOP", "Rim Touching A Tilted Face") {
     }
 }
 
+/// A plate with a concave quarter-round fillet piece on it, tangent to the plate along x = 0,
+/// whose side faces end in a cusp where the fillet arc meets the plate.
+BRep plate_with_ramp() {
+    const BRep plate = BRep::create_box(6, 4, 1);
+    const BRep drum = BRep::create_cylinder(1, 6).transformed(
+        Xform::translation(0, 0, 1.5) * Xform::rotation_x(90, true) * Xform::translation(0, 0, -3)
+    );
+    const BRep corner = BRep::create_box(1, 2, 1).transformed(Xform::translation(0.5, 0, 1));
+    bop::Report report;
+    const BRep ramp = bop::apply(
+        corner,
+        drum,
+        bop::Operation::Difference,
+        1e-7,
+        &report
+    );
+
+    return bop::apply(
+        plate,
+        ramp,
+        bop::Operation::Union,
+        1e-7,
+        &report
+    );
+}
+
+/// MakeCommonBlocks: the ramp shifted along the plate by 1e-5 leaves a strip thinner than tolerance
+/// between the cylinder and the plate, whose ends are two blocks of one operand that became one.
+MINI_TEST("BRep BOP", "Shifted Ramp Strip Is Same Domain") {
+    const BRep block = plate_with_ramp();
+    const double whole = block.volume_exact(1e-9);
+    const std::array<Xform, 3> poses = {
+        Xform::identity(),
+        Xform::rotation_z(30, true),
+        Xform::translation(1, 2, 3) * Xform::rotation_x(20, true)
+    };
+
+    MINI_CHECK(block.face_count() == 10);
+
+    for (const Xform& pose : poses) {
+        const BRep a = block.transformed(pose);
+        const BRep b = block.transformed(pose * Xform::translation(1e-5, 0, 0));
+
+        for (bop::Operation operation : {bop::Operation::Union, bop::Operation::Intersection}) {
+            bop::Report report;
+            const BRep result = bop::apply(
+                a,
+                b,
+                operation,
+                1e-7,
+                &report
+            );
+
+            MINI_CHECK(report.solid);
+            MINI_CHECK(report.failure.empty());
+            MINI_CHECK(std::abs(result.volume_exact(1e-9) - whole) < 1e-4 * whole);
+        }
+    }
+}
+
 /// PerformEF: an edge that runs along a face from its vertex ends there, however far it runs.
 MINI_TEST("BRep BOP", "Turned Nurbs Rounds Without Extra Vertices") {
     const BRep block = brep_fillet::fillet(

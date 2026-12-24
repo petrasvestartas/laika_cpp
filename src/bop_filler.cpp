@@ -3501,8 +3501,8 @@ void Filler::make_commons() {
 
     for (const std::pair<const std::pair<int, int>, std::vector<int>>& entry : by_key) {
         const std::vector<int>& list = entry.second;
-        const bool given = ds.vertices[entry.first.first].operand >= 0 ||
-            ds.vertices[entry.first.second].operand >= 0;
+        const int first = ds.vertices[entry.first.first].operand;
+        const int second = ds.vertices[entry.first.second].operand;
 
         for (size_t i = 0; i < list.size(); ++i)
             for (size_t j = i + 1; j < list.size(); ++j) {
@@ -3510,8 +3510,9 @@ void Filler::make_commons() {
                 const PaveBlock& b = ds.blocks[list[j]];
                 const Edge& ea = ds.edges[a.edge];
                 const Edge& eb = ds.edges[b.edge];
+                const bool own = first == ea.operand && second == ea.operand;
 
-                if (ea.operand == eb.operand && (a.edge == b.edge || given))
+                if (ea.operand == eb.operand && (a.edge == b.edge || own))
                     continue;
 
                 const double tolerance = ea.tolerance + eb.tolerance + ds.fuzzy + slack(a, b);

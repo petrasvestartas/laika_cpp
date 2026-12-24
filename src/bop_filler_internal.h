@@ -964,8 +964,11 @@ struct Filler {
     /// Cut section blocks at vertices given for each.
     void apply_section_cuts(std::map<int, std::vector<std::pair<double, int>>>& cuts);
 
-    /// Cut section blocks where they cross one another.
+    /// Cut section blocks where they cross one another or an edge block lying in their faces.
     void intersect_section_blocks();
+
+    /// Split the blocks of edges at vertices made where sections cross them.
+    void cut_edge_blocks(const std::vector<std::pair<int, int>>& cuts);
 
     /// Cut section blocks where another ends on them.
     void split_section_t_junctions();
