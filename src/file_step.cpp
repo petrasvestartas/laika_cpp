@@ -5721,6 +5721,41 @@ static std::vector<std::pair<int, std::optional<Xform>>> placed_models(
     return ap.out;
 }
 
+/// Compact vertices unreferenced by any edge when wires are present.
+static void drop_unused_vertices(BRep& b) {
+    if (b.m_wires.empty() || b.m_edges.empty())
+        return;
+
+    std::vector<int> remap(b.m_vertices.size(), -1);
+    for (const BRepEdge& e : b.m_edges) {
+        if (e.start_vertex >= 0)
+            remap[e.start_vertex] = 0;
+        if (e.end_vertex >= 0)
+            remap[e.end_vertex] = 0;
+    }
+
+    int count = 0;
+    for (size_t v = 0; v < remap.size(); ++v) {
+        if (remap[v] == 0) {
+            remap[v] = count;
+            if (static_cast<int>(v) != count)
+                b.m_vertices[count] = b.m_vertices[v];
+            ++count;
+        }
+    }
+
+    if (count == static_cast<int>(b.m_vertices.size()))
+        return;
+
+    b.m_vertices.resize(count);
+    for (BRepEdge& e : b.m_edges) {
+        if (e.start_vertex >= 0)
+            e.start_vertex = remap[e.start_vertex];
+        if (e.end_vertex >= 0)
+            e.end_vertex = remap[e.end_vertex];
+    }
+}
+
 /// Build BRep parts and provenance StepIds for all connected face components of shell_ref.
 static std::vector<std::pair<BRep, StepIds>> build_model_shells(
     StepReader& r,
@@ -5752,6 +5787,7 @@ static std::vector<std::pair<BRep, StepIds>> build_model_shells(
             b = again.build_from_shell(target, faces, part);
         }
 
+        drop_unused_vertices(b);
         if (!b.m_faces.empty())
             parts_out.push_back({std::move(b), std::move(part)});
     }

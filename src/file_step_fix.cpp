@@ -2587,6 +2587,54 @@ static int pending_start_vertex(const BRep& brep, const PendingEdge& pe) {
     return brep.m_edges[pe.edge].start_vertex;
 }
 
+/// Strip consecutive opposite uses of the same non-seam edge retracing a UV spur.
+static bool strip_notched_pending_edges(
+    const BRep& brep,
+    std::vector<std::vector<PendingEdge>>& loops
+) {
+    bool changed = false;
+    for (std::vector<PendingEdge>& lp : loops) {
+        bool progress = true;
+        while (progress && lp.size() > 2) {
+            progress = false;
+            for (size_t i = 0; i < lp.size(); ++i) {
+                const size_t j = (i + 1) % lp.size();
+                const PendingEdge& cur = lp[i];
+                const PendingEdge& nxt = lp[j];
+                if (cur.edge != nxt.edge || cur.reversed == nxt.reversed ||
+                    brep.m_edges[cur.edge].degenerated)
+                    continue;
+
+                const Point c0 = cur.c2d.point_at_start();
+                const Point cm = cur.c2d.point_at(cur.c2d.domain_middle());
+                const Point c1 = cur.c2d.point_at_end();
+                const Point n0 = nxt.c2d.point_at_start();
+                const Point nm = nxt.c2d.point_at(nxt.c2d.domain_middle());
+                const Point n1 = nxt.c2d.point_at_end();
+                const double scale = 1.0 + std::abs(cm[0]) + std::abs(cm[1]) + c0.distance(c1);
+                const double tol = 1e-3 * scale;
+                if (c1.distance(n0) > tol || c0.distance(n1) > tol || cm.distance(nm) > tol)
+                    continue;
+
+                if (i + 1 < lp.size()) {
+                    lp.erase(
+                        lp.begin() + static_cast<ptrdiff_t>(i),
+                        lp.begin() + static_cast<ptrdiff_t>(i + 2)
+                    );
+                } else {
+                    lp.pop_back();
+                    lp.erase(lp.begin());
+                }
+                changed = true;
+                progress = true;
+                break;
+            }
+        }
+    }
+
+    return changed;
+}
+
 /// Split figure-eight pending loops meeting at a shared non-degenerate UV vertex.
 static bool split_figure_eight_pending_loops(
     const BRep& brep,
@@ -2615,6 +2663,39 @@ static bool split_figure_eight_pending_loops(
     }
 
     return split;
+}
+
+/// Return a point on candidate maximizing minimum squared 2D distance from boundary.
+static Point polygon_sample_apart(
+    const std::vector<Point>& candidate,
+    const std::vector<Point>& boundary
+) {
+    if (candidate.empty())
+        return Point(0.0, 0.0, 0.0);
+    if (boundary.empty())
+        return candidate.front();
+
+    const size_t step_c = std::max<size_t>(1, candidate.size() / 64);
+    const size_t step_b = std::max<size_t>(1, boundary.size() / 128);
+    Point best = candidate.front();
+    double best_d2 = -1.0;
+
+    for (size_t i = 0; i < candidate.size(); i += step_c) {
+        const Point& p = candidate[i];
+        double min_d2 = INFINITY;
+        for (size_t j = 0; j < boundary.size(); j += step_b) {
+            const Point& q = boundary[j];
+            const double du = p[0] - q[0];
+            const double dv = p[1] - q[1];
+            min_d2 = std::min(min_d2, du * du + dv * dv);
+        }
+        if (min_d2 > best_d2) {
+            best_d2 = min_d2;
+            best = p;
+        }
+    }
+
+    return best;
 }
 
 /// Return true when 2D point p lies inside polygon by Jordan even-odd ray casting.
@@ -2750,7 +2831,13 @@ void BRepBuilder::finish_face(
     if (area < 0.0 && pending_loop_comes_back(srf, loops.front(), size))
         reverse_pending_loop(loops.front());
 
+    if (strip_notched_pending_edges(brep, loops))
+        close_uv_gaps(si, loops);
+
     const bool split = split_figure_eight_pending_loops(brep, loops);
+    if (strip_notched_pending_edges(brep, loops))
+        close_uv_gaps(si, loops);
+
     std::vector<std::vector<Point>> polygons;
     std::vector<double> areas;
     std::vector<uint8_t> closed;
@@ -2779,7 +2866,11 @@ void BRepBuilder::finish_face(
 
         int depth = 0;
         for (size_t j = 0; j < loops.size(); j++) {
-            if (j != k && closed[j] != 0 && point_in_polygon_2d(polygons[j], polygons[k][0]))
+            if (j == k || closed[j] == 0)
+                continue;
+
+            const Point sample = polygon_sample_apart(polygons[k], polygons[j]);
+            if (point_in_polygon_2d(polygons[j], sample))
                 depth++;
         }
 
@@ -2807,17 +2898,24 @@ void BRepBuilder::finish_face(
 
     std::vector<size_t> outers = {0};
     for (size_t k = 1; k < loops.size(); k++) {
-        if (areas[k] > 0.0 && !point_in_polygon_2d(polygons[0], polygons[k][0]))
+        if (areas[k] <= 0.0)
+            continue;
+
+        const Point sample = polygon_sample_apart(polygons[k], polygons[0]);
+        if (!point_in_polygon_2d(polygons[0], sample))
             outers.push_back(k);
     }
 
     std::vector<size_t> owner(loops.size(), 0);
     for (size_t k = 0; k < loops.size(); k++) {
         for (size_t o : outers) {
-            const bool is_hole_inside =
+            bool is_hole_inside =
                 outers.size() > 1 &&
-                std::find(outers.begin(), outers.end(), k) == outers.end() &&
-                point_in_polygon_2d(polygons[o], polygons[k][0]);
+                std::find(outers.begin(), outers.end(), k) == outers.end();
+            if (is_hole_inside) {
+                const Point sample = polygon_sample_apart(polygons[k], polygons[o]);
+                is_hole_inside = point_in_polygon_2d(polygons[o], sample);
+            }
             if (o == k || is_hole_inside) {
                 owner[k] = o;
                 break;
@@ -3042,15 +3140,26 @@ NurbsCurve BRepBuilder::seam_curve(
 
 /// Record normalized split parameter t on edge for seam insertion.
 bool BRepBuilder::split_edge(int edge, double t) {
-    const NurbsCurve world = brep.m_curves_3d[brep.m_edges[edge].curve_3d_index].nurbs();
-    NurbsCurve head = world;
-    NurbsCurve tail = world;
-    if (!(t > world.domain_start()) || !(t < world.domain_end()) ||
-        !head.trim(world.domain_start(), t) || !tail.trim(t, world.domain_end()))
+    const BRepEdge e = brep.m_edges[edge];
+    const NurbsCurve world = brep.m_curves_3d[e.curve_3d_index].nurbs();
+    if (!(t > world.domain_start()) || !(t < world.domain_end()))
         return false;
 
-    const BRepEdge e = brep.m_edges[edge];
-    const int p = brep.add_vertex(world.point_at(t));
+    const Point pt = world.point_at(t);
+    const double start_tol = std::max({tolerance, vertex_tolerance(e.start_vertex), e.tolerance});
+    const double end_tol = std::max({tolerance, vertex_tolerance(e.end_vertex), e.tolerance});
+    if (pt.distance(brep.m_vertices[e.start_vertex].point) <= start_tol ||
+        pt.distance(world.point_at_start()) <= start_tol ||
+        pt.distance(brep.m_vertices[e.end_vertex].point) <= end_tol ||
+        pt.distance(world.point_at_end()) <= end_tol)
+        return false;
+
+    NurbsCurve head = world;
+    NurbsCurve tail = world;
+    if (!head.trim(world.domain_start(), t) || !tail.trim(t, world.domain_end()))
+        return false;
+
+    const int p = brep.add_vertex(pt);
     const int e1 = brep.add_edge(brep.add_curve_3d(head), e.start_vertex, p);
     const int e2 = brep.add_edge(brep.add_curve_3d(tail), p, e.end_vertex);
     const double norm = (t - world.domain_start()) / (world.domain_end() - world.domain_start());
@@ -3222,9 +3331,13 @@ int BRepBuilder::bound_vertex(const std::vector<int>& bound_refs, const Point& p
     return brep.add_vertex(p);
 }
 
-/// Remove split parent edges from exported StepIds mapping.
+/// Remove split parent and unreferenced edges from exported StepIds mapping.
 void BRepBuilder::drop_split_edges(StepIds& ids) {
-    std::vector<int> index(brep.m_edges.size(), 0);
+    int initial = 0;
+    if (!brep.m_wires.empty())
+        initial = -1;
+
+    std::vector<int> index(brep.m_edges.size(), initial);
     for (const std::pair<const int, std::tuple<int, int, double>>& kv : splits)
         index[kv.first] = -1;
 
@@ -3461,7 +3574,6 @@ void BRepBuilder::join_seamless(
 
     double best = INFINITY;
     bool shared = false;
-    bool in_b = false;
     const std::array<const Loop*, 2> candidates = {&a, &b};
     for (const Loop* lp : candidates) {
         const Loop* other_lp = &a;
@@ -3480,16 +3592,19 @@ void BRepBuilder::join_seamless(
             if (both > shared || (both == shared && std::abs(s) < std::abs(best))) {
                 best = s;
                 shared = both;
-                in_b = lp == &b;
             }
         }
     }
 
-    if (!shared && !b.edges.empty()) {
-        if (in_b)
-            split_at_angle(a, an, best);
-        else
+    for (size_t count = 0; count != a.edges.size();) {
+        count = a.edges.size();
+        split_at_angle(a, an, best);
+    }
+    if (!b.edges.empty()) {
+        for (size_t count = 0; count != b.edges.size();) {
+            count = b.edges.size();
             split_at_angle(b, an, best);
+        }
     }
 
     size_t i = a.edges.size();

@@ -5411,4 +5411,272 @@ MINI_TEST("FileStep", "Spherical Pole Lune PCurves Written And Roundtripped") {
         }
     }
 }
+
+/// Inject a keyhole inner-hole bridge slit and a dead-end notched wire spur into block b.
+static void inject_keyhole_and_spur(BRep& b, double scale) {
+    std::vector<int> holed_faces;
+    for (int fi = 0; fi < b.face_count(); ++fi) {
+        if (b.m_faces[fi].wires.size() == 2)
+            holed_faces.push_back(fi);
+    }
+    MINI_CHECK(holed_faces.size() == 2);
+    if (holed_faces.size() < 2)
+        return;
+
+    BRepFace& f0 = b.m_faces[holed_faces[0]];
+    const BRepWire w_out = b.m_wires[f0.wires[0].index];
+    const BRepWire w_in = b.m_wires[f0.wires[1].index];
+    int v_out = b.m_edges[w_out.edges[0].index].start_vertex;
+    if (w_out.edges[0].orientation == BRepOrientation::Reversed)
+        v_out = b.m_edges[w_out.edges[0].index].end_vertex;
+    int v_in = b.m_edges[w_in.edges[0].index].start_vertex;
+    if (w_in.edges[0].orientation == BRepOrientation::Reversed)
+        v_in = b.m_edges[w_in.edges[0].index].end_vertex;
+
+    const Curve bridge_crv = Curve::line(b.m_vertices[v_out].point, b.m_vertices[v_in].point);
+    const int e_bridge = b.add_edge(b.add_curve_3d(bridge_crv), v_out, v_in);
+    std::vector<BRepRef> keyhole;
+    keyhole.push_back({e_bridge, BRepOrientation::Forward});
+    keyhole.insert(keyhole.end(), w_in.edges.begin(), w_in.edges.end());
+    keyhole.push_back({e_bridge, BRepOrientation::Reversed});
+    keyhole.insert(keyhole.end(), w_out.edges.begin(), w_out.edges.end());
+    f0.wires = {{b.add_wire(keyhole), BRepOrientation::Forward}};
+
+    BRepFace& f1 = b.m_faces[holed_faces[1]];
+    BRepWire& w1 = b.m_wires[f1.wires[0].index];
+    int v0 = b.m_edges[w1.edges[0].index].start_vertex;
+    if (w1.edges[0].orientation == BRepOrientation::Reversed)
+        v0 = b.m_edges[w1.edges[0].index].end_vertex;
+    const Surface& s1 = b.m_surfaces[f1.surface_index];
+    const Point p0 = b.m_vertices[v0].point;
+    const Vector inward = (s1.origin() - p0).normalized() * (0.35 * scale);
+    const int v_spur = b.add_vertex(p0 + inward);
+    const Curve spur_crv = Curve::line(p0, b.m_vertices[v_spur].point);
+    const int e_spur = b.add_edge(b.add_curve_3d(spur_crv), v0, v_spur);
+    w1.edges.insert(w1.edges.begin(), {e_spur, BRepOrientation::Reversed});
+    w1.edges.insert(w1.edges.begin(), {e_spur, BRepOrientation::Forward});
+}
+
+/// STEP reader strips dead-end notched wire spurs and figure-eight keyhole bridge slits.
+MINI_TEST("FileStep", "Notched Wire Spurs And Keyhole Bridges Repaired") {
+    const std::vector<Xform> poses = {
+        Xform::identity(),
+        Xform::translation(4.0, -3.0, 2.0) * Xform::rotation_x(0.6) * Xform::rotation_z(1.1),
+    };
+    for (double scale : {0.5, 2.0}) {
+        const BRep clean = BRep::create_block_with_hole(
+            4.0 * scale,
+            4.0 * scale,
+            2.0 * scale,
+            1.0 * scale
+        );
+        const double expected_vol = clean.volume_exact();
+        const double vol_tol = 1e-5 * scale * scale * scale;
+
+        for (size_t pi = 0; pi < poses.size(); ++pi) {
+            BRep notched = clean.transformed(poses[pi]);
+            inject_keyhole_and_spur(notched, scale);
+            const std::string path = serialization_path(
+                "test_notched_keyhole_" + std::to_string(pi) + ".step"
+            );
+            MINI_CHECK(file_step::write_file_step_brep(notched, path));
+            const std::vector<BRep> read = file_step::read_file_step_breps(path);
+            std::filesystem::remove(path);
+
+            MINI_CHECK(read.size() == 1);
+            MINI_CHECK(read[0].is_valid());
+            MINI_CHECK(read[0].is_solid());
+            MINI_CHECK(read[0].face_count() == clean.face_count());
+            MINI_CHECK(read[0].edge_count() == clean.edge_count());
+            MINI_CHECK(read[0].vertex_count() == clean.vertex_count());
+            MINI_CHECK(std::abs(read[0].volume_exact() - expected_vol) < vol_tol);
+
+            const BRep shifted = read[0].transformed(Xform::rotation_z(0.25));
+            const BRep inter = bop::apply(read[0], shifted, bop::Operation::Intersection);
+            MINI_CHECK(inter.is_valid());
+            MINI_CHECK(inter.is_solid());
+        }
+    }
+}
+
+/// Join two consecutive oriented 3D NURBS edges (ra, rb) into one single BRep edge.
+static int join_two_nurbs_edges(
+    BRep& b,
+    const BRepRef& ra,
+    const BRepRef& rb
+) {
+    NurbsCurve ca = b.edge_curve(ra.index).nurbs();
+    NurbsCurve cb = b.edge_curve(rb.index).nurbs();
+    int sv = b.m_edges[ra.index].start_vertex;
+    if (ra.orientation == BRepOrientation::Reversed) {
+        ca.reverse();
+        sv = b.m_edges[ra.index].end_vertex;
+    }
+    int ev = b.m_edges[rb.index].end_vertex;
+    if (rb.orientation == BRepOrientation::Reversed) {
+        cb.reverse();
+        ev = b.m_edges[rb.index].start_vertex;
+    }
+
+    const double shift = ca.domain_end() - cb.domain_start();
+    for (double& k : cb.m_nurbsknot)
+        k += shift;
+
+    std::vector<Point> pts;
+    for (int i = 0; i <= 24; ++i) {
+        const double f = static_cast<double>(i) / 24.0;
+        const double t = ca.domain_start() + (ca.domain_end() - ca.domain_start()) * f;
+        pts.push_back(ca.point_at(t));
+    }
+    for (int i = 1; i <= 24; ++i) {
+        const double f = static_cast<double>(i) / 24.0;
+        const double t = cb.domain_start() + (cb.domain_end() - cb.domain_start()) * f;
+        pts.push_back(cb.point_at(t));
+    }
+    const NurbsCurve merged = NurbsCurve::create(false, 3, pts);
+    return b.add_edge(b.add_curve_3d(Curve(merged)), sv, ev);
+}
+
+/// Merge consecutive NURBS edges in bot meeting on the target seam plane across all wires.
+static void merge_weaving_loop_pair(BRep& b, std::vector<BRepRef>& bot) {
+    for (size_t i = 0; i < bot.size(); ++i) {
+        const size_t j = (i + 1) % bot.size();
+        const BRepRef ra = bot[i];
+        const BRepRef rb = bot[j];
+        if (b.edge_curve(ra.index).kind() != Curve::Kind::Nurbs ||
+            b.edge_curve(rb.index).kind() != Curve::Kind::Nurbs)
+            continue;
+
+        int mid_v = b.m_edges[ra.index].end_vertex;
+        if (ra.orientation == BRepOrientation::Reversed)
+            mid_v = b.m_edges[ra.index].start_vertex;
+        const Point& mp = b.m_vertices[mid_v].point;
+        if (mp[0] <= 0.0 || std::abs(std::atan2(mp[1], mp[0]) + 0.0358264) > 2e-3)
+            continue;
+
+        const int e_merged = join_two_nurbs_edges(b, ra, rb);
+        bot[i] = {e_merged, BRepOrientation::Forward};
+        bot.erase(bot.begin() + static_cast<ptrdiff_t>(j));
+        for (BRepWire& w : b.m_wires) {
+            for (size_t k = 0; k < w.edges.size(); ++k) {
+                const size_t kn = (k + 1) % w.edges.size();
+                const bool same = w.edges[k].index == ra.index && w.edges[kn].index == rb.index;
+                const bool opp = w.edges[k].index == rb.index && w.edges[kn].index == ra.index;
+                if (!same && !opp)
+                    continue;
+
+                BRepOrientation ori = BRepOrientation::Reversed;
+                if (same)
+                    ori = BRepOrientation::Forward;
+                w.edges[k] = {e_merged, ori};
+                w.edges.erase(w.edges.begin() + static_cast<ptrdiff_t>(kn));
+                break;
+            }
+        }
+        break;
+    }
+}
+
+/// Perturb the start vertex of ref within tolerance so curve start slightly crosses the seam.
+static void nudge_loop_start_vertex(BRep& b, const BRepRef& ref) {
+    int v = b.m_edges[ref.index].start_vertex;
+    if (ref.orientation == BRepOrientation::Reversed)
+        v = b.m_edges[ref.index].end_vertex;
+    b.m_vertices[v].point = Point(
+        b.m_vertices[v].point[0],
+        b.m_vertices[v].point[1] - 3e-8,
+        b.m_vertices[v].point[2]
+    );
+}
+
+/// Convert seamed notched spherical band b into a seamless two-loop face with an unsplit weave.
+static void make_spherical_band_seamless_weaving(BRep& b) {
+    int sph_fi = -1;
+    for (int fi = 0; fi < b.face_count(); ++fi) {
+        if (b.m_surfaces[b.m_faces[fi].surface_index].kind() == Surface::Kind::Sphere)
+            sph_fi = fi;
+    }
+    MINI_CHECK(sph_fi >= 0);
+    if (sph_fi < 0)
+        return;
+
+    const std::vector<BRepRef> orig = b.m_wires[b.m_faces[sph_fi].wires[0].index].edges;
+    std::map<int, int> counts;
+    for (const BRepRef& er : orig)
+        counts[er.index]++;
+
+    std::vector<size_t> seam_pos;
+    for (size_t i = 0; i < orig.size(); ++i) {
+        if (!b.m_edges[orig[i].index].degenerated && counts[orig[i].index] == 2)
+            seam_pos.push_back(i);
+    }
+    MINI_CHECK(seam_pos.size() == 2);
+    if (seam_pos.size() != 2)
+        return;
+
+    std::vector<BRepRef> loop_a(
+        orig.begin() + static_cast<ptrdiff_t>(seam_pos[0] + 1),
+        orig.begin() + static_cast<ptrdiff_t>(seam_pos[1])
+    );
+    std::vector<BRepRef> loop_b(
+        orig.begin() + static_cast<ptrdiff_t>(seam_pos[1] + 1),
+        orig.end()
+    );
+    loop_b.insert(loop_b.end(), orig.begin(), orig.begin() + static_cast<ptrdiff_t>(seam_pos[0]));
+
+    if (loop_a.size() > loop_b.size())
+        merge_weaving_loop_pair(b, loop_a);
+    else
+        merge_weaving_loop_pair(b, loop_b);
+    nudge_loop_start_vertex(b, loop_a.front());
+
+    for (BRepEdge& e : b.m_edges)
+        e.pcurves.clear();
+    b.m_faces[sph_fi].wires = {
+        {b.add_wire(loop_a), BRepOrientation::Forward},
+        {b.add_wire(loop_b), BRepOrientation::Forward},
+    };
+}
+
+/// Seamless spherical loops sharing a seam vertex still split edges crossing that seam interior.
+MINI_TEST("FileStep", "Seamless Spherical Ring Splits Interior Seam Crossing") {
+    const std::vector<Xform> poses = {
+        Xform::identity(),
+        Xform::rotation_z(0.7) * Xform::rotation_x(0.5),
+    };
+    for (double scale : {0.5, 2.0}) {
+        const double r = 5.0 * scale;
+        const BRep sph = BRep::create_sphere(r).transformed(Xform::rotation_z(-0.0358264));
+        const BRep slab = BRep::create_box(3.0 * r, 3.0 * r, 1.2 * r)
+            .transformed(Xform::translation(0.0, 0.0, 0.2 * r));
+        const BRep band = bop::apply(sph, slab, bop::Operation::Intersection);
+        const BRep cyl = BRep::create_cylinder(1.0 * scale, 3.0 * r)
+            .transformed(Xform::translation(0.0, 0.0, -1.5 * r))
+            .transformed(Xform::rotation_y(0.5 * Tolerance::PI))
+            .transformed(Xform::translation(0.0, 0.55 * scale, -1.3 * scale));
+        const BRep clean = bop::apply(band, cyl, bop::Operation::Difference);
+        const double expected_vol = clean.volume_exact();
+        const double vol_tol = 2e-2 * scale * scale * scale;
+
+        BRep seamless = clean;
+        make_spherical_band_seamless_weaving(seamless);
+
+        for (size_t pi = 0; pi < poses.size(); ++pi) {
+            const BRep placed = seamless.transformed(poses[pi]);
+            const std::string path = serialization_path(
+                "test_seamless_weave_" + std::to_string(pi) + ".step"
+            );
+            MINI_CHECK(file_step::write_file_step_brep(placed, path));
+            const std::vector<BRep> read = file_step::read_file_step_breps(path);
+            std::filesystem::remove(path);
+
+            MINI_CHECK(read.size() == 1);
+            MINI_CHECK(read[0].is_valid());
+            MINI_CHECK(read[0].is_solid());
+            MINI_CHECK(read[0].edge_count() == clean.edge_count());
+            MINI_CHECK(read[0].vertex_count() == clean.vertex_count());
+            MINI_CHECK(std::abs(read[0].volume_exact() - expected_vol) < vol_tol);
+        }
+    }
+}
 }
