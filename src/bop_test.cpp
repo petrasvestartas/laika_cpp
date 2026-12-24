@@ -9942,3 +9942,253 @@ MINI_TEST("BRep BOP", "Freeform Walls A Hair Apart Are Cut Where They Cross") {
             9e-5
         ));
 }
+
+/// A cubic that strays from the line between two points within its first or its last twelfth.
+static Curve straying(
+    const Point& p,
+    const Point& q,
+    const Vector& stray,
+    bool last
+) {
+
+    std::vector<double> knots = {0.0, 0.04, 0.08, 1.0};
+    int pulled = 1;
+
+    if (last) {
+        knots = {0.0, 0.92, 0.96, 1.0};
+        pulled = 4;
+    }
+
+    const std::array<double, 10> full = {0, 0, 0, 0, knots[1], knots[2], 1, 1, 1, 1};
+    std::vector<Point> poles;
+
+    for (int i = 0; i < 6; ++i)
+        poles.push_back(p + (q - p) * ((full[i + 1] + full[i + 2] + full[i + 3]) / 3.0));
+
+    poles[pulled] = poles[pulled] + stray;
+
+    return Curve(
+        NurbsCurve::create_from_parameters(
+            poles,
+            std::vector<double>(6, 1.0),
+            knots,
+            {4, 1, 1, 4},
+            3
+        )
+    );
+}
+
+/// A box whose first edge strays from its faces near one end, held to a tenth of the pull.
+static BRep strayed_box(bool last, double pull) {
+
+    BRep box = BRep::create_box(4, 3, 2);
+    BRepEdge& edge = box.m_edges[0];
+    const Point p = box.m_vertices[edge.start_vertex].point;
+    const Point q = box.m_vertices[edge.end_vertex].point;
+    const Vector out = p + (q - p) * 0.5 - Point(0, 0, 0);
+    edge.curve_3d_index = box.add_curve_3d(
+        straying(
+            p,
+            q,
+            out.normalized() * pull,
+            last
+        )
+    );
+    edge.range = {0.0, 1.0};
+    hold(box, edge, 0.1 * pull);
+
+    for (BRepCurveOnSurface& pcurve : edge.pcurves) {
+        const Surface& plane = box.m_surfaces[pcurve.surface_index];
+        const std::pair<double, double> from = plane.closest_parameters(p);
+        const std::pair<double, double> to = plane.closest_parameters(q);
+        const std::vector<Point> ends =
+            {Point(from.first, from.second, 0), Point(to.first, to.second, 0)};
+        const Curve2d on(NurbsCurve::create(false, 1, ends));
+        pcurve.curve_2d_index = box.add_curve_2d(on);
+        pcurve.range = {on.domain().first, on.domain().second};
+    }
+
+    return box;
+}
+
+/// CheckEdge: an edge that strays from its faces near an end only is held as far as it strays.
+MINI_TEST("BRep BOP", "Edge Straying From Its Faces Near One End") {
+    const double common = 3.85 * 2.6 * 1.7;
+
+    for (bool last : {false, true})
+        for (double pull : {5e-4, 4e-3})
+            for (const Xform& pose : tumbled_poses()) {
+                const BRep box = strayed_box(last, pull).transformed(pose);
+                const BRep other = BRep::create_box(4, 3, 2).transformed(
+                    pose * Xform::translation(0.15, 0.4, 0.3)
+                );
+                const bop::DS ds = bop::fill(box, other, 1e-7);
+                const double held = ds.edges[0].tolerance;
+
+                MINI_CHECK(held > 0.4 * pull);
+                MINI_CHECK(held < 0.7 * pull);
+                MINI_CHECK(results_hold(
+                    box,
+                    other,
+                    common,
+                    24 - common
+                ));
+            }
+}
+
+/// ExtendedTolerance: a vertex for a common part reaches along the part and not aside from it.
+MINI_TEST("BRep BOP", "Vertex Of A Common Part Claims Nothing Aside From It") {
+    for (const Xform& pose : tumbled_poses())
+        for (double size : {0.01, 1.0, 100.0}) {
+            const BRep box = BRep::create_box(4 * size, 3 * size, 2 * size).transformed(pose);
+            bop::DS ds;
+            bop::detail::Filler filler{ds};
+            filler.init(box, box);
+            const int twin = static_cast<int>(ds.faces.size()) / 2;
+            const int part = ds.faces[0].edges.front();
+            const bop::Edge& edge = ds.edges[part];
+            const Curve& c = ds.curve_of(edge);
+            const Point middle = c.point_at(0.5 * (edge.t0 + edge.t1));
+            const Vector along = (c.point_at(edge.t1) - middle) * 0.5;
+            const double reach = along.magnitude();
+            const Vector aside = along.cross(Vector(0.3, 0.5, 0.7)).normalized() * reach;
+            const int v = ds.add_vertex(middle, 1e-7);
+            filler.extents.push_back({
+                part,
+                twin,
+                v,
+                reach,
+                2
+            });
+
+            for (const std::pair<Vector, bool>& entry :
+                {
+                    std::pair(along, true),
+                    std::pair(along * -1.0, true),
+                    std::pair(along + aside * 0.2, true),
+                    std::pair(aside, false),
+                    std::pair(aside * -1.5, false),
+                    std::pair(along + aside * 0.4, false)
+                })
+                MINI_CHECK(
+                    filler.extent_covers(
+                        v,
+                        0,
+                        twin,
+                        0,
+                        middle + entry.first,
+                        1e-7,
+                        1e-7
+                    ) == entry.second
+                );
+        }
+}
+
+/// A bar between a freeform bulb and a flat back.
+static BRep bulb_bar() {
+
+    const Point p0(0, -2, 0);
+    const Point p1(0, 2, 0);
+    const Curve bulb(
+        NurbsCurve::create(false, 4, {p0, Point(4, -7, 0), Point(8, 0, 0), Point(4, 7, 0), p1})
+    );
+    const BRep profile = brep_sweep::face({bulb, Curve::line(p1, p0)});
+
+    return brep_sweep::extrude(profile, Vector(0, 0, 2));
+}
+
+/// The bar with the patch of its bulb cut short of the edges at the end of a direction.
+static BRep short_patch(BRep bar, int dir, double share) {
+
+    int bulb = 0;
+
+    for (int s = 0; s < static_cast<int>(bar.m_surfaces.size()); ++s)
+        if (bar.m_surfaces[s].kind() != Surface::Kind::Plane)
+            bulb = s;
+
+    NurbsSurface patch = bar.m_surfaces[bulb].nurbs();
+    const std::pair<double, double> domain = patch.domain(dir);
+    const double end = domain.second - share * (domain.second - domain.first);
+
+    if (!patch.trim(dir, {domain.first, end}))
+        return bar;
+
+    bar.m_surfaces[bulb] = Surface(patch);
+
+    for (int e = 0; e < bar.edge_count(); ++e) {
+        BRepEdge& edge = bar.m_edges[e];
+        const std::pair<double, double> range = bar.edge_range(e);
+
+        for (BRepCurveOnSurface& pcurve : edge.pcurves)
+            if (pcurve.surface_index == bulb) {
+                const Curve on = bop::project(
+                    bar.m_curves_3d[edge.curve_3d_index],
+                    range.first,
+                    range.second,
+                    bar.m_surfaces[bulb]
+                );
+                pcurve.curve_2d_index = bar.add_curve_2d(Curve2d(on));
+                pcurve.range = {on.domain().first, on.domain().second};
+            }
+    }
+
+    bar.update_tolerances();
+
+    return bar;
+}
+
+/// A patch that stops short of the edges about it is carried on to them, and no other is.
+MINI_TEST("BRep BOP", "Patch That Stops Short Of Its Edges") {
+    const BRep bar = bulb_bar();
+    const double whole = bar.volume_exact(1e-9);
+
+    MINI_CHECK(!bop::with_patches_reaching(bar, 1e-2).has_value());
+
+    for (int dir : {0, 1})
+        for (double share : {0.03, 0.2})
+            for (const Xform& pose : tumbled_poses()) {
+                const BRep cut = short_patch(bar.transformed(pose), dir, share);
+                const std::optional<BRep> carried = bop::with_patches_reaching(cut, 1e-2);
+
+                MINI_CHECK(carried.has_value());
+                MINI_CHECK(std::abs(carried->volume_exact(1e-9) - whole) < 1e-6);
+                MINI_CHECK(adds_up(
+                    *carried,
+                    Vector(0.3, 0.2, 0.4),
+                    Xform::identity(),
+                    1.0
+                ));
+
+                bop::Report report;
+                const BRep same = bop::apply(
+                    cut,
+                    BRep::create_box(30, 30, 30).transformed(pose),
+                    bop::Operation::Intersection,
+                    1e-7,
+                    &report
+                );
+
+                MINI_CHECK(report.solid);
+                MINI_CHECK(report.failure.empty());
+                MINI_CHECK(std::abs(held_volume(same, 1e-9) - whole) < 1e-6);
+            }
+}
+
+/// Freeform walls between loosely held rims are cut where they cross, rims included.
+MINI_TEST("BRep BOP", "Freeform Walls Between Loose Rims A Hair Apart") {
+    const BRep round = BRep::create_cylinder(2, 3).as_nurbs(false);
+    const BRep tight = round.transformed(Xform::scale_xyz(1.0, 1.3, 0.8));
+
+    for (double held : {5e-5, 3e-4}) {
+        const BRep wall = loosened(tight, held);
+
+        for (const Xform& pose : tumbled_poses())
+            for (int k : {0, 2})
+                MINI_CHECK(adds_up(
+                    wall,
+                    hair_moves(1e-5)[k],
+                    pose,
+                    5e-5
+                ));
+    }
+}

@@ -614,20 +614,20 @@ struct CrossingTrace {
         return above && below;
     }
 
-    /// Return places where the faces pass through each other, looked for on a grid.
-    std::vector<Place> seeds() const {
+    /// Return the heights on a grid over the first face, noting where they change their sign.
+    std::vector<std::pair<Point, double>> heights(std::vector<Place>& found) const {
 
         constexpr int n = 16;
+        constexpr double aside = 0.382; // Keeps the grid off the middles of symmetric faces.
         const Region& region = filler.ds.faces[faces[0]].region;
         std::vector<std::pair<Point, double>> places;
-        std::vector<Place> found;
 
         for (int i = 0; i <= n; ++i)
             for (int j = 0; j <= n; ++j) {
                 const size_t k = places.size();
                 const Point uv(
-                    region.lo[0] + (region.hi[0] - region.lo[0]) * i / n,
-                    region.lo[1] + (region.hi[1] - region.lo[1]) * j / n,
+                    region.lo[0] + (region.hi[0] - region.lo[0]) * (i + aside) / (n + 1),
+                    region.lo[1] + (region.hi[1] - region.lo[1]) * (j + aside) / (n + 1),
                     0
                 );
                 places.push_back({uv, height(uv)});
@@ -639,7 +639,23 @@ struct CrossingTrace {
                     add_seed(places[k - 1], places[k], found);
             }
 
-        if (!passes(places))
+        return places;
+    }
+
+    /// Return whether the faces pass through each other, looked for on a grid.
+    bool pass_through() const {
+
+        std::vector<Place> found;
+
+        return passes(heights(found));
+    }
+
+    /// Return places where the faces pass through each other, looked for on a grid.
+    std::vector<Place> seeds() const {
+
+        std::vector<Place> found;
+
+        if (!passes(heights(found)))
             found.clear();
 
         return found;
@@ -1040,19 +1056,29 @@ struct PairSections {
 
         CrossingTrace trace{filler, {ia, ib}};
         trace.add_stops(filler.shared_vertices(ia, ib));
+        constexpr size_t tries = 16; // Seeds that may fail before no more are traced.
+        const double beside = 0.01 * trace.size;
         std::vector<CrossingTrace::Fit> fits;
+        std::vector<Point> lost;
 
         for (const CrossingTrace::Place& seed : trace.seeds()) {
-            if (traced(fits, seed.p, 0.01 * trace.size))
+            if (traced(fits, seed.p, beside))
                 continue;
 
             CrossingTrace::Fit fit;
 
-            if (fits.size() == 4 || !trace.run_through(seed, trace_tolerance(), fit))
-                return;
+            if (lost.size() < tries && trace.run_through(seed, trace_tolerance(), fit))
+                fits.push_back(fit);
+            else
+                lost.push_back(seed.p);
 
-            fits.push_back(fit);
+            if (fits.size() > 4)
+                return;
         }
+
+        for (const Point& p : lost)
+            if (!traced(fits, p, beside))
+                return;
 
         for (const CrossingTrace::Fit& fit : fits)
             put_traced(fit);
@@ -4136,16 +4162,37 @@ struct BoundCutter {
 
 }
 
+bool Filler::twins_apart(int block, int face) const {
+
+    const PaveBlock& bound = ds.blocks[block];
+    const Curve& c = ds.curve_of(ds.edges[bound.edge]);
+
+    for (int b : common_edge_blocks(ds, face)) {
+        const int twin = ds.blocks[b].edge;
+
+        if (twin < 0 || ds.image(b) != ds.image(block))
+            continue;
+
+        for (double share : {0.25, 0.5, 0.75}) {
+            const double t = bound.first.t + share * (bound.last.t - bound.first.t);
+            const Point p = c.point_at(t);
+
+            if (nearest(ds.edges[twin], p).distance(p) > confusion)
+                return true;
+        }
+    }
+
+    return false;
+}
+
 void Filler::cut_shared_bounds(Section& c, bool crossing, std::set<int>& shared_crossings) {
 
     const std::pair<double, double> t_range = c.world->domain();
     const double t0 = t_range.first;
     const double t1 = t_range.second;
 
-    if (!crossing && section_crease(c, t0 + 0.25 * (t1 - t0)) &&
-        section_crease(c, 0.5 * (t0 + t1)) && section_crease(c, t0 + 0.75 * (t1 - t0)))
-        return;
-
+    const bool creased = !crossing && section_crease(c, t0 + 0.25 * (t1 - t0)) &&
+        section_crease(c, 0.5 * (t0 + t1)) && section_crease(c, t0 + 0.75 * (t1 - t0));
     std::set<int> theirs;
 
     for (int b : common_edge_blocks(ds, c.face_b))
@@ -4154,6 +4201,9 @@ void Filler::cut_shared_bounds(Section& c, bool crossing, std::set<int>& shared_
     Curve section = *c.world;
 
     if (theirs.empty() || !section.set_domain(t0, t1))
+        return;
+
+    if (creased && !CrossingTrace{*this, {c.face_a, c.face_b}}.pass_through())
         return;
 
     BoundCutter cutter(
@@ -4169,7 +4219,10 @@ void Filler::cut_shared_bounds(Section& c, bool crossing, std::set<int>& shared_
     for (int b : common_edge_blocks(ds, c.face_a)) {
         const int id = ds.image(b);
 
-        if (ds.blocks[b].edge >= 0 && theirs.count(id) && seen.insert(id).second)
+        if (ds.blocks[b].edge < 0 || !theirs.count(id) || (creased && !twins_apart(b, c.face_b)))
+            continue;
+
+        if (seen.insert(id).second)
             cutter.cut(ds.blocks[b]);
     }
 }

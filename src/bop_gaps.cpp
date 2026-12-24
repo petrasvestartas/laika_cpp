@@ -427,6 +427,232 @@ bool encloses_the_same(const BRep& body, const BRep& other) {
     return change <= 1e-7 * gross && brep_check::check(body).valid();
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// Patches that stop short of their bounds
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Carries freeform patches on until they hold the edges that bound them.
+struct PatchCarrier {
+
+    /// How far past its ends a patch must go.
+    struct Lack {
+        std::array<std::array<double, 2>, 2> more{}; // Lack at each end, by direction.
+        double gap = 0.0; // Greatest distance of an edge from the patch.
+    };
+
+    BRep body; // Body worked on.
+    double length = 0.0; // Distance an edge may be off its patch.
+    bool changed = false; // Whether some patch was carried on.
+
+    /// The edges on every surface.
+    std::vector<std::vector<int>> edges_by_surface() const {
+
+        std::vector<std::vector<int>> edges(body.m_surfaces.size());
+
+        for (int e = 0; e < body.edge_count(); ++e)
+            for (const BRepCurveOnSurface& pcurve : body.m_edges[e].pcurves)
+                edges[pcurve.surface_index].push_back(e);
+
+        return edges;
+    }
+
+    /// Whether some edge of a surface is held loosely and none lies on a seam or a pole.
+    bool loose(int surface, const std::vector<int>& edges) const {
+
+        bool found = false;
+
+        for (int e : edges) {
+            const BRepEdge& edge = body.m_edges[e];
+            found = found || edge.tolerance > length;
+
+            if (edge.degenerated || edge.curve_3d_index < 0)
+                return false;
+
+            for (const BRepCurveOnSurface& pcurve : edge.pcurves)
+                if (pcurve.surface_index == surface && pcurve.curve_2d_index_2 >= 0)
+                    return false;
+        }
+
+        return found;
+    }
+
+    /// Note what a patch lacks to hold a point.
+    static void note_lack(const NurbsSurface& patch, const Point& p, Lack& lack) {
+
+        const Surface surface(patch);
+        const std::pair<double, double> foot = surface.closest_parameters(p);
+        const std::array<double, 2> uv{foot.first, foot.second};
+        const std::vector<Vector> jet = patch.evaluate(uv[0], uv[1], 1);
+        const std::array<Vector, 2> along{jet[2], jet[1]};
+        const Vector off = p - surface.point_at(uv[0], uv[1]);
+        lack.gap = std::max(lack.gap, off.magnitude());
+
+        for (int dir : {0, 1}) {
+            const std::pair<double, double> domain = patch.domain(dir);
+            const double eps = 1e-9 * (domain.second - domain.first);
+            const double step = off.dot(along[dir]) / along[dir].dot(along[dir]);
+            std::array<double, 2>& more = lack.more[dir];
+
+            if (uv[dir] <= domain.first + eps)
+                more[0] = std::max(more[0], -step);
+
+            if (uv[dir] >= domain.second - eps)
+                more[1] = std::max(more[1], step);
+        }
+    }
+
+    /// What a patch lacks to hold its edges.
+    Lack lack_of(const NurbsSurface& patch, const std::vector<int>& edges) const {
+
+        constexpr int places = 32;
+        Lack lack;
+
+        for (int e : edges) {
+            const Span span = edge_span(body, e);
+
+            for (int k = 0; k <= places; ++k)
+                note_lack(patch, span.at(static_cast<double>(k) / places), lack);
+        }
+
+        return lack;
+    }
+
+    /// The control points of a patch as one curve along a direction.
+    static NurbsCurve rows_of(const NurbsSurface& patch, int dir) {
+
+        const int size = patch.cv_size();
+        const int across = patch.cv_count(1 - dir);
+        NurbsCurve rows(
+            size * across,
+            false,
+            patch.order(dir),
+            patch.cv_count(dir)
+        );
+        rows.m_nurbsknot = patch.m_nurbsknot[dir];
+
+        for (int k = 0; k < patch.cv_count(dir); ++k)
+            for (int j = 0; j < across; ++j) {
+                std::array<int, 2> at{j, j};
+                at[dir] = k;
+                std::copy_n(patch.cv(at[0], at[1]), size, rows.cv(k) + j * size);
+            }
+
+        return rows;
+    }
+
+    /// Put the control points of a patch back from one curve along a direction.
+    static void put_rows(const NurbsCurve& rows, int dir, NurbsSurface& patch) {
+
+        const int size = patch.cv_size();
+        patch.m_nurbsknot[dir] = rows.m_nurbsknot;
+
+        for (int k = 0; k < patch.cv_count(dir); ++k)
+            for (int j = 0; j < patch.cv_count(1 - dir); ++j) {
+                std::array<int, 2> at{j, j};
+                at[dir] = k;
+                std::copy_n(rows.cv(k) + j * size, size, patch.cv(at[0], at[1]));
+            }
+    }
+
+    /// Carry a patch on along a direction by the parameters it lacks, false where it cannot.
+    static bool carry_on(NurbsSurface& patch, int dir, const std::array<double, 2>& more) {
+
+        if (more[0] == 0.0 && more[1] == 0.0)
+            return true;
+
+        const std::pair<double, double> domain = patch.domain(dir);
+        const double longest = domain.second - domain.first;
+
+        if (std::max(more[0], more[1]) > longest || patch.is_closed(dir))
+            return false;
+
+        NurbsCurve rows = rows_of(patch, dir);
+
+        if (!rows.extend(domain.first - 1.25 * more[0], domain.second + 1.25 * more[1]))
+            return false;
+
+        put_rows(rows, dir, patch);
+
+        return true;
+    }
+
+    /// Lay the edges of a surface on it anew and hold them as they run.
+    void lay_edges(int surface, const std::vector<int>& edges) {
+        for (int e : edges) {
+            BRepEdge& edge = body.m_edges[e];
+            const std::pair<double, double> range = body.edge_range(e);
+            const Curve foot = project(
+                body.m_curves_3d[edge.curve_3d_index],
+                range.first,
+                range.second,
+                body.m_surfaces[surface]
+            );
+
+            for (BRepCurveOnSurface& pcurve : edge.pcurves)
+                if (pcurve.surface_index == surface) {
+                    pcurve.curve_2d_index = body.add_curve_2d(Curve2d(foot));
+                    pcurve.range = {foot.domain().first, foot.domain().second};
+                }
+
+            edge.tolerance = 1e-7;
+            body.m_vertices[edge.start_vertex].tolerance = 1e-7;
+            body.m_vertices[edge.end_vertex].tolerance = 1e-7;
+        }
+    }
+
+    /// Carry one patch on to its edges, false where that does not bring it to them.
+    bool carry(int surface, const std::vector<int>& edges) {
+
+        NurbsSurface patch = body.m_surfaces[surface].nurbs();
+        const Lack before = lack_of(patch, edges);
+
+        if (before.gap <= length)
+            return true;
+
+        for (int dir : {0, 1})
+            if (!carry_on(patch, dir, before.more[dir]))
+                return false;
+
+        const Lack after = lack_of(patch, edges);
+
+        if (!(after.gap <= 1e-3 * before.gap))
+            return false;
+
+        body.m_surfaces[surface] = Surface(patch);
+        lay_edges(surface, edges);
+        changed = true;
+
+        return true;
+    }
+
+    /// Carry on every patch that stops short of its edges, false where none does or one cannot.
+    bool run() {
+
+        const std::vector<std::vector<int>> edges = edges_by_surface();
+        std::vector<int> loosely;
+
+        for (int s = 0; s < static_cast<int>(edges.size()); ++s)
+            if (body.m_surfaces[s].kind() == Surface::Kind::Nurbs && loose(s, edges[s]))
+                loosely.push_back(s);
+
+        for (int s : loosely)
+            if (!carry(s, edges[s]))
+                return false;
+
+        return changed;
+    }
+};
+
+}
+
+std::optional<BRep> with_patches_reaching(const BRep& body, double length) {
+
+    PatchCarrier carrier{body, length};
+
+    if (!carrier.run())
+        return std::nullopt;
+
+    return carrier.body;
 }
 
 std::optional<BRep> without_gaps(const BRep& body) {

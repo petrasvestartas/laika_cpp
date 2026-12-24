@@ -174,6 +174,18 @@ struct Filler {
         double current_tol
     ) const;
 
+    /// Return whether a point lies beside a common part of an edge, or its faces plainly cross.
+    bool beside_part(
+        const Extent& r,
+        int ia,
+        int ib,
+        const Point& q,
+        double held
+    ) const;
+
+    /// Return the unit normal of a face where it comes nearest to a point.
+    Vector normal_near(int face, const Point& q) const;
+
     /// Return how far a vertex reaches along the common parts of two faces.
     double extended_reach(
         int v,
@@ -851,6 +863,9 @@ struct Filler {
 
     /// Return whether a bound covers a section from a parameter to a pave.
     bool bound_covered_to_pave(const Section& c, double t) const;
+
+    /// Return whether a shared bound runs apart from the edge of a face it is one with.
+    bool twins_apart(int block, int face) const;
 
     /// Cut a section where it crosses a bound that both faces share.
     void cut_shared_bounds(Section& c, bool crossing, std::set<int>& shared_crossings);

@@ -1,6 +1,7 @@
 #include "bop_filler_internal.h"
 #include "intersection_analytic.h"
 #include <iterator>
+#include <numbers>
 
 namespace laika_cpp::bop::detail {
 namespace {
@@ -694,11 +695,48 @@ bool Filler::extent_covers(
             reach = centre.distance(r.ends[second]);
         }
 
-        if (d <= 2.0 * (std::max(base_tol, reach) + ctol + ds.fuzzy))
+        if (d <= 2.0 * (std::max(base_tol, reach) + ctol + ds.fuzzy) &&
+            beside_part(
+                r,
+                ia,
+                ib,
+                q,
+                base_tol + ctol + ds.fuzzy
+            ))
             return true;
     }
 
     return false;
+}
+
+Vector Filler::normal_near(int face, const Point& q) const {
+
+    const Surface& surface = ds.surface_of(ds.faces[face]);
+    const std::pair<double, double> uv = surface.closest_parameters(q);
+
+    return surface.normal_at(uv.first, uv.second).normalized();
+}
+
+bool Filler::beside_part(
+    const Extent& r,
+    int ia,
+    int ib,
+    const Point& q,
+    double held
+) const {
+
+    constexpr double shallow = 0.01; // Least sine of the angle at which faces plainly cross.
+    double aside = nearest(ds.edges[r.s1], q).distance(q);
+
+    if (r.kind == 1)
+        aside = std::min(aside, nearest(ds.edges[r.s2], q).distance(q));
+
+    if (aside <= std::max(2.0 * held, 0.25 * r.reach))
+        return true;
+
+    const Vector turn = normal_near(ia, q).cross(normal_near(ib, q));
+
+    return turn.magnitude() >= shallow;
 }
 
 double Filler::extended_reach(
@@ -778,6 +816,42 @@ Point Filler::nearest(const Edge& e, const Point& p) const {
     ));
 }
 
+namespace {
+
+/// Return the shares of a range where a curve is likeliest to stray from what it was fitted to.
+std::vector<double> stray_places(const Curve& c, double t0, double t1) {
+
+    std::vector<double> places;
+
+    for (int i = 1; i < 8; ++i)
+        places.push_back(i / 8.0);
+
+    if (c.kind() != Curve::Kind::Nurbs || !(t1 > t0))
+        return places;
+
+    const int count = c.nurbs().degree() + 1;
+    double from = t0;
+
+    for (double knot : c.nurbs().get_span_vector()) {
+        const double to = std::min(knot, t1);
+
+        if (!(to > from))
+            continue;
+
+        for (int k = 0; k < count; ++k) {
+            const double turn = std::cos(std::numbers::pi * (k + 0.5) / count);
+            const double t = 0.5 * (from + to) - 0.5 * (to - from) * turn;
+            places.push_back((t - t0) / (t1 - t0));
+        }
+
+        from = to;
+    }
+
+    return places;
+}
+
+}
+
 double Filler::deviation(const BRep& brep, const BRepRef& use, int face) {
 
     const BRepEdge& e = brep.m_edges[use.index];
@@ -818,8 +892,7 @@ double Filler::deviation(const BRep& brep, const BRepRef& use, int face) {
 
     double worst = 0.0;
 
-    for (int i = 1; i < 8; ++i) {
-        const double f = i / 8.0;
+    for (double f : stray_places(c, c0, c1)) {
         const Point q = c.point_at(c0 + f * (c1 - c0));
         const Point uv = p.point_at(p0 + f * (p1 - p0));
         double d = s.point_at(uv[0], uv[1]).distance(q);

@@ -4584,6 +4584,47 @@ bool tighten_operands(
     return tight[0].has_value() || tight[1].has_value();
 }
 
+/// A body whose patches are carried on to edges they stop short of, or nothing.
+std::optional<BRep> carried_on(const BRep& body) {
+
+    const double size = extent(body);
+
+    if (!held_loosely(body, 0.1 * size))
+        return std::nullopt;
+
+    std::optional<BRep> carried = with_patches_reaching(body, 1e-3 * size);
+
+    if (carried)
+        grow_tolerances(*carried);
+
+    return carried;
+}
+
+/// Carry on the patches of either operand, else tighten either one, and note which.
+bool mend_operands(
+    const BRep& a,
+    const BRep& b,
+    std::array<std::optional<BRep>, 2>& mended,
+    Report& out
+) {
+
+    mended = {carried_on(a), carried_on(b)};
+
+    if (mended[0] || mended[1]) {
+        out.log.push_back("a patch that stops short of its edges is carried on to them");
+
+        return true;
+    }
+
+    if (tighten_operands(a, b, mended)) {
+        out.log.push_back("an operand is taken as it runs, not as loosely as it is held");
+
+        return true;
+    }
+
+    return false;
+}
+
 /// Return report when non-null, otherwise fallback.
 Report& active_report(Report* report, Report& fallback) {
     if (report) {
@@ -4632,15 +4673,18 @@ BRep apply_from(
         return lone_operand(a, b, operation);
     }
 
-    std::array<std::optional<BRep>, 2> tight;
+    std::array<std::optional<BRep>, 2> mended;
 
-    if (tighten_operands(a, b, tight)) {
-        out.log.push_back("an operand is taken as it runs, not as loosely as it is held");
-
+    if (mend_operands(
+        a,
+        b,
+        mended,
+        out
+    )) {
         return apply_from(
             origins,
-            either(tight[0], a),
-            either(tight[1], b),
+            either(mended[0], a),
+            either(mended[1], b),
             operation,
             fuzzy,
             report
