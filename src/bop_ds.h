@@ -237,6 +237,13 @@ struct Section {
     double reduced = 0.0; // Reduced post-filler edge tolerance.
 };
 
+/// Pole of a face that an end of a curve stands on within the tolerance of its vertex.
+struct Pole {
+    Point point; // Where the vertex of the pole is.
+    double reach = 0.0; // Tolerance of that vertex.
+    int axis = -1; // Parameter that is free at the pole, or -1 without a pole.
+};
+
 /// Recorded relation between two overlapping or unwalked faces.
 struct FacePair {
     int face_a = -1; // First DS face index.
@@ -320,6 +327,9 @@ struct DS {
 
     /// Return per-face sorted lists of unsectioned partner faces.
     std::vector<std::vector<int>> unsectioned_faces() const;
+
+    /// Return the poles of DS face f that the end vertices of block b are.
+    std::array<Pole, 2> poles(const PaveBlock& b, int f) const;
 
     /// Return true when block b comes from a degenerated edge.
     bool degenerated(const PaveBlock& b) const {
@@ -430,12 +440,13 @@ bool affine_patch(
     Vector& b
 );
 
-/// Project 3D curve interval [t0, t1] onto surface UV parameter space.
+/// Project 3D curve interval [t0, t1] onto surface UV, entering the pole each end stands on.
 Curve project(
     const Curve& curve,
     double t0,
     double t1,
-    const Surface& surface
+    const Surface& surface,
+    const std::array<Pole, 2>& poles = {}
 );
 
 /// Find parameter in [lo, hi] of curve point nearest to p.

@@ -3616,7 +3616,8 @@ void put_split_pcurve(DS& ds, int x, int f) {
         ds.block_curve(block),
         block.first.t,
         block.last.t,
-        ds.surface_of(ds.faces[f])
+        ds.surface_of(ds.faces[f]),
+        ds.poles(block, f)
     ));
 }
 
@@ -3785,6 +3786,31 @@ void Filler::update_pave_blocks() {
 // ═══════════════════════════════════════════════════════════════════════════
 namespace {
 
+/// Return the share of a degenerated edge's pcurve where coordinate d of it is x.
+double share_at(const Span& own, int d, double x) {
+
+    const double a = own.at(0.0)[d];
+    const double z = own.at(1.0)[d];
+    const double k = (x - a) / (z - a);
+
+    if (!(k > 0.0 && k < 1.0) || std::abs(own.at(k)[d] - x) <= 1e-12 * std::abs(z - a))
+        return k;
+
+    double low = 0.0;
+    double high = 1.0;
+
+    for (int i = 0; i < 52; ++i) {
+        const double middle = 0.5 * (low + high);
+
+        if ((own.at(middle)[d] < x) == (a < z))
+            low = middle;
+        else
+            high = middle;
+    }
+
+    return 0.5 * (low + high);
+}
+
 /// Return the parameters in order where blocks of a face arrive at a degenerated edge of it.
 std::vector<double> arrivals(const DS& ds, int fid, const Edge& edge) {
 
@@ -3827,7 +3853,7 @@ std::vector<double> arrivals(const DS& ds, int fid, const Edge& edge) {
                 if (period > 0.0)
                     x -= std::floor((x - std::min(a[d], z[d])) / period) * period;
 
-                const double k = (x - a[d]) / (z[d] - a[d]);
+                const double k = share_at(own, d, x);
 
                 if (k > 1e-9 && k < 1.0 - 1e-9)
                     cuts.push_back(edge.t0 + k * (edge.t1 - edge.t0));
@@ -4046,7 +4072,8 @@ struct BlockEnds {
                     c,
                     tf,
                     tl,
-                    ds.surface_of(ds.faces[entry.first.second])
+                    ds.surface_of(ds.faces[entry.first.second]),
+                    ds.poles(b, entry.first.second)
                 ));
     }
 };

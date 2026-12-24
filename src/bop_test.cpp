@@ -6222,6 +6222,130 @@ MINI_TEST("BRep BOP", "Projected Pcurve Beside A Pole") {
     MINI_CHECK(worst < 1e-6);
 }
 
+/// A body with the poles of its faces held as loosely as a file may hold them.
+BRep loose_poles(BRep body) {
+    for (const BRepEdge& edge : body.m_edges)
+        if (edge.degenerated)
+            body.m_vertices[edge.start_vertex].tolerance = 3e-5;
+
+    return body;
+}
+
+/// A sixth of a ball below z = 0.9 with half a drum tangent to it along the meridian x = 0.
+BRep wedge_on_a_drum() {
+    const Point low(0, 0, -1.5);
+    const Point high(0, 0, 1.5);
+    const BRep half = brep_sweep::face(
+        {brep_sweep::arc(low, Point(0, -1.5, 0), high), Curve::line(high, low)}
+    );
+    const BRep wedge = brep_sweep::revolve(
+        half,
+        Point(0, 0, 0),
+        Vector(0, 0, 1),
+        Tolerance::PI / 3
+    );
+    const BRep round = bop::apply(
+        wedge,
+        brep_sweep::extrude(half, Vector(-2, 0, 0)),
+        bop::Operation::Union
+    );
+
+    return bop::apply(
+        round,
+        moved(
+            BRep::create_box(10, 10, 10),
+            0,
+            0,
+            -4.1
+        ),
+        bop::Operation::Intersection
+    );
+}
+
+/// TrimC3d, FillPaves: a meridian that ends 1e-5 beside a pole, within the vertex of both, enters
+/// the pole where it leaves the vertex and cuts the degenerated edge there, in every pose.
+MINI_TEST("BRep BOP", "Edge Ending Beside A Loose Pole") {
+    const BRep round = wedge_on_a_drum();
+    const double whole = round.volume_exact(1e-9);
+    const std::array<Xform, 3> poses = {
+        Xform::identity(),
+        Xform::rotation_z(30, true),
+        Xform::translation(1, 2, 3) * Xform::rotation_x(20, true)
+    };
+
+    MINI_CHECK(round.face_count() == 6);
+
+    for (const BRep& body : {loose_poles(round), loose_poles(round.as_nurbs(false))})
+        for (const Xform& pose : poses) {
+            const BRep a = body.transformed(pose);
+            const BRep b = body.transformed(pose * Xform::translation(1e-5, 0, 0));
+            const bop::DS ds = bop::fill(a, b, 1e-7);
+            int cut = 0;
+
+            for (const bop::Edge& edge : ds.edges)
+                if (edge.degenerated && edge.blocks.size() == 2)
+                    ++cut;
+
+            MINI_CHECK(cut == 1);
+
+            for (bop::Operation operation : {bop::Operation::Union, bop::Operation::Intersection}) {
+                bop::Report report;
+                const BRep result = bop::apply(
+                    a,
+                    b,
+                    operation,
+                    1e-7,
+                    &report
+                );
+
+                MINI_CHECK(report.solid);
+                MINI_CHECK(report.failure.empty());
+                MINI_CHECK(std::abs(result.volume_exact(1e-9) - whole) < 1e-4 * whole);
+            }
+        }
+}
+
+/// TrimC3d: a line that ends 1e-5 beside an apex, within its vertex, keeps down to the apex the
+/// angle it has where it leaves the vertex, and stays within the vertex of the line there.
+MINI_TEST("BRep BOP", "Projected Pcurve Entering A Loose Apex") {
+    const BRep body = BRep::create_cone(1, 1);
+    const Point apex(0, 0, 1);
+    const double reach = 3e-5;
+    const double out = std::sqrt(reach * reach - 1e-10);
+    const Curve line = Curve::line(Point(0, 1e-5, 1), Point(1, 1e-5, 0));
+    int cones = 0;
+
+    for (const Surface& surface : body.m_surfaces) {
+        if (surface.kind() != Surface::Kind::Cone)
+            continue;
+
+        const Curve pcurve = bop::project(
+            line,
+            0.0,
+            1.0,
+            surface,
+            {bop::Pole{apex, reach, 0}, bop::Pole{}}
+        );
+        const double held = surface.closest_parameters(line.point_at(out)).first;
+        const double free = surface.closest_parameters(line.point_at(0.0)).first;
+        const Point uv = pcurve.point_at(0.0);
+        double worst = 0.0;
+
+        for (double t = 1.0; t > 1e-9; t *= 0.7) {
+            const Point at = pcurve.point_at(t);
+            worst = std::max(worst, surface.point_at(at[0], at[1]).distance(line.point_at(t)));
+        }
+
+        MINI_CHECK(std::abs(std::remainder(uv[0] - held, Tolerance::TWO_PI)) < 1e-6);
+        MINI_CHECK(std::abs(std::remainder(free - held, Tolerance::TWO_PI)) > 1.0);
+        MINI_CHECK(surface.point_at(uv[0], uv[1]).distance(apex) < reach);
+        MINI_CHECK(worst < reach);
+        ++cones;
+    }
+
+    MINI_CHECK(cones == 1);
+}
+
 /// ProjLib_Sphere: a circle 4e-9 beside the pole keeps its angle there and cuts the quarter.
 MINI_TEST("BRep BOP", "Quarter Ball Turned Beside Its Axis") {
     const BRep ball = quarter_ball(1.5);

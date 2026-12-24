@@ -128,7 +128,8 @@ void add_section(Filler& filler, int f, int block) {
         ds.block_curve(kept),
         kept.first.t,
         kept.last.t,
-        ds.surface_of(face)
+        ds.surface_of(face),
+        ds.poles(kept, f)
     ));
 }
 
@@ -1743,7 +1744,8 @@ void Filler::same_domain_in_blocks(int target, int source) {
                 ds.curve_of(edge),
                 block.first.t,
                 block.last.t,
-                s
+                s,
+                ds.poles(block, target)
             ));
         }
     }
@@ -5353,7 +5355,8 @@ Span section_pcurve(const DS& ds, const PaveBlock& b, int f) {
         *c.world,
         b.first.t,
         b.last.t,
-        ds.surface_of(ds.faces[f])
+        ds.surface_of(ds.faces[f]),
+        ds.poles(b, f)
     ));
 }
 

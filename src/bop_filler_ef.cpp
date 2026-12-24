@@ -2514,7 +2514,8 @@ void put_block_in(
         c,
         block.first.t,
         block.last.t,
-        ds.surface_of(f)
+        ds.surface_of(f),
+        ds.poles(block, fid)
     ));
 }
 

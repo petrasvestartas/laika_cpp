@@ -783,7 +783,8 @@ void put_pcurve(DS& ds, int b, int face) {
         ds.block_curve(block),
         block.first.t,
         block.last.t,
-        ds.surface_of(ds.faces[face])
+        ds.surface_of(ds.faces[face]),
+        ds.poles(block, face)
     ));
 }
 

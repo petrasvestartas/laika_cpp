@@ -1208,6 +1208,65 @@ struct PreimageSampler {
     const NurbsSurface* nurbs_surface = nullptr; // Optional direct NURBS surface pointer.
     std::array<double, 2> period{0.0, 0.0}; // Surface UV periods.
     bool turned = false; // True for surfaces with polar apex or pole singularities.
+    double start = 0.0; // Parameter the projected range begins at.
+    double length = 1.0; // Signed length of the projected range.
+    std::array<double, 2> leave{-1.0, 2.0}; // Shares of the range between the balls of poles.
+    std::array<int, 2> axis{0, 0}; // Parameter that is free at the pole of each end.
+    std::array<double, 2> held{0.0, 0.0}; // Its value where the curve leaves each ball.
+
+    /// Return the point of the curve at a share of the projected range.
+    Point place(double share) const {
+        const double t = start + share * length;
+        if (nurbs_curve != nullptr)
+            return nurbs_curve->point_at(t);
+        return curve->point_at(t);
+    }
+
+    /// Return the share of the range where the curve leaves the ball of the pole at an end.
+    double exit(int end, const Pole& pole) const {
+        double in = end;
+        double out = 0.5;
+        for (int i = 0; i < 48; ++i) {
+            const double middle = 0.5 * (in + out);
+            if (place(middle).distance(pole.point) <= pole.reach)
+                in = middle;
+            else
+                out = middle;
+        }
+
+        return out;
+    }
+
+    /// Hold the parameter free at a pole from where the curve leaves the ball of an end off it.
+    void hold(const std::array<Pole, 2>& poles) {
+        for (int end = 0; end < 2; ++end) {
+            const Pole& pole = poles[end];
+            if (pole.axis < 0 || place(end).distance(pole.point) > pole.reach)
+                continue;
+
+            const std::pair<double, double> at = surface->closest_parameters(place(end));
+            const std::vector<Vector> d = surface->evaluate(at.first, at.second, 1);
+            if (d[2 - pole.axis].magnitude() <= 1e-7)
+                continue;
+            if (place(0.5).distance(pole.point) <= pole.reach)
+                continue;
+
+            const double out = exit(end, pole);
+            const std::pair<double, double> uv = surface->closest_parameters(place(out));
+            axis[end] = pole.axis;
+            held[end] = Point(uv.first, uv.second, 0)[pole.axis];
+            leave[end] = out;
+        }
+    }
+
+    /// Put the held parameter of a pole into the preimage of a point within its ball.
+    void keep(double t, Point& uv) const {
+        const double share = (t - start) / length;
+        if (share < leave[0])
+            uv[axis[0]] = held[0];
+        if (share > leave[1])
+            uv[axis[1]] = held[1];
+    }
 
     /// Sample analytic or general surface UV preimage and flag polar singularity.
     Point analytic_raw(double t, bool& singular) const {
@@ -1216,7 +1275,9 @@ struct PreimageSampler {
         const double d1 = d[1].magnitude();
         const double d2 = d[2].magnitude();
         singular = std::min(d1, d2) <= 1e-9 * std::max(d1, d2) || (turned && d2 <= 1e-7);
-        return Point(uv.first, uv.second, 0);
+        Point p(uv.first, uv.second, 0);
+        keep(t, p);
+        return p;
     }
 
     /// Shift UV preimage p onto the periodic sheet of neighbour, preserving pole angle.
@@ -1236,12 +1297,41 @@ struct PreimageSampler {
         const Point pt = nurbs_curve->point_at(t);
         const std::pair<double, double> uv_pair = nurbs_surface->closest_parameters(pt);
         Point uv(uv_pair.first, uv_pair.second, 0);
+        keep(t, uv);
         for (int d = 0; d < 2 && neighbour != nullptr; ++d) {
             if (period[d] > 0.0)
                 uv[d] -= std::round((uv[d] - (*neighbour)[d]) / period[d]) * period[d];
         }
 
         return uv;
+    }
+
+    /// Take the range to project and hold the poles that its ends stand on.
+    void range(double t0, double t1, const std::array<Pole, 2>& poles) {
+        start = t0;
+        length = t1 - t0;
+        if (t0 != t1)
+            hold(poles);
+    }
+
+    /// Sample n + 1 analytic preimages along the range on one sheet, u carried over poles.
+    std::vector<Point> spread(int n) const {
+        std::vector<Point> points;
+        std::vector<bool> singular;
+        for (int i = 0; i <= n; ++i) {
+            bool flat = false;
+            points.push_back(analytic_raw(start + length * i / n, flat));
+            singular.push_back(flat);
+        }
+
+        const auto first_reg = std::find(singular.begin(), singular.end(), false);
+        const int regular = static_cast<int>(first_reg - singular.begin());
+        for (int i = regular + 1; i <= n; ++i)
+            points[i] = beside(points[i], singular[i], points[i - 1]);
+        for (int i = std::min(regular, n) - 1; i >= 0; --i)
+            points[i][0] = points[i + 1][0];
+
+        return points;
     }
 
     /// Evaluate unwrapped UV preimage at parameter t relative to neighbour.
@@ -1359,7 +1449,8 @@ Curve project_true(
     const Curve& curve,
     double t0,
     double t1,
-    const Surface& surface
+    const Surface& surface,
+    const std::array<Pole, 2>& poles
 ) {
     const int n = 16;
     PreimageSampler sampler;
@@ -1368,21 +1459,8 @@ Curve project_true(
     sampler.period = surface_period(surface);
     const Surface::Kind s_kind = surface.kind();
     sampler.turned = s_kind >= Surface::Kind::Cone && s_kind <= Surface::Kind::Revolution;
-
-    std::vector<Point> points;
-    std::vector<bool> singular;
-    for (int i = 0; i <= n; ++i) {
-        bool flat = false;
-        points.push_back(sampler.analytic_raw(t0 + (t1 - t0) * i / n, flat));
-        singular.push_back(flat);
-    }
-
-    const auto first_reg = std::find(singular.begin(), singular.end(), false);
-    const int regular = static_cast<int>(first_reg - singular.begin());
-    for (int i = regular + 1; i <= n; ++i)
-        points[i] = sampler.beside(points[i], singular[i], points[i - 1]);
-    for (int i = std::min(regular, n) - 1; i >= 0; --i)
-        points[i][0] = points[i + 1][0];
+    sampler.range(t0, t1, poles);
+    const std::vector<Point> points = sampler.spread(n);
 
     double scale = 1.0;
     double bend = 0.0;
@@ -1679,11 +1757,49 @@ bool affine_patch(
     return gap <= 1e-12 * std::sqrt(a.dot(a) + b.dot(b)) && a.cross(b).magnitude() > 0;
 }
 
+namespace {
+
+/// Project a NURBS curve interval [t0, t1] onto a curved NURBS surface.
+Curve project_freeform(
+    const NurbsCurve& curve,
+    double t0,
+    double t1,
+    const Surface& form,
+    const std::array<Pole, 2>& poles
+) {
+    PreimageSampler sampler;
+    sampler.surface = &form;
+    sampler.nurbs_curve = &curve;
+    sampler.nurbs_surface = &form.nurbs();
+    sampler.period = surface_period(*sampler.nurbs_surface);
+    sampler.range(t0, t1, poles);
+
+    std::vector<Point> points;
+    const int n = 16;
+    for (int i = 0; i <= n; ++i) {
+        const Point* prev = nullptr;
+        if (!points.empty())
+            prev = &points.back();
+        points.push_back(sampler.nurbs_near(t0 + (t1 - t0) * i / n, prev));
+    }
+
+    return fitted_pcurve(
+        points,
+        t0,
+        t1,
+        form,
+        sampler
+    );
+}
+
+}
+
 Curve project(
     const Curve& whole,
     double t0,
     double t1,
-    const Surface& form
+    const Surface& form,
+    const std::array<Pole, 2>& poles
 ) {
     const bool flat = form.kind() == Surface::Kind::Plane;
     if (whole.kind() != Curve::Kind::Nurbs || (form.kind() != Surface::Kind::Nurbs && !flat)) {
@@ -1691,7 +1807,8 @@ Curve project(
             whole,
             t0,
             t1,
-            form
+            form,
+            poles
         );
     }
 
@@ -1717,27 +1834,12 @@ Curve project(
         );
     }
 
-    PreimageSampler sampler;
-    sampler.surface = &form;
-    sampler.nurbs_curve = &curve;
-    sampler.nurbs_surface = &form.nurbs();
-    sampler.period = surface_period(*sampler.nurbs_surface);
-
-    std::vector<Point> points;
-    const int n = 16;
-    for (int i = 0; i <= n; ++i) {
-        const Point* prev = nullptr;
-        if (!points.empty())
-            prev = &points.back();
-        points.push_back(sampler.nurbs_near(t0 + (t1 - t0) * i / n, prev));
-    }
-
-    return fitted_pcurve(
-        points,
+    return project_freeform(
+        curve,
         t0,
         t1,
         form,
-        sampler
+        poles
     );
 }
 
@@ -1865,6 +1967,36 @@ std::array<double, 2> surface_period(const Surface& s) {
         p[1] = surface_period(s.nurbs())[1];
 
     return p;
+}
+
+std::array<Pole, 2> DS::poles(const PaveBlock& b, int f) const {
+    std::array<Pole, 2> result;
+    const std::array<int, 2> ends{real(b.first.vertex), real(b.last.vertex)};
+    for (int e : faces[f].edges) {
+        const Edge& edge = edges[e];
+        if (!edge.degenerated || edge.paves.empty())
+            continue;
+
+        const int v = real(edge.paves[0].vertex);
+        const Span own = edge_pcurve(
+            edge,
+            faces[f].local,
+            BRepOrientation::Forward,
+            edge.t0,
+            edge.t1
+        );
+        const Point a = own.at(0.0);
+        const Point z = own.at(1.0);
+        int axis = 1;
+        if (std::abs(z[0] - a[0]) > std::abs(z[1] - a[1]))
+            axis = 0;
+        for (int end = 0; end < 2; ++end) {
+            if (ends[end] == v)
+                result[end] = {vertices[v].point, vertices[v].tolerance, axis};
+        }
+    }
+
+    return result;
 }
 
 Span DS::edge_pcurve(
