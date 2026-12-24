@@ -775,7 +775,34 @@ class BRepEmitter {
         return true;
     }
 
-    /// Emit PCURVE entities for edge e across NURBS and swept surfaces.
+    /// Negate the U coordinate of every control point in 2D pcurve c2d.
+    static bool negate_pcurve_u(NurbsCurve& c2d) {
+        for (int i = 0; i < c2d.cv_count(); ++i) {
+            double x = 0.0;
+            double y = 0.0;
+            double z = 0.0;
+            double wt = 1.0;
+            std::tie(
+                x,
+                y,
+                z,
+                wt
+            ) = c2d.get_cv_4d(i);
+            const bool set_ok = c2d.set_cv_4d(
+                i,
+                -x,
+                y,
+                z,
+                wt
+            );
+            if (!set_ok)
+                return false;
+        }
+
+        return true;
+    }
+
+    /// Emit PCURVE entities for edge e across NURBS, swept, and spherical surfaces.
     std::vector<int> emit_edge_pcurves(
         const BRepEdge& e,
         const std::pair<double, double>& domain,
@@ -785,9 +812,11 @@ class BRepEmitter {
     ) {
         std::vector<int> pcurves;
         for (const BRepCurveOnSurface& pc : e.pcurves) {
-            const Surface::Kind sk = brep.m_surfaces[pc.surface_index].kind();
+            const Surface& s = brep.m_surfaces[pc.surface_index];
+            const Surface::Kind sk = s.kind();
             const bool emit_pcurve = sk == Surface::Kind::Nurbs ||
-                sk == Surface::Kind::Revolution || sk == Surface::Kind::Extrusion;
+                sk == Surface::Kind::Revolution || sk == Surface::Kind::Extrusion ||
+                sk == Surface::Kind::Sphere;
             if (!emit_pcurve)
                 continue;
 
@@ -802,10 +831,13 @@ class BRepEmitter {
                     continue;
 
                 NurbsCurve c2d = brep.pcurve_nurbs(pc, k == 1);
-                if (!c2d.is_valid() || (analytic && c2d.degree() != 1))
+                const bool skip_analytic =
+                    analytic && sk != Surface::Kind::Sphere && c2d.degree() != 1;
+                if (!c2d.is_valid() || skip_analytic)
+                    continue;
+                if (sk == Surface::Kind::Sphere && !s.right_handed() && !negate_pcurve_u(c2d))
                     continue;
 
-                const Surface& s = brep.m_surfaces[pc.surface_index];
                 const int srf = surface_id(pc.surface_index);
                 int pcc = -1;
                 if (srf >= 0 && c2d.set_domain(domain.first, domain.second) &&

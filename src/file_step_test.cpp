@@ -5335,4 +5335,80 @@ MINI_TEST("FileStep", "SurfaceOfRevolution Interior Pcurve Gap Keeps Tight Toler
         }
     }
 }
+
+/// Build pole-touching spherical lune and oblique pole cap solids at scale.
+static std::vector<BRep> build_spherical_pole_lunes(double scale) {
+    const double r = 5.0 * scale;
+    const BRep sphere = BRep::create_sphere(r);
+    const BRep half_y = BRep::create_box(3.0 * r, 3.0 * r, 3.0 * r)
+        .transformed(Xform::translation(0.0, 1.5 * r, 0.0));
+    const BRep wedge_cut = BRep::create_box(3.0 * r, 3.0 * r, 3.0 * r)
+        .transformed(Xform::translation(0.0, -1.5 * r, 0.0))
+        .transformed(Xform::rotation_z(1.0471975511965976));
+    const BRep hemi = bop::apply(sphere, half_y, bop::Operation::Intersection);
+    const BRep meridian_lune = bop::apply(hemi, wedge_cut, bop::Operation::Intersection);
+
+    const BRep tilt_a = BRep::create_box(4.0 * r, 4.0 * r, 4.0 * r)
+        .transformed(Xform::translation(2.0 * r, 0.0, 0.0))
+        .transformed(Xform::rotation_y(0.45))
+        .transformed(Xform::translation(0.0, 0.0, r));
+    const BRep tilt_b = BRep::create_box(4.0 * r, 4.0 * r, 4.0 * r)
+        .transformed(Xform::translation(-2.0 * r, 0.0, 0.0))
+        .transformed(Xform::rotation_y(-0.45))
+        .transformed(Xform::translation(0.0, 0.0, r));
+    const BRep half_tilt = bop::apply(sphere, tilt_a, bop::Operation::Intersection);
+    const BRep oblique_lune = bop::apply(half_tilt, tilt_b, bop::Operation::Intersection);
+
+    const BRep cap_cut = BRep::create_box(4.0 * r, 4.0 * r, 4.0 * r)
+        .transformed(Xform::translation(0.0, 0.0, -2.0 * r))
+        .transformed(Xform::rotation_y(0.7))
+        .transformed(Xform::translation(0.0, 0.0, r));
+    const BRep pole_cap = bop::apply(sphere, cap_cut, bop::Operation::Difference);
+    return {meridian_lune, oblique_lune, pole_cap};
+}
+
+/// Trimmed spherical faces emit 2D STEP PCURVEs and round-trip across horizontal pole poses.
+MINI_TEST("FileStep", "Spherical Pole Lune PCurves Written And Roundtripped") {
+    const double half_pi = 0.5 * Tolerance::PI;
+    const std::vector<Xform> poses = {
+        Xform::rotation_y(half_pi),
+        Xform::rotation_y(-half_pi),
+        Xform::rotation_x(half_pi),
+        Xform::rotation_z(0.8) * Xform::rotation_y(half_pi) * Xform::rotation_z(1.9),
+        Xform::scale_xyz(-1.0, 1.0, 1.0) * Xform::rotation_y(half_pi),
+    };
+
+    for (double scale : {0.5, 2.0}) {
+        const std::vector<BRep> shapes = build_spherical_pole_lunes(scale);
+        const double vol_tol = 1e-4 * scale * scale * scale;
+        for (size_t si = 0; si < shapes.size(); ++si) {
+            const double expected_vol = std::abs(shapes[si].volume_exact());
+            for (size_t pi = 0; pi < poses.size(); ++pi) {
+                const BRep placed = shapes[si].transformed(poses[pi]);
+                const std::string path = serialization_path(
+                    "test_sphere_pole_lune_" + std::to_string(si) + "_" +
+                    std::to_string(pi) + ".step"
+                );
+                MINI_CHECK(file_step::write_file_step_brep(placed, path));
+
+                std::stringstream text;
+                text << std::ifstream(path).rdbuf();
+                const std::string step_str = text.str();
+                MINI_CHECK(step_str.find("SPHERICAL_SURFACE(") != std::string::npos);
+                MINI_CHECK(step_str.find("SURFACE_CURVE(") != std::string::npos);
+                MINI_CHECK(step_str.find("PCURVE(") != std::string::npos);
+                MINI_CHECK(step_str.find("DEFINITIONAL_REPRESENTATION(") != std::string::npos);
+
+                const std::vector<BRep> read = file_step::read_file_step_breps(path);
+                std::filesystem::remove(path);
+                MINI_CHECK(read.size() == 1);
+                MINI_CHECK(read[0].is_valid());
+                MINI_CHECK(read[0].is_solid());
+                MINI_CHECK(kind_count(read[0], Surface::Kind::Sphere) > 0);
+                MINI_CHECK(std::abs(read[0].volume_exact() - expected_vol) < vol_tol);
+                MINI_CHECK(pcurve_gap(read[0]) < 1e-6 * scale);
+            }
+        }
+    }
+}
 }
