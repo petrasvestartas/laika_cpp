@@ -2191,14 +2191,6 @@ struct Meet {
         return false;
     }
 
-    /// Whether a vertex holds a point of the edge and one of the surface at a tolerance.
-    bool on_both(int v, double held) const {
-
-        const Point& q = filler.at(v);
-
-        return SurfaceGap{s}(q) <= held && filler.nearest(edge, q).distance(q) <= held;
-    }
-
     /// Let a vertex of the block stand for the crossing where it reaches it.
     Taken take(int v, int other) {
 
@@ -2215,9 +2207,7 @@ struct Meet {
         if (near.distance <= near.held && ds.vertices[ds.real(v)].operand < 0)
             filler.extents.push_back({e, fid, v, reach, 3});
 
-        const bool refused = near.distance > near.held && on_both(v, confusion);
-
-        if (near.distance < near.limit && meets() && !refused) {
+        if (near.distance < near.limit && meets()) {
             if (made_by_edges(v))
                 filler.avoid_extension.push_back({ds.real(v), near.distance > near.held});
 
