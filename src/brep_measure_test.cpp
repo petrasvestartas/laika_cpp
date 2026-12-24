@@ -1580,3 +1580,39 @@ MINI_TEST("BRep Measure", "Thin Trimmed Ruled Cylindrical Cone Shell Volume And 
         MINI_CHECK(std::abs(fixed->volume_exact(1e-8) - v_tight) <= 1e-8 * v_tight);
     }
 }
+
+/// A thin slab with dense knots along u on every face, whose coarse volume passes repeat.
+static BRep dense_slab(int cells, double thickness) {
+    BRep slab = BRep::create_box(2, 3, thickness).as_nurbs();
+
+    for (int index = 0; index < static_cast<int>(slab.m_surfaces.size()); ++index) {
+        NurbsSurface surface = slab.m_surfaces[index].nurbs();
+        const std::pair<double, double> domain = surface.domain(0);
+
+        for (int k = 1; k < cells; ++k)
+            surface.insert_nurbsknot(0, domain.first + (domain.second - domain.first) * k / cells);
+
+        slab.m_surfaces[index] = Surface(surface);
+    }
+
+    return slab;
+}
+
+MINI_TEST("BRep Measure", "Thin Dense Slab Measures The Same Over Its Passes") {
+    const std::array<Xform, 3> poses = {
+        Xform::identity(),
+        Xform::rotation_x(30, true) * Xform::translation(5, -3, 2),
+        Xform::rotation_z(-20, true) * Xform::rotation_y(45, true) * Xform::translation(-40, 9, 1)
+    };
+
+    for (const Xform& pose : poses) {
+        const BRep slab = dense_slab(256, 0.004).transformed(pose);
+
+        MINI_CHECK(slab.is_solid());
+        MINI_CHECK(std::abs(slab.volume_exact(1e-6) - 0.024) <= 1e-6 * 0.024);
+        MINI_CHECK(std::abs(brep_measure::volume(slab, 1e-2) - 0.024) <= 1e-2 * 0.024);
+
+        double volume = 0.0;
+        MINI_CHECK(!brep_measure::outward(slab, &volume).has_value());
+    }
+}

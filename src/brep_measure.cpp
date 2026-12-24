@@ -246,6 +246,8 @@ struct Sum {
     std::array<double, 3> value{}; // Kronrod, Gauss, and optional higher Gauss sums.
 };
 
+struct FaceEvaluator;
+
 /// Ordered inner quadrature sums replayed across successive volume passes.
 struct Sums {
     std::vector<Sum> found; // Sums recorded in the previous pass.
@@ -257,6 +259,7 @@ struct Sums {
     std::map<int, std::shared_ptr<ruled::Primitive>> ruled; // Ruled linear-v antiderivatives.
     ruled::Primitive* active_ruled = nullptr; // Active face linear-v antiderivative pointer.
     std::map<std::pair<int, int>, std::vector<double>> pieces; // Knot pieces by (pcurve, support).
+    std::map<int, std::shared_ptr<FaceEvaluator>> evaluators; // Normalized surfaces by face.
 
     /// Swap the sums recorded so far into found and reset the replay cursor.
     void begin_pass() {
@@ -2138,6 +2141,40 @@ double integrate_face_wires(
     return value;
 }
 
+/// A face's normalized surface with its span cache, kept over the passes of one measure.
+struct FaceEvaluator {
+    NurbsSurface surface; // The surface in the normalized frame.
+    SurfaceEvaluator evaluator; // Span-cached evaluator over surface.
+    int rectangle = 0; // Orientation of a face covering the whole rectangle, else 0.
+
+    /// Normalize the surface of a face and prepare its evaluator.
+    FaceEvaluator(const BRep& brep, int face, const Frame& bounds)
+        : surface(
+              local_surface(brep.m_surfaces[brep.m_faces[face].surface_index].nurbs(), bounds)
+          ),
+          evaluator(surface),
+          rectangle(rectangle_orientation(brep, face, surface)) {
+    }
+};
+
+/// The evaluator of a face, made once per measure when cached.
+std::shared_ptr<FaceEvaluator> face_evaluator(
+    const BRep& brep,
+    int face,
+    const Frame& bounds,
+    Sums& sums,
+    bool cached
+) {
+    if (!cached)
+        return std::make_shared<FaceEvaluator>(brep, face, bounds);
+
+    std::shared_ptr<FaceEvaluator>& kept = sums.evaluators[face];
+    if (!kept)
+        kept = std::make_shared<FaceEvaluator>(brep, face, bounds);
+
+    return kept;
+}
+
 /// Integrate normalized signed radial volume share of one trimmed BRep face.
 double face_volume(
     const BRep& brep,
@@ -2150,10 +2187,16 @@ double face_volume(
 ) {
     sums.active_ruled = nullptr;
     const BRepFace& boundary = brep.m_faces[face];
-    const NurbsSurface surface =
-        local_surface(brep.m_surfaces[boundary.surface_index].nurbs(), bounds);
-    SurfaceEvaluator evaluator(surface);
-    const int rectangle = rectangle_orientation(brep, face, surface);
+    const std::shared_ptr<FaceEvaluator> kept = face_evaluator(
+        brep,
+        face,
+        bounds,
+        sums,
+        cached
+    );
+    const NurbsSurface& surface = kept->surface;
+    SurfaceEvaluator& evaluator = kept->evaluator;
+    const int rectangle = kept->rectangle;
     if (!surface.is_rational() && rectangle != 0 &&
         surface.degree(0) <= 21 && surface.degree(1) <= 21) {
         return polynomial_volume(evaluator, rectangle, work);
