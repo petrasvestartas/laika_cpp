@@ -2134,6 +2134,119 @@ struct Builder {
         return reach;
     }
 
+    /// Whether a block of the uses of a section's first face draws the section at t.
+    bool drawn(int k, double t) const {
+        const int face = ds.curves[k].face_a;
+
+        for (const EdgeUse& use : uses[face]) {
+            const PaveBlock& block = ds.blocks[use.image];
+
+            if (block.curve == k && (block.first.t <= t) != (block.last.t <= t))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// Whether a point lies within the tolerance of an edge or a vertex a face is cut along.
+    bool held_by_edges(int face, const Point& p) const {
+
+        for (const EdgeUse& use : uses[face]) {
+            const PaveBlock& block = ds.blocks[use.image];
+            const double held = ds.block_tolerance(block) + ds.fuzzy;
+
+            if (ds.off_block(block, p, held) <= held)
+                return true;
+
+            for (const Pave& end : {block.first, block.last}) {
+                const Vertex& v = ds.vertices[ds.real(end.vertex)];
+
+                if (p.distance(v.point) <= v.tolerance + ds.fuzzy)
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// Add the points of a piece a step to either side of the middle of a stretch of a section.
+    void add_beside(
+        const Piece& piece,
+        const Section& c,
+        double from,
+        double to,
+        std::vector<Point>& points
+    ) const {
+
+        const double t = 0.5 * (from + to);
+
+        const Face& fa = ds.faces[c.face_a];
+        const Face& fb = ds.faces[c.face_b];
+        const Point a = c.pcurve_a->point_at(t);
+        const Point b = c.pcurve_b->point_at(t);
+        const Vector na = direction(ds.surface_of(fa).normal_at(a[0], a[1]));
+        const Vector nb = direction(ds.surface_of(fb).normal_at(b[0], b[1]));
+        const Vector along = na.cross(nb);
+        const double sine = along.magnitude();
+        const Surface& own = ds.surface_of(ds.faces[piece.face]);
+        Vector across = na.cross(along);
+
+        if (piece.face == c.face_b)
+            across = nb.cross(along);
+
+        if (!(sine > 0.0) || fa.region.state(a) != 1 || fb.region.state(b) != 1)
+            return;
+
+        if (held_by_edges(c.face_a, c.world->point_at(t)) ||
+            held_by_edges(c.face_b, c.world->point_at(t)))
+            return;
+
+        across *= 2.0 * (tight_gap(ds, fa, fb) + c.tolerance) / (sine * sine);
+
+        if (c.world->point_at(t).distance(c.world->point_at(from)) < across.magnitude())
+            return;
+
+        for (double way : {-1.0, 1.0}) {
+            const std::pair<double, double> uv = own.closest_parameters(
+                c.world->point_at(t) + across * way
+            );
+
+            if (inside_piece(piece, uv_point(uv)))
+                points.push_back(own.point_at(uv.first, uv.second));
+        }
+    }
+
+    /// Add the points of a piece beside the sections of its face that no edge draws.
+    void add_beside_undrawn(const Piece& piece, std::vector<Point>& points) const {
+
+        for (size_t k = 0; k < ds.curves.size(); ++k) {
+            const Section& c = ds.curves[k];
+
+            if (c.face_a != piece.face && c.face_b != piece.face)
+                continue;
+
+            std::vector<double> stops{c.world->domain().first};
+
+            for (const Pave& p : c.paves)
+                stops.push_back(p.t);
+
+            stops.push_back(c.world->domain().second);
+
+            for (size_t i = 0; i + 1 < stops.size(); ++i) {
+                const double t = 0.5 * (stops[i] + stops[i + 1]);
+
+                if (!drawn(static_cast<int>(k), t))
+                    add_beside(
+                        piece,
+                        c,
+                        stops[i],
+                        stops[i + 1],
+                        points
+                    );
+            }
+        }
+    }
+
     /// Whether any place of a piece or middle of its own edges lies on the other side than it does.
     bool misplaced(
         const Piece& piece,
@@ -2150,8 +2263,10 @@ struct Builder {
             wrong = brep_classify::State::Outside;
 
         const double loose = std::max(held, 1e-7) + ds.fuzzy;
+        std::vector<Point> points = places(piece);
+        add_beside_undrawn(piece, points);
 
-        for (const Point& p : places(piece))
+        for (const Point& p : points)
             if (operands.state(
                 classifier,
                 other,
@@ -2209,10 +2324,13 @@ struct Builder {
             double held = ds.faces[piece.face].tolerance;
 
             if (!every && !crosses_any(piece, unsectioned[piece.face])) {
-                if (!unheard(piece, shared))
-                    continue;
+                std::vector<Point> beside;
+                add_beside_undrawn(piece, beside);
 
-                held = reach_of(piece);
+                if (unheard(piece, shared))
+                    held = reach_of(piece);
+                else if (beside.empty())
+                    continue;
             }
 
             const brep_classify::Solid* classifier = operands.solid(
@@ -2313,12 +2431,8 @@ struct Builder {
 
         const Section& c = ds.curves[k];
 
-        for (const EdgeUse& use : uses[c.face_a]) {
-            const PaveBlock& block = ds.blocks[use.image];
-
-            if (block.curve == k && (block.first.t <= t) != (block.last.t <= t))
-                return false;
-        }
+        if (drawn(k, t))
+            return false;
 
         const Face& fa = ds.faces[c.face_a];
         const Face& fb = ds.faces[c.face_b];
