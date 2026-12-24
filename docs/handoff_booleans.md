@@ -41,6 +41,16 @@ checked, and a-b is 0.00572 of 0.00578. Pieces looked at for that reason alone a
 swept slab of 0.0028240) but not ray-clean. 5 to 29 of about 20,000 ray stretches per operation are wrong, by up to
 1.5e-6, on faces whose edges have a tolerance of 8.8e-5.
 
+That check alone refused 44 rows of the 147 parts that had been solved, all beyond the 52 cheapest, so the sweep did not
+show it. 42 of them came back with the two commits after it (rippled faces, loosest edge). The other 2, of
+`sample_round_1` at `shift_tol` along an axis, are justified refusals. The gate now also runs six parts that lost rows
+(`00096099_fillet_8`, `crank_cap`, `moved_part_ark_1`, `00010906_chamfer_18`, `61343a1e`, `ad2d4754`) and
+`sample_round_1`, at `shift_1e-5` and `shift_tol`: 101 valid / 39 refused / `0` WRONG of 140; the 30 rows of the six
+sets that had lost are valid. It also compares a-b, b-a, half of xor and half of union minus intersection with the slab
+the boundary sweeps. All 148 sets of these and the 52 parts that can be compared lie within a tenth; the wrong
+`00096099_fillet_8` was at 0.54 of its slab. Apart from those, 71 `shift_tol` sets were read as one solid, with a-b, b-a
+and xor empty, as the shift is within the tolerances; the comparison says nothing about them.
+
 The sweep rows won last, `00190680_fillet_19` at `shift_1e-5` and `00187902_shell_5` at `shift_tol`, both oblique,
 showed six wrong ray stretches of up to 0.26. OCCT misreads the result there: computed from the STEP files alone,
 without our kernel or OCCT, every crossing of those rays is one of the operands', combined as the operation asks.
