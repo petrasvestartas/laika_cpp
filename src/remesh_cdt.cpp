@@ -2237,7 +2237,14 @@ std::vector<std::array<int, 3>> pinched_triangles(
     }
     std::vector<std::array<int, 3>> out;
     for (const std::vector<int>& lobe : filled)
-        add_lobe_triangles(pts, lobe, empty, turn, pts.size() + holes_2d.size(), out);
+        add_lobe_triangles(
+            pts,
+            lobe,
+            empty,
+            turn,
+            pts.size() + holes_2d.size(),
+            out
+        );
     return out;
 }
 
