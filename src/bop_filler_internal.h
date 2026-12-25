@@ -988,6 +988,9 @@ struct Filler {
     /// Return whether a block runs inside a face.
     bool runs_inside(const PaveBlock& block, const Face& face) const;
 
+    /// Make common the pieces sections cut off edges of both operands that lie on each other.
+    void join_cut_blocks();
+
     /// Put the stretches of edges that sections cut in the faces they run in.
     void put_cut_blocks_in_faces();
 

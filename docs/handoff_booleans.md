@@ -282,6 +282,16 @@ sets of the seven parts still do; the wrong `00096099_fillet_8` was at 0.54 of i
 `shift_tol` sets were read as one solid, with a-b, b-a and xor empty, as the shift is within the tolerances; the
 comparison says nothing about them.
 
+Rims that cross at a real point and run within their tolerances up to it are one there. A rounding that begins a
+little before its apex (`00228305_chamfer_10`: 0.5 degrees, a torus about the axis of the shift) crosses its copy
+moved by 1e-5 along that axis at the apex; before it the two seam arcs lie 8.7e-8 apart between the same two
+vertices, and the builder had two edges where the tolerances allow one. The pieces that sections cut off edges of
+both operands between the same two vertices are now made one common block where each lies on the other, ends
+included, within the tolerance of its edge and the fuzzy value. All five rows of that part at `shift_1e-5` along
+the axis are solids; a rod with such an end was refused in all five operations from 0.3 to 1.1 degrees before the
+apex and is solved up to the 2e-7 the tolerances give. No other of the 58 shifted parts and no key, subset or open
+row has such pieces.
+
 The sweep rows won last, `00190680_fillet_19` at `shift_1e-5` and `00187902_shell_5` at `shift_tol`, both oblique,
 showed six wrong ray stretches of up to 0.26. OCCT misreads the result there: computed from the STEP files alone,
 without our kernel or OCCT, every crossing of those rays is one of the operands', combined as the operation asks.

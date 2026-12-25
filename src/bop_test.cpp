@@ -9357,7 +9357,8 @@ static bool results_hold(
     const BRep& a,
     const BRep& b,
     double common,
-    double rest
+    double rest,
+    double measured = 1e-9
 ) {
     const std::array<bop::Operation, 5> operations = {
         bop::Operation::Intersection,
@@ -9379,7 +9380,7 @@ static bool results_hold(
         );
 
         if (!report.solid || !report.failure.empty() ||
-            std::abs(result.volume_exact(1e-9) - volumes[i]) > 1e-5)
+            std::abs(result.volume_exact(measured) - volumes[i]) > 1e-5)
             return false;
     }
 
@@ -11008,6 +11009,90 @@ MINI_TEST("BRep BOP", "Loosely Held Boss Moved Less Than Its Edges Allow") {
         MINI_CHECK(met.failure.empty() && joint.failure.empty());
         MINI_CHECK(std::abs(both.volume_exact(1e-7) - whole) < swept);
         MINI_CHECK(std::abs(either.volume_exact(1e-7) - whole) < swept);
+    }
+}
+
+/// A rod along x of radius 1 whose rounded end starts an angle before the apex of the rounding.
+static BRep rounded_rod(double before) {
+    const double radius = 0.5;
+    const double half = radius / std::sqrt(2.0);
+    const Point centre(2 + radius * std::sin(before), 0, 1 - radius * std::cos(before));
+    const Point start(2, 0, 1);
+    const Point end(centre[0] + radius, 0, centre[2]);
+    const Point foot(end[0], 0, 0);
+
+    return brep_sweep::revolve(
+        brep_sweep::face({
+            Curve::line(Point(0, 0, 0), Point(0, 0, 1)),
+            Curve::line(Point(0, 0, 1), start),
+            brep_sweep::arc(start, Point(centre[0] + half, 0, centre[2] + half), end),
+            Curve::line(end, foot),
+            Curve::line(foot, Point(0, 0, 0))
+        }),
+        Point(0, 0, 0),
+        Vector(1, 0, 0)
+    );
+}
+
+/// The edge that a face on a torus uses twice, -1 for none.
+static int torus_seam(const BRep& body) {
+    for (const BRepFace& face : body.m_faces) {
+        std::vector<int> used;
+
+        if (body.m_surfaces[face.surface_index].kind() != Surface::Kind::Torus)
+            continue;
+
+        for (const BRepRef& wire : face.wires)
+            for (const BRepRef& use : body.m_wires[wire.index].edges) {
+                if (std::find(used.begin(), used.end(), use.index) != used.end())
+                    return use.index;
+
+                used.push_back(use.index);
+            }
+    }
+
+    return -1;
+}
+
+/// The number of pieces of an edge of the first operand common with pieces of its copy.
+static int pieces_united(const bop::DS& ds, int edge) {
+
+    int count = 0;
+
+    for (int own : ds.edges[ds.edge_offset[0] + edge].blocks)
+        for (int other : ds.edges[ds.edge_offset[1] + edge].blocks)
+            if (ds.blocks[own].common >= 0 && ds.blocks[own].common == ds.blocks[other].common)
+                ++count;
+
+    return count;
+}
+
+/// Rims that cross at the apex of a rounding are one before it where 8e-8 apart, two where 3e-7.
+MINI_TEST("BRep BOP", "Rim Pieces Between The Same Vertices Are One Within Their Tolerances") {
+    const std::array<double, 2> before = {0.008, 0.03};
+    const std::array<int, 2> united = {1, 0};
+    const double swept = Tolerance::PI * 1e-5;
+
+    for (size_t k = 0; k < before.size(); ++k) {
+        const BRep rod = rounded_rod(before[k]);
+        const int seam = torus_seam(rod);
+        const double whole = rod.volume_exact(1e-9);
+
+        MINI_CHECK(seam >= 0);
+
+        for (const Xform& pose : tumbled_poses()) {
+            const BRep a = rod.transformed(pose);
+            const BRep b = rod.transformed(Xform::translation(1e-5, 0, 0)).transformed(pose);
+
+            MINI_CHECK(pieces_united(bop::fill(a, b, 1e-7), seam) == united[k]);
+            MINI_CHECK(results_hold(
+                a,
+                b,
+                whole - swept,
+                swept,
+                1e-6
+            ));
+        }
     }
 }
 

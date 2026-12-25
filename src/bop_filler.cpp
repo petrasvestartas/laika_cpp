@@ -3608,6 +3608,85 @@ void Filler::common_tolerances() {
 
 namespace {
 
+/// Return whether every place of a block lies within a distance of another block.
+bool wholly_on(const DS& ds, const PaveBlock& a, const PaveBlock& b, double distance) {
+    for (int i = 0; i <= 12; ++i)
+        if (ds.off_block(b, ds.block_point(a, i / 12.0)) > distance)
+            return false;
+
+    return true;
+}
+
+/// Take the blocks common with a bound of a face out of those in it and of its sections.
+void drop_bounds_within(DS& ds, int real) {
+    for (int f = 0; f < static_cast<int>(ds.faces.size()); ++f) {
+        if (!ds.face_bounded(f, real))
+            continue;
+
+        for (std::vector<int>* list : {&ds.faces[f].in_blocks, &ds.faces[f].sc_blocks})
+            for (size_t i = list->size(); i-- > 0;) {
+                const int b = (*list)[i];
+
+                if (ds.image(b) != real)
+                    continue;
+
+                ds.pcurves.erase({b, f});
+                list->erase(list->begin() + static_cast<std::ptrdiff_t>(i));
+            }
+    }
+}
+
+}
+
+void Filler::join_cut_blocks() {
+
+    std::map<std::pair<int, int>, std::vector<int>> by_key;
+
+    for (const CutStretch& cut : cut_stretches)
+        for (int b : ds.edges[cut.edge].blocks) {
+            const PaveBlock& block = ds.blocks[b];
+            std::vector<int>& list = by_key[key(block)];
+
+            if (block.first.t >= cut.t0 && block.last.t <= cut.t1 && !holds_index(list, b))
+                list.push_back(b);
+        }
+
+    for (const std::pair<const std::pair<int, int>, std::vector<int>>& entry : by_key) {
+        const std::vector<int>& list = entry.second;
+
+        for (size_t i = 0; i < list.size(); ++i)
+            for (size_t j = i + 1; j < list.size(); ++j) {
+                const PaveBlock& a = ds.blocks[list[i]];
+                const PaveBlock& b = ds.blocks[list[j]];
+                const Edge& ea = ds.edges[a.edge];
+                const Edge& eb = ds.edges[b.edge];
+
+                if (ea.operand == eb.operand || ds.image(list[i]) == ds.image(list[j]) ||
+                    !wholly_on(ds, a, b, ea.tolerance + ds.fuzzy) ||
+                    !wholly_on(ds, b, a, eb.tolerance + ds.fuzzy))
+                    continue;
+
+                join(list[i], list[j]);
+                const int real = ds.image(list[i]);
+                const double cover = covering_tolerance(
+                    ds,
+                    real,
+                    ds.family(real),
+                    {}
+                );
+
+                for (int k : ds.family(real))
+                    ds.blocks[k].tolerance = std::max(ds.blocks[k].tolerance, cover);
+
+                grow(a.first.vertex, cover);
+                grow(a.last.vertex, cover);
+                drop_bounds_within(ds, real);
+            }
+    }
+}
+
+namespace {
+
 /// Project a split edge block onto a face and store its pcurve.
 void put_split_pcurve(DS& ds, int x, int f) {
 
@@ -4126,6 +4205,7 @@ DS fill(const BRep& a, const BRep& b, double fuzzy) {
     filler.post_treat_ff();
     filler.update_pave_blocks();
     filler.force_sections();
+    filler.join_cut_blocks();
     filler.put_cut_blocks_in_faces();
     filler.put_se_in_other_faces();
     filler.correct_tolerances(held);
