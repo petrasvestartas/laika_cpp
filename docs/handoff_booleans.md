@@ -8,11 +8,11 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 2,334 / 2,334 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
+| unit suite, from the repo root | 2,336 / 2,336 (`0` failed; a timing check of `Surface Ray` failed once on the loaded machine and passed 3 of 3 alone, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
 | score key (30 booleans) | 30 equal by counts / 30 by geometry / 30 draw correctly (`100.0%` across all three: `0` undrawn, `0` wrong of 1,389 faces; `0` volume-only, `0` different, `0` fail; 4 / 4 dual-oracle) |
 | score subset (143 judged) | 136 equal by counts (`95.1%`) / 133 by geometry (`93.0%`) / 142 draw correctly (`99.3%`, one not drawn as it is refused: `0` undrawn, `0` wrong of 9,754 faces; 4 volume-only, 2 different, 1 refused, `0` timeout: `elem08_self` intersection was equal by counts and wrong; 40 / 40 dual-oracle where OCCT and SMLib agree) |
 | score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
-| brep-bench, 581 cases | 557 pass / 24 built / `0` timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 325.9 s wall / 354.9 s CPU on a loaded machine). `benchy` needs close to the 60 s limit: on the loaded machine it ran out of time in the last pass (556 and 1 timeout) and passed when run alone with a longer limit; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
+| brep-bench, 581 cases | 557 pass / 24 built / `0` timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 251.6 s wall / 278.6 s CPU on a loaded machine). `benchy` needs close to the 60 s limit and ran out of time on the loaded machine in the pass before this one; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
 | 12-regime geometric & shift robustness (`robustness.py`, 147 parts × 12 regimes × 5 ops = 8,820 booleans) | 7,277 valid solids / 1,543 safe near-coincident shift refusals / `0` WRONG at `d39b1a0`; but `00096099_fillet_8` was WRONG there and is right now (see below); the other parts outside the sweep below not run again; across uniform scale `1e-3` & `1e3`, translation `1e6`, shifts `1e-7`, `1e-5` & tolerance-sized, and random rigid motions |
 | shift sweep (`robustness.py`, the 52 cheapest parts, `shift_1e-5` and `shift_tol`, 1,040 booleans) | 958 valid (978 before the two rules below, 887 at `d39b1a0`) / 81 refused / 1 timeout (refused before) / **`0` WRONG** by volume; `ph_driver` ok in all other regimes, `rib5_done` refused in 19 of 30 (false refusal, see below) |
 | `open_rows.tsv` (200 rows, 159 judged) | 94 equal / 24 volume-only / 31 different / 10 fail / `0` timeout. By the sharper rule of `judge.py` the rows before read 97 / 26 / 31 / 5; the five of `screw_driver1#rot5z` are refused now, as they were wrong. The five `threaded_rod_cutter#rot5z` and the five `00275424_fillet_17#rot5z` rows fail -> valid |
@@ -35,11 +35,49 @@ face states it. The edge of the rule: up to the fuzzy value beyond the two face 
 difference drops the sliver between them (`31bcd96c#rot5z` a-b, b-a, xor: 2.5e-8 beyond the face tolerances). That fuzzy
 value is the one the caller passes (1e-7 in the score rows); the floor of 1e-7 is only in the pairing, not in this rule.
 Proven: own rays at the 99 stray points of `31bcd96c`, `4f46de43`, `caf1206a`, `16cb20f1` `#rot5z` all right (all wrong
-before); guard list 7 rows from still wrong to right at the point (to be proven over the whole solid), none opened;
-278 solved HuggingFace rows: none lost, 8 difference rows gain sliver faces. Open: `bottle_from_brep` shift_1e-5_axis (3e-8).
-`00221508_fillet_6#rot30x` (5 rows, refused before) is ray-clean at 1e-7 since a crossing beside a rim block with the same
-ends is drawn; no synthetic body fails before for that one. A drum whose wall leaves a shared rim in lenses 5e-6 deep and
-2 % of the height wide still loses them without a failure (`rimlens.cpp`, with w8_aabb).
+before); 278 solved HuggingFace rows: none lost, 8 difference rows gain sliver faces. Open: `bottle_from_brep` shift_1e-5_axis (3e-8).
+`00221508_fillet_6#rot30x` stays refused in all 5 booleans. A change that draws a crossing beside a rim block with the
+same ends (`c66b052`) solved them, but rays find all 5 wrong beside a corner, 7e-7 to 2e-6 beyond both operands, covered
+only by an edge the boolean grew from 2e-7 to 5.4e-6; I, U, a-b and b-a do not close there. It is held. A drum whose
+wall leaves a shared rim in lenses 5e-6 deep and 2 % of the height wide still loses them without a failure
+(`rimlens.cpp`, with w8_aabb).
+
+The rule changed 53 results of the gate, 33 in their counts and 20 in volume only, and 3 are refused now. A search by
+`w8_cert` (3,000 rays a row beside the edges, votes at doubtful places) found no row wrong with the rule that is right
+without it. Four rows are open at a place where they were right before, and right at others where they were wrong:
+`s_bracket` shift_1e-5_axis U, b-a, xor (not closed, 2.0e-7, at 4.89959800494,0.300068339534,0.758736159878) and
+`475-305-d` shift_1e-5_axis I (not closed, 1.4e-6, at 11.5584323899,-8.20280145934,0.960764383838). It is a search, not a
+proof. The same 3 x 1,000 rays shot at both states of these 56 results call 39 wrong without the rule, and 12
+of the remaining 53 with it. All 12 were caught without it too: 9 in rows of this table, `00193640`
+shift_tol_oblique a-b by two walls that run on 1.1e-3 beyond the solid, as before, and two unions of `db132488`, open at
+the same places before (see open). In key and subset the rays caught 4 rows, all known. At the places tested:
+
+| row | without the rule | with it |
+|---|---|---|
+| `00010906` shift_1e-5_axis I, a-b, xor | wrong, returned as `ok` | right there; largest stray 7.3e-8, within the fuzzy value |
+| `00096099` shift_tol_axis, 5 | wrong at 2 places (5.3e-7, 8.2e-7) | right there |
+| `rib5_done` shift_1e-5_axis I, U | wrong by 1.4e-7 to 3.8e-7 | right at 6 places; the search is weak (tolerances up to 55, 744 rays not readable, half of the faces not judged for direction) |
+| `db132488` shift_tol_axis | I, U, a-b, b-a wrong (3.7e-7) at two corners; I, a-b, xor at a third | the third corner is right; the other two are as before, with four corner triangles reversed in the differences |
+| `00127717` shift_tol_oblique | I, U, a-b wrong (1.4e-7), I, a-b, xor at two more places (2.5e-7) | those two are right; the first is as before, xor not closed at one place as before |
+| `61343a1e` shift_1e-5_oblique | I, U, a-b, b-a wrong (1.6e-6), I, a-b, xor at another place (2.5e-7) | that one is right; the first is as before |
+| `crank_cap` shift_1e-5_oblique I, U, a-b, b-a | wrong (5.5e-7) | as before |
+| `s_bracket` shift_1e-5_axis b-a, xor, U; `00193640` shift_tol_oblique b-a, xor; `00187902` xor, both shifts; `00127717` shift_1e-5_axis b-a, xor | caught by the rays (1.5e-7 to 4.5e-7) | not caught by the rays; the aimed search finds `s_bracket` open at the place above, and in `00193640` b-a two walls that run on up to 3.3e-3 beyond the solid, as before |
+| `475-305-d` shift_1e-5_axis | all five not closed: U, b-a, xor by 4.1e-6 at 12.8589992411,7.00000424187,0.821959963961; I, a-b, xor by 9.6e-7 at 8.9904560086,8.78399926444,0.917139688457 | **a-b, b-a, xor refused**, rightly; U still open at the first place, I right at the second, open at the place above |
+
+Open: `16cb20f1#rot5z` b-a and xor do not close at one place (1.4e-7), as U did not before; the unions of `db132488` at
+shift_1e-5_oblique and shift_tol_oblique are covered only by a grown tolerance at one place each (2.4e-7 and 2.1e-7),
+at the same places and by as much as before. And the band parts walls one fuzzy value too early: in `475-305-d` two walls and their
+shifted copies enclose a wedge that ends 6.9e-8 beyond face tolerances and fuzzy value, where the results without the
+rule lie within the fuzzy value. Parting them there leaves faces that do not meet, hence the refusal; the results it
+refuses are wrong for another reason, but a right one could be lost the same way.
+
+**Gaps beside a loose bound (2026-12-25).** Two pieces with the same bounds are held to cross where gaps between them lie on
+both sides. A gap beside a bound of the piece, and no larger than the tolerance the operand gave that edge plus the fuzzy
+value, now decides only where no other gap tells a side. In `linkrods` one such gap of 2,251 (8.8e-6, beside an edge of
+tolerance 4.1e-4) sent all 159 pieces through the ray check: 18 to 28 s for a boolean at scale 1 and 1e3, now 1.1 to
+1.7 s, with the same counts and volumes. The changes above are
+none of its doing: all 70 booleans of 14 of their cases, and the 5 of `475-305-d`, have the same hash with and without it.
+CPU time of both rules together against the state before is unchanged (median 0.999 of 103 rows, the worst 1.07).
 
 ## Open, by cause
 
@@ -75,6 +113,7 @@ wrong operand. Two rules now refuse such results:
 | `ad2d4754` `shift_tol` oblique b-a, `dcae13ba` `shift_tol` axis b-a | off by 4.2e-7 and 2.4e-7 |
 | `crank_cap`, `shift_tol` oblique: I, U, a-b | I and a-b were off by 6.9e-7; no stray in U |
 | `s_bracket`, `shift_1e-5` oblique: I, U, a-b, xor | I, U, a-b were wrong (1.6e-7); no stray known in xor, probably right and lost |
+| `475-305-d`, `shift_1e-5` axis: a-b, b-a, xor | not closed, by 4.1e-6 and 9.6e-7 (see twin walls) |
 | `rib5_done` without a shift, 19 of 30 | **false refusal**: baseline I, U, a-b, b-a are right at the witness, see below |
 
 `rib5_done` (its loosest edge has a tolerance of 55 on a size of 5,821) is refused at baseline, scale 1e3, translation
@@ -90,7 +129,7 @@ The new checks cost 0.6 % of CPU time in the median over 103 rows of key and sub
 to 5.2 s. That is open as a speed task, as is the time of a refusal, which tries the mending first.
 
 The `s_bracket` rows are refused since the pcurve of a shared edge is resampled (next paragraph); the others in the
-table by the two rules. `16cb20f1#rot5z` union is still returned as `ok` with a place covered only by a tolerance the
+table by the two rules, but for `475-305-d` (twin walls). `16cb20f1#rot5z` union is still returned as `ok` with a place covered only by a tolerance the
 boolean grew from 2e-7 to 1.8e-6; it was so before.
 
 **A shared edge keeps one curve, and the pcurve of the other body's face runs in step with it.** Where the two edges
@@ -114,7 +153,11 @@ How this state was measured: the full gate ran with `8dcbe72` still in. It acts 
 1e-7, which the score sets, the sweep, `open_rows` and brep-bench do not use. 90 results (key and three sweep parts)
 are bit-identical with and without it. Both builds, the unit suite, `silent.sh` and the small-scale rows were run again
 without it. Since then the gate also runs every row of the lists of known wrong and undecided results (186 rows: none
-goes from refused to `ok`) and tests 160 of them at their known points. None is worse than before; 57 are still wrong.
+goes from refused to `ok`) and tests them at their known points. Of 190 points that can be compared, 175 read as before, 5
+are right instead of wrong, 2 right instead of within the fuzzy value, 4 are two walls that run on beyond the solid
+instead of a wrong volume, and 4 (`s_bracket`) are refused. 58 of all 221 points are still wrong. The old values are
+from a build that still had `8dcbe72`; every changed row of the sweep and the score was run again on `1ef24dc` and is
+the same there, and key, subset and `open_rows` equal its tables row by row.
 
 `00096099_fillet_8` shifted by its own tolerance (1.84e-6) along an axis gave all 5 booleans as `ok` with a-b 0.0031
 where at least 0.0050 must remain; the worker who fixed it saw the fault at `d39b1a0` already. A block of pieces that
