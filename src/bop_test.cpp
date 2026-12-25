@@ -11455,3 +11455,49 @@ MINI_TEST("BRep BOP", "Mended Reading Recalls The Sides Told Before") {
         MINI_CHECK(report.recalled > 0);
     }
 }
+
+MINI_TEST("BRep BOP", "Report Names The Loosest Vertex And Edge With What Was Given") {
+    const std::vector<Xform> poses = {
+        Xform::translation(0.0, 0.0, 0.0),
+        Xform::rotation_z(90.0, true),
+        Xform::translation(3.0, -2.0, 5.0) * Xform::rotation(Vector(1.0, 1.0, 1.0), 30.0, true)
+    };
+
+    for (const Xform& pose : poses) {
+        for (const double given : {0.0, 1e-4}) {
+            BRep box = BRep::create_box(2.0, 2.0, 2.0);
+
+            for (BRepVertex& vertex : box.m_vertices)
+                vertex.tolerance = std::max(vertex.tolerance, given);
+
+            const BRep a = box.transformed(pose);
+            const BRep b = BRep::create_box(2.0, 2.0, 2.0)
+                .transformed(pose * Xform::translation(1.0, 0.5, 0.25));
+            bop::Report report;
+            const BRep result = bop::apply(
+                a,
+                b,
+                bop::Operation::Union,
+                1e-7,
+                &report
+            );
+            const bop::Loosest& vertex = report.loosest_vertex;
+            const bop::Loosest& edge = report.loosest_edge;
+
+            MINI_CHECK(report.failure.empty() && vertex.index >= 0 && edge.index >= 0);
+
+            for (const BRepVertex& v : result.m_vertices)
+                MINI_CHECK(v.tolerance <= vertex.tolerance);
+
+            for (const BRepEdge& e : result.m_edges)
+                MINI_CHECK(e.tolerance <= edge.tolerance);
+
+            MINI_CHECK(vertex.tolerance == result.m_vertices[vertex.index].tolerance);
+            MINI_CHECK(edge.tolerance == result.m_edges[edge.index].tolerance);
+            MINI_CHECK(vertex.given >= std::max(given, 1e-7) && edge.given >= 1e-7);
+            MINI_CHECK(vertex.ratio == vertex.tolerance / vertex.given);
+            MINI_CHECK(edge.ratio == edge.tolerance / edge.given);
+            MINI_CHECK(given == 0.0 || (vertex.tolerance >= given && vertex.ratio < 1.5));
+        }
+    }
+}

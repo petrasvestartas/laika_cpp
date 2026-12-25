@@ -5625,33 +5625,139 @@ double enlargement(const BRep& a, const BRep& b, double fuzzy) {
     return factor;
 }
 
+/// Distance from a point to the stretch of its curve an edge uses.
+double edge_distance(const BRep& body, const BRepEdge& edge, const Point& point) {
+    const Curve& curve = body.m_curves_3d[edge.curve_3d_index];
+    const double t = Curve::wrapped(curve.closest_parameter(point), edge.range[0], curve.period());
+
+    if (t <= edge.range[1])
+        return curve.point_at(t).distance(point);
+
+    return std::min(
+        curve.point_at(edge.range[0]).distance(point),
+        curve.point_at(edge.range[1]).distance(point)
+    );
 }
 
-BRep apply(
+/// Largest tolerance among the vertices and edges of a body within a reach of a point.
+double given_at(const BRep& body, const Point& point, double reach) {
+    double most = 0.0;
+
+    for (const BRepVertex& vertex : body.m_vertices)
+        if (vertex.point.distance(point) <= reach)
+            most = std::max(most, vertex.tolerance);
+
+    for (const BRepEdge& edge : body.m_edges)
+        if (edge.curve_3d_index >= 0 && edge_distance(body, edge, point) <= reach)
+            most = std::max(most, edge.tolerance);
+
+    return most;
+}
+
+/// A result element with its tolerance set against the fuzzy value and what both operands give.
+Loosest measured(
     const BRep& a,
     const BRep& b,
-    Operation operation,
+    int index,
+    const Point& point,
+    double tolerance,
+    double fuzzy
+) {
+    Loosest loosest;
+    loosest.index = index;
+    loosest.tolerance = tolerance;
+    const double given = given_at(a, point, tolerance) + given_at(b, point, tolerance);
+    loosest.given = std::max(given, fuzzy);
+
+    if (tolerance > 0.0)
+        loosest.ratio = tolerance / loosest.given;
+
+    return loosest;
+}
+
+/// Index of the vertex of the largest tolerance in a body, or -1 where it holds none.
+int loosest_vertex_of(const BRep& body) {
+    int best = -1;
+
+    for (int i = 0; i < static_cast<int>(body.m_vertices.size()); ++i)
+        if (best < 0 || body.m_vertices[i].tolerance > body.m_vertices[best].tolerance)
+            best = i;
+
+    return best;
+}
+
+/// Index of the 3D edge of the largest tolerance in a body, or -1 where it holds none.
+int loosest_edge_of(const BRep& body) {
+    int best = -1;
+
+    for (int i = 0; i < static_cast<int>(body.m_edges.size()); ++i) {
+        if (body.m_edges[i].curve_3d_index < 0)
+            continue;
+
+        if (best < 0 || body.m_edges[i].tolerance > body.m_edges[best].tolerance)
+            best = i;
+    }
+
+    return best;
+}
+
+/// Name the vertex and the edge of the largest tolerance of an accepted result in the report.
+void name_loosest(
+    const BRep& a,
+    const BRep& b,
+    const BRep& result,
     double fuzzy,
     Report* report
 ) {
 
-    // Every fixed length of the boolean, 1e-7 and those made from it, is sized for a fuzzy value of
-    // 1e-7. A caller who passes less states that the operands are that much smaller, so they are
-    // enlarged to that size, combined there, and the result is shrunk again. A power of two changes
-    // no digit of a coordinate.
-    const double factor = enlargement(a, b, fuzzy);
+    if (!report)
+        return;
 
-    if (factor == 1.0) {
-        return apply_from(
-            Origins{},
+    report->loosest_vertex = {};
+    report->loosest_edge = {};
+
+    if (!report->failure.empty())
+        return;
+
+    const int vertex = loosest_vertex_of(result);
+    const int edge = loosest_edge_of(result);
+
+    if (vertex >= 0) {
+        const BRepVertex& v = result.m_vertices[vertex];
+        report->loosest_vertex = measured(
             a,
             b,
-            operation,
-            fuzzy,
-            report
+            vertex,
+            v.point,
+            v.tolerance,
+            fuzzy
         );
     }
 
+    if (edge >= 0) {
+        const BRepEdge& e = result.m_edges[edge];
+        const Curve& curve = result.m_curves_3d[e.curve_3d_index];
+        const Point middle = curve.point_at(0.5 * (e.range[0] + e.range[1]));
+        report->loosest_edge = measured(
+            a,
+            b,
+            edge,
+            middle,
+            e.tolerance,
+            fuzzy
+        );
+    }
+}
+
+/// Combine two solids enlarged by a power of two and shrink the result back to their size.
+BRep apply_enlarged(
+    const BRep& a,
+    const BRep& b,
+    Operation operation,
+    double fuzzy,
+    double factor,
+    Report* report
+) {
     const Point origin(0.0, 0.0, 0.0);
     const BRep large_a = a.transformed(Xform::scale_uniform(origin, factor));
     const BRep large_b = b.transformed(Xform::scale_uniform(origin, factor));
@@ -5671,6 +5777,54 @@ BRep apply(
             "combined " + std::to_string(std::llround(factor)) + " times enlarged"
         );
     }
+
+    return result;
+}
+
+}
+
+BRep apply(
+    const BRep& a,
+    const BRep& b,
+    Operation operation,
+    double fuzzy,
+    Report* report
+) {
+
+    // Every fixed length of the boolean, 1e-7 and those made from it, is sized for a fuzzy value of
+    // 1e-7. A caller who passes less states that the operands are that much smaller, so they are
+    // enlarged to that size, combined there, and the result is shrunk again. A power of two changes
+    // no digit of a coordinate.
+    const double factor = enlargement(a, b, fuzzy);
+    BRep result;
+
+    if (factor == 1.0) {
+        result = apply_from(
+            Origins{},
+            a,
+            b,
+            operation,
+            fuzzy,
+            report
+        );
+    } else {
+        result = apply_enlarged(
+            a,
+            b,
+            operation,
+            fuzzy,
+            factor,
+            report
+        );
+    }
+
+    name_loosest(
+        a,
+        b,
+        result,
+        fuzzy,
+        report
+    );
 
     return result;
 }
