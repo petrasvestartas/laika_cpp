@@ -11501,3 +11501,38 @@ MINI_TEST("BRep BOP", "Report Names The Loosest Vertex And Edge With What Was Gi
         }
     }
 }
+
+/// The feet a cut drawing asks for are found again by the drawing of a copy.
+MINI_TEST("BRep BOP", "Cut Drawing Of A Copy Asks No Foot Again") {
+    BRep box = BRep::create_box(1, 1, 1);
+
+    for (const BRepFace& f : box.m_faces) {
+        Surface& s = box.m_surfaces[f.surface_index];
+
+        if (s.distance(Point(0, 0, 0.5)) < 1e-9)
+            s = s.transformed(Xform::translation(0, 0, 0.002));
+    }
+
+    box.update_tolerances();
+
+    const BRep turned = box.transformed(
+        Xform::rotation_z(2, true) * Xform::rotation_x(2, true) * Xform::rotation_y(1, true)
+    );
+
+    for (const Xform& pose : tumbled_poses()) {
+        const BRep a = box.transformed(pose).as_nurbs(false);
+        const BRep b = turned.transformed(pose).as_nurbs(false);
+        const bop::DS ds = bop::fill(a, b, 0.0);
+        bop::Feet feet;
+        bop::DS first = ds;
+        first.feet = &feet;
+        bop::draw_missing_cuts(first, false);
+        const std::size_t kept = feet.uv.size();
+        bop::DS second = ds;
+        second.feet = &feet;
+        bop::draw_missing_cuts(second, false);
+
+        MINI_CHECK(kept > 0);
+        MINI_CHECK(feet.uv.size() == kept);
+    }
+}

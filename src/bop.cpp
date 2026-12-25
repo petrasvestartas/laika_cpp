@@ -5360,8 +5360,11 @@ BRep mended(
     if (out.failure.empty())
         return result;
 
+    Feet feet;
+
     for (bool rough : {false, true}) {
         DS more = ds;
+        more.feet = &feet;
 
         for (bool (*step)(DS&, bool) : {draw_missing_cuts, draw_loose_cuts, join_cuts})
             if (step(more, rough) && completed(

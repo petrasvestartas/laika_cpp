@@ -3,6 +3,8 @@
 #include "brep.h"
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
@@ -253,6 +255,12 @@ struct FacePair {
     bool unwalked = false; // True when FF marching left pair unsectioned.
 };
 
+/// Nearest parameters of points on operand surfaces, kept over the readings of one boolean.
+struct Feet {
+    std::map<std::array<std::uint64_t, 4>, std::pair<double, double>> uv; // By surface and point.
+    static constexpr std::size_t room = (std::size_t{80} << 20) / 96; // Entries in 80 MB.
+};
+
 /// Complete Boolean data structure over two BRep operands.
 struct DS {
     std::array<const BRep*, 2> operands{}; // Pointers to input BRep operands.
@@ -270,6 +278,7 @@ struct DS {
     std::vector<std::array<int, 3>> ef_vertices; // Triples of (edge, face, new vertex).
     std::map<std::pair<int, int>, Span> pcurves; // Pcurve spans keyed by (block, DS face).
     std::vector<std::string> log; // Diagnostic log of unused or refused geometry.
+    Feet* feet = nullptr; // Nearest parameters kept by the caller, or none.
 
     /// Return reference to input BRep operand 0 or 1.
     const BRep& brep(int operand) const {
@@ -286,6 +295,33 @@ struct DS {
     const Surface& face_surface(const Face& f) const {
         const BRep& op = brep(f.operand);
         return op.m_surfaces[op.m_faces[f.local].surface_index];
+    }
+
+    /// The parameters of a face's surface nearest to a point, kept for a NURBS while there is room.
+    std::pair<double, double> foot(const Face& f, const Point& p) const {
+        const Surface& surface = face_surface(f);
+
+        if (feet == nullptr || surface.kind() != Surface::Kind::Nurbs)
+            return surface.closest_parameters(p);
+
+        const std::array<std::uint64_t, 4> key{
+            reinterpret_cast<std::uintptr_t>(&surface),
+            std::bit_cast<std::uint64_t>(p[0]),
+            std::bit_cast<std::uint64_t>(p[1]),
+            std::bit_cast<std::uint64_t>(p[2])
+        };
+        const std::map<std::array<std::uint64_t, 4>, std::pair<double, double>>::const_iterator
+            found = feet->uv.find(key);
+
+        if (found != feet->uv.end())
+            return found->second;
+
+        const std::pair<double, double> uv = surface.closest_parameters(p);
+
+        if (feet->uv.size() < Feet::room)
+            feet->uv.emplace(key, uv);
+
+        return uv;
     }
 
     /// Return trimmed piece curve of DS edge e if present, else full curve.

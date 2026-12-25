@@ -1059,7 +1059,7 @@ struct CutDrawer {
     /// The parameters of one of the surfaces nearest to a point.
     Point foot(int side, const Point& p) const {
 
-        const std::pair<double, double> uv = surface(side).closest_parameters(p);
+        const std::pair<double, double> uv = ds.foot(ds.faces[faces[side]], p);
 
         return Point(uv.first, uv.second, 0);
     }
