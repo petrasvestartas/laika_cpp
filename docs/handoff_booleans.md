@@ -126,6 +126,13 @@ wrong operand. Two rules now refuse such results:
 - A piece is checked on both sides of every stretch of a section on its face that no edge draws. A tail no longer than
   the tolerance its end vertex was given is left out.
 
+A result accepted after a further attempt says so: `bop::Report::attempts` names the attempts in order (`"cuts
+mended"`, `"NURBS operands"`), and is empty for a first-pass result and for a refusal. The score and robustness
+drivers close the free text of their last column with `attempts: ...`. Such results are the risky kind (of 65 mended
+rows searched by rays, 16 were faulty), so a caller can now tell them apart. Open: the 19 calls of `bop::apply`
+outside `bop.cpp` (draft, blend, tweak, near, fillet and the sweeps, 12 files) read the failure and drop the rest of
+the report, and their functions return a BRep only, so a chain of booleans does not hand the marks on.
+
 | rows that were `ok` and are refused now | proven by rays |
 |---|---|
 | `45278456#rot5z`, 5 | I, U, a-b, b-a were wrong (4.7e-4); xor was right |

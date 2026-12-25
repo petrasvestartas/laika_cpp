@@ -518,6 +518,9 @@ static BRep apply(const BRep& a, const BRep& b, const std::string& op, double to
     std::vector<std::string> seen;
     for (const std::string& note : report.log)
         if (std::find(seen.begin(), seen.end(), note) == seen.end()) { seen.push_back(note); notes += (notes.empty() ? "" : "; ") + note; }
+    // the further attempts an accepted result came from close the free text: "attempts: cuts mended"
+    if constexpr (requires { report.attempts; })
+        for (std::size_t i = 0; i < report.attempts.size(); ++i) notes += (i ? ", " : (notes.empty() ? "attempts: " : "; attempts: ")) + report.attempts[i];
 #if __has_include("brep_check.h")
     // the check of what bop returned leads the message; SCORE_STEP=<file> also writes it, failed or not
     const brep_check::Report chk = brep_check::check(r);

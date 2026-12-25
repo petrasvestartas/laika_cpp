@@ -11011,7 +11011,7 @@ MINI_TEST("BRep BOP", "Loosely Held Boss Moved Less Than Its Edges Allow") {
     }
 }
 
-/// A step held within 5e-3 meets itself moved as far: results from mended cuts hold the slab.
+/// A step held within 5e-3 meets itself moved as far: mended cuts hold the slab and say so.
 MINI_TEST("BRep BOP", "Loosely Held Step Moved As Far As Its Edges Are Held") {
     const BRep plate = moved(
         BRep::create_box(6, 4, 1),
@@ -11062,7 +11062,18 @@ MINI_TEST("BRep BOP", "Loosely Held Step Moved As Far As Its Edges Are Held") {
             1e-7,
             &joint
         );
+        bop::Report plain;
+        bop::apply(
+            plate.transformed(pose),
+            riser.transformed(pose),
+            bop::Operation::Union,
+            0.0,
+            &plain
+        );
         MINI_CHECK(met.failure.empty() && joint.failure.empty());
+        MINI_CHECK(met.attempts == std::vector<std::string>{"cuts mended"});
+        MINI_CHECK(joint.attempts == std::vector<std::string>{"cuts mended"});
+        MINI_CHECK(plain.failure.empty() && plain.attempts.empty());
         for (int i = 0; i < 5; ++i)
             MINI_CHECK(honest(
                 a,

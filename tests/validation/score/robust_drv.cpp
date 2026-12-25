@@ -357,6 +357,9 @@ static void run_query(const std::string& line) {
             std::vector<std::string> seen;
             for (const std::string& note : report.log)
                 if (std::find(seen.begin(), seen.end(), note) == seen.end()) { seen.push_back(note); notes += (notes.empty() ? "" : "; ") + note; }
+            // the further attempts an accepted result came from close the free text: "attempts: cuts mended"
+            if constexpr (requires { report.attempts; })
+                for (std::size_t i = 0; i < report.attempts.size(); ++i) notes += (i ? ", " : (notes.empty() ? "attempts: " : "; attempts: ")) + report.attempts[i];
 
             bool valid = false, solid = false;
 #if __has_include("brep_check.h")

@@ -5221,6 +5221,7 @@ BRep retried(
         plain.log.begin(),
         "analytic operands: " + out.failure + "; result from their NURBS"
     );
+    plain.attempts.insert(plain.attempts.begin(), "NURBS operands");
     out = plain;
 
     return through;
@@ -5294,6 +5295,7 @@ bool completed(
         whole.log.begin(),
         "nearly coincident faces: " + out.failure + "; result with their cuts mended"
     );
+    whole.attempts.push_back("cuts mended");
     result = through;
     out = whole;
 

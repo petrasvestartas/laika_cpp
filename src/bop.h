@@ -15,12 +15,13 @@ enum class Operation {
     Xor, // In one of the two only.
 };
 
-/// What a boolean noticed without refusing.
+/// What a boolean noticed without refusing; a caller that passes none learns none of it.
 struct Report {
     std::vector<std::string> log; // Interferences not computed and faces not split or classified.
     bool solid = false; // Whether the result is a valid closed solid.
     std::string failure; // Why the result is not to be trusted, or empty.
     int checked = 0; // Pieces looked at for lying on both sides of the other operand.
+    std::vector<std::string> attempts; // Further attempts an accepted result came from, in order.
 };
 
 /// Return the boolean of two solids, with every failed check recorded in the report.
