@@ -4797,6 +4797,66 @@ MINI_TEST("BRep BOP", "Translated Far And Scaled") {
     MINI_CHECK(std::abs(i_big.volume_exact() - 1e9 * v_cyl) < 1e-4 * 1e9 * v_cyl);
 }
 
+/// Return the volume a box shares with its copy pushed in by a depth, at full size, or -1.
+double thin_overlap(
+    double depth,
+    double scale,
+    double fuzzy,
+    const Xform& pose
+) {
+
+    const Xform place = Xform::scale_uniform(Point(0, 0, 0), scale) * pose;
+    const BRep box = BRep::create_box(4, 3, 2);
+    const BRep a = box.transformed(place);
+    const BRep b = moved(
+        box,
+        4 - depth,
+        0,
+        0
+    )
+        .transformed(place);
+    bop::Report report;
+    const BRep shared = bop::apply(
+        a,
+        b,
+        bop::Operation::Intersection,
+        fuzzy,
+        &report
+    );
+
+    if (!report.solid || !report.failure.empty() || shared.face_count() != 6)
+        return -1.0;
+
+    return shared.volume_exact() / (scale * scale * scale);
+}
+
+MINI_TEST("BRep BOP", "Small Operands Follow The Fuzzy Value") {
+
+    const double depth = 5e-5;
+
+    for (const Xform& pose : tumbled_poses()) {
+        for (double scale : {1.0, 1e-3, 1e-6}) {
+            const double shared = thin_overlap(
+                depth,
+                scale,
+                1e-7 * scale,
+                pose
+            );
+
+            MINI_CHECK(std::abs(shared - 6 * depth) < 1e-3 * 6 * depth);
+        }
+
+        const double strict = thin_overlap(
+            depth,
+            25.0,
+            1e-13,
+            pose
+        );
+
+        MINI_CHECK(std::abs(strict - 6 * depth) < 1e-3 * 6 * depth);
+    }
+}
+
 MINI_TEST("BRep BOP", "Near Coincident Oblique Shift") {
     const BRep a = BRep::create_torus(10.0, 2.5);
     const BRep b = moved(

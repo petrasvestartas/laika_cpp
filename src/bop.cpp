@@ -5562,6 +5562,28 @@ BRep apply_from(
     );
 }
 
+/// Return the power of two that lifts a fuzzy value to 1e-7 while a coordinate still resolves 1e-9.
+double enlargement(const BRep& a, const BRep& b, double fuzzy) {
+
+    if (!(fuzzy > 0.0))
+        return 1.0;
+
+    double reach = 0.0;
+
+    for (const BRep* operand : {&a, &b})
+        for (const BRepVertex& v : operand->m_vertices)
+            for (int k = 0; k < 3; ++k)
+                reach = std::max(reach, std::abs(v.point[k]));
+
+    const double ulp = std::numeric_limits<double>::epsilon();
+    double factor = 1.0;
+
+    while (fuzzy * factor < 1e-7 && 2.0 * factor * reach * ulp <= 1e-9)
+        factor *= 2.0;
+
+    return factor;
+}
+
 }
 
 BRep apply(
@@ -5571,14 +5593,38 @@ BRep apply(
     double fuzzy,
     Report* report
 ) {
-    return apply_from(
+
+    // Every fixed length of the boolean, 1e-7 and those made from it, is sized for a fuzzy value of
+    // 1e-7. A caller who passes less states that the operands are that much smaller, so they are
+    // enlarged to that size, combined there, and the result is shrunk again. A power of two changes
+    // no digit of a coordinate.
+    const double factor = enlargement(a, b, fuzzy);
+
+    if (factor == 1.0) {
+        return apply_from(
+            Origins{},
+            a,
+            b,
+            operation,
+            fuzzy,
+            report
+        );
+    }
+
+    const Point origin(0.0, 0.0, 0.0);
+    const BRep large_a = a.transformed(Xform::scale_uniform(origin, factor));
+    const BRep large_b = b.transformed(Xform::scale_uniform(origin, factor));
+    BRep result = apply_from(
         Origins{},
-        a,
-        b,
+        large_a,
+        large_b,
         operation,
-        fuzzy,
+        fuzzy * factor,
         report
     );
+    result.transform(Xform::scale_uniform(origin, 1.0 / factor));
+
+    return result;
 }
 
 }

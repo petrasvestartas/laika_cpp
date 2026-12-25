@@ -186,9 +186,32 @@ rays each, tolerances scaled along) has no stray beyond the result's own toleran
 strays of 1.2e-7 to 5.6e-6 at full size that only such a grown tolerance covers. None is within the passed value. The
 same 30 pairs (with `linkrods`) at full size with a fuzzy value of 1e-7: 145 clean, no such stray, `linkrods` clean in
 all 5; `rib5_done`, accepted at the small scale, is refused in all 5, as its faulty operand should be. So the small
-scale both loosens results and hides faults. Proposed and not built: one factor, the fuzzy value over 1e-7 where it is
-above 0 and below 1e-7, on every fixed length at once; `8dcbe72` failed because it changed one alone. The list is in
-`scratch/nist_main/scale/fixed_lengths.md`, the probes in `scratch/c6_nist/sc3`.
+scale both loosens results and hides faults. The list of lengths is in `scratch/nist_main/scale/fixed_lengths.md`,
+the probes in `scratch/c6_nist/sc3`.
+
+**Small operands are enlarged at the entry.** A fuzzy value above 0 and below 1e-7 states that the operands are that
+much smaller than the size the fixed lengths are made for. `bop::apply` enlarges both about the origin by the smallest
+power of two that brings the fuzzy value to 1e-7 (1024 for 1e-10), combines them there with the fuzzy value times that
+factor, and shrinks the result. At 1e-7, above it and at 0 the factor is 1, no copy is made and nothing changes: key,
+subset and `open_rows` are the same row by row. The factor stops growing where one ulp of the largest coordinate would
+pass 1e-9, the finest length the boolean compares: a part of size 100 with a fuzzy value of 1e-13 is enlarged by 2^14,
+not 2^20, and is combined more strictly than before but not as strictly as asked (three parts tried so: 15 booleans
+clean). Enlarging and shrinking is not exact to the last digit: a unit axis of an analytic curve or surface and the
+range of a line can move by an ulp, as under any motion.
+
+| scale 1e-3, fuzzy value 1e-10 | before | after |
+|---|---|---|
+| sample of 29 parts and `linkrods`, rays scaled back | 145 `ok`, 38 with strays under a grown tolerance | 145 `ok`, none; corners of 16 parts clean |
+| the 147 parts of the robustness bar, 735 booleans | 725 `ok`, 8 refused, 2 timeout | 725 `ok`, 10 refused |
+| status as at full size | 725 | 735 |
+| counts as at full size, of those `ok` in both | 702 of 720 | 725 of 725 |
+| time of the 720 `ok` in both | 109.5 s | 117.3 s (120.1 s at full size) |
+
+Won: `linkrods`, 5. Lost: `rib5_done`, 5, refused at full size too (a faulty operand the small scale hid). Refused
+before and after: `2dff4077`, 5. The volumes agree with full size to 5.2e-9 of the volume at worst
+(`bottle_from_brep` a-b), before as after. A caller who passes 0 or the default 1e-7 for a tiny part gains nothing:
+there the fixed lengths stay as large as they are (`scale_1e-3_deftol` is that case). A fuzzy value a rounding step
+under 1e-7 is enlarged by 2.
 
 **Not taken: a vertex where a section leaves a bound that lies in the other face
 (`scratch/nist_main/final_reel_fix/final_reel_fix_v3.patch`, against `d43b2db`).** `final_reel#rot5z` is refused in all
