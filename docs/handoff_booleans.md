@@ -164,6 +164,15 @@ The new checks cost 0.6 % of CPU time in the median over 103 rows of key and sub
 `threaded_rod_cutter#rot5z` union takes 5.3 s instead of 3.1 s, `5e6f6064` at `shift_1e-5` 3.2 to 7.0 s instead of 1.2
 to 5.2 s. That is open as a speed task, as is the time of a refusal, which tries the mending first.
 
+Two changes make that work cheaper with the same results (key, subset and open rows tables equal to `1ef24dc` line by
+line; 191 result hashes equal). A ray root is tightened by one Krawczyk step on a box about the polished root, of the
+size the tolerance and the surface speed give, instead of 4.7 steps on the whole cell. The seeds of a closest point
+skip patches of the cached grid: neighbouring samples with middle `m` and step `e` differ in squared distance by
+`2 <m - p, e>`, so a patch where that product, over the intervals of its middles and steps, keeps one sign in a
+parameter has no low inside. On 14 slow shifted rows 137.5 s became 106.7 s of CPU, shifted `linkrods` a-b 125 s
+became 93 s. With the gap rule `linkrods` times out in 8 of 60 robustness rows at 60 s instead of 39; ray
+classification of every piece (50 to 62 %) and the closest points of the cut drawing (21 to 27 %) are what is left.
+
 The `s_bracket` rows are refused since the pcurve of a shared edge is resampled (next paragraph); the others in the
 table by the two rules, but for `475-305-d` (twin walls). `16cb20f1#rot5z` union is still returned as `ok` with a place covered only by a tolerance the
 boolean grew from 2e-7 to 1.8e-6; it was so before.
