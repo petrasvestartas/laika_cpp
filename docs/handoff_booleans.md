@@ -26,6 +26,21 @@ full`, 12-regime robustness, `nist_full`, `hf_full`) were last run at `d39b1a0` 
 
 Across the combined **166,410-boolean 10x real-part corpus (`nist_full` + `hf_full`)**, `laika_cpp` solves **151,945 / 152,051 (`99.93%`)** counted booleans (`152,699 / 152,805` = **`99.93%`** including `key`, `subset`, and `brep-bench 581`) with **`0` timeouts** and no wrong volume (rays do find wrong solids, see below) (`0` counted failures/timeouts on `nist_full`, and `106` refusals at `d39b1a0`, of which 84 are solved since (see below), + `0` timeouts on `hf_full`: `80` coaxial B-spline fillet/dome ripple refusals where approximations weave `2.2e-6..1.99e-2` off the analytic surface of revolution beyond stated `1e-7` tolerances and OCCT 8.0.2's result is ray-proven wrong, `23` self-penetrating operand / broken-OCCT-reference / rim-weave `00273539` open-shell refusals, and `3` self-intersecting `098d2353#cyl` refusals where OCCT's `intersection = 2.35 * |A|`), while running **`1.92x–2.01x` faster in geometric mean** and **`2.60x` faster in total boolean wall time (`9,326.0 s` vs OCCT 8.0.2 `24,231.6 s` — saving 4.14 CPU-hours)** across `164,352` common `ok` booleans. Across all 581 `brep-bench` cases all 23 categories are at 100% (`boolean` 34/34, `chamfer` 41/41, `cnc` 5/5, `draft` 15/15, `edit` 52/52, `feature` 4/4, `fill` 2/2, `fillet` 43/43, `geometry` 20/20, `integration` 2/2, `loft` 7/7, `nurbs` 13/13, `offset` 63/63, `parts` 7/7, `primitives` 8/8, `scale` 15/15, `shell` 51/51, `singular` 12/12, `spline` 7/7, `sweep` 14/14, `swept` 96/96, `tangent` 46/46, `thicken` 24/24).
 
+**Twin walls (2026-12-25).** Two pieces with the same bounds used to be one wall up to the tight gap (the two face
+tolerances + the fuzzy value, at least 1e-7, + 1e-6), drawn by the first operand's piece at its own tolerance, so a result
+could lie up to 1e-6 off the true wall. Now their gap is read with its sign: wholly on one side and farther apart than the
+two face tolerances plus the fuzzy value, they are two walls; farther than the two face tolerances alone, the piece that
+bounds the result is kept (the inner one of an intersection, the outer one of a union); where the gap has both signs the
+face states it. The edge of the rule: up to the fuzzy value beyond the two face tolerances the walls count as one, and a
+difference drops the sliver between them (`31bcd96c#rot5z` a-b, b-a, xor: 2.5e-8 beyond the face tolerances). That fuzzy
+value is the one the caller passes (1e-7 in the score rows); the floor of 1e-7 is only in the pairing, not in this rule.
+Proven: own rays at the 99 stray points of `31bcd96c`, `4f46de43`, `caf1206a`, `16cb20f1` `#rot5z` all right (all wrong
+before); guard list 7 rows from still wrong to right at the point (to be proven over the whole solid), none opened;
+278 solved HuggingFace rows: none lost, 8 difference rows gain sliver faces. Open: `bottle_from_brep` shift_1e-5_axis (3e-8).
+`00221508_fillet_6#rot30x` (5 rows, refused before) is ray-clean at 1e-7 since a crossing beside a rim block with the same
+ends is drawn; no synthetic body fails before for that one. A drum whose wall leaves a shared rim in lenses 5e-6 deep and
+2 % of the height wide still loses them without a failure (`rimlens.cpp`, with w8_aabb).
+
 ## Open, by cause
 
 All 42 `where=N` failures on the 2,443 OCCT-consistent STEP corpus rows are resolved (`0` `where=N` `fail`, `0`
