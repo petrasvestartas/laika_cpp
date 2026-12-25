@@ -87,6 +87,35 @@ OCCT's own reference breaks volume identities or Monte Carlo (`00290572_chamfer_
 5). The five `threaded_rod_cutter#rot5z` booleans are solved: ray-proven against the operands with `0` wrong
 stretches.
 
+**Edges fused between loose ends (2026-12-25): the remark LOOSE END, and a rule not taken.** Two blocks of the two
+operands between the same end vertices are one edge when they lie on each other within their own tolerances, the
+fuzzy value and twice the larger tolerance of their end vertices, where they run alike at both ends and in the middle
+(`Filler::make_commons`; the addition is OCCT's, in the kernel since the first import). The vertex tolerances are the
+operands' own, not grown, but they are used along the whole edge. A part with exact edges between loose vertices,
+moved by a hair, so fuses each edge with its copy: `475-305-d` `shift_1e-5` oblique has 58 such pairs, edges of 1e-7
+lying 5e-6 to 1e-5 apart between vertices of 3e-4 to 1.3e-3; `crank_cap` `shift_tol` axis 56, up to 7.9e-5 apart;
+`linkrods` `shift_1e-5` axis 22. The fused edge takes its tolerance from the distance and the strip of face between
+the two edges is not drawn. Of 252 accepted shift rows (a sample: those once solved through a refusal) 153 have such
+pairs: 39 of the 62 on the list of wrong rows and 114 of the 190 that are not on it, so the pairs do not mark the
+wrong rows. The measure of a result stays strict, a vertex's tolerance covers its ball and an edge's its tube; a
+place covered only by the given tolerance of an end vertex along such an edge stays counted as not closed or wrong,
+with the remark LOOSE END; the join list, not the remark, shows that a fused edge is the cause. Without the addition
+three unit tests fail (`Bar Turned And Tilted By A Hair`, `Flared Bar Beside A Straight One`, `Round Body Turned In
+Itself`: rims of bodies that are one must stay one where they leave their own tolerance by a little), and for an edge
+lying in a face the same narrowing refused right solids; what marked the wrong case there was that the edge crossed
+the face.
+
+Not taken (`ef20df9`, branch `w8_linkrods`): where the faces of a thin result are further from closing than its edges
+allow, to excuse at each fused edge the widest gap its operand edges have between their own faces. It turned seven
+refused shift rows into solids (`linkrods` `shift_1e-5` axis b-a, xor and oblique xor, `475-305-d` `shift_1e-5`
+oblique b-a, `crank_cap` `shift_tol` axis a-b, b-a, xor) and passed the gate, the guard list and a search with 6,000
+rays. A search told where to look found `475-305-d` b-a open, 6.1e-7 and 1.5e-6 beyond the given tolerances, at two
+of the fused pairs above. The rule excused nothing there: it lowered the sum at other, loose edges until the whole
+passed (4.03 to 1.47 against 3.29 allowed). All seven results hold 29 to 215 fused edges whose faces end further
+apart than their operand edges' tolerances, so the judge cannot tell them apart and the seven stay refused. A search
+with rays that is not told where to look is a first pass: name the fused edges whose gap is beyond the given
+tolerances, not beyond the result's.
+
 **Silent wrong results are known, and their counts and volumes fit, so the gate did not see them.** A check by rays
 against the operands (`w8_cert`, at `87f93a7`, still growing) has 139 wrong rows in 39 cases, of which 36 rows are off
 by more than 1e-5 beyond all tolerances, and 25 more rows that only a tolerance grown by the boolean covers. "Equal to
