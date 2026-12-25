@@ -8,13 +8,13 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 2,336 / 2,336 (`0` failed; a timing check of `Surface Ray` failed once on the loaded machine and passed 3 of 3 alone, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
+| unit suite, from the repo root | 2,339 / 2,339 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
 | score key (30 booleans) | 30 equal by counts / 30 by geometry / 30 draw correctly (`100.0%` across all three: `0` undrawn, `0` wrong of 1,389 faces; `0` volume-only, `0` different, `0` fail; 4 / 4 dual-oracle) |
 | score subset (143 judged) | 136 equal by counts (`95.1%`) / 133 by geometry (`93.0%`) / 142 draw correctly (`99.3%`, one not drawn as it is refused: `0` undrawn, `0` wrong of 9,754 faces; 4 volume-only, 2 different, 1 refused, `0` timeout: `elem08_self` intersection was equal by counts and wrong; 40 / 40 dual-oracle where OCCT and SMLib agree) |
 | score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
-| brep-bench, 581 cases | 557 pass / 24 built / `0` timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 251.6 s wall / 278.6 s CPU on a loaded machine). `benchy` needs close to the 60 s limit and ran out of time on the loaded machine in the pass before this one; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
+| brep-bench, 581 cases | 557 pass / 24 built / `0` timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 304.2 s wall / 333.9 s CPU on a loaded machine). `benchy` needs close to the 60 s limit: in the last pass it ran out of time (556 and 1 timeout) and passed alone with a longer limit; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
 | 12-regime geometric & shift robustness (`robustness.py`, 147 parts × 12 regimes × 5 ops = 8,820 booleans) | 7,277 valid solids / 1,543 safe near-coincident shift refusals / `0` WRONG at `d39b1a0`; but `00096099_fillet_8` was WRONG there and is right now (see below); the other parts outside the sweep below not run again; across uniform scale `1e-3` & `1e3`, translation `1e6`, shifts `1e-7`, `1e-5` & tolerance-sized, and random rigid motions |
-| shift sweep (`robustness.py`, the 52 cheapest parts, `shift_1e-5` and `shift_tol`, 1,040 booleans) | 958 valid (978 before the two rules below, 887 at `d39b1a0`) / 81 refused / 1 timeout (refused before) / **`0` WRONG** by volume; `ph_driver` ok in all other regimes, `rib5_done` refused in 19 of 30 (false refusal, see below) |
+| shift sweep (`robustness.py`, the 52 cheapest parts, `shift_1e-5` and `shift_tol`, 1,040 booleans) | 958 valid (978 before the two rules below, 887 at `d39b1a0`) / 81 refused / 1 timeout (refused before) / **`0` WRONG** by volume; `ph_driver` ok in all other regimes, `rib5_done` refused in 24 of 30 (at least the 4 baseline ones falsely, see below) |
 | `open_rows.tsv` (200 rows, 159 judged) | 94 equal / 24 volume-only / 31 different / 10 fail / `0` timeout. By the sharper rule of `judge.py` the rows before read 97 / 26 / 31 / 5; the five of `screw_driver1#rot5z` are refused now, as they were wrong. The five `threaded_rod_cutter#rot5z` and the five `00275424_fillet_17#rot5z` rows fail -> valid |
 | `nist_full` 10x tier (55,560 booleans across 2,411 NIST EDM STEP files; 46,657 counted + 5,507 operand-apart + 3,396 OCCT-broken) | **45,095 / 46,657 equal by counts (`96.7%`)**, **32,121 equal by geometry** (`95.7%` of 33,579 measured counted; 169 of 957 `volume-only` also geometrically equal), **33,055 draw correctly** (`98.4%` of measured counted; 739 wrong of 2,317,418 faces across 38,665 measured results), 957 volume-only, 605 different, **`0` fail, `0` timeout** (`46,657 / 46,657` = **`100.00%` valid**; 2,625 OCCT rows across 525 cases break a volume identity); **7.412 ms vs OCCT 8.0.2 14.920 ms geomean (`2.01x` faster)**, **5,090.47 s vs OCCT 15,194.47 s boolean sum (`2.98x` faster)** on 54,306 common `ok` booleans |
 | `hf_full` 10x tier (110,850 booleans across BRepGround, Zero-To-CAD-1m & BRepMFR; 105,394 counted + 2,933 operand-apart + 2,523 OCCT-broken) | **102,815 / 105,394 equal by counts (`97.6%`)**, **101,016 equal by geometry** (`96.2%` of 104,969 measured counted; 335 of 1,916 `volume-only` also geometrically equal), **103,891 draw correctly** (`99.0%` of measured counted; 1,764 wrong of 4,723,352 faces across 109,680 measured results), 1,960 volume-only, 513 different, **106 refused, `0` timeout** (`105,288 / 105,394` = **`99.90%` valid**, wrong results in it are known, see below; `BRepGround` 75,219/77,051, `Zero-To-CAD` 27,220/27,923, `BRepMFR` 376/420; 2,210 OCCT rows across 442 cases break a volume identity); **5.473 ms vs OCCT 8.0.2 10.510 ms geomean (`1.92x` faster)**, **4,235.54 s vs OCCT 9,037.09 s boolean sum (`2.13x` faster)** on 110,046 common `ok` booleans |
@@ -150,10 +150,10 @@ the report, and their functions return a BRep only, so a chain of booleans does 
 | `crank_cap`, `shift_tol` oblique: I, U, a-b | I and a-b were off by 6.9e-7; no stray in U |
 | `s_bracket`, `shift_1e-5` oblique: I, U, a-b, xor | I, U, a-b were wrong (1.6e-7); no stray known in xor, probably right and lost |
 | `475-305-d`, `shift_1e-5` axis: a-b, b-a, xor | not closed, by 4.1e-6 and 9.6e-7 (see twin walls) |
-| `rib5_done` without a shift, 19 of 30 | **false refusal**: baseline I, U, a-b, b-a are right at the witness, see below |
+| `rib5_done` without a shift, 24 of 30 | **false refusal**: baseline I, U, a-b, b-a are right at the witness, see below |
 
 `rib5_done` (its loosest edge has a tolerance of 55 on a size of 5,821) is refused at baseline, scale 1e3, translation
-and random motion, not at scale 1e-3. Its witness is a section tail 0.009 long beside a vertex grown from 0.0023 to
+and random motion, and since operands of a small fuzzy value are enlarged also at scale 1e-3. Its witness is a section tail 0.009 long beside a vertex grown from 0.0023 to
 0.0275. On 40 rays through a point there, both operands and each result fit on 36 to 40. The rays that do not balance
 are not traced yet. A change that puts the vertex on the corner is in work.
 
@@ -201,8 +201,8 @@ a least reach of 5e-6 for a freeform section, and thresholds made from them) app
 rays each, tolerances scaled along) has no stray beyond the result's own tolerances, but 38 booleans in 10 parts have
 strays of 1.2e-7 to 5.6e-6 at full size that only such a grown tolerance covers. None is within the passed value. The
 same 30 pairs (with `linkrods`) at full size with a fuzzy value of 1e-7: 145 clean, no such stray, `linkrods` clean in
-all 5; `rib5_done`, accepted at the small scale, is refused in all 5, as its faulty operand should be. So the small
-scale both loosens results and hides faults. The list of lengths is in `scratch/nist_main/scale/fixed_lengths.md`,
+all 5; `rib5_done`, accepted at the small scale, is refused in all 5. So the small
+scale loosens results. The list of lengths is in `scratch/nist_main/scale/fixed_lengths.md`,
 the probes in `scratch/c6_nist/sc3`.
 
 **Small operands are enlarged at the entry.** A fuzzy value above 0 and below 1e-7 states that the operands are that
@@ -223,7 +223,10 @@ unit axis of an analytic curve or surface and the range of a line can move by an
 | counts as at full size, of those `ok` in both | 702 of 720 | 725 of 725 |
 | time of the 720 `ok` in both | 109.5 s | 117.3 s (120.1 s at full size) |
 
-Won: `linkrods`, 5. Lost: `rib5_done`, 5, refused at full size too (a faulty operand the small scale hid). Refused
+Won: `linkrods`, 5. Lost: `rib5_done`, 5, refused at full size too. That may be a loss of right
+solids: rays find no stray in the 5 old results (4,707 to 4,714 readable rays each), but 41 % of the rays could not be read
+and 2 to 11 places each stay undecided. In `linkrods` 6,247 rays each, and rays at the places where `8dcbe72` was wrong,
+find no stray, and no judged face is reversed. Refused
 before and after: `2dff4077`, 5. The volumes agree with full size to 5.2e-9 of the volume at worst
 (`bottle_from_brep` a-b), before as after. A caller who passes 0 or the default 1e-7 for a tiny part gains nothing:
 there the fixed lengths stay as large as they are (`scale_1e-3_deftol` is that case).
