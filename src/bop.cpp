@@ -327,6 +327,14 @@ enum class Parting {
     Crossing, // One off the other on both sides.
 };
 
+/// The sides points were told against two operands, kept over every reading of one boolean.
+struct Answers {
+    std::map<std::array<std::uint64_t, 6>, std::pair<brep_classify::State, int>>
+        states; // By operand object, looseness, point and tolerance, with the reading that asked.
+    int reading = 0; // Readings begun.
+    int recalled = 0; // Points an earlier reading had asked.
+};
+
 /// The operands as solids and as triangles, each prepared when it is first asked.
 struct Operands {
     const DS& ds; // Filled data structure.
@@ -337,13 +345,14 @@ struct Operands {
     std::array<bool, 2> tried{}; // Whether each classifier was asked for.
     std::array<std::vector<std::array<Point, 3>>, 2> triangles; // Triangles for winding numbers.
     std::array<bool, 2> meshed{}; // Whether each operand's triangles were asked for.
-    std::map<std::array<std::uint64_t, 5>, brep_classify::State> asked; // Answers by point.
+    Answers& answers; // Sides told so far.
 
     /// Measure the operands' boxes and tolerance.
-    Operands(const DS& source, Report& out)
+    Operands(const DS& source, Report& out, Answers& told)
         : ds(source),
         report(out),
-        looseness(operand_tolerance(source)) {
+        looseness(operand_tolerance(source)),
+        answers(told) {
         for (const Face& f : ds.faces) {
             Box& box = boxes[f.operand];
 
@@ -396,20 +405,25 @@ struct Operands {
         double tolerance
     ) {
 
-        const std::array<std::uint64_t, 5> key{
-            static_cast<std::uint64_t>(o),
+        const std::array<std::uint64_t, 6> key{
+            reinterpret_cast<std::uintptr_t>(&ds.brep(o)),
+            std::bit_cast<std::uint64_t>(looseness),
             std::bit_cast<std::uint64_t>(p[0]),
             std::bit_cast<std::uint64_t>(p[1]),
             std::bit_cast<std::uint64_t>(p[2]),
             std::bit_cast<std::uint64_t>(tolerance)
         };
-        const auto found = asked.find(key);
+        const auto found = answers.states.find(key);
 
-        if (found != asked.end())
-            return found->second;
+        if (found != answers.states.end()) {
+            if (found->second.second < answers.reading)
+                ++answers.recalled;
+
+            return found->second.first;
+        }
 
         const brep_classify::State state = brep_classify::point(classifier, p, tolerance);
-        asked[key] = state;
+        answers.states[key] = {state, answers.reading};
 
         return state;
     }
@@ -443,6 +457,7 @@ struct Builder {
     std::map<const Curve*, int> pcurve_image; // Shared pcurve to result pcurve.
     bool parted = false; // Whether two faces with the same bounds meet and lie apart elsewhere.
     bool mended = false; // Whether cuts were drawn in the data structure after a refusal.
+    Answers* answers = nullptr; // Sides told in the readings before this one.
 
     /// Start from a filled data structure.
     Builder(const DS& source, Report& out, const Origins& given = {})
@@ -2743,7 +2758,7 @@ struct Builder {
         std::map<int, int> shared = block_operands();
         const std::map<int, std::vector<int>> groups = group_unshared_pieces(shared);
         const EdgeVotes votes = count_votes(groups, shared);
-        Operands operands(ds, report);
+        Operands operands(ds, report, *answers);
 
         for (const std::pair<const int, std::vector<int>>& group : groups)
             decide(group.second, votes, operands);
@@ -5248,6 +5263,7 @@ BRep built(
     double fuzzy,
     const std::array<double, 2>& volumes,
     bool mended,
+    Answers& answers,
     Report& out
 ) {
 
@@ -5256,6 +5272,8 @@ BRep built(
     out.log.insert(out.log.end(), ds.log.begin(), ds.log.end());
     Builder builder(ds, out, origins);
     builder.mended = mended;
+    builder.answers = &answers;
+    ++answers.reading;
     builder.split_faces();
     builder.same_domain();
     builder.classify();
@@ -5273,6 +5291,7 @@ bool completed(
     Operation operation,
     double fuzzy,
     const std::array<double, 2>& volumes,
+    Answers& answers,
     BRep& result,
     Report& out
 ) {
@@ -5285,6 +5304,7 @@ bool completed(
         fuzzy,
         volumes,
         true,
+        answers,
         whole
     );
 
@@ -5309,6 +5329,7 @@ BRep mended(
     Operation operation,
     double fuzzy,
     const std::array<double, 2>& volumes,
+    Answers& answers,
     Report& out
 ) {
 
@@ -5319,6 +5340,7 @@ BRep mended(
         fuzzy,
         volumes,
         false,
+        answers,
         out
     );
 
@@ -5335,6 +5357,7 @@ BRep mended(
                     operation,
                     fuzzy,
                     volumes,
+                    answers,
                     result,
                     out
                 ))
@@ -5380,14 +5403,17 @@ BRep combined(
     }
 
     const DS ds = fill(a, b, fuzzy);
+    Answers answers;
     const BRep result = mended(
         origins,
         ds,
         operation,
         fuzzy,
         volumes,
+        answers,
         out
     );
+    out.recalled = answers.recalled;
 
     const bool freeform = a.is_freeform() && b.is_freeform();
     if (out.failure.empty() || freeform || a.face_count() + b.face_count() > 256 ||

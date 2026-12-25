@@ -22,6 +22,7 @@ struct Report {
     std::string failure; // Why the result is not to be trusted, or empty.
     int checked = 0; // Pieces looked at for lying on both sides of the other operand.
     std::vector<std::string> attempts; // Further attempts an accepted result came from, in order.
+    int recalled = 0; // Points whose side an earlier reading of the same operands had told.
 };
 
 /// Return the boolean of two solids, with every failed check recorded in the report.

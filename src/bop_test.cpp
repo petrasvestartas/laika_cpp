@@ -11375,3 +11375,36 @@ MINI_TEST("BRep BOP", "Gap Beside Loose Edge Parts No Lids") {
         }
     }
 }
+
+/// A box with a cap off its rim meets a turned copy: the later readings ask no point again.
+MINI_TEST("BRep BOP", "Mended Reading Recalls The Sides Told Before") {
+    BRep box = BRep::create_box(1, 1, 1);
+
+    for (const BRepFace& f : box.m_faces) {
+        Surface& s = box.m_surfaces[f.surface_index];
+
+        if (s.distance(Point(0, 0, 0.5)) < 1e-9)
+            s = s.transformed(Xform::translation(0, 0, 0.002));
+    }
+
+    box.update_tolerances();
+
+    const BRep turned = box.transformed(
+        Xform::rotation_z(2, true) * Xform::rotation_x(2, true) * Xform::rotation_y(1, true)
+    );
+
+    for (const Xform& pose : tumbled_poses()) {
+        const BRep a = box.transformed(pose);
+        const BRep b = turned.transformed(pose);
+        bop::Report report;
+        bop::apply(
+            a,
+            b,
+            bop::Operation::Union,
+            0.0,
+            &report
+        );
+
+        MINI_CHECK(report.recalled > 0);
+    }
+}
