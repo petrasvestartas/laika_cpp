@@ -327,7 +327,12 @@ double clear_height(
 }
 
 /// Return the pcurve of a use over its active interval.
-const NurbsCurve& use_curve(const BRep& brep, const Loop& loop, size_t use, int pcurve) {
+const NurbsCurve& use_curve(
+    const BRep& brep,
+    const Loop& loop,
+    size_t use,
+    int pcurve
+) {
     if (use < loop.cuts.size() && loop.cuts[use].cv_count() > 0)
         return loop.cuts[use];
     return brep.m_curves_2d[pcurve].nurbs();
@@ -371,7 +376,12 @@ Loop lay_loop(
     for (size_t i = 0; i < wire.uses.size(); ++i) {
         const int ci = wire.uses[i].pcurve;
         if (ci >= 0 && ci < n_c2)
-            loop.ends.push_back(end_heights(use_curve(brep, loop, i, ci), checked));
+            loop.ends.push_back(end_heights(use_curve(
+                brep,
+                loop,
+                i,
+                ci
+            ), checked));
     }
 
     return loop;
@@ -404,7 +414,12 @@ State wire_state(
 
         int contribution = 0;
         const State state = curve_winding(
-            use_curve(brep, loop, u, ci),
+            use_curve(
+                brep,
+                loop,
+                u,
+                ci
+            ),
             uv,
             height,
             tolerance,
@@ -439,8 +454,18 @@ State wire_state(
         if (to)
             to_idx = 1;
         if ((ends[i][from_idx] > height) != (ends[j][to_idx] > height)) {
-            const NurbsCurve& nc_i = use_curve(brep, loop, i, wire.uses[i].pcurve);
-            const NurbsCurve& nc_j = use_curve(brep, loop, j, wire.uses[j].pcurve);
+            const NurbsCurve& nc_i = use_curve(
+                brep,
+                loop,
+                i,
+                wire.uses[i].pcurve
+            );
+            const NurbsCurve& nc_j = use_curve(
+                brep,
+                loop,
+                j,
+                wire.uses[j].pcurve
+            );
             const xyz p_from = end_point(nc_i, from, checked);
             const xyz p_to = end_point(nc_j, to, checked);
             winding += crossing(p_from, p_to, {uv[0], height, 0.0});
@@ -456,7 +481,12 @@ State wire_state(
 void lay_out(const BRep& brep, int index, Face& face) {
     face.boundary = brep_face_boundary::extract(brep, index);
     for (size_t wire = 0; face.boundary.complete && wire < face.boundary.wires.size(); ++wire)
-        face.loops.push_back(lay_loop(brep, index, face.boundary.wires[wire], true));
+        face.loops.push_back(lay_loop(
+            brep,
+            index,
+            face.boundary.wires[wire],
+            true
+        ));
 }
 
 /// Classify UV point against one wire of a face boundary, laid out here unless prepared.
@@ -479,7 +509,12 @@ State loop_state(
         );
     }
 
-    const Loop found = lay_loop(brep, boundary.face, boundary.wires[wire], false);
+    const Loop found = lay_loop(
+        brep,
+        boundary.face,
+        boundary.wires[wire],
+        false
+    );
     return wire_state(
         brep,
         boundary.wires[wire],

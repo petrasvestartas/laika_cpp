@@ -1860,7 +1860,12 @@ static int trim_differences(const BRep& a, const BRep& b) {
 
         for (int i = 0; i < 900; ++i) {
             const Point uv(from[0] + 0.74 * (i % 30) - 11.1, from[1] + 0.74 * (i / 30) - 11.1, 0);
-            const brep_classify::State want = brep_classify::face_uv(whole, face, uv, 1e-9);
+            const brep_classify::State want = brep_classify::face_uv(
+                whole,
+                face,
+                uv,
+                1e-9
+            );
 
             if (brep_classify::face_uv(halved, face, uv, 1e-9) != want)
                 ++differences;

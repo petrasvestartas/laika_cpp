@@ -11057,7 +11057,13 @@ MINI_TEST("BRep BOP", "Shared Edge Keeps Its Own Parameters On The Other Face") 
         const BRep a = cube.transformed(pose);
         const BRep b = uneven.transformed(pose);
         bop::Report report;
-        const BRep joined = bop::apply(a, b, bop::Operation::Union, 1e-7, &report);
+        const BRep joined = bop::apply(
+            a,
+            b,
+            bop::Operation::Union,
+            1e-7,
+            &report
+        );
         MINI_CHECK(report.failure.empty());
         MINI_CHECK(loosest_edge(joined) < 1e-6);
         MINI_CHECK(std::abs(joined.volume_exact() - 2.0) < 1e-9);

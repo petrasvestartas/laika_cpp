@@ -655,7 +655,12 @@ struct Builder {
         const double hi = std::max(x.first.t, x.last.t);
 
         if (c.kind() != Curve::Kind::Nurbs || !c.is_closed())
-            return parameter(c, p, lo, hi);
+            return parameter(
+                c,
+                p,
+                lo,
+                hi
+            );
 
         const double raw = c.closest_parameter(p);
         const double turn = c.domain().second - c.domain().first;
@@ -672,8 +677,7 @@ struct Builder {
         return std::clamp(best, lo, hi);
     }
 
-    /// How far a pcurve of the kept block r on face f, run from s = 0 to 1 as the kept curve
-    /// runs from ta to tb, strays from that curve at n inner points.
+    /// How far a pcurve on face f strays from the kept curve of r, run in step from ta to tb.
     double strays(
         const PaveBlock& r,
         const Face& f,
@@ -697,9 +701,7 @@ struct Builder {
         return worst;
     }
 
-    /// The face's own pcurve of a use sampled at n + 1 points where the kept curve of block r
-    /// passes and advances along the other edge, parametrized as that curve; empty where the two
-    /// run further apart than tolerance.
+    /// A use's own pcurve sampled in step with the kept curve of r; empty where they run apart.
     Span resampled(
         int b,
         const PaveBlock& r,
@@ -748,38 +750,33 @@ struct Builder {
         return owned(Curve(NurbsCurve::create_interpolated(points, parameters)));
     }
 
-    /// The pcurve of a use of block b on face f, from the face's own edge; where another edge's
-    /// curve stands for the block, parametrized as that curve so the two run together.
-    Span imaged_pcurve(
+    /// The run of a use of block b in step with its kept curve, sampled until within tolerance.
+    Span in_step(
         int b,
         const Face& f,
-        BRepOrientation orientation,
+        const Span& own,
         double from,
         double to,
-        bool back
+        bool with,
+        double tolerance
     ) const {
 
         const PaveBlock& r = ds.blocks[ds.image(b)];
-        const Span own = ds.edge_pcurve(
-            ds.edges[ds.blocks[b].edge],
-            f.local,
-            orientation,
-            from,
-            to
-        );
-        const bool with = along(b, ds.image(b)) != back;
-        const double tolerance = std::max(r.tolerance, ds.blocks[b].tolerance);
         double ta = r.first.t;
         double tb = r.last.t;
-
-        if (r.edge == ds.blocks[b].edge || !(to != from) || !(r.last.t > r.first.t))
-            return own;
 
         if (!with)
             std::swap(ta, tb);
 
         Span best = own;
-        double least = strays(r, f, own, ta, tb, 32);
+        double least = strays(
+            r,
+            f,
+            own,
+            ta,
+            tb,
+            32
+        );
 
         for (int n = 16; n <= 512 && least > tolerance; n *= 2) {
             Span span = resampled(
@@ -798,7 +795,14 @@ struct Builder {
             if (!with)
                 span = span.reversed();
 
-            const double now = strays(r, f, span, ta, tb, 2 * n);
+            const double now = strays(
+                r,
+                f,
+                span,
+                ta,
+                tb,
+                2 * n
+            );
 
             if (now < least) {
                 best = span;
@@ -807,6 +811,39 @@ struct Builder {
         }
 
         return best;
+    }
+
+    /// The pcurve of a use of block b on face f, in step with another edge's curve kept for it.
+    Span imaged_pcurve(
+        int b,
+        const Face& f,
+        BRepOrientation orientation,
+        double from,
+        double to,
+        bool back
+    ) const {
+
+        const PaveBlock& r = ds.blocks[ds.image(b)];
+        const Span own = ds.edge_pcurve(
+            ds.edges[ds.blocks[b].edge],
+            f.local,
+            orientation,
+            from,
+            to
+        );
+
+        if (r.edge == ds.blocks[b].edge || !(to != from) || !(r.last.t > r.first.t))
+            return own;
+
+        return in_step(
+            b,
+            f,
+            own,
+            from,
+            to,
+            along(b, ds.image(b)) != back,
+            std::max(r.tolerance, ds.blocks[b].tolerance)
+        );
     }
 
     /// Take the blocks of a boundary edge into a loop, in the direction the wire runs.
