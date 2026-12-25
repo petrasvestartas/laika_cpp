@@ -2216,6 +2216,29 @@ struct Builder {
         }
     }
 
+    /// The largest tolerance the edges of the operands that end at a vertex were given.
+    double given(int v) const {
+        double tolerance = 0.0;
+
+        for (const PaveBlock& block : ds.blocks)
+            if (block.edge >= 0 &&
+                (ds.real(block.first.vertex) == v || ds.real(block.last.vertex) == v))
+                tolerance = std::max(tolerance, ds.edges[block.edge].tolerance);
+
+        return tolerance;
+    }
+
+    /// Whether a stretch of a section is no longer than the tolerance given at a pave it ends at.
+    bool within_given(const Section& c, double from, double to) const {
+        const double length = c.world->point_at(from).distance(c.world->point_at(to));
+
+        for (const Pave& p : c.paves)
+            if ((p.t == from || p.t == to) && length <= given(ds.real(p.vertex)))
+                return true;
+
+        return false;
+    }
+
     /// Add the points of a piece beside the sections of its face that no edge draws.
     void add_beside_undrawn(const Piece& piece, std::vector<Point>& points) const {
 
@@ -2235,7 +2258,7 @@ struct Builder {
             for (size_t i = 0; i + 1 < stops.size(); ++i) {
                 const double t = 0.5 * (stops[i] + stops[i + 1]);
 
-                if (!drawn(static_cast<int>(k), t))
+                if (!drawn(static_cast<int>(k), t) && !within_given(c, stops[i], stops[i + 1]))
                     add_beside(
                         piece,
                         c,
