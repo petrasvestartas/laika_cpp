@@ -98,7 +98,9 @@ are parametrized differently, the pcurve is resampled at the points of the curve
 SameParameter`). `b74881b9#rot5z` (5) and `ccb2c41f#rot5z` (union, xor) are won. All ten results of the two were tested
 by 10,556 and 12,000 rays each, aimed beside every edge: no stray, none undecided, every face that could be judged
 faces right.
-No row of key, subset, sweep, `open_rows` or the seven parts changed; CPU time is unchanged (median 0.997 of 103 rows).
+No row of key, subset, sweep, `open_rows` or the seven parts changed its status or counts. 48 volumes of 16 parts moved:
+by 8.5e-8 at most where they are measured exactly, by up to 3.2e-5 in 3 that are only sampled. CPU time is unchanged
+(median 0.997 of 103 rows).
 
 The certified trim test (`face_uv`, `Solid(brep)`) winds a pcurve over the range its edge uses, no longer over its whole
 domain. It gave the wrong side where two edges share one curved pcurve. Booleans use the fast path, not this one.
