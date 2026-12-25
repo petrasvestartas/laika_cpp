@@ -3608,8 +3608,11 @@ void Filler::common_tolerances() {
 
 namespace {
 
-/// Return whether every place of a block lies within a distance of another block.
-bool wholly_on(const DS& ds, const PaveBlock& a, const PaveBlock& b, double distance) {
+/// Return whether a block lies on another within the tolerance of its edge and the fuzzy value.
+bool wholly_on(const DS& ds, const PaveBlock& a, const PaveBlock& b) {
+
+    const double distance = ds.edges[a.edge].tolerance + ds.fuzzy;
+
     for (int i = 0; i <= 12; ++i)
         if (ds.off_block(b, ds.block_point(a, i / 12.0)) > distance)
             return false;
@@ -3662,8 +3665,7 @@ void Filler::join_cut_blocks() {
                 const Edge& eb = ds.edges[b.edge];
 
                 if (ea.operand == eb.operand || ds.image(list[i]) == ds.image(list[j]) ||
-                    !wholly_on(ds, a, b, ea.tolerance + ds.fuzzy) ||
-                    !wholly_on(ds, b, a, eb.tolerance + ds.fuzzy))
+                    !wholly_on(ds, a, b) || !wholly_on(ds, b, a))
                     continue;
 
                 join(list[i], list[j]);
