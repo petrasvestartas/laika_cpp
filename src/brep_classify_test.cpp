@@ -1804,3 +1804,109 @@ MINI_TEST("BRep Native Classification", "Queries Beside Conic Edges Keep Their S
         MINI_CHECK(brep_classify::point(solid, in_plate, 1e-7) == brep_classify::State::Inside);
     }
 }
+
+/// Split an edge at its middle into two edges that share its curves over half ranges.
+static void halve_edge(BRep& b, int index) {
+    const std::pair<double, double> span = b.edge_range(index);
+    const double middle = std::midpoint(span.first, span.second);
+    const Curve& curve = b.m_curves_3d[b.m_edges[index].curve_3d_index];
+    const int vertex = b.add_vertex(curve.point_at(middle));
+    BRepEdge rest = b.m_edges[index];
+    BRepEdge& first = b.m_edges[index];
+
+    for (size_t i = 0; i < first.pcurves.size(); ++i) {
+        const std::pair<double, double> range = b.pcurve_range(first.pcurves[i], false);
+        const double half = std::midpoint(range.first, range.second);
+        first.pcurves[i].range = {range.first, half};
+        rest.pcurves[i].range = {half, range.second};
+    }
+
+    first.range = {span.first, middle};
+    first.end_vertex = vertex;
+    rest.range = {middle, span.second};
+    rest.start_vertex = vertex;
+    b.m_edges.push_back(rest);
+    const int added = static_cast<int>(b.m_edges.size()) - 1;
+
+    for (BRepWire& wire : b.m_wires) {
+        for (size_t i = 0; i < wire.edges.size(); ++i) {
+            if (wire.edges[i].index != index)
+                continue;
+
+            const BRepOrientation way = wire.edges[i].orientation;
+            int second = added;
+
+            if (way == BRepOrientation::Reversed) {
+                wire.edges[i].index = added;
+                second = index;
+            }
+
+            wire.edges.insert(wire.edges.begin() + i + 1, {second, way});
+            ++i;
+        }
+    }
+}
+
+/// Count the places of a grid over each face where two models of one solid bound differently.
+static int trim_differences(const BRep& a, const BRep& b) {
+    const brep_classify::Solid whole(a);
+    const brep_classify::Solid halved(b);
+    int differences = 0;
+
+    for (int face = 0; face < a.face_count(); ++face) {
+        const BRepRef& use = a.m_wires[a.m_faces[face].wires[0].index].edges[0];
+        const Curve2d& bound = a.m_curves_2d[a.pcurve_index(use.index, face, use.orientation)];
+        const Point from = bound.point_at(bound.domain().first);
+
+        for (int i = 0; i < 900; ++i) {
+            const Point uv(from[0] + 0.74 * (i % 30) - 11.1, from[1] + 0.74 * (i / 30) - 11.1, 0);
+            const brep_classify::State want = brep_classify::face_uv(whole, face, uv, 1e-9);
+
+            if (brep_classify::face_uv(halved, face, uv, 1e-9) != want)
+                ++differences;
+
+            if (brep_classify::face_uv(b, face, uv, 1e-9) != want)
+                ++differences;
+        }
+    }
+
+    return differences;
+}
+
+MINI_TEST("BRep Native Classification", "Edges Sharing A Pcurve Over Ranges Bound As One") {
+    const std::array<Xform, 3> poses = {
+        Xform::identity(),
+        Xform::rotation_y(30, true) * Xform::translation(7, -3, 2),
+        Xform::rotation_z(-20, true) * Xform::rotation_x(45, true) * Xform::translation(-50, 9, 1)
+    };
+
+    for (const Xform& pose : poses) {
+        BRep whole = bop::apply(
+            BRep::create_box(10, 10, 2),
+            BRep::create_cylinder(2, 6).transformed(Xform::translation(5, 0, -3)),
+            bop::Operation::Difference
+        );
+        whole.transform(pose);
+        BRep halved = whole;
+
+        for (int edge = 0; edge < whole.edge_count(); ++edge) {
+            if (whole.m_edges[edge].start_vertex != whole.m_edges[edge].end_vertex)
+                halve_edge(halved, edge);
+        }
+
+        MINI_CHECK(halved.is_valid());
+        MINI_CHECK(halved.has_ranges());
+        MINI_CHECK(trim_differences(whole, halved) == 0);
+
+        const brep_classify::Solid solid(halved);
+
+        for (int i = 0; i < 27; ++i) {
+            const Point q(1.7 * (i % 3) + 2.1, 1.3 * (i / 3 % 3) - 1.2, 0.9 * (i / 9) - 0.8);
+            const Point moved = pose.transform_point(q);
+            MINI_CHECK(
+                brep_classify::point(solid, moved, 1e-7) ==
+                brep_classify::point(whole, moved, 1e-7)
+            );
+        }
+    }
+}

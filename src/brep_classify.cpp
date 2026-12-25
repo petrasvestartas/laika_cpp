@@ -326,43 +326,72 @@ double clear_height(
     return height;
 }
 
-/// Collect endpoint V heights for all pcurves around wire.
-std::vector<std::array<double, 2>> wire_ends(
+/// Return the pcurve of a use over its active interval.
+const NurbsCurve& use_curve(const BRep& brep, const Loop& loop, size_t use, int pcurve) {
+    if (use < loop.cuts.size() && loop.cuts[use].cv_count() > 0)
+        return loop.cuts[use];
+    return brep.m_curves_2d[pcurve].nurbs();
+}
+
+/// Cut the pcurves of a loop that their edges use over a part of their domain only.
+std::vector<NurbsCurve> wire_cuts(
     const BRep& brep,
+    int face,
+    const brep_face_boundary::Wire& wire
+) {
+    std::vector<NurbsCurve> cuts(wire.uses.size());
+    const int n_c2 = static_cast<int>(brep.m_curves_2d.size());
+    for (size_t i = 0; i < wire.uses.size(); ++i) {
+        const brep_face_boundary::Use& use = wire.uses[i];
+        const BRepCurveOnSurface* image =
+            brep.find_pcurve(use.edge.index, brep.m_faces[face].surface_index);
+        if (image == nullptr || use.pcurve < 0 || use.pcurve >= n_c2)
+            continue;
+
+        const bool second = image->use_second(use.edge.orientation);
+        const std::pair<double, double> range = brep.pcurve_range(*image, second);
+        const std::pair<double, double> whole = brep.m_curves_2d[use.pcurve].domain();
+        if (range.first > whole.first || range.second < whole.second)
+            cuts[i] = brep.pcurve_nurbs(*image, second);
+    }
+
+    return cuts;
+}
+
+/// Collect cut pcurves and endpoint V heights for all pcurves around wire.
+Loop lay_loop(
+    const BRep& brep,
+    int face,
     const brep_face_boundary::Wire& wire,
     bool checked
 ) {
-    std::vector<std::array<double, 2>> ends;
+    Loop loop;
+    loop.cuts = wire_cuts(brep, face, wire);
     const int n_c2 = static_cast<int>(brep.m_curves_2d.size());
-    for (const brep_face_boundary::Use& use : wire.uses) {
-        if (use.pcurve >= 0 && use.pcurve < n_c2)
-            ends.push_back(end_heights(brep.m_curves_2d[use.pcurve].nurbs(), checked));
+    for (size_t i = 0; i < wire.uses.size(); ++i) {
+        const int ci = wire.uses[i].pcurve;
+        if (ci >= 0 && ci < n_c2)
+            loop.ends.push_back(end_heights(use_curve(brep, loop, i, ci), checked));
     }
 
-    return ends;
+    return loop;
 }
 
 /// Classify UV point against a single trimming wire.
 State wire_state(
     const BRep& brep,
     const brep_face_boundary::Wire& wire,
-    const std::vector<std::array<double, 2>>* known,
+    const Loop& loop,
+    bool checked,
     const Point& uv,
     double tolerance
 ) {
-    std::vector<std::array<double, 2>> found;
-    const std::vector<std::array<double, 2>>* ends_ptr = known;
-    if (ends_ptr == nullptr) {
-        found = wire_ends(brep, wire, false);
-        ends_ptr = &found;
-    }
-
-    const std::vector<std::array<double, 2>>& ends = *ends_ptr;
+    const std::vector<std::array<double, 2>>& ends = loop.ends;
     const double height = clear_height(ends, uv[1], tolerance);
-    const bool checked = known != nullptr;
     int winding = 0;
 
-    for (const brep_face_boundary::Use& use : wire.uses) {
+    for (size_t u = 0; u < wire.uses.size(); ++u) {
+        const brep_face_boundary::Use& use = wire.uses[u];
         const BRepRef& edge = use.edge;
         const bool non_boundary = edge.orientation == BRepOrientation::Internal ||
             edge.orientation == BRepOrientation::External;
@@ -375,7 +404,7 @@ State wire_state(
 
         int contribution = 0;
         const State state = curve_winding(
-            brep.m_curves_2d[ci].nurbs(),
+            use_curve(brep, loop, u, ci),
             uv,
             height,
             tolerance,
@@ -410,8 +439,8 @@ State wire_state(
         if (to)
             to_idx = 1;
         if ((ends[i][from_idx] > height) != (ends[j][to_idx] > height)) {
-            const NurbsCurve& nc_i = brep.m_curves_2d[wire.uses[i].pcurve].nurbs();
-            const NurbsCurve& nc_j = brep.m_curves_2d[wire.uses[j].pcurve].nurbs();
+            const NurbsCurve& nc_i = use_curve(brep, loop, i, wire.uses[i].pcurve);
+            const NurbsCurve& nc_j = use_curve(brep, loop, j, wire.uses[j].pcurve);
             const xyz p_from = end_point(nc_i, from, checked);
             const xyz p_to = end_point(nc_j, to, checked);
             winding += crossing(p_from, p_to, {uv[0], height, 0.0});
@@ -427,13 +456,44 @@ State wire_state(
 void lay_out(const BRep& brep, int index, Face& face) {
     face.boundary = brep_face_boundary::extract(brep, index);
     for (size_t wire = 0; face.boundary.complete && wire < face.boundary.wires.size(); ++wire)
-        face.ends.push_back(wire_ends(brep, face.boundary.wires[wire], true));
+        face.loops.push_back(lay_loop(brep, index, face.boundary.wires[wire], true));
+}
+
+/// Classify UV point against one wire of a face boundary, laid out here unless prepared.
+State loop_state(
+    const brep_face_boundary::Result& boundary,
+    const std::vector<Loop>* loops,
+    size_t wire,
+    const Point& uv,
+    double tolerance
+) {
+    const BRep& brep = *boundary.owner;
+    if (loops != nullptr) {
+        return wire_state(
+            brep,
+            boundary.wires[wire],
+            (*loops)[wire],
+            true,
+            uv,
+            tolerance
+        );
+    }
+
+    const Loop found = lay_loop(brep, boundary.face, boundary.wires[wire], false);
+    return wire_state(
+        brep,
+        boundary.wires[wire],
+        found,
+        false,
+        uv,
+        tolerance
+    );
 }
 
 /// Classify UV point against outer wire and inner hole wires of a face boundary.
 State face_state(
     const brep_face_boundary::Result& boundary,
-    const std::vector<std::vector<std::array<double, 2>>>* ends,
+    const std::vector<Loop>* loops,
     const Point& uv,
     double tolerance
 ) {
@@ -447,15 +507,10 @@ State face_state(
     if (invalid)
         return State::Unknown;
 
-    const BRep& brep = *boundary.owner;
-    const std::vector<std::array<double, 2>>* outer_ends = nullptr;
-    if (ends != nullptr)
-        outer_ends = &(*ends)[0];
-
-    const State outer = wire_state(
-        brep,
-        boundary.wires[0],
-        outer_ends,
+    const State outer = loop_state(
+        boundary,
+        loops,
+        0,
         uv,
         tolerance
     );
@@ -463,14 +518,10 @@ State face_state(
         return outer;
 
     for (size_t i = 1; i < boundary.wires.size(); ++i) {
-        const std::vector<std::array<double, 2>>* hole_ends = nullptr;
-        if (ends != nullptr)
-            hole_ends = &(*ends)[i];
-
-        const State hole = wire_state(
-            brep,
-            boundary.wires[i],
-            hole_ends,
+        const State hole = loop_state(
+            boundary,
+            loops,
+            i,
             uv,
             tolerance
         );
@@ -2132,7 +2183,7 @@ State face_uv(
 
     return face_state(
         prepared.boundary,
-        &prepared.ends,
+        &prepared.loops,
         uv,
         tolerance
     );

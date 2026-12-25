@@ -44,10 +44,16 @@ struct RayResult {
     std::array<double, 4> unresolved_domain{}; // Parameter box [u0, u1, v0, v1] of failure.
 };
 
+/// End heights and cut pcurves of one loop of a face.
+struct Loop {
+    std::vector<std::array<double, 2>> ends; // Endpoint V heights per pcurve.
+    std::vector<NurbsCurve> cuts; // Pcurves over their active intervals, empty where whole.
+};
+
 /// Prepared per-face boundary data and orientation for repeated queries.
 struct Face {
     brep_face_boundary::Result boundary; // Extracted NURBS wire pcurve boundary.
-    std::vector<std::vector<std::array<double, 2>>> ends; // Endpoint V heights per wire pcurve.
+    std::vector<Loop> loops; // End heights and cut pcurves per wire.
     std::optional<bop::Region> region; // Lazily built native UV loop classifier.
     BRepOrientation orientation = BRepOrientation::Forward; // Composed face orientation in solid.
     bool active = false; // True when face participates in solid boundary.
