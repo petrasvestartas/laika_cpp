@@ -273,7 +273,7 @@ struct Walker {
             vertex_at(uses[k], at_end),
             p,
             q,
-            uses[k].gap,
+            uses[k].gap[at_end],
             {0.0, 0.0},
             true
         );
@@ -319,8 +319,8 @@ struct Walker {
                     v,
                     other,
                     {own[0] + turn[0], own[1] + turn[1], 0},
-                    uses[i].gap,
-                    uses[k].gap,
+                    uses[i].gap[own_end],
+                    uses[k].gap[other_end],
                     false
                 );
 
@@ -383,10 +383,11 @@ struct Walker {
         std::map<int, double> held;
 
         for (const EdgeUse& use : uses) {
-            const double gap = std::max(use.gap[0], use.gap[1]);
-
-            for (int v : {use.start, use.end})
-                held[v] = std::min(held.try_emplace(v, 1e300).first->second, gap);
+            for (int end = 0; end < 2; ++end) {
+                const double gap = std::max(use.gap[end][0], use.gap[end][1]);
+                double& least = held.try_emplace(vertex_at(use, end == 1), 1e300).first->second;
+                least = std::min(least, gap);
+            }
         }
 
         for (size_t i = 0; i < uses.size(); ++i) {
@@ -560,7 +561,7 @@ struct Walker {
                 uses[cur].end,
                 p0[walk[i]],
                 p1[cur],
-                uses[cur].gap,
+                uses[cur].gap[1],
                 {0.0, 0.0},
                 false
             );
@@ -611,7 +612,7 @@ struct Walker {
                 uses[cur].end,
                 p0[k],
                 p1[cur],
-                uses[cur].gap,
+                uses[cur].gap[1],
                 {0.0, 0.0},
                 false
             );
@@ -633,8 +634,8 @@ struct Walker {
                 uses[cur].end,
                 p0[k],
                 p1[cur],
-                uses[k].gap,
-                uses[cur].gap,
+                uses[k].gap[0],
+                uses[cur].gap[1],
                 wrapped
             ));
             nearest = std::min(nearest, distances.back());

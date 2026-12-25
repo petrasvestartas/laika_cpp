@@ -512,8 +512,16 @@ struct Builder {
     // ═══════════════════════════════════════════════════════════════════════════
     // Splitting faces
     // ═══════════════════════════════════════════════════════════════════════════
-    /// How far the vertices of a block reach in u and v, at the fastest of three places.
-    std::array<double, 2> vertex_gap(
+    /// How fast a surface point moves with u and with v at a place.
+    std::array<double, 2> speed_at(const Face& f, const Point& uv) const {
+
+        const std::vector<Vector> d = ds.surface_of(f).evaluate(uv[0], uv[1], 1);
+
+        return {d[2].magnitude(), d[1].magnitude()};
+    }
+
+    /// How far the vertices of a block reach in u and v at each end of its pcurve.
+    std::array<std::array<double, 2>, 2> vertex_gap(
         const PaveBlock& block,
         const Span& pcurve,
         const Face& f
@@ -522,22 +530,27 @@ struct Builder {
         const Region& region = f.region;
         const double u = 0.5 * (region.lo[0] + region.hi[0]);
         const double v = 0.5 * (region.lo[1] + region.hi[1]);
-        const std::array<Point, 3> places{pcurve.at(0.0), pcurve.at(1.0), Point(u, v, 0)};
-        std::array<double, 2> speed{};
-
-        for (const Point& uv : places) {
-            const std::vector<Vector> d = ds.surface_of(f).evaluate(uv[0], uv[1], 1);
-
-            for (int k = 0; k < 2; ++k)
-                speed[k] = std::max(speed[k], d[2 - k].magnitude());
-        }
-
+        const std::array<std::array<double, 2>, 2> ends{
+            speed_at(f, pcurve.at(0.0)),
+            speed_at(f, pcurve.at(1.0))
+        };
+        const std::array<double, 2> middle = speed_at(f, Point(u, v, 0));
         const double first = ds.vertices[block.first.vertex].tolerance;
         const double last = ds.vertices[block.last.vertex].tolerance;
-        std::array<double, 2> gap{};
+        const double reach = 2.0 * std::max(first, last);
+        std::array<std::array<double, 2>, 2> gap{};
 
-        for (int k = 0; k < 2; ++k)
-            gap[k] = 2.0 * std::max(first, last) / std::max(speed[k], 1e-300);
+        for (int k = 0; k < 2; ++k) {
+            const double fastest = std::max({ends[0][k], ends[1][k], middle[k]});
+
+            for (int end = 0; end < 2; ++end) {
+                gap[end][k] = reach / std::max(fastest, 1e-300);
+                const double here = reach / std::max(ends[end][k], 1e-300);
+
+                if (here < 0.5 * (region.hi[k] - region.lo[k]))
+                    gap[end][k] = here;
+            }
+        }
 
         return gap;
     }

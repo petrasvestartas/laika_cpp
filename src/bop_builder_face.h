@@ -15,7 +15,7 @@ struct EdgeUse {
     Span pcurve; // Curve in uv along the traversal.
     bool reversed = false; // Whether it runs against the image's own direction.
     bool internal = false; // Whether it is an In or Sc edge, offered once each way.
-    std::array<double, 2> gap{}; // How far its ends may sit from their vertices in u and v.
+    std::array<std::array<double, 2>, 2> gap{}; // Reach of the vertex of each end in u and v.
 };
 
 /// Split a face into faces, each a list of loops of use indices, outer first.

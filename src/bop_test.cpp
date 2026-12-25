@@ -1038,7 +1038,7 @@ MINI_TEST("BRep BOP", "Cut Leaving A Vertex Along The Boundary") {
 
 /// A cut that stops 0.05 of v short of a vertex, within the vertex's tolerance, ends there.
 MINI_TEST("BRep BOP", "Cut Ending Within A Vertex Along The Slow Parameter") {
-    const std::array<double, 2> gap{1e-4, 0.1};
+    const std::array<std::array<double, 2>, 2> gap{{{1e-4, 0.1}, {1e-4, 0.1}}};
     bop::Region region;
     region.add_loop({Point(0, 0, 0), Point(1, 0, 0), Point(1, 1000, 0), Point(0, 1000, 0)});
     std::vector<bop::EdgeUse> uses{
@@ -6570,7 +6570,7 @@ static bop::Span round_end(double x, double radius, const std::array<double, 2>&
 /// Angle2D: of two arcs tangent at a vertex the one that bends more turns more.
 MINI_TEST("BRep BOP", "Circle Touching Both Ends Of A Slot") {
     const double half = Tolerance::HALF_PI;
-    const std::array<double, 2> gap{2e-7, 2e-7};
+    const std::array<std::array<double, 2>, 2> gap{{{2e-7, 2e-7}, {2e-7, 2e-7}}};
     bop::Region region;
     region.add_loop({Point(-9, -9, 0), Point(9, -9, 0), Point(9, 9, 0), Point(-9, 9, 0)});
     std::vector<bop::EdgeUse> uses{
@@ -10164,6 +10164,53 @@ MINI_TEST("BRep BOP", "Cylinder Against Itself Moved By A Hair") {
                 by,
                 pose,
                 0.99 * swept
+            ));
+        }
+    }
+}
+
+/// A cone whose seam line lies a little beside the surface, as one read from a file may.
+BRep cone_with_seam_aside(double aside) {
+
+    BRep cone = BRep::create_cone(1.25, 1.5);
+
+    for (const BRepEdge& e : cone.m_edges) {
+        if (e.degenerated || e.curve_3d_index < 0)
+            continue;
+
+        Curve& seam = cone.m_curves_3d[e.curve_3d_index];
+
+        if (seam.kind() == Curve::Kind::Line)
+            seam = seam.transformed(Xform::translation(0, aside, 0));
+    }
+
+    return cone;
+}
+
+/// A cut that passes the apex of a cone within the move is joined to the seam it ends beside.
+MINI_TEST("BRep BOP", "Cone With Its Seam Aside Moved By A Hair") {
+    const BRep cone = cone_with_seam_aside(4e-9);
+
+    for (const Xform& pose : tumbled_poses()) {
+        for (const Vector& by : hair_moves(1e-5)) {
+            const BRep a = cone.transformed(pose);
+            const BRep b = cone.transformed(Xform::translation(by[0], by[1], by[2]))
+                .transformed(pose);
+            bop::Report report;
+            bop::apply(
+                a,
+                b,
+                bop::Operation::Union,
+                1e-7,
+                &report
+            );
+
+            MINI_CHECK(report.failure.empty() && report.log.empty());
+            MINI_CHECK(adds_up(
+                cone,
+                by,
+                pose,
+                0.5 * 1.25 * 1.5 * std::hypot(by[0], by[1])
             ));
         }
     }
