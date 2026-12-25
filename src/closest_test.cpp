@@ -10,7 +10,10 @@
 #include "polyline.h"
 #include "primitives.h"
 #include "tolerance.h"
+#include "xform.h"
+#include <array>
 #include <cmath>
+#include <limits>
 #include <tuple>
 
 using namespace laika_cpp::mini_test;
@@ -774,6 +777,66 @@ MINI_TEST("Closest", "Scaled Surface And Curve Curve") {
     MINI_CHECK(dcc > 0.4e-3 && dcc < 0.5e-3);
     MINI_CHECK(std::abs(dcc - 1e-3 * rdcc) < 1e-13);
     MINI_CHECK(std::abs(u0 - ru0) < 1e-8 && std::abs(u1 - ru1) < 1e-8);
+}
+
+
+MINI_TEST("Closest", "Surface Seeds Skip Patches The Distance Runs Through") {
+    std::vector<Point> points;
+
+    for (int i = 0; i < 43; ++i)
+        for (int j = 0; j < 43; ++j)
+            points.push_back({0.5 * i, 0.5 * j, 0.4 * std::sin(0.7 * i) * std::cos(0.5 * j)});
+
+    const std::array<Xform, 3> poses = {
+        Xform::identity(),
+        Xform::rotation_y(30, true) * Xform::translation(7, -3, 2),
+        Xform::rotation_z(-20, true) * Xform::rotation_x(45, true) * Xform::translation(-50, 9, 1)
+    };
+
+    for (const Xform& pose : poses) {
+        const NurbsSurface surface = NurbsSurface::create(
+            false,
+            false,
+            3,
+            3,
+            43,
+            43,
+            points
+        ).transformed(pose);
+        const std::pair<double, double> span_u = surface.domain(0);
+        const std::pair<double, double> span_v = surface.domain(1);
+        const std::size_t before = Closest::seed_samples();
+
+        for (int k = 0; k < 25; ++k) {
+            const double u = std::lerp(span_u.first, span_u.second, 0.03 + 0.038 * k);
+            const double v = std::lerp(span_v.first, span_v.second, 0.97 - 0.031 * k);
+            const double lift = 0.01 * (k % 3) + 1e-5;
+            const Point p = surface.point_at(u, v) + surface.normal_at(u, v).normalized() * lift;
+            const std::tuple<double, double, double> foot = Closest::surface_point(surface, p);
+            double least = std::numeric_limits<double>::infinity();
+
+            for (int i = 0; i <= 160; ++i)
+                for (int j = 0; j <= 160; ++j)
+                    least = std::min(
+                        least,
+                        surface.point_at(
+                            std::lerp(span_u.first, span_u.second, i / 160.0),
+                            std::lerp(span_v.first, span_v.second, j / 160.0)
+                        ).distance(p)
+                    );
+
+            MINI_CHECK(std::get<2>(foot) <= lift + 1e-9);
+            MINI_CHECK(std::get<2>(foot) <= least + 1e-9);
+            MINI_CHECK(
+                std::abs(
+                    surface.point_at(std::get<0>(foot), std::get<1>(foot)).distance(p) -
+                    std::get<2>(foot)
+                ) <= 1e-12
+            );
+        }
+
+        MINI_CHECK(Closest::seed_samples() - before < 25 * 41 * 41 / 4);
+    }
 }
 
 }

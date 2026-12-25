@@ -47,6 +47,9 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Surfaces
     // ═══════════════════════════════════════════════════════════════════════════
+    /// Number of grid samples the surface seed searches of this thread have measured.
+    static std::size_t& seed_samples();
+
     /// Parameters and distance of the closest surface point within a uv window (0 means the domain end).
     static std::tuple<double, double, double> surface_point(
         const NurbsSurface& surface,

@@ -21,6 +21,13 @@ const int STACK_SIZE = 64;
 // ═══════════════════════════════════════════════════════════════════════════
 // Seed grids
 // ═══════════════════════════════════════════════════════════════════════════
+/// A patch of a surface grid with the boxes of the middles and steps of its neighbouring samples.
+struct SeedBlock {
+    std::array<int, 4> range{}; // First and last sample along u, then along v.
+    std::array<std::array<xyz, 2>, 2> middle{}; // Box of the middles of the pairs along u, then v.
+    std::array<std::array<xyz, 2>, 2> step{}; // Box of the steps of the pairs along u, then v.
+};
+
 /// The sampled points of a curve or surface window, kept for the next query on the same geometry.
 struct SeedGrid {
     std::uint64_t hash = 0; // Hash of the layout, knots and control points.
@@ -29,6 +36,7 @@ struct SeedGrid {
     std::vector<double> knots1; // Knots in the second direction, empty for a curve.
     std::vector<double> cv; // Control point values.
     std::vector<xyz> points; // Sampled points.
+    std::vector<SeedBlock> blocks; // Patches of a surface grid, empty until a query asks for them.
 };
 
 /// Hash with one more value mixed in; both zeros count as one.
@@ -38,7 +46,7 @@ static std::uint64_t hash_value(std::uint64_t hash, double value) {
 
 /// The kept grid of this geometry, filled when none of the slots holds it.
 template <size_t Slots, class Fill>
-static const std::vector<xyz>& seed_grid(
+static SeedGrid& seed_grid(
     const std::array<double, 12>& layout,
     const std::vector<double>& knots0,
     const std::vector<double>& knots1,
@@ -65,16 +73,16 @@ static const std::vector<xyz>& seed_grid(
     thread_local std::array<SeedGrid, Slots> kept;
     thread_local size_t next = 0;
 
-    for (const SeedGrid& grid : kept)
+    for (SeedGrid& grid : kept)
         if (grid.hash == hash && grid.layout == layout && grid.cv == cv && grid.knots0 == knots0 &&
             grid.knots1 == knots1)
-            return grid.points;
+            return grid;
 
     SeedGrid& grid = kept[next++ % kept.size()];
-    grid = {hash, layout, knots0, knots1, cv, {}};
+    grid = {hash, layout, knots0, knots1, cv, {}, {}};
     fill(grid.points);
 
-    return grid.points;
+    return grid;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -112,7 +120,7 @@ static double curve_seed(
             for (int i = 0; i <= num_samples; i++)
                 grid.push_back(curve.point(i == num_samples ? t1 : t0 + i * dt));
         }
-    );
+    ).points;
     double best_t = t0;
     double best_dist = points[0].distance(test_point);
 
@@ -284,6 +292,242 @@ static bool low_nearer(const std::array<double, 3>& a, const std::array<double, 
     return a[0] < b[0];
 }
 
+/// Widen the boxes of the middles and the steps by the pair of neighbouring samples a and b.
+static void add_pair(
+    const xyz& a,
+    const xyz& b,
+    std::array<xyz, 2>& middle,
+    std::array<xyz, 2>& step
+) {
+
+    for (int d = 0; d < 3; d++) {
+        const double half = 0.5 * (a[d] + b[d]);
+        const double move = b[d] - a[d];
+        middle[0][d] = std::min(middle[0][d], half);
+        middle[1][d] = std::max(middle[1][d], half);
+        step[0][d] = std::min(step[0][d], move);
+        step[1][d] = std::max(step[1][d], move);
+    }
+}
+
+/// The patch of a grid over a range of samples, with every pair that has a sample in it.
+static SeedBlock seed_block(
+    const std::vector<xyz>& points,
+    int u_samples,
+    int v_samples,
+    const std::array<int, 4>& range
+) {
+
+    const double far = std::numeric_limits<double>::infinity();
+    SeedBlock block;
+    block.range = range;
+
+    for (int direction = 0; direction < 2; direction++) {
+        block.middle[direction] = {xyz{far, far, far}, xyz{-far, -far, -far}};
+        block.step[direction] = block.middle[direction];
+    }
+
+    for (int i = std::max(range[0] - 1, 0); i <= range[1]; i++)
+        for (int j = std::max(range[2] - 1, 0); j <= range[3]; j++) {
+            const xyz& here = points[i * (v_samples + 1) + j];
+
+            if (i < u_samples && j >= range[2])
+                add_pair(
+                    here,
+                    points[(i + 1) * (v_samples + 1) + j],
+                    block.middle[0],
+                    block.step[0]
+                );
+
+            if (j < v_samples && i >= range[0])
+                add_pair(here, points[i * (v_samples + 1) + j + 1], block.middle[1], block.step[1]);
+        }
+
+    return block;
+}
+
+/// The patches of a grid, four samples wide.
+static std::vector<SeedBlock> seed_blocks(
+    const std::vector<xyz>& points,
+    int u_samples,
+    int v_samples
+) {
+
+    std::vector<SeedBlock> blocks;
+
+    for (int i = 0; i <= u_samples; i += 4)
+        for (int j = 0; j <= v_samples; j += 4)
+            blocks.push_back(seed_block(
+                points,
+                u_samples,
+                v_samples,
+                {i, std::min(i + 3, u_samples), j, std::min(j + 3, v_samples)}
+            ));
+
+    return blocks;
+}
+
+/// How the distance from a point changes along one direction over a whole patch: 1 where it surely
+/// grows from each sample to the next, -1 where it surely falls, 0 where neither is sure.
+static int block_trend(const SeedBlock& block, int direction, const Point& p) {
+
+    double least = 0.0;
+    double most = 0.0;
+    double scale = 0.0;
+    double reach = 0.0;
+
+    for (int d = 0; d < 3; d++) {
+        const double m0 = block.middle[direction][0][d] - p[d];
+        const double m1 = block.middle[direction][1][d] - p[d];
+        const double e0 = block.step[direction][0][d];
+        const double e1 = block.step[direction][1][d];
+        const double far = std::max(std::abs(m0), std::abs(m1));
+        const double wide = std::max(std::abs(e0), std::abs(e1));
+        least += std::min({m0 * e0, m0 * e1, m1 * e0, m1 * e1});
+        most += std::max({m0 * e0, m0 * e1, m1 * e0, m1 * e1});
+        scale += far * wide;
+        reach += (far + 0.5 * wide) * (far + 0.5 * wide);
+    }
+
+    const double margin = 1e-12 * (scale + reach) + 1e-22;
+
+    if (least > margin)
+        return 1;
+
+    if (most < -margin)
+        return -1;
+
+    return 0;
+}
+
+/// Whether every sample of a patch surely has a nearer neighbour, so that none is a low.
+static bool block_without_low(
+    const SeedBlock& block,
+    int u_samples,
+    int v_samples,
+    const Point& p
+) {
+
+    const std::array<int, 2> last = {u_samples, v_samples};
+
+    for (int direction = 0; direction < 2; direction++) {
+        const int trend = block_trend(block, direction, p);
+
+        if (trend > 0 && block.range[2 * direction] > 0)
+            return true;
+
+        if (trend < 0 && block.range[2 * direction + 1] < last[direction])
+            return true;
+    }
+
+    return false;
+}
+
+/// The samples of a grid no farther from a point than their neighbours, in the order of the grid;
+/// dist holds the distances of the samples looked at and is negative at the others.
+static std::vector<int> block_lows(
+    const SeedGrid& grid,
+    int u_samples,
+    int v_samples,
+    const Point& p,
+    std::vector<double>& dist
+) {
+
+    std::vector<int> lows;
+
+    for (const SeedBlock& block : grid.blocks) {
+        if (block_without_low(
+            block,
+            u_samples,
+            v_samples,
+            p
+        ))
+            continue;
+
+        const std::array<int, 4>& r = block.range;
+
+        for (int i = std::max(r[0] - 1, 0); i <= std::min(r[1] + 1, u_samples); i++)
+            for (int j = std::max(r[2] - 1, 0); j <= std::min(r[3] + 1, v_samples); j++) {
+                const int k = i * (v_samples + 1) + j;
+
+                if (dist[k] >= 0.0)
+                    continue;
+
+                dist[k] = grid.points[k].distance(p);
+                ++Closest::seed_samples();
+            }
+
+        for (int i = r[0]; i <= r[1]; i++)
+            for (int j = r[2]; j <= r[3]; j++)
+                if (grid_low(
+                    dist,
+                    u_samples,
+                    v_samples,
+                    i,
+                    j
+                ))
+                    lows.push_back(i * (v_samples + 1) + j);
+    }
+
+    std::sort(lows.begin(), lows.end());
+
+    return lows;
+}
+
+/// Every sample of a grid no farther from a point than its neighbours, in the order of the grid.
+static std::vector<int> grid_lows(
+    const std::vector<xyz>& points,
+    int u_samples,
+    int v_samples,
+    const Point& p,
+    std::vector<double>& dist
+) {
+
+    std::vector<int> lows;
+
+    for (size_t k = 0; k < dist.size(); k++)
+        dist[k] = points[k].distance(p);
+
+    Closest::seed_samples() += dist.size();
+
+    for (int i = 0; i <= u_samples; i++)
+        for (int j = 0; j <= v_samples; j++)
+            if (grid_low(
+                dist,
+                u_samples,
+                v_samples,
+                i,
+                j
+            ))
+                lows.push_back(i * (v_samples + 1) + j);
+
+    return lows;
+}
+
+/// The layout of a surface and a window of its domain, as the key of its kept grid.
+static std::array<double, 12> window_key(
+    const NurbsSurface& surface,
+    double u0,
+    double u1,
+    double v0,
+    double v1
+) {
+    return {
+        double(surface.m_dim),
+        double(surface.m_is_rat),
+        double(surface.m_order[0]),
+        double(surface.m_order[1]),
+        double(surface.m_cv_count[0]),
+        double(surface.m_cv_count[1]),
+        double(surface.m_cv_stride[0]),
+        double(surface.m_cv_stride[1]),
+        u0,
+        u1,
+        v0,
+        v1
+    };
+}
+
 /// Parameters of the three nearest lows of a grid with at least one sample per span.
 static std::vector<std::pair<double, double>> surface_seeds(
     const NurbsSurface& surface,
@@ -309,61 +553,68 @@ static std::vector<std::pair<double, double>> surface_seeds(
     const int v_samples = std::max(3, (int)std::ceil(full_v * std::min(1.0, v_frac)));
     const double du_param = (u1 - u0) / u_samples;
     const double dv_param = (v1 - v0) / v_samples;
-    std::vector<double> dist((u_samples + 1) * (v_samples + 1));
+    std::vector<double> dist((u_samples + 1) * (v_samples + 1), -1.0);
     const auto fill = [&](std::vector<xyz>& grid) {
         for (int i = 0; i <= u_samples; i++)
             for (int j = 0; j <= v_samples; j++)
                 grid.push_back(surface.point(u0 + i * du_param, v0 + j * dv_param));
     };
     std::vector<xyz> own;
-    const std::vector<xyz>* points = &own;
-    const std::array<double, 12> key{
-        double(surface.m_dim),
-        double(surface.m_is_rat),
-        double(surface.m_order[0]),
-        double(surface.m_order[1]),
-        double(surface.m_cv_count[0]),
-        double(surface.m_cv_count[1]),
-        double(surface.m_cv_stride[0]),
-        double(surface.m_cv_stride[1]),
+    const std::array<double, 12> key = window_key(
+        surface,
         u0,
         u1,
         v0,
         v1
-    };
+    );
+    std::vector<int> found;
 
-    if (u0 == domain_u0 && u1 == domain_u1 && v0 == domain_v0 && v1 == domain_v1)
-        points = &seed_grid<64>(
+    if (u0 == domain_u0 && u1 == domain_u1 && v0 == domain_v0 && v1 == domain_v1) {
+        SeedGrid& grid = seed_grid<64>(
             key,
             surface.m_nurbsknot[0],
             surface.m_nurbsknot[1],
             surface.m_cv,
             fill
         );
-    else
-        fill(own);
 
-    for (size_t k = 0; k < dist.size(); k++)
-        dist[k] = (*points)[k].distance(test_point);
+        if (grid.blocks.empty() && dist.size() >= 256)
+            grid.blocks = seed_blocks(grid.points, u_samples, v_samples);
+
+        if (grid.blocks.empty())
+            found = grid_lows(
+                grid.points,
+                u_samples,
+                v_samples,
+                test_point,
+                dist
+            );
+        else
+            found = block_lows(
+                grid,
+                u_samples,
+                v_samples,
+                test_point,
+                dist
+            );
+    } else {
+        fill(own);
+        found = grid_lows(
+            own,
+            u_samples,
+            v_samples,
+            test_point,
+            dist
+        );
+    }
 
     std::vector<std::array<double, 3>> lows;
 
-    for (int i = 0; i <= u_samples; i++)
-        for (int j = 0; j <= v_samples; j++) {
-            const bool low = grid_low(
-                dist,
-                u_samples,
-                v_samples,
-                i,
-                j
-            );
-
-            if (!low)
-                continue;
-
-            const double distance = dist[i * (v_samples + 1) + j];
-            lows.push_back({distance, u0 + i * du_param, v0 + j * dv_param});
-        }
+    for (int k : found) {
+        const int i = k / (v_samples + 1);
+        const int j = k % (v_samples + 1);
+        lows.push_back({dist[k], u0 + i * du_param, v0 + j * dv_param});
+    }
 
     std::stable_sort(lows.begin(), lows.end(), low_nearer);
     std::vector<std::pair<double, double>> seeds;
@@ -1644,6 +1895,13 @@ std::tuple<Point, double, double> Closest::polyline_point(
 // ═══════════════════════════════════════════════════════════════════════════
 // Surfaces
 // ═══════════════════════════════════════════════════════════════════════════
+std::size_t& Closest::seed_samples() {
+
+    thread_local std::size_t count = 0;
+
+    return count;
+}
+
 std::tuple<double, double, double> Closest::surface_point(
     const NurbsSurface& surface,
     const Point& test_point,
