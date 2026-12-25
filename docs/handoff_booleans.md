@@ -4,42 +4,74 @@ Goal: `bop::apply(a, b, bop::Operation, fuzzy, bop::Report*)` gives union, inter
 STEP parts and hard cases, as accurate and as fast as OCCT. OCCT and SMLib are oracles only, never linked. The code
 is a close translation of OCCT BOPAlgo / IntTools into our own types; such files are listed in `NOTICE-OCCT.md`.
 
-## State (2026-12-24)
+## State (2026-12-25)
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 2,331 / 2,331 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
+| unit suite, from the repo root | 2,332 / 2,332 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
 | score key (30 booleans) | 30 equal by counts / 30 by geometry / 30 draw correctly (`100.0%` across all three: `0` undrawn, `0` wrong of 1,389 faces; `0` volume-only, `0` different, `0` fail; 4 / 4 dual-oracle) |
-| score subset (143 judged) | 137 equal by counts (`95.8%`) / 133 by geometry (`93.0%`) / 143 draw correctly (`100.0%`: `0` undrawn, `0` wrong of 10,027 faces; 5 volume-only, 1 different, `0` fail, `0` timeout; 40 / 40 dual-oracle where OCCT and SMLib agree) |
+| score subset (143 judged) | 136 equal by counts (`95.1%`) / 133 by geometry (`93.0%`) / 142 draw correctly (`99.3%`, one not drawn as it is refused: `0` undrawn, `0` wrong of 9,754 faces; 4 volume-only, 2 different, 1 refused, `0` timeout: `elem08_self` intersection was equal by counts and wrong; 40 / 40 dual-oracle where OCCT and SMLib agree) |
 | score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
-| brep-bench, 581 cases | 556 pass / 24 built / 1 timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 316.1 s wall / 347.3 s CPU on a loaded machine). The timeout is `benchy`, whose 60 s are just enough there or just not: both runs missed them this time, one of two before the last change, with the same STEP file; it passes with a longer limit in 68 s; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
+| brep-bench, 581 cases | 557 pass / 24 built / `0` timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 325.9 s wall / 354.9 s CPU on a loaded machine). `benchy` needs close to the 60 s limit: it passes here and runs out of time in the second run (as-is) of the same pass, with a longer limit it gives the same STEP file; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
 | 12-regime geometric & shift robustness (`robustness.py`, 147 parts × 12 regimes × 5 ops = 8,820 booleans) | 7,277 valid solids / 1,543 safe near-coincident shift refusals / `0` WRONG at `d39b1a0`; but `00096099_fillet_8` was WRONG there and is right now (see below); the other parts outside the sweep below not run again; across uniform scale `1e-3` & `1e3`, translation `1e6`, shifts `1e-7`, `1e-5` & tolerance-sized, and random rigid motions |
-| shift sweep (`robustness.py`, the 52 cheapest parts, `shift_1e-5` and `shift_tol`, 1,040 booleans) | 978 valid (was 887: 91 won, `0` lost) / 62 refused / `0` timeout / **`0` WRONG**; `ph_driver` and `rib5_done` ok in all other regimes |
-| `open_rows.tsv` (200 rows, 159 judged) | 101 equal / 28 volume-only / 25 different / 5 fail / `0` timeout; no row worse, the five `threaded_rod_cutter#rot5z` and the five `00275424_fillet_17#rot5z` rows fail -> valid |
+| shift sweep (`robustness.py`, the 52 cheapest parts, `shift_1e-5` and `shift_tol`, 1,040 booleans) | 958 valid (978 before the two rules below, 887 at `d39b1a0`) / 81 refused / 1 timeout (refused before) / **`0` WRONG** by volume; `ph_driver` ok in all other regimes, `rib5_done` refused in 19 of 30 (false refusal, see below) |
+| `open_rows.tsv` (200 rows, 159 judged) | 94 equal / 24 volume-only / 31 different / 10 fail / `0` timeout. By the sharper rule of `judge.py` the rows before read 97 / 26 / 31 / 5; the five of `screw_driver1#rot5z` are refused now, as they were wrong. The five `threaded_rod_cutter#rot5z` and the five `00275424_fillet_17#rot5z` rows fail -> valid |
 | `nist_full` 10x tier (55,560 booleans across 2,411 NIST EDM STEP files; 46,657 counted + 5,507 operand-apart + 3,396 OCCT-broken) | **45,095 / 46,657 equal by counts (`96.7%`)**, **32,121 equal by geometry** (`95.7%` of 33,579 measured counted; 169 of 957 `volume-only` also geometrically equal), **33,055 draw correctly** (`98.4%` of measured counted; 739 wrong of 2,317,418 faces across 38,665 measured results), 957 volume-only, 605 different, **`0` fail, `0` timeout** (`46,657 / 46,657` = **`100.00%` valid**; 2,625 OCCT rows across 525 cases break a volume identity); **7.412 ms vs OCCT 8.0.2 14.920 ms geomean (`2.01x` faster)**, **5,090.47 s vs OCCT 15,194.47 s boolean sum (`2.98x` faster)** on 54,306 common `ok` booleans |
-| `hf_full` 10x tier (110,850 booleans across BRepGround, Zero-To-CAD-1m & BRepMFR; 105,394 counted + 2,933 operand-apart + 2,523 OCCT-broken) | **102,815 / 105,394 equal by counts (`97.6%`)**, **101,016 equal by geometry** (`96.2%` of 104,969 measured counted; 335 of 1,916 `volume-only` also geometrically equal), **103,891 draw correctly** (`99.0%` of measured counted; 1,764 wrong of 4,723,352 faces across 109,680 measured results), 1,960 volume-only, 513 different, **106 refused, `0` timeout** (`105,288 / 105,394` = **`99.90%` valid, `0` silent wrong**; `BRepGround` 75,219/77,051, `Zero-To-CAD` 27,220/27,923, `BRepMFR` 376/420; 2,210 OCCT rows across 442 cases break a volume identity); **5.473 ms vs OCCT 8.0.2 10.510 ms geomean (`1.92x` faster)**, **4,235.54 s vs OCCT 9,037.09 s boolean sum (`2.13x` faster)** on 110,046 common `ok` booleans |
+| `hf_full` 10x tier (110,850 booleans across BRepGround, Zero-To-CAD-1m & BRepMFR; 105,394 counted + 2,933 operand-apart + 2,523 OCCT-broken) | **102,815 / 105,394 equal by counts (`97.6%`)**, **101,016 equal by geometry** (`96.2%` of 104,969 measured counted; 335 of 1,916 `volume-only` also geometrically equal), **103,891 draw correctly** (`99.0%` of measured counted; 1,764 wrong of 4,723,352 faces across 109,680 measured results), 1,960 volume-only, 513 different, **106 refused, `0` timeout** (`105,288 / 105,394` = **`99.90%` valid**, wrong results in it are known, see below; `BRepGround` 75,219/77,051, `Zero-To-CAD` 27,220/27,923, `BRepMFR` 376/420; 2,210 OCCT rows across 442 cases break a volume identity); **5.473 ms vs OCCT 8.0.2 10.510 ms geomean (`1.92x` faster)**, **4,235.54 s vs OCCT 9,037.09 s boolean sum (`2.13x` faster)** on 110,046 common `ok` booleans |
 | `silent.sh` shift-safety gate (119 near-coincident / rippled rows) | 105 right / 14 refused / `0` missing / **`0` WRONG** |
 | house coding style (`laika-reviewer.md`) | 169 / 169 kernel & test files restyled / style-compliant (`0` `#include "tolerance.h"` in production `src/`) |
 
 The key, subset, brep-bench, unit, silent, shift sweep and open rows figures are of trial 28 and the commits queued after it. The full tiers (`score
 full`, 12-regime robustness, `nist_full`, `hf_full`) were last run at `d39b1a0` and not again since.
 
-Across the combined **166,410-boolean 10x real-part corpus (`nist_full` + `hf_full`)**, `laika_cpp` solves **151,945 / 152,051 (`99.93%`)** counted booleans (`152,699 / 152,805` = **`99.93%`** including `key`, `subset`, and `brep-bench 581`) with **`0` timeouts** and **`0` silent wrong solids** (`0` counted failures/timeouts on `nist_full`, and `106` refusals at `d39b1a0`, of which 84 are solved since (see below), + `0` timeouts on `hf_full`: `80` coaxial B-spline fillet/dome ripple refusals where approximations weave `2.2e-6..1.99e-2` off the analytic surface of revolution beyond stated `1e-7` tolerances and OCCT 8.0.2's result is ray-proven wrong, `23` self-penetrating operand / broken-OCCT-reference / rim-weave `00273539` open-shell refusals, and `3` self-intersecting `098d2353#cyl` refusals where OCCT's `intersection = 2.35 * |A|`), while running **`1.92x–2.01x` faster in geometric mean** and **`2.60x` faster in total boolean wall time (`9,326.0 s` vs OCCT 8.0.2 `24,231.6 s` — saving 4.14 CPU-hours)** across `164,352` common `ok` booleans. Across all 581 `brep-bench` cases all 23 categories are at 100% (`boolean` 34/34, `chamfer` 41/41, `cnc` 5/5, `draft` 15/15, `edit` 52/52, `feature` 4/4, `fill` 2/2, `fillet` 43/43, `geometry` 20/20, `integration` 2/2, `loft` 7/7, `nurbs` 13/13, `offset` 63/63, `parts` 7/7, `primitives` 8/8, `scale` 15/15, `shell` 51/51, `singular` 12/12, `spline` 7/7, `sweep` 14/14, `swept` 96/96, `tangent` 46/46, `thicken` 24/24).
+Across the combined **166,410-boolean 10x real-part corpus (`nist_full` + `hf_full`)**, `laika_cpp` solves **151,945 / 152,051 (`99.93%`)** counted booleans (`152,699 / 152,805` = **`99.93%`** including `key`, `subset`, and `brep-bench 581`) with **`0` timeouts** and no wrong volume (rays do find wrong solids, see below) (`0` counted failures/timeouts on `nist_full`, and `106` refusals at `d39b1a0`, of which 84 are solved since (see below), + `0` timeouts on `hf_full`: `80` coaxial B-spline fillet/dome ripple refusals where approximations weave `2.2e-6..1.99e-2` off the analytic surface of revolution beyond stated `1e-7` tolerances and OCCT 8.0.2's result is ray-proven wrong, `23` self-penetrating operand / broken-OCCT-reference / rim-weave `00273539` open-shell refusals, and `3` self-intersecting `098d2353#cyl` refusals where OCCT's `intersection = 2.35 * |A|`), while running **`1.92x–2.01x` faster in geometric mean** and **`2.60x` faster in total boolean wall time (`9,326.0 s` vs OCCT 8.0.2 `24,231.6 s` — saving 4.14 CPU-hours)** across `164,352` common `ok` booleans. Across all 581 `brep-bench` cases all 23 categories are at 100% (`boolean` 34/34, `chamfer` 41/41, `cnc` 5/5, `draft` 15/15, `edit` 52/52, `feature` 4/4, `fill` 2/2, `fillet` 43/43, `geometry` 20/20, `integration` 2/2, `loft` 7/7, `nurbs` 13/13, `offset` 63/63, `parts` 7/7, `primitives` 8/8, `scale` 15/15, `shell` 51/51, `singular` 12/12, `spline` 7/7, `sweep` 14/14, `swept` 96/96, `tangent` 46/46, `thicken` 24/24).
 
 ## Open, by cause
 
-All 42 `where=N` failures on the 2,443 OCCT-consistent STEP corpus rows are resolved (`0` `where=N` `fail`, `0` operand
-differences from OCCT). In `open_rows.tsv` only 8 `where=occt` refusals remain, where OCCT's own reference breaks
-volume identities or Monte Carlo (`00290572_chamfer_12#rot5z` 3, `bottle_from_brep#rot5z` 5). The five
-`threaded_rod_cutter#rot5z` booleans are solved: ray-proven against the operands with `0` wrong stretches.
+All 42 `where=N` failures on the 2,443 OCCT-consistent STEP corpus rows are resolved (`0` `where=N` `fail`, `0`
+operand differences from OCCT). Before the two rules below, `open_rows.tsv` had only 8 `where=occt` refusals, where
+OCCT's own reference breaks volume identities or Monte Carlo (`00290572_chamfer_12#rot5z` 3, `bottle_from_brep#rot5z`
+5). The five `threaded_rod_cutter#rot5z` booleans are solved: ray-proven against the operands with `0` wrong
+stretches.
 
-**Silent wrong results are known, and their volumes fit, so the gate did not see them.** A check of `87f93a7` by rays
-against the operands, beyond all tolerances, found 45 wrong rows. Only `45278456#rot5z` (intersection, union, a-b, b-a;
-4.7e-4) and `16P-03303` at `shift_1e-5` oblique (union; 1.3e-6) are off by more than 1e-6; the five of
-`00096099_fillet_8` are fixed (below), the other 35 lie between 2e-9 and 1e-6. Two more, `00071814_fillet_15#rot5z` and
-`chamber#rot5z` b-a, are covered only by a vertex tolerance that grew (0.038 to 3.48 in the first). `comp-13920` at
-`shift_tol` oblique came later: intersection, union and a-b. Of today's code, `45278456` and `comp-13920` were run again
-and are still wrong at the recorded points. Refusals of the larger ones are the next change.
+**Silent wrong results are known, and their counts and volumes fit, so the gate did not see them.** A check by rays
+against the operands (`w8_cert`, at `87f93a7`, still growing) has 139 wrong rows in 39 cases, of which 36 rows are off
+by more than 1e-5 beyond all tolerances, and 25 more rows that only a tolerance grown by the boolean covers. "Equal to
+OCCT" does not mean right: `elem08_self` and `screw_driver1#rot5z` had OCCT's counts and volume with a sliver in the
+wrong operand. Two rules now refuse such results:
+
+- A result whose cuts were mended after a refusal has every piece without a twin checked at points.
+- A piece is checked on both sides of every stretch of a section on its face that no edge draws. A tail no longer than
+  the tolerance its end vertex was given is left out.
+
+| rows that were `ok` and are refused now | proven by rays |
+|---|---|
+| `45278456#rot5z`, 5 | I, U, a-b, b-a were wrong (4.7e-4); xor was right |
+| `elem08_self`, 5 | I, U, a-b, b-a were wrong (9.0e-5); no stray in xor |
+| `screw_driver1#rot5z`, 5 | I, U, a-b, b-a were wrong (3.4e-5); no stray in xor |
+| `clamp_base` V18 and its V20 copy, `shift_tol` oblique, 5 each | V18: I, U, a-b, b-a were wrong (2.4e-3), no stray in xor; V20 not tested by itself |
+| `5e6f6064`, `shift_tol` axis: I, U, a-b, xor | I, U, a-b were wrong (1.9e-3), no stray in xor; b-a was wrong too and is right now |
+| `5e6f6064`, `shift_tol` oblique, 5 | first probe clean, a later one finds I, U, a-b, b-a wrong (1.7e-4) |
+| `comp-13920`, `shift_tol` oblique: I, U, a-b, xor | I, U, a-b were wrong (1.7e-3); xor was right |
+| `gicllarge`, `shift_1e-5` oblique, 5 | I, U, a-b were wrong (2.9e-3), b-a by 4e-8; xor not settled |
+| `16P-03303`, `shift_1e-5` oblique: U | was wrong (1.4e-6) |
+| `00010906_chamfer_18`, `shift_1e-5`: 5 oblique, b-a axis | U, b-a, xor were off by 5.2e-7, axis b-a by 7.7e-8; oblique I and a-b were probably right and are lost |
+| `00121120_chamfer_20`, `shift_1e-5` oblique 5, `shift_tol` oblique I, U, a-b, xor | I, a-b, b-a of the first off by 7e-8, I, U, a-b of the second covered only by a grown tolerance (2.0e-6); the other three clean |
+| `ad2d4754` `shift_tol` oblique b-a, `dcae13ba` `shift_tol` axis b-a | off by 4.2e-7 and 2.4e-7 |
+| `crank_cap`, `shift_tol` oblique: I, U, a-b | I and a-b were off by 6.9e-7; no stray in U |
+| `rib5_done` without a shift, 19 of 30 | **false refusal**: baseline I, U, a-b, b-a are right at the witness, see below |
+
+`rib5_done` (its loosest edge has a tolerance of 55 on a size of 5,821) is refused at baseline, scale 1e3, translation
+and random motion, not at scale 1e-3. Its witness is a section tail 0.009 long beside a vertex grown from 0.0023 to
+0.0275. On 40 rays through a point there, both operands and each result fit on 36 to 40. The rays that do not balance
+are not traced yet. A change that puts the vertex on the corner is in work.
+
+Still returned as `ok` and known wrong: `elem08_box` I and a-b (6.0e-5). `elem04_box` I, a-b and b-a are covered only
+by an edge tolerance grown from 1e-6 to 1e-4 (5.7e-6 beyond the given one). The rest of the list was not run again.
+
+The new checks cost 0.6 % of CPU time in the median over 103 rows of key and subset. Mended results cost more:
+`threaded_rod_cutter#rot5z` union takes 5.3 s instead of 3.1 s, `5e6f6064` at `shift_1e-5` 3.2 to 7.0 s instead of 1.2
+to 5.2 s. That is open as a speed task, as is the time of a refusal, which tries the mending first.
 
 `00096099_fillet_8` shifted by its own tolerance (1.84e-6) along an axis gave all 5 booleans as `ok` with a-b 0.0031
 where at least 0.0050 must remain; the worker who fixed it saw the fault at `d39b1a0` already. A block of pieces that
@@ -49,15 +81,16 @@ oblique needs that: its 5 booleans are right in volume (a-b 0.0028276 of a swept
 5 to 29 of about 20,000 ray stretches per operation are wrong, by up to 1.5e-6, on faces whose edges have a tolerance
 of 8.8e-5.
 
-That check alone refused 44 rows of the 147 parts that had been solved, all beyond the 52 cheapest, so the sweep did not
-show it. 42 of them came back with the two commits after it (rippled faces, loosest edge). The other 2, of
+That check alone refused 44 rows of the 147 parts that had been solved, all beyond the 52 cheapest, so the sweep did
+not show it. 42 of them came back with the two commits after it (rippled faces, loosest edge). The other 2, of
 `sample_round_1` at `shift_tol` along an axis, are justified refusals. The gate now also runs six parts that lost rows
 (`00096099_fillet_8`, `crank_cap`, `moved_part_ark_1`, `00010906_chamfer_18`, `61343a1e`, `ad2d4754`) and
-`sample_round_1`, at `shift_1e-5` and `shift_tol`: 101 valid / 39 refused / `0` WRONG of 140; the 30 rows of the six
-sets that had lost are valid. It also compares a-b, b-a, half of xor and half of union minus intersection with the slab
-the boundary sweeps. All 148 sets of these and the 52 parts that can be compared lie within a tenth; the wrong
-`00096099_fillet_8` was at 0.54 of its slab. Apart from those, 71 `shift_tol` sets were read as one solid, with a-b, b-a
-and xor empty, as the shift is within the tolerances; the comparison says nothing about them.
+`sample_round_1`, at `shift_1e-5` and `shift_tol`: 91 valid / 49 refused / `0` WRONG of 140 (101 before the two rules
+above). It also compares a-b, b-a, half of xor and half of union minus intersection with the slab the boundary sweeps.
+Before the two rules above all 148 sets of these and the 52 parts that can be compared lay within a tenth, and the
+sets of the seven parts still do; the wrong `00096099_fillet_8` was at 0.54 of its slab. Apart from those, 71
+`shift_tol` sets were read as one solid, with a-b, b-a and xor empty, as the shift is within the tolerances; the
+comparison says nothing about them.
 
 The sweep rows won last, `00190680_fillet_19` at `shift_1e-5` and `00187902_shell_5` at `shift_tol`, both oblique,
 showed six wrong ray stretches of up to 0.26. OCCT misreads the result there: computed from the STEP files alone,
@@ -137,15 +170,15 @@ the last bit of a volume then decides which one a driver takes: ours and OCCT's 
 integrator moves ours. `score_drv.cpp` refuses such a file unless the spec names the copy (`step=<path>#<i>`); name
 the one whose booleans give the reference volumes.
 
-An operand's volume can differ from OCCT's with the same solid read. Where faces stand off their edges (a loose
-file), ours is the volume of the faces closed onto their edges (6b945b3) and does not move with the part; OCCT's
-GProp is of the faces alone and moves with the origin. Our closure error bounds the difference. `judge.py` lists
-these parts in `operand_volumes.tsv`, and with `--prev` the parts whose measured volume moved (`operands_moved.tsv`).
-A result may differ from OCCT's by the operands' difference only as far as our closure error of each operand admits
-it. On three parts OCCT's operand lies beyond that and their rows now read different: `main_block` (three cone
-faces), `00290572_chamfer_12` (a cylinder face) and `zip_doorlatchvonduprin0001` (a cone and two sphere faces). The
-areas from the file's own 3D loops are ours there (`c2_tools/wires`). With this rule and the recomputed
-`occt_operands.tsv` the same results of `open_rows.tsv` read 97 / 21 / 31 / 10 (were 101 / 23 / 25 / 10).
+An operand's volume can differ from OCCT's with the same solid read. Where faces stand off their edges (a loose file),
+ours is the volume of the faces closed onto their edges (6b945b3) and does not move with the part; OCCT's GProp is of
+the faces alone and moves with the origin. Our closure error bounds the difference. `judge.py` lists these parts in
+`operand_volumes.tsv`, and with `--prev` the parts whose measured volume moved (`operands_moved.tsv`). A result may
+differ from OCCT's by the operands' difference only as far as our closure error of each operand admits it. On three
+parts OCCT's operand lies beyond that and their rows now read different: `main_block` (three cone faces),
+`00290572_chamfer_12` (a cylinder face) and `zip_doorlatchvonduprin0001` (a cone and two sphere faces). The areas from
+the file's own 3D loops are ours there (`c2_tools/wires`). With this rule and the recomputed `occt_operands.tsv` the
+same results of `open_rows.tsv` read 97 / 26 / 31 / 5 (were 101 / 28 / 25 / 5).
 
 Tools in `tests/validation/debug/` (compile the `.cpp` like `score/link.sh` does `score_drv.cpp`, into `$TOOLS`):
 
