@@ -1636,12 +1636,16 @@ struct Builder {
         return rigid_part(gaps) <= tight;
     }
 
-    /// Whether a place and its gap lie within the tolerance of a bound of a piece.
+    /// Whether a place and its gap lie within the tolerance an operand gave an edge of a piece.
     bool on_bound(const Piece& piece, const Point& p, double off) const {
 
         for (int image : piece.images) {
             const PaveBlock& block = ds.blocks[image];
-            const double reach = ds.block_tolerance(block) + ds.fuzzy;
+
+            if (block.edge < 0)
+                continue;
+
+            const double reach = ds.edges[block.edge].tolerance + ds.fuzzy;
 
             if (std::abs(off) <= reach && ds.off_block(block, p, reach) <= reach)
                 return true;
