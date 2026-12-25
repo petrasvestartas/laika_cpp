@@ -10999,3 +10999,67 @@ MINI_TEST("BRep BOP", "Loosely Held Step Moved As Far As Its Edges Are Held") {
             ));
     }
 }
+
+namespace {
+
+/// A straight cubic from p to q whose poles, and so its parameter, crowd toward q.
+Curve uneven_line(const Point& p, const Point& q) {
+
+    std::vector<Point> poles;
+
+    for (double w : {0.0, 0.1, 0.8, 1.0})
+        poles.emplace_back(
+            p[0] + w * (q[0] - p[0]),
+            p[1] + w * (q[1] - p[1]),
+            p[2] + w * (q[2] - p[2])
+        );
+
+    return Curve(NurbsCurve::create(false, 3, poles));
+}
+
+/// A unit cube behind the plane y = 0 whose front bottom edge is parametrized unevenly.
+BRep uneven_cube() {
+
+    const std::vector<Curve> outline{
+        Curve::line(Point(0, -1, 0), Point(1, -1, 0)),
+        Curve::line(Point(1, -1, 0), Point(1, 0, 0)),
+        uneven_line(Point(1, 0, 0), Point(0, 0, 0)),
+        Curve::line(Point(0, 0, 0), Point(0, -1, 0))
+    };
+
+    return brep_sweep::extrude(brep_sweep::face(outline), Vector(0, 0, 1));
+}
+
+/// The tolerance of the loosest edge of a shape.
+double loosest_edge(const BRep& b) {
+
+    double loosest = 0.0;
+
+    for (const BRepEdge& e : b.m_edges)
+        loosest = std::max(loosest, e.tolerance);
+
+    return loosest;
+}
+
+}
+
+MINI_TEST("BRep BOP", "Shared Edge Keeps Its Own Parameters On The Other Face") {
+
+    const std::vector<Curve> square = brep_sweep::polygon(
+        {Point(0, 0, 0), Point(1, 0, 0), Point(1, 1, 0), Point(0, 1, 0)}
+    );
+    const BRep cube = brep_sweep::extrude(brep_sweep::face(square), Vector(0, 0, 1));
+    const BRep uneven = uneven_cube();
+    MINI_CHECK(cube.is_valid());
+    MINI_CHECK(uneven.is_valid());
+
+    for (const Xform& pose : tumbled_poses()) {
+        const BRep a = cube.transformed(pose);
+        const BRep b = uneven.transformed(pose);
+        bop::Report report;
+        const BRep joined = bop::apply(a, b, bop::Operation::Union, 1e-7, &report);
+        MINI_CHECK(report.failure.empty());
+        MINI_CHECK(loosest_edge(joined) < 1e-6);
+        MINI_CHECK(std::abs(joined.volume_exact() - 2.0) < 1e-9);
+    }
+}

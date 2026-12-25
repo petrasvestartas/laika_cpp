@@ -636,17 +636,177 @@ struct Builder {
 
         for (int b : e.blocks) {
             const PaveBlock& block = ds.blocks[b];
-            cut.internals.push_back({
+            cut.internals.push_back({b, imaged_pcurve(
                 b,
-                ds.edge_pcurve(
-                    e,
-                    f.local,
-                    forward,
-                    block.first.t,
-                    block.last.t
-                )
-            });
+                f,
+                forward,
+                block.first.t,
+                block.last.t,
+                false
+            )});
         }
+    }
+
+    /// The parameter of a block's curve nearest p, carried over the seam of a closed curve.
+    double block_parameter(const PaveBlock& x, const Point& p) const {
+
+        const Curve& c = ds.block_curve(x);
+        const double lo = std::min(x.first.t, x.last.t);
+        const double hi = std::max(x.first.t, x.last.t);
+
+        if (c.kind() != Curve::Kind::Nurbs || !c.is_closed())
+            return parameter(c, p, lo, hi);
+
+        const double raw = c.closest_parameter(p);
+        const double turn = c.domain().second - c.domain().first;
+        double best = raw;
+
+        for (int k = -1; k <= 1; ++k) {
+            const double candidate = raw + k * turn;
+            const double away = std::max(lo - candidate, candidate - hi);
+
+            if (away < std::max(lo - best, best - hi))
+                best = candidate;
+        }
+
+        return std::clamp(best, lo, hi);
+    }
+
+    /// How far a pcurve of the kept block r on face f, run from s = 0 to 1 as the kept curve
+    /// runs from ta to tb, strays from that curve at n inner points.
+    double strays(
+        const PaveBlock& r,
+        const Face& f,
+        const Span& pcurve,
+        double ta,
+        double tb,
+        int n
+    ) const {
+
+        const Surface& s = ds.surface_of(f);
+        const Curve& kept = ds.block_curve(r);
+        double worst = 0.0;
+
+        for (int i = 0; i < n; ++i) {
+            const double w = (i + 0.5) / n;
+            const Point uv = pcurve.at(w);
+            const Point on = s.point_at(uv[0], uv[1]);
+            worst = std::max(worst, on.distance(kept.point_at(ta + w * (tb - ta))));
+        }
+
+        return worst;
+    }
+
+    /// The face's own pcurve of a use sampled at n + 1 points where the kept curve of block r
+    /// passes and advances along the other edge, parametrized as that curve; empty where the two
+    /// run further apart than tolerance.
+    Span resampled(
+        int b,
+        const PaveBlock& r,
+        const Span& own,
+        double from,
+        double to,
+        int n,
+        double tolerance
+    ) const {
+
+        const Curve& kept = ds.block_curve(r);
+        const Curve& here = ds.block_curve(ds.blocks[b]);
+        std::vector<Point> points;
+        std::vector<double> parameters;
+
+        double sense = 1.0;
+        double last = 0.0;
+
+        if (!along(b, ds.image(b)))
+            sense = -1.0;
+
+        for (int i = 0; i <= n; ++i) {
+            const double t = r.first.t + (r.last.t - r.first.t) * i / n;
+            const Point p = kept.point_at(t);
+            const double at = block_parameter(ds.blocks[b], p);
+
+            if (here.point_at(at).distance(p) > tolerance)
+                return Span{};
+
+            if (i > 0 && (at - last) * sense <= 0.0 && i < n)
+                continue;
+
+            if (i == n && (at - last) * sense <= 0.0) {
+                points.pop_back();
+                parameters.pop_back();
+            }
+
+            points.push_back(own.at((at - from) / (to - from)));
+            parameters.push_back(t);
+            last = at;
+        }
+
+        if (points.size() < 4)
+            return Span{};
+
+        return owned(Curve(NurbsCurve::create_interpolated(points, parameters)));
+    }
+
+    /// The pcurve of a use of block b on face f, from the face's own edge; where another edge's
+    /// curve stands for the block, parametrized as that curve so the two run together.
+    Span imaged_pcurve(
+        int b,
+        const Face& f,
+        BRepOrientation orientation,
+        double from,
+        double to,
+        bool back
+    ) const {
+
+        const PaveBlock& r = ds.blocks[ds.image(b)];
+        const Span own = ds.edge_pcurve(
+            ds.edges[ds.blocks[b].edge],
+            f.local,
+            orientation,
+            from,
+            to
+        );
+        const bool with = along(b, ds.image(b)) != back;
+        const double tolerance = std::max(r.tolerance, ds.blocks[b].tolerance);
+        double ta = r.first.t;
+        double tb = r.last.t;
+
+        if (r.edge == ds.blocks[b].edge || !(to != from) || !(r.last.t > r.first.t))
+            return own;
+
+        if (!with)
+            std::swap(ta, tb);
+
+        Span best = own;
+        double least = strays(r, f, own, ta, tb, 32);
+
+        for (int n = 16; n <= 512 && least > tolerance; n *= 2) {
+            Span span = resampled(
+                b,
+                r,
+                own,
+                from,
+                to,
+                n,
+                tolerance
+            );
+
+            if (!span.curve)
+                return own;
+
+            if (!with)
+                span = span.reversed();
+
+            const double now = strays(r, f, span, ta, tb, 2 * n);
+
+            if (now < least) {
+                best = span;
+                least = now;
+            }
+        }
+
+        return best;
     }
 
     /// Take the blocks of a boundary edge into a loop, in the direction the wire runs.
@@ -684,13 +844,15 @@ struct Builder {
             if (back)
                 std::swap(from, to);
 
-            const Span pcurve = ds.edge_pcurve(
-                e,
-                f.local,
+            const Span pcurve = imaged_pcurve(
+                b,
+                f,
                 use.orientation,
                 from,
-                to
+                to,
+                back
             );
+
             loop.push_back(static_cast<int>(cut.uses.size()));
             cut.uses.push_back(use_of(
                 b,
