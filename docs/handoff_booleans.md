@@ -116,6 +116,20 @@ apart than their operand edges' tolerances, so the judge cannot tell them apart 
 with rays that is not told where to look is a first pass: name the fused edges whose gap is beyond the given
 tolerances, not beyond the result's.
 
+`drill_shaft` and `drill_shaft_bak` `shift_1e-5` oblique stood on the list of wrong rows with eight results. Seven
+lie at one corner, 5.4e-5 to 6.0e-5 from an edge of each body given 5.15e-5. Five of them (I and U of both, a-b of
+`drill_shaft_bak`) hold the edge the two make there (6.15e-5 against a given sum of 1.03e-4) and are legitimate by
+the rule; the certificate confirmed them. The two b-a results hold no edge near the place and are right by the
+signed distances to the walls: the two cylinder walls that meet at the edge cross 5.4e-5 before it, at 105 degrees,
+and the place is 4.8e-6 and 4.6e-6 outside both walls of B. Rays through the faces had read it inside B, because
+each face runs on past the crossing, one by 1e-5 to 3e-5 and the other by 5.5e-5 to 7e-5, and in the pocket
+between those two flaps a ray through one flap counts one crossing too many. The eighth, `drill_shaft` a-b, is
+right by the same measure: the place is 4.3e-7 and 3.6e-6 outside the two walls of A beside another such edge.
+There our own classifier is the one that reads the pocket wrongly, A inside on both of its paths; four points on
+each side of both walls, from 1e-5 to 1e-3 away, it reads as a convex corner, but for one more point in the pocket
+of B. A reading by the classifier within 1e-5 of the line where two walls cross beside a loose convex edge needs
+the wall distances before it counts.
+
 **Silent wrong results are known, and their counts and volumes fit, so the gate did not see them.** A check by rays
 against the operands (`w8_cert`, at `87f93a7`, still growing) has 139 wrong rows in 39 cases, of which 36 rows are off
 by more than 1e-5 beyond all tolerances, and 25 more rows that only a tolerance grown by the boolean covers. "Equal to
