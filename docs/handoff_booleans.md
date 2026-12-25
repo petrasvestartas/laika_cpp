@@ -176,7 +176,41 @@ domain. It gave the wrong side where two edges share one curved pcurve. Booleans
 **Not taken: a smaller floor for freeform sections at small fuzzy values (`8dcbe72`).** `linkrods` at scale 1e-3 with a
 fuzzy value of 1e-10 is refused in all 5 booleans. With that change all 5 came back `ok`, with fitting volumes, and all
 5 were wrong by rays with the tolerances scaled along: up to 1.2e-7 there, 1.2e-4 at full size. The full-size results
-are right (5,107 rays each, no stray). Other parts accepted at scale 1e-3 have not been tested this way.
+are right (5,107 rays each, no stray).
+
+**Results at scale 1e-3 are computed at the tolerances of full size.** No length in the filler, the builder or the
+mender follows the fuzzy value: about 110 fixed ones (a floor of 1e-7 on every vertex, edge, face and section tolerance,
+a least reach of 5e-6 for a freeform section, and thresholds made from them) apply at any size. At scale 1e-3 they are
+1e-4 and 5e-3 of the part at full size. A sample of 29 parts accepted there (fuzzy value 1e-10, 145 booleans, 4,000
+rays each, tolerances scaled along) has no stray beyond the result's own tolerances, but 38 booleans in 10 parts have
+strays of 1.2e-7 to 5.6e-6 at full size that only such a grown tolerance covers. None is within the passed value. The
+same 30 pairs (with `linkrods`) at full size with a fuzzy value of 1e-7: 145 clean, no such stray, `linkrods` clean in
+all 5; `rib5_done`, accepted at the small scale, is refused in all 5, as its faulty operand should be. So the small
+scale both loosens results and hides faults. Proposed and not built: one factor, the fuzzy value over 1e-7 where it is
+above 0 and below 1e-7, on every fixed length at once; `8dcbe72` failed because it changed one alone. The list is in
+`scratch/nist_main/scale/fixed_lengths.md`, the probes in `scratch/c6_nist/sc3`.
+
+**Not taken: a vertex where a section leaves a bound that lies in the other face
+(`scratch/nist_main/final_reel_fix/final_reel_fix_v3.patch`, against `d43b2db`).** `final_reel#rot5z` is refused in all
+5 booleans of both twins, and rightly: b-a and intersection were wrong by 6e-4. A blend face of B meets B's plane along
+its own edge and dips under A's coplanar plane in two lenses. The sections of the lenses are found, but each ends in the
+middle of that edge, and no vertex is made there, because the edge lies in A's plane and is taken to cover the end. The
+sections lose a pave and are dropped. With a vertex at such an end all 10 rows are `ok` and proven by rays (1,583 to
+2,432 rays each, no stray; 43 of 43 points right in each). Three rules for when to make the vertex were tried; each
+loses rows elsewhere:
+
+| rule | lost |
+|---|---|
+| the section leaves the bound in the face's parameters | `s_bracket` `shift_1e-5` oblique union: right, then still wrong; 48 ends differ |
+| half-way along, the section is off the bound's block | `s_bracket` again; 86 ends differ in 20 of 2,308 cases |
+| the same, unless the block is common with an edge of the other face | `62d1c441#rot5z`: 5 proven rows refused; `pair#sample_round_vs_1` intersection and union: not a closed solid |
+
+What the losses have in common: a new vertex at a section's end needs the edge it closes with. Where the next section
+or the bound's own split does not arrive at that vertex, the face is left open. The patch holds the third rule and a
+test (`Section Leaving A Bound That Lies In The Other Face`, a slab whose top dips by 2e-3 to 2e-8). Before a fourth
+rule: probe the stages of `62d1c441#rot5z` and `pair#sample_round_vs_1` with the patch and see which edge is missing.
+The same blend face decides `final_reel` `shift_1e-5` axis (`w8_shift`): it is twinned with its copy 1e-7 to 3e-7
+away, and the row is right today only because another conflict sends it through mending.
 
 How this state was measured: the full gate ran with `8dcbe72` still in. It acts only on a fuzzy value above 0 and below
 1e-7, which the score sets, the sweep, `open_rows` and brep-bench do not use. 90 results (key and three sweep parts)
