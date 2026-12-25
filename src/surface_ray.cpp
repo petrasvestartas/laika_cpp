@@ -749,6 +749,48 @@ bool polish(
     return false;
 }
 
+/// Shrink an enclosure to a box about its polished root that the Krawczyk test proves to hold it.
+bool shrink_to_root(
+    const NurbsSurface& surface,
+    const Frame& frame,
+    double tolerance,
+    const std::array<double, 2>& centre,
+    std::array<double, 4>& enclosure
+) {
+    std::array<xyz, 6> jet;
+    if (!surface.jet(
+            centre[0],
+            centre[1],
+            1,
+            jet
+        )) {
+        return false;
+    }
+
+    std::array<double, 4> box = enclosure;
+    for (int d = 0; d < 2; ++d) {
+        const double speed = jet[2 - d].length();
+        if (!std::isfinite(speed) || !(speed > 0.0))
+            return false;
+
+        const double reach = 0.25 * tolerance / speed;
+        box[2 * d] = std::max(enclosure[2 * d], centre[d] - reach);
+        box[2 * d + 1] = std::min(enclosure[2 * d + 1], centre[d] + reach);
+        if (!(box[2 * d] < box[2 * d + 1]))
+            return false;
+    }
+
+    if (box == enclosure)
+        return false;
+
+    const Krawczyk proof = krawczyk(surface, frame, box);
+    if (!proof.valid || proof.empty || !proof.unique)
+        return false;
+
+    enclosure = proof.enclosure;
+    return true;
+}
+
 /// Tighten certified enclosure until world point and distance error lie within tolerance.
 bool root_value(
     const NurbsSurface& surface,
@@ -771,6 +813,16 @@ bool root_value(
                 u,
                 v
             )) {
+            if (iteration == 0 && shrink_to_root(
+                    surface,
+                    frame,
+                    tolerance,
+                    {u, v},
+                    enclosure
+                )) {
+                continue;
+            }
+
             const Point point(surface.point(u, v));
             nurbs_interval::SurfaceBounds world;
             if (finite(point) && nurbs_interval::surface_bounds(
@@ -807,6 +859,7 @@ bool root_value(
                         {distance.lo, distance.hi},
                         crossing
                     };
+                    root.tightenings = iteration;
                     return true;
                 }
             }

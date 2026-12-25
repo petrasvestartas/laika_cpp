@@ -21,6 +21,7 @@ struct Root {
     Rectangle chart; // Original-domain rectangle containing exactly one root.
     std::array<double, 2> distance_enclosure;
     int crossing; // Certified sign of (Su cross Sv) dot direction, before face orientation.
+    int tightenings = 0; // Krawczyk steps taken to bring the enclosure within tolerance.
 };
 
 /// A surface on a recognised plane, sphere, cylinder, cone or torus, laid out once for many rays: its Bezier patches, the box of each about the patches' origin, and a bound on the implicit form over the surface.

@@ -1201,3 +1201,38 @@ MINI_TEST("Surface Ray", "Invalid Inputs") {
         MINI_CHECK(rejected);
     }
 }
+
+MINI_TEST("Surface Ray", "A Root Is Tightened About Its Polished Place In One Step") {
+    const std::array<Xform, 3> poses = {
+        Xform::identity(),
+        Xform::rotation_y(30, true) * Xform::translation(7, -3, 2),
+        Xform::rotation_z(-20, true) * Xform::rotation_x(45, true) * Xform::translation(-50, 9, 1)
+    };
+
+    for (const Xform& pose : poses) {
+        const NurbsSurface surface = bowl().transformed(pose);
+
+        for (int k = 0; k < 8; ++k) {
+            const Point origin = pose.transform_point(Point(0.3 + 0.05 * k, 0.07 * k - 0.4, 3));
+            const Vector direction = Vector(0.1, 0.05, -1).transformed(pose);
+            const surface_ray::Result hit = surface_ray::intersect(
+                surface,
+                origin,
+                direction,
+                1e-9
+            );
+
+            MINI_CHECK(hit.complete && hit.roots.size() == 1);
+
+            if (hit.roots.size() != 1)
+                continue;
+
+            const surface_ray::Root& root = hit.roots[0];
+            MINI_CHECK(root.tightenings <= 1);
+            MINI_CHECK(root.point.distance(surface.point_at(root.u, root.v)) <= 1e-9);
+            MINI_CHECK(root.enclosure[0] <= root.u && root.u <= root.enclosure[1]);
+            MINI_CHECK(root.enclosure[2] <= root.v && root.v <= root.enclosure[3]);
+            MINI_CHECK(root.distance_enclosure[1] - root.distance_enclosure[0] <= 1e-9);
+        }
+    }
+}
