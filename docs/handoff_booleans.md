@@ -8,13 +8,13 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 2,339 / 2,339 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
+| unit suite, from the repo root | 2,342 / 2,342 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
 | score key (30 booleans) | 30 equal by counts / 30 by geometry / 30 draw correctly (`100.0%` across all three: `0` undrawn, `0` wrong of 1,389 faces; `0` volume-only, `0` different, `0` fail; 4 / 4 dual-oracle) |
 | score subset (143 judged) | 136 equal by counts (`95.1%`) / 133 by geometry (`93.0%`) / 142 draw correctly (`99.3%`, one not drawn as it is refused: `0` undrawn, `0` wrong of 9,754 faces; 4 volume-only, 2 different, 1 refused, `0` timeout: `elem08_self` intersection was equal by counts and wrong; 40 / 40 dual-oracle where OCCT and SMLib agree) |
 | score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
-| brep-bench, 581 cases | 557 pass / 24 built / `0` timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 304.2 s wall / 333.9 s CPU on a loaded machine). `benchy` needs close to the 60 s limit: in the last pass it ran out of time (556 and 1 timeout) and passed alone with a longer limit; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
+| brep-bench, 581 cases | 557 pass / 24 built / `0` timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 277.4 s wall / 301.0 s CPU on a loaded machine), run with a limit of 240 s a case (`BENCH_TIMEOUT=240`; the default is 60 s). `benchy` alone needs it: 51.9 s this time, over 60 s on a busier machine; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
 | 12-regime geometric & shift robustness (`robustness.py`, 147 parts × 12 regimes × 5 ops = 8,820 booleans) | 7,277 valid solids / 1,543 safe near-coincident shift refusals / `0` WRONG at `d39b1a0`; but `00096099_fillet_8` was WRONG there and is right now (see below); the other parts outside the sweep below not run again; across uniform scale `1e-3` & `1e3`, translation `1e6`, shifts `1e-7`, `1e-5` & tolerance-sized, and random rigid motions |
-| shift sweep (`robustness.py`, the 52 cheapest parts, `shift_1e-5` and `shift_tol`, 1,040 booleans) | 958 valid (978 before the two rules below, 887 at `d39b1a0`) / 81 refused / 1 timeout (refused before) / **`0` WRONG** by volume; `ph_driver` ok in all other regimes, `rib5_done` refused in 24 of 30 (at least the 4 baseline ones falsely, see below) |
+| shift sweep (`robustness.py`, the 52 cheapest parts, `shift_1e-5` and `shift_tol`, 1,040 booleans) | 961 valid (978 before the two rules below, 887 at `d39b1a0`) / 79 refused / `0` timeout / **`0` WRONG** by volume; `ph_driver` ok in all other regimes, `rib5_done` refused in 24 of 30 (at least the 4 baseline ones falsely, see below) |
 | `open_rows.tsv` (200 rows, 159 judged) | 94 equal / 24 volume-only / 31 different / 10 fail / `0` timeout. By the sharper rule of `judge.py` the rows before read 97 / 26 / 31 / 5; the five of `screw_driver1#rot5z` are refused now, as they were wrong. The five `threaded_rod_cutter#rot5z` and the five `00275424_fillet_17#rot5z` rows fail -> valid |
 | `nist_full` 10x tier (55,560 booleans across 2,411 NIST EDM STEP files; 46,657 counted + 5,507 operand-apart + 3,396 OCCT-broken) | **45,095 / 46,657 equal by counts (`96.7%`)**, **32,121 equal by geometry** (`95.7%` of 33,579 measured counted; 169 of 957 `volume-only` also geometrically equal), **33,055 draw correctly** (`98.4%` of measured counted; 739 wrong of 2,317,418 faces across 38,665 measured results), 957 volume-only, 605 different, **`0` fail, `0` timeout** (`46,657 / 46,657` = **`100.00%` valid**; 2,625 OCCT rows across 525 cases break a volume identity); **7.412 ms vs OCCT 8.0.2 14.920 ms geomean (`2.01x` faster)**, **5,090.47 s vs OCCT 15,194.47 s boolean sum (`2.98x` faster)** on 54,306 common `ok` booleans |
 | `hf_full` 10x tier (110,850 booleans across BRepGround, Zero-To-CAD-1m & BRepMFR; 105,394 counted + 2,933 operand-apart + 2,523 OCCT-broken) | **102,815 / 105,394 equal by counts (`97.6%`)**, **101,016 equal by geometry** (`96.2%` of 104,969 measured counted; 335 of 1,916 `volume-only` also geometrically equal), **103,891 draw correctly** (`99.0%` of measured counted; 1,764 wrong of 4,723,352 faces across 109,680 measured results), 1,960 volume-only, 513 different, **106 refused, `0` timeout** (`105,288 / 105,394` = **`99.90%` valid**, wrong results in it are known, see below; `BRepGround` 75,219/77,051, `Zero-To-CAD` 27,220/27,923, `BRepMFR` 376/420; 2,210 OCCT rows across 442 cases break a volume identity); **5.473 ms vs OCCT 8.0.2 10.510 ms geomean (`1.92x` faster)**, **4,235.54 s vs OCCT 9,037.09 s boolean sum (`2.13x` faster)** on 110,046 common `ok` booleans |
@@ -155,7 +155,8 @@ wrong operand. Two rules now refuse such results:
 A result accepted after a further attempt says so: `bop::Report::attempts` names the attempts in order (`"cuts
 mended"`, `"NURBS operands"`), and is empty for a first-pass result and for a refusal. The score and robustness
 drivers close the free text of their last column with `attempts: ...`. Such results are the risky kind (of 65 mended
-rows searched by rays, 16 were faulty), so a caller can now tell them apart. Open: the 19 calls of `bop::apply`
+rows searched by rays, 16 were faulty), so a caller can now tell them apart. Decided: they stay accepted and carry the
+mark; they are not refused by default. Open: the 19 calls of `bop::apply`
 outside `bop.cpp` (draft, blend, tweak, near, fillet and the sweeps, 12 files) read the failure and drop the rest of
 the report, and their functions return a BRep only, so a chain of booleans does not hand the marks on.
 
@@ -198,6 +199,11 @@ skip patches of the cached grid: neighbouring samples with middle `m` and step `
 parameter has no low inside. On 14 slow shifted rows 137.5 s became 106.7 s of CPU, shifted `linkrods` a-b 125 s
 became 93 s. With the gap rule `linkrods` times out in 8 of 60 robustness rows at 60 s instead of 39; ray
 classification of every piece (50 to 62 %) and the closest points of the cut drawing (21 to 27 %) are what is left.
+
+The readings of one boolean (first pass, mended, NURBS) now share the sides already told: the same point of the same
+operand at the same looseness and tolerance is not classified again, and `bop::Report::recalled` counts such points.
+Same results: the four shifted `linkrods` rows have the hashes of the tree that forgets the sides, and take 79.0, 75.8,
+92.0 and 84.9 s of CPU instead of 98.2, 95.5, 124.3 and 118.9 s. Key and subset are neither faster nor slower.
 
 The `s_bracket` rows are refused since the pcurve of a shared edge is resampled (next paragraph); the others in the
 table by the two rules, but for `475-305-d` (twin walls). `16cb20f1#rot5z` union is still returned as `ok` with a place covered only by a tolerance the
@@ -250,7 +256,8 @@ unit axis of an analytic curve or surface and the range of a line can move by an
 | time of the 720 `ok` in both | 109.5 s | 117.3 s (120.1 s at full size) |
 
 Won: `linkrods`, 5. Lost: `rib5_done`, 5, refused at full size too. That may be a loss of right
-solids: rays find no stray in the 5 old results (4,707 to 4,714 readable rays each), but 41 % of the rays could not be read
+solids, not proven right, and stays on the open list: rays find no stray in the 5 old results (4,707 to 4,714
+readable rays each), but 41 % of the rays could not be read
 and 2 to 11 places each stay undecided. In `linkrods` 6,247 rays each, and rays at the places where `8dcbe72` was wrong,
 find no stray, and no judged face is reversed. Refused
 before and after: `2dff4077`, 5. The volumes agree with full size to 5.2e-9 of the volume at worst
@@ -316,7 +323,18 @@ both operands between the same two vertices are now made one common block where 
 included, within the tolerance of its edge and the fuzzy value. All five rows of that part at `shift_1e-5` along
 the axis are solids; a rod with such an end was refused in all five operations from 0.3 to 1.1 degrees before the
 apex and is solved up to the 2e-7 the tolerances give. No other of the 58 shifted parts and no key, subset or open
-row has such pieces.
+row has such pieces. A told ray search of the five rows (360 places, 4,082 of 4,100 rays readable) finds no fault: I
+and U have no stray, those of a-b, b-a and xor reach 1.9e-8 beyond the operands, within the fuzzy value. At
+`shift_1e-5` oblique the part runs into 60 s in all five operations, before as after.
+
+A cut that ends beside the seam of a cone a hair above its apex ends on that seam. There 5.4e-4 in u are 3.5e-9 in
+space, but the reach of the vertex in u and v was its tolerance over the fastest speed of the surface at three places,
+3.3e-7, so the cut stayed loose and the cone was not parted. Each end of an edge use now takes the speed of the surface
+at that end; the old measure stays where the reach would span half the face. `c3454fac` at `shift_1e-5` oblique: U,
+b-a and xor refused -> solid, I and a-b as before without the second attempt as NURBS. A told ray search (368 places,
+3,052 of 3,060 rays readable) finds nothing in the five; the direction of 54 of 56 (I), 60 of 80 (U), 56 of 69 (a-b),
+51 of 67 (b-a) and 115 of 136 (xor) faces could be judged, all right. Nothing found is not a proof: rays do not see a
+missing narrow wall that lies on a face of an operand.
 
 The sweep rows won last, `00190680_fillet_19` at `shift_1e-5` and `00187902_shell_5` at `shift_tol`, both oblique,
 showed six wrong ray stretches of up to 0.26. OCCT misreads the result there: computed from the STEP files alone,
