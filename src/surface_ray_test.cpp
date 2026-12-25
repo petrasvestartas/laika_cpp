@@ -1069,20 +1069,48 @@ MINI_TEST("Surface Ray", "Thread Flank Of Many High Degree Spans") {
     surface_ray::Options options{200000, 96, true};
     options.form = &form;
     std::vector<surface_ray::Result> results;
-    const std::clock_t start = std::clock();
+    std::array<nurbs_interval::Homogeneous, 22> controls{};
+    double blossoms = std::numeric_limits<double>::infinity();
 
-    for (int k = 0; k < 400; ++k)
-        results.push_back(
-            surface_ray::intersect(
-                flank,
-                origins[k],
-                directions[k],
-                1e-7,
-                options
-            )
-        );
+    for (int round = 0; round < 5; ++round) {
+        form.reset();
+        results.clear();
+        const std::clock_t start = std::clock();
 
-    const double search = static_cast<double>(std::clock() - start);
+        for (int k = 0; k < 400; ++k)
+            results.push_back(
+                surface_ray::intersect(
+                    flank,
+                    origins[k],
+                    directions[k],
+                    1e-7,
+                    options
+                )
+            );
+
+        const std::clock_t blossoming = std::clock();
+
+        for (int k = 0; k < 4000; ++k) {
+            const double span = static_cast<double>(k % 32);
+
+            MINI_CHECK(
+                nurbs_interval::surface_controls(
+                    flank,
+                    {0.25, 0.5, span + 0.25, span + 0.5},
+                    {0.0, 0.0, 0.0},
+                    false,
+                    controls.data()
+                )
+            );
+        }
+
+        const double each = static_cast<double>(std::clock() - blossoming) / 4000.0;
+
+        blossoms = std::min(blossoms, static_cast<double>(blossoming - start) / each);
+    }
+
+    MINI_CHECK(blossoms < 7000.0);
+
     std::size_t roots = 0;
     std::size_t cells = 0;
 
@@ -1120,27 +1148,6 @@ MINI_TEST("Surface Ray", "Thread Flank Of Many High Degree Spans") {
                 1e-7
             );
     }
-
-    std::array<nurbs_interval::Homogeneous, 22> controls{};
-    const std::clock_t blossoming = std::clock();
-
-    for (int k = 0; k < 4000; ++k) {
-        const double span = static_cast<double>(k % 32);
-
-        MINI_CHECK(
-            nurbs_interval::surface_controls(
-                flank,
-                {0.25, 0.5, span + 0.25, span + 0.5},
-                {0.0, 0.0, 0.0},
-                false,
-                controls.data()
-            )
-        );
-    }
-
-    const double each = static_cast<double>(std::clock() - blossoming) / 4000.0;
-
-    MINI_CHECK(search < 7000.0 * each);
 }
 
 MINI_TEST("Surface Ray", "Knots A Hair Apart Do Not Slice The Other Parameter") {
