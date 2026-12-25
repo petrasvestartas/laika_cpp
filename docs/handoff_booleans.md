@@ -130,6 +130,18 @@ each side of both walls, from 1e-5 to 1e-3 away, it reads as a convex corner, bu
 of B. A reading by the classifier within 1e-5 of the line where two walls cross beside a loose convex edge needs
 the wall distances before it counts.
 
+`00068977_fillet_24` `shift` oblique holds four vertices of 0.003 to 0.049 that the fill grows when it puts a
+tangent crossing of an edge with a face on a section. The edge lies 4e-8 off its own face, the crossed face is that
+face moved by 7e-6, and the two meet at a sine of 1e-6, so two exact places lie on the edge 0.003 to 0.048 apart:
+where the edge passes the moved face, which is also where the section of the neighbouring face with the moved face
+crosses the edge, and where the section of the edge's own face with the moved face meets it. Moving the crossing
+to the second place was tried and not taken: the intersection comes out with nothing looser than 1.4e-3, but in
+the other results the edge and the section along it then cross at the first place beyond the vertex, a lens 5e-8
+wide, and the vertex is rightly widened over it again. Both places need a vertex, with the piece of the edge
+between them a block in the moved face: the piece runs inside that face's loops, 1.2e-6 to 2.1e-6 from its own
+bound and at most 4.8e-8 off its surface. The rule that puts a second vertex where a section passes such a stretch
+does not fire there, because it takes the moved face's own bound for near.
+
 **Silent wrong results are known, and their counts and volumes fit, so the gate did not see them.** A check by rays
 against the operands (`w8_cert`, at `87f93a7`, still growing) has 139 wrong rows in 39 cases, of which 36 rows are off
 by more than 1e-5 beyond all tolerances, and 25 more rows that only a tolerance grown by the boolean covers. "Equal to
