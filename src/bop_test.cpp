@@ -11069,3 +11069,38 @@ MINI_TEST("BRep BOP", "Shared Edge Keeps Its Own Parameters On The Other Face") 
         MINI_CHECK(std::abs(joined.volume_exact() - 2.0) < 1e-9);
     }
 }
+
+/// Walls farther apart than their tolerances bound the result each where it is the right one.
+MINI_TEST("BRep BOP", "Box Moved Beyond Its Tolerances Keeps The Right Walls") {
+    const BRep box = BRep::create_box(4, 3, 2);
+
+    for (const Xform& pose : tumbled_poses()) {
+        for (const Vector& by : hair_moves(1e-6)) {
+            const Xform move = Xform::translation(by[0], by[1], by[2]);
+            const BRep a = box.transformed(pose);
+            const BRep b = box.transformed(move).transformed(pose);
+            const double shared =
+                (4 - std::abs(by[0])) * (3 - std::abs(by[1])) * (2 - std::abs(by[2]));
+            bop::Report met;
+            bop::Report joint;
+            const BRep both = bop::apply(
+                a,
+                b,
+                bop::Operation::Intersection,
+                1e-7,
+                &met
+            );
+            const BRep either = bop::apply(
+                a,
+                b,
+                bop::Operation::Union,
+                1e-7,
+                &joint
+            );
+
+            MINI_CHECK(met.failure.empty() && joint.failure.empty());
+            MINI_CHECK(std::abs(both.volume_exact(1e-10) - shared) < 1e-9);
+            MINI_CHECK(std::abs(either.volume_exact(1e-10) - 48 + shared) < 1e-9);
+        }
+    }
+}

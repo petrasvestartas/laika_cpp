@@ -260,6 +260,8 @@ struct Piece {
     bool unvoted = false; // Whether no shared edge told the state of its block.
     int twin = -1; // Its same-domain piece of the other operand, or -1.
     int side = 0; // Side of a piece with the same bounds it lies off on: 1 in, -1 out.
+    double gap = 0.0; // The most its twin was seen to lie off it, 0 where they are one surface.
+    int beyond = 0; // Where all of it lies off its twin's solid: 1 outside, -1 inside, 0 neither.
     Point uv; // Parameters of a point inside it.
     Point point; // The point inside it.
     bool has_point = false; // Whether uv and point are set.
@@ -1395,7 +1397,13 @@ struct Builder {
                 continue;
             }
 
-            twin(i, static_cast<int>(k));
+            if (!sample(pieces[i]) || together(
+                    pieces[i],
+                    pieces[k],
+                    Gaps(),
+                    heights(pieces[i], pieces[k])
+                ) == Parting::Together)
+                twin(i, static_cast<int>(k));
 
             return;
         }
@@ -1706,6 +1714,73 @@ struct Builder {
         return tight_gap(ds, fa, fb);
     }
 
+    /// The heights of places spread over a piece above the surface of another.
+    std::vector<double> heights(const Piece& a, const Piece& b) const {
+
+        const Surface& s = ds.surface_of(ds.faces[b.face]);
+        std::vector<double> offs;
+
+        for (const Point& p : places(a))
+            offs.push_back(height_over(s, s.closest_parameters(p), p));
+
+        return offs;
+    }
+
+    /// Part two pieces that lie on one side beyond their tolerances, else note their gap and side.
+    Parting together(
+        Piece& a,
+        Piece& b,
+        Gaps gaps,
+        std::vector<double> offs
+    ) const {
+
+        const double own = ds.faces[a.face].tolerance + ds.faces[b.face].tolerance;
+        double low = 0.0;
+        double high = 0.0;
+
+        offs.insert(offs.end(), gaps.offs.begin(), gaps.offs.end());
+
+        for (int pass = 0; pass < 2; ++pass) {
+            for (double off : offs) {
+                low = std::min(low, off);
+                high = std::max(high, off);
+            }
+
+            if (!gaps.offs.empty() || std::max(high, -low) <= own)
+                break;
+
+            gaps = gaps_between(a, b);
+            offs = gaps.offs;
+        }
+
+        a.gap = std::max({a.gap, high, -low});
+        b.gap = std::max(b.gap, a.gap);
+        a.beyond = 0;
+
+        if (high > own && low >= -own)
+            a.beyond = 1;
+
+        if (low < -own && high <= own)
+            a.beyond = -1;
+
+        if (turned(ds.faces[b.face]))
+            a.beyond = -a.beyond;
+
+        b.beyond = a.beyond;
+
+        if (normal(a, a.point).dot(normal(b, a.point)) > 0.0)
+            b.beyond = -a.beyond;
+
+        if (a.beyond != 0 && a.gap > own + ds.fuzzy) {
+            a.side = -a.beyond;
+            b.side = -b.beyond;
+
+            return Parting::OneSide;
+        }
+
+        return Parting::Together;
+    }
+
     /// How two pieces with the same bounds lie to each other, noting the side each lies on.
     Parting apart(Piece& a, Piece& b) {
 
@@ -1719,9 +1794,9 @@ struct Builder {
         const double tight = tight_between(a, b);
         bool above = false;
         bool below = false;
+        const std::vector<double> offs = heights(a, b);
 
-        for (const Point& p : places(a)) {
-            const double off = height_over(sb, sb.closest_parameters(p), p);
+        for (double off : offs) {
             above = above || off > tight;
             below = below || off < -tight;
         }
@@ -1739,20 +1814,21 @@ struct Builder {
             );
         }
 
-        if (!above && !below)
-            return Parting::Together;
-
-        if (above && below) {
-            if (ripples(
+        if ((!above && !below) || (above && below && ripples(
                 a,
                 b,
                 gaps,
                 tight
-            ))
-                return Parting::Together;
+            )))
+            return together(
+                a,
+                b,
+                gaps,
+                offs
+            );
 
+        if (above && below)
             return Parting::Crossing;
-        }
 
         return note_one_side(
             a,
@@ -3212,7 +3288,10 @@ struct Builder {
         if (piece.twin >= 0)
             emit_internal_vertices(piece, ds.faces[pieces[piece.twin].face], held);
 
-        return result.add_face(surface, wires, f.tolerance);
+        if (piece.beyond != 0)
+            return result.add_face(surface, wires, f.tolerance);
+
+        return result.add_face(surface, wires, std::max(f.tolerance, piece.gap));
     }
 
     /// Write a pcurve, shared with its range where it runs with its edge and is not moved.
@@ -3268,6 +3347,19 @@ struct Builder {
         }
     }
 
+    /// Whether the first operand's piece of two twins bounds the result, not the second's.
+    bool stands(const Piece& piece, Operation operation) const {
+
+        const Piece* first = &piece;
+
+        if (ds.faces[piece.face].operand == 1)
+            first = &pieces[piece.twin];
+
+        const bool outer = operation == Operation::Union || operation == Operation::Difference;
+
+        return first->beyond == 0 || (first->beyond > 0) == outer;
+    }
+
     /// Whether the result fills the space behind a piece and the space before it.
     std::array<bool, 2> filled_sides(Piece& piece, Operation operation) {
 
@@ -3280,11 +3372,17 @@ struct Builder {
         if (piece.state != 0)
             return {occupied(inside, true, operation), occupied(inside, false, operation)};
 
-        if (f.operand == 1 || !sample(piece))
+        if (stands(piece, operation) != (f.operand == 0) || !sample(piece))
             return {false, false};
 
         const Vector own = normal(piece, piece.point);
         const double sense = own.dot(normal(pieces[piece.twin], piece.point));
+
+        if (f.operand == 1)
+            return {
+                occupied(sense > 0.0, true, operation),
+                occupied(sense < 0.0, false, operation)
+            };
 
         return {occupied(true, sense > 0.0, operation), occupied(false, sense < 0.0, operation)};
     }
