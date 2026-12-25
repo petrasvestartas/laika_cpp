@@ -8,11 +8,11 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 2,332 / 2,332 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
+| unit suite, from the repo root | 2,334 / 2,334 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
 | score key (30 booleans) | 30 equal by counts / 30 by geometry / 30 draw correctly (`100.0%` across all three: `0` undrawn, `0` wrong of 1,389 faces; `0` volume-only, `0` different, `0` fail; 4 / 4 dual-oracle) |
 | score subset (143 judged) | 136 equal by counts (`95.1%`) / 133 by geometry (`93.0%`) / 142 draw correctly (`99.3%`, one not drawn as it is refused: `0` undrawn, `0` wrong of 9,754 faces; 4 volume-only, 2 different, 1 refused, `0` timeout: `elem08_self` intersection was equal by counts and wrong; 40 / 40 dual-oracle where OCCT and SMLib agree) |
 | score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
-| brep-bench, 581 cases | 557 pass / 24 built / `0` timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 325.9 s wall / 354.9 s CPU on a loaded machine). `benchy` needs close to the 60 s limit: it passes here and runs out of time in the second run (as-is) of the same pass, with a longer limit it gives the same STEP file; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
+| brep-bench, 581 cases | 557 pass / 24 built / `0` timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 325.9 s wall / 354.9 s CPU on a loaded machine). `benchy` needs close to the 60 s limit: on the loaded machine it ran out of time in the last pass (556 and 1 timeout) and passed when run alone with a longer limit; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
 | 12-regime geometric & shift robustness (`robustness.py`, 147 parts × 12 regimes × 5 ops = 8,820 booleans) | 7,277 valid solids / 1,543 safe near-coincident shift refusals / `0` WRONG at `d39b1a0`; but `00096099_fillet_8` was WRONG there and is right now (see below); the other parts outside the sweep below not run again; across uniform scale `1e-3` & `1e3`, translation `1e6`, shifts `1e-7`, `1e-5` & tolerance-sized, and random rigid motions |
 | shift sweep (`robustness.py`, the 52 cheapest parts, `shift_1e-5` and `shift_tol`, 1,040 booleans) | 958 valid (978 before the two rules below, 887 at `d39b1a0`) / 81 refused / 1 timeout (refused before) / **`0` WRONG** by volume; `ph_driver` ok in all other regimes, `rib5_done` refused in 19 of 30 (false refusal, see below) |
 | `open_rows.tsv` (200 rows, 159 judged) | 94 equal / 24 volume-only / 31 different / 10 fail / `0` timeout. By the sharper rule of `judge.py` the rows before read 97 / 26 / 31 / 5; the five of `screw_driver1#rot5z` are refused now, as they were wrong. The five `threaded_rod_cutter#rot5z` and the five `00275424_fillet_17#rot5z` rows fail -> valid |
@@ -59,6 +59,7 @@ wrong operand. Two rules now refuse such results:
 | `00121120_chamfer_20`, `shift_1e-5` oblique 5, `shift_tol` oblique I, U, a-b, xor | I, a-b, b-a of the first off by 7e-8, I, U, a-b of the second covered only by a grown tolerance (2.0e-6); the other three clean |
 | `ad2d4754` `shift_tol` oblique b-a, `dcae13ba` `shift_tol` axis b-a | off by 4.2e-7 and 2.4e-7 |
 | `crank_cap`, `shift_tol` oblique: I, U, a-b | I and a-b were off by 6.9e-7; no stray in U |
+| `s_bracket`, `shift_1e-5` oblique: I, U, a-b, xor | I, U, a-b were wrong (1.6e-7); no stray known in xor, probably right and lost |
 | `rib5_done` without a shift, 19 of 30 | **false refusal**: baseline I, U, a-b, b-a are right at the witness, see below |
 
 `rib5_done` (its loosest edge has a tolerance of 55 on a size of 5,821) is refused at baseline, scale 1e3, translation
@@ -72,6 +73,31 @@ by an edge tolerance grown from 1e-6 to 1e-4 (5.7e-6 beyond the given one). The 
 The new checks cost 0.6 % of CPU time in the median over 103 rows of key and subset. Mended results cost more:
 `threaded_rod_cutter#rot5z` union takes 5.3 s instead of 3.1 s, `5e6f6064` at `shift_1e-5` 3.2 to 7.0 s instead of 1.2
 to 5.2 s. That is open as a speed task, as is the time of a refusal, which tries the mending first.
+
+The `s_bracket` rows are refused since the pcurve of a shared edge is resampled (next paragraph); the others in the
+table by the two rules. `16cb20f1#rot5z` union is still returned as `ok` with a place covered only by a tolerance the
+boolean grew from 2e-7 to 1.8e-6; it was so before.
+
+**A shared edge keeps one curve, and the pcurve of the other body's face runs in step with it.** Where the two edges
+are parametrized differently, the pcurve is resampled at the points of the curve kept for the block (`BRepLib::
+SameParameter`). `b74881b9#rot5z` (5) and `ccb2c41f#rot5z` (union, xor) are won. All ten results of the two were tested
+by 10,556 and 12,000 rays each, aimed beside every edge: no stray, none undecided, every face that could be judged
+faces right.
+No row of key, subset, sweep, `open_rows` or the seven parts changed; CPU time is unchanged (median 0.997 of 103 rows).
+
+The certified trim test (`face_uv`, `Solid(brep)`) winds a pcurve over the range its edge uses, no longer over its whole
+domain. It gave the wrong side where two edges share one curved pcurve. Booleans use the fast path, not this one.
+
+**Not taken: a smaller floor for freeform sections at small fuzzy values (`8dcbe72`).** `linkrods` at scale 1e-3 with a
+fuzzy value of 1e-10 is refused in all 5 booleans. With that change all 5 came back `ok`, with fitting volumes, and all
+5 were wrong by rays with the tolerances scaled along: up to 1.2e-7 there, 1.2e-4 at full size. The full-size results
+are right (5,107 rays each, no stray). Other parts accepted at scale 1e-3 have not been tested this way.
+
+How this state was measured: the full gate ran with `8dcbe72` still in. It acts only on a fuzzy value above 0 and below
+1e-7, which the score sets, the sweep, `open_rows` and brep-bench do not use. 90 results (key and three sweep parts)
+are bit-identical with and without it. Both builds, the unit suite, `silent.sh` and the small-scale rows were run again
+without it. Since then the gate also runs every row of the lists of known wrong and undecided results (186 rows: none
+goes from refused to `ok`) and tests 160 of them at their known points. None is worse than before; 57 are still wrong.
 
 `00096099_fillet_8` shifted by its own tolerance (1.84e-6) along an axis gave all 5 booleans as `ok` with a-b 0.0031
 where at least 0.0050 must remain; the worker who fixed it saw the fault at `d39b1a0` already. A block of pieces that
