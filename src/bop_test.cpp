@@ -4846,6 +4846,20 @@ MINI_TEST("BRep BOP", "Small Operands Follow The Fuzzy Value") {
             MINI_CHECK(std::abs(shared - 6 * depth) < 1e-3 * 6 * depth);
         }
 
+        const BRep small = BRep::create_box(4, 3, 2).transformed(
+            Xform::scale_uniform(Point(0, 0, 0), 1e-3) * pose
+        );
+        bop::Report told;
+        bop::apply(
+            small,
+            small,
+            bop::Operation::Union,
+            1e-10,
+            &told
+        );
+
+        MINI_CHECK(!told.log.empty() && told.log.front() == "combined 1024 times enlarged");
+
         const double strict = thin_overlap(
             depth,
             25.0,

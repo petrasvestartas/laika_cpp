@@ -190,14 +190,14 @@ scale both loosens results and hides faults. The list of lengths is in `scratch/
 the probes in `scratch/c6_nist/sc3`.
 
 **Small operands are enlarged at the entry.** A fuzzy value above 0 and below 1e-7 states that the operands are that
-much smaller than the size the fixed lengths are made for. `bop::apply` enlarges both about the origin by the smallest
-power of two that brings the fuzzy value to 1e-7 (1024 for 1e-10), combines them there with the fuzzy value times that
-factor, and shrinks the result. At 1e-7, above it and at 0 the factor is 1, no copy is made and nothing changes: key,
-subset and `open_rows` are the same row by row. The factor stops growing where one ulp of the largest coordinate would
-pass 1e-9, the finest length the boolean compares: a part of size 100 with a fuzzy value of 1e-13 is enlarged by 2^14,
-not 2^20, and is combined more strictly than before but not as strictly as asked (three parts tried so: 15 booleans
-clean). Enlarging and shrinking is not exact to the last digit: a unit axis of an analytic curve or surface and the
-range of a line can move by an ulp, as under any motion.
+much smaller than the size the fixed lengths are made for. `bop::apply` enlarges both about the origin by the power of
+two that brings the fuzzy value nearest 1e-7 (1024 for 1e-10; none from 7.1e-8 on), says so in the report's log,
+combines them there with the fuzzy value times that factor, and shrinks the result. At 1e-7, above it and at 0 the
+factor is 1, no copy is made and nothing changes: key, subset and `open_rows` are the same row by row. The factor stops
+growing where one ulp of the largest coordinate would pass 1e-9, the finest length the boolean compares: a part of size
+100 with a fuzzy value of 1e-13 is enlarged by 2^14, not 2^20, and is combined more strictly than before but not as
+strictly as asked (three parts tried so: 15 booleans clean). Enlarging and shrinking is not exact to the last digit: a
+unit axis of an analytic curve or surface and the range of a line can move by an ulp, as under any motion.
 
 | scale 1e-3, fuzzy value 1e-10 | before | after |
 |---|---|---|
@@ -210,8 +210,7 @@ range of a line can move by an ulp, as under any motion.
 Won: `linkrods`, 5. Lost: `rib5_done`, 5, refused at full size too (a faulty operand the small scale hid). Refused
 before and after: `2dff4077`, 5. The volumes agree with full size to 5.2e-9 of the volume at worst
 (`bottle_from_brep` a-b), before as after. A caller who passes 0 or the default 1e-7 for a tiny part gains nothing:
-there the fixed lengths stay as large as they are (`scale_1e-3_deftol` is that case). A fuzzy value a rounding step
-under 1e-7 is enlarged by 2.
+there the fixed lengths stay as large as they are (`scale_1e-3_deftol` is that case).
 
 **Not taken: a vertex where a section leaves a bound that lies in the other face
 (`scratch/nist_main/final_reel_fix/final_reel_fix_v3.patch`, against `d43b2db`).** `final_reel#rot5z` is refused in all

@@ -5562,7 +5562,7 @@ BRep apply_from(
     );
 }
 
-/// Return the power of two that lifts a fuzzy value to 1e-7 while a coordinate still resolves 1e-9.
+/// Return the power of two that brings a fuzzy value nearest 1e-7 while a coordinate resolves 1e-9.
 double enlargement(const BRep& a, const BRep& b, double fuzzy) {
 
     if (!(fuzzy > 0.0))
@@ -5578,7 +5578,7 @@ double enlargement(const BRep& a, const BRep& b, double fuzzy) {
     const double ulp = std::numeric_limits<double>::epsilon();
     double factor = 1.0;
 
-    while (fuzzy * factor < 1e-7 && 2.0 * factor * reach * ulp <= 1e-9)
+    while (fuzzy * factor * std::numbers::sqrt2 < 1e-7 && 2.0 * factor * reach * ulp <= 1e-9)
         factor *= 2.0;
 
     return factor;
@@ -5623,6 +5623,13 @@ BRep apply(
         report
     );
     result.transform(Xform::scale_uniform(origin, 1.0 / factor));
+
+    if (report) {
+        report->log.insert(
+            report->log.begin(),
+            "combined " + std::to_string(std::llround(factor)) + " times enlarged"
+        );
+    }
 
     return result;
 }
