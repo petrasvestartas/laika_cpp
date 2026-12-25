@@ -4871,6 +4871,87 @@ MINI_TEST("BRep BOP", "Small Operands Follow The Fuzzy Value") {
     }
 }
 
+/// Shorten a range by a share of it at its start or its end.
+std::array<double, 2> shortened(const std::pair<double, double>& range, double share, bool start) {
+
+    const double step = share * (range.second - range.first);
+
+    if (start)
+        return {range.first + step, range.second};
+
+    return {range.first, range.second - step};
+}
+
+/// Return a box from the origin whose corner there is held at a point off the ends of its edges.
+BRep box_with_loose_corner(double gap) {
+
+    BRep box = moved(
+        BRep::create_box(4, 3, 2),
+        2,
+        1.5,
+        1
+    );
+    const Point origin(0, 0, 0);
+    const Point along(0, 3, 0);
+
+    for (int e = 0; e < box.edge_count(); ++e) {
+        BRepEdge& edge = box.m_edges[e];
+        BRepVertex& start = box.m_vertices[edge.start_vertex];
+        BRepVertex& end = box.m_vertices[edge.end_vertex];
+        const bool leaves = start.point.distance(origin) + end.point.distance(along) < 1e-9;
+        const bool arrives = end.point.distance(origin) + start.point.distance(along) < 1e-9;
+
+        if (!leaves && !arrives)
+            continue;
+
+        for (BRepCurveOnSurface& pc : edge.pcurves)
+            pc.range = shortened(box.pcurve_range(pc, false), gap / 3.0, leaves);
+
+        edge.range = shortened(box.edge_range(e), gap / 3.0, leaves);
+    }
+
+    for (BRepVertex& corner : box.m_vertices)
+        if (corner.point.distance(origin) < 1e-9) {
+            corner.point = Point(gap, 0.25 * gap, 0);
+            corner.tolerance = 1.3 * gap;
+        }
+
+    return box;
+}
+
+MINI_TEST("BRep BOP", "Edge End An Operand Holds Off Its Vertex Stays") {
+
+    const BRep loose = box_with_loose_corner(1e-2);
+    const BRep box = moved(
+        BRep::create_box(4, 3, 2),
+        4,
+        2.5,
+        2
+    );
+
+    MINI_CHECK(brep_check::check(loose).valid());
+
+    for (const Xform& pose : tumbled_poses())
+        for (bool swapped : {false, true}) {
+            std::array<BRep, 2> operands{loose.transformed(pose), box.transformed(pose)};
+
+            if (swapped)
+                std::swap(operands[0], operands[1]);
+
+            bop::Report report;
+            const BRep joined = bop::apply(
+                operands[0],
+                operands[1],
+                bop::Operation::Union,
+                1e-7,
+                &report
+            );
+
+            MINI_CHECK(report.solid && report.failure.empty());
+            MINI_CHECK(std::abs(brep_area::area(joined) - 88.0) < 1e-6);
+        }
+}
+
 MINI_TEST("BRep BOP", "Near Coincident Oblique Shift") {
     const BRep a = BRep::create_torus(10.0, 2.5);
     const BRep b = moved(

@@ -3994,12 +3994,33 @@ struct BlockEnds {
     double tf; // Parameter of its first end.
     double tl; // Parameter of its last end.
 
+    /// Return how far the operand itself holds its vertex from this end of an edge, 0 for a cut.
+    double stated_gap(const Pave& pave, const Point& end) const {
+
+        if (b.edge < 0)
+            return 0.0;
+
+        const Edge& edge = ds.edges[b.edge];
+        const BRep& held = ds.brep(edge.operand);
+        const BRepEdge& own = held.m_edges[edge.local];
+        double gap = 0.0;
+
+        if (pave.t == edge.t0)
+            gap = held.m_vertices[own.start_vertex].point.distance(end);
+
+        if (pave.t == edge.t1)
+            gap = std::max(gap, held.m_vertices[own.end_vertex].point.distance(end));
+
+        return gap;
+    }
+
     /// Return the parameter nearest a vertex where that is much closer than an end.
     double closer(const Pave& pave) const {
 
         const std::pair<double, double> domain = c.domain();
         const Point& p = ds.vertices[pave.vertex].point;
-        const double off = c.point_at(std::clamp(pave.t, domain.first, domain.second)).distance(p);
+        const Point end = c.point_at(std::clamp(pave.t, domain.first, domain.second));
+        const double off = end.distance(p);
         double lo = domain.first;
         double hi = domain.second;
 
@@ -4008,7 +4029,9 @@ struct BlockEnds {
             hi = std::max(b.first.t, b.last.t);
         }
 
-        if (!(off > 1e-5))
+        // An operand may hold a vertex off the end of its edge. Its loops close there as they are,
+        // and an end moved alone opens them, so only what the boolean adds to that gap counts.
+        if (!(off > stated_gap(pave, end) + 1e-5))
             return pave.t;
 
         const double t = parameter(
