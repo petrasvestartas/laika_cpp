@@ -44,9 +44,11 @@ public:
     /// Construct the origin.
     Point() : _x(0.0), _y(0.0), _z(0.0) {}
 
+    /// Construct from coordinates.
+    Point(double x, double y, double z) : _x(x), _y(y), _z(z) {}
+
     /// Construct from coordinates and a name.
-    Point(double x, double y, double z, std::string name = "my_point")
-        : _x(x), _y(y), _z(z), name(std::move(name)) {}
+    Point(double x, double y, double z, std::string name) : _x(x), _y(y), _z(z), name(std::move(name)) {}
 
     /// Construct from a plain coordinate triple.
     explicit Point(const xyz& coordinates) : _x(coordinates.x), _y(coordinates.y), _z(coordinates.z) {}
@@ -133,13 +135,19 @@ public:
     Point operator/(double factor) const;
 
     /// Return a translated copy.
-    Point operator+(const Vector& other) const;
+    Point operator+(const Vector& other) const {
+        return Point(_x + other[0], _y + other[1], _z + other[2]);
+    }
 
     /// Return a copy translated back.
-    Point operator-(const Vector& other) const;
+    Point operator-(const Vector& other) const {
+        return Point(_x - other[0], _y - other[1], _z - other[2]);
+    }
 
     /// Return the vector from other to this point.
-    Vector operator-(const Point& other) const;
+    Vector operator-(const Point& other) const {
+        return Vector(_x - other._x, _y - other._y, _z - other._z);
+    }
 
     /// Return the coordinate-wise sum of two points.
     static Point sum(const Point& p0, const Point& p1);

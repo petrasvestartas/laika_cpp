@@ -21,6 +21,13 @@ class Polyline;
 
 namespace laika_cpp {
 
+/// Corner style of planar offsets.
+enum class OffsetJoin {
+    Miter, // Sharp corner, squared off beyond the miter limit.
+    Round, // Circular arc.
+    Bevel, // Straight cut.
+};
+
 /// A polyline stored as flat coordinates [x0, y0, z0, x1, y1, z1, ...] with a lazily computed plane.
 class Polyline {
 private:
@@ -157,6 +164,12 @@ public:
     /// Return the winding-number test on x and y.
     bool point_in_polygon_2d(const Point& p) const;
 
+    /// Return 1 inside, 0 within tolerance of the boundary, -1 outside, with the point projected into the polyline's plane.
+    int classify_point(const Point& point, double tolerance) const;
+
+    /// Return whether every point lies within tolerance of one plane.
+    bool is_planar(double tolerance) const;
+
     /// Return the distance to the nearest segment, with its index and the closest point.
     double closest_distance_and_point(const Point& point, size_t& edge_id, Point& closest_point) const;
 
@@ -208,14 +221,34 @@ public:
     /// Return a Ramer-Douglas-Peucker copy.
     Polyline simplify(double tolerance) const;
 
-    /// Return the part on one side of plane; flip picks the normal side, unset keeps the arc-length midpoint side.
-    Polyline cut_by_plane(const Plane& plane, std::optional<bool> flip = std::nullopt) const;
+    /// Return the pieces between the crossings of plane in traversal order, vertices within tolerance of it on the plane; a closed loop joins the piece across its seam.
+    std::vector<Polyline> split_by_plane(const Plane& plane, double tolerance = Tolerance::ABSOLUTE) const;
+
+    /// Return the first split_by_plane piece on the kept side, never joining separate runs; flip picks the normal side, unset the arc-length midpoint side.
+    Polyline cut_by_plane(const Plane& plane, std::optional<bool> flip = std::nullopt, double tolerance = Tolerance::ABSOLUTE) const;
 
     /// Return the loop closed with side i moved right of its direction in xy by distances[i], outwards for a counter-clockwise loop; corners mitred, the larger distance where two sides are parallel; empty for fewer than three corners or distances than sides.
     Polyline offset_sides(const std::vector<double>& distances) const;
 
     /// Return the copy with each segment moved by distance across it in the plane of the segment and up, the ends kept on the end planes; throws when three planes share no point.
     Polyline offset_toward(double distance, const Vector& up) const;
+
+    /// Return offset_regions of this closed loop, or for an open polyline the band within distance of it in xy, ends round for a round join and flat otherwise.
+    std::vector<Polyline> offset(
+        double distance,
+        OffsetJoin join = OffsetJoin::Miter,
+        double tolerance = Tolerance::APPROXIMATION,
+        double miter_limit = 2.0
+    ) const;
+
+    /// Return the closed rings in xy, outer counter-clockwise and holes clockwise, of the region of closed rings grown by distance or shrunk when negative; round arcs deviate at most tolerance, miters reach at most miter_limit times distance.
+    static std::vector<Polyline> offset_regions(
+        const std::vector<Polyline>& rings,
+        double distance,
+        OffsetJoin join = OffsetJoin::Miter,
+        double tolerance = Tolerance::APPROXIMATION,
+        double miter_limit = 2.0
+    );
 
     /// Return a copy with the first point pushed out by start and the last by end along their segments.
     Polyline extended(double start, double end) const;

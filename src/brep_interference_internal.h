@@ -1,82 +1,172 @@
 #pragma once
+
 #include "brep_face_boundary.h"
 #include "nurbs_interval.h"
-#include <numeric>
-#include <array>
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <vector>
+#include <numeric>
 #include <stdexcept>
+#include <vector>
 
 namespace laika_cpp::brep_section::detail {
-// Only active topological uses establish material connectivity, never pool records.
-inline std::vector<int> active_components(const BRep& owner,const std::vector<int>& faces) {
-    std::vector<int> parent(owner.vertex_count());
-    std::iota(parent.begin(),parent.end(),0);
-    const auto root=[&](int vertex) {
-        while (parent[vertex]!=vertex)
-            vertex=parent[vertex];
-        return vertex;
-    };
-    for (int face:faces) {
-        const auto boundary=brep_face_boundary::extract(owner,face);
-        if (!boundary.complete)
-            throw std::runtime_error(boundary.failure);
-        for (const auto& wire:boundary.wires) {
-            if (!brep_face_boundary::detail::active(wire.reference.orientation))
+
+/// Return the representative of a vertex in a forest of parents.
+inline int root_of(const std::vector<int>& parent, int vertex) {
+
+    while (parent[vertex] != vertex)
+        vertex = parent[vertex];
+
+    return vertex;
+}
+
+/// Join the vertices of every edge use that bounds a face.
+inline void join_boundary(
+    const BRep& owner,
+    const brep_face_boundary::Result& boundary,
+    std::vector<int>& parent
+) {
+    for (const brep_face_boundary::Wire& wire : boundary.wires) {
+        if (!brep_face_boundary::detail::active(wire.reference.orientation))
+            continue;
+
+        for (const brep_face_boundary::Use& use : wire.uses) {
+            if (!brep_face_boundary::detail::active(use.edge.orientation))
                 continue;
-            for (const auto& use:wire.uses) {
-                if (!brep_face_boundary::detail::active(use.edge.orientation))
-                    continue;
-                const auto& edge=owner.m_edges[use.edge.index];
-                const int a=root(edge.start_vertex),b=root(edge.end_vertex);
-                if (a!=b)
-                    parent[b]=a;
-            }
+
+            const BRepEdge& edge = owner.m_edges[use.edge.index];
+            const int a = root_of(parent, edge.start_vertex);
+            const int b = root_of(parent, edge.end_vertex);
+
+            if (a != b)
+                parent[b] = a;
         }
     }
-    for (int& vertex:parent)
-        vertex=root(vertex);
+}
+
+/// Return a representative vertex for each vertex, one per part the faces connect.
+inline std::vector<int> active_components(const BRep& owner, const std::vector<int>& faces) {
+
+    std::vector<int> parent(owner.vertex_count());
+    std::iota(parent.begin(), parent.end(), 0);
+
+    for (int face : faces) {
+        const brep_face_boundary::Result boundary = brep_face_boundary::extract(owner, face);
+
+        if (!boundary.complete)
+            throw std::runtime_error(boundary.failure);
+
+        join_boundary(owner, boundary, parent);
+    }
+
+    for (int& vertex : parent)
+        vertex = root_of(parent, vertex);
+
     return parent;
 }
 
-// Positive homogeneous weights put the entire original curve in its Cartesian
-// control hull. This is a global negative certificate, not a sampled distance.
-inline bool curve_excludes_point(const NurbsCurve& curve,const Point& point,double tolerance) {
-    using I=nurbs_interval::Interval;
-    if (!curve.is_valid() || curve.dimension()!=3 || !std::isfinite(tolerance) || !(tolerance>0))
+/// Extend a box by control point i of a curve seen from a point; false where it is not usable.
+inline bool extend_control_box(
+    const NurbsCurve& curve,
+    int i,
+    const Point& point,
+    std::array<nurbs_interval::Interval, 3>& box
+) {
+
+    const double weight = curve.weight(i);
+
+    if (!std::isfinite(weight) || !(weight > 0))
         return false;
-    for (int d=0;d<3;++d)
-        if (!std::isfinite(point[d]))
+
+    const nurbs_interval::Interval divisor(weight);
+
+    for (int d = 0; d < 3; ++d) {
+        const double control = curve.cv(i)[d];
+
+        if (!std::isfinite(control))
             return false;
-    std::array<I,3> hull;
-    for (int i=0;i<curve.cv_count();++i) {
-        const double weight=curve.weight(i);
-        if (!std::isfinite(weight) || !(weight>0))
+
+        const nurbs_interval::Interval offset = divisor * nurbs_interval::Interval(point[d]);
+        const nurbs_interval::Interval x = (nurbs_interval::Interval(control) - offset) / divisor;
+
+        if (!nurbs_interval::finite(x))
             return false;
-        for (int d=0;d<3;++d) {
-            if (!std::isfinite(curve.cv(i)[d]))
-                return false;
-            const I coordinate=(I(curve.cv(i)[d])-I(weight)*I(point[d]))/I(weight);
-            if (!nurbs_interval::finite(coordinate))
-                return false;
-            hull[d]=i==0?coordinate:I(std::min(hull[d].lo,coordinate.lo),std::max(hull[d].hi,coordinate.hi));
-        }
+
+        if (i == 0)
+            box[d] = x;
+        else
+            box[d] = nurbs_interval::Interval(std::min(box[d].lo, x.lo), std::max(box[d].hi, x.hi));
     }
-    I lower;
-    for (const I coordinate:hull) {
-        const double nearest=coordinate.lo>0?coordinate.lo:coordinate.hi<0?-coordinate.hi:0;
-        lower=lower+I(nearest)*I(nearest);
-    }
-    const I allowed=I(tolerance)*I(tolerance);
-    return nurbs_interval::finite(lower) && nurbs_interval::finite(allowed) && lower.lo>allowed.hi;
+
+    return true;
 }
 
-// An existing CC residual may already consume Tol. Certify the actual target
-// singleton against the actual public point independently, without adding gaps.
-inline bool owns_point(const NurbsCurve& target,double parameter,const Point& point,double tolerance) {
-    return std::isfinite(parameter) && parameter>=target.domain_start() && parameter<=target.domain_end() &&
-        nurbs_interval::curve_within_ball(target,{parameter,parameter},
-            {point[0],point[1],point[2]},tolerance);
+/// Return the smallest magnitude in an interval.
+inline double least_magnitude(const nurbs_interval::Interval& x) {
+
+    if (x.lo > 0)
+        return x.lo;
+
+    if (x.hi < 0)
+        return -x.hi;
+
+    return 0.0;
 }
-} // namespace laika_cpp::brep_section::detail
+
+/// Return whether the control hull of a curve proves it farther than a tolerance from a point.
+inline bool curve_excludes_point(const NurbsCurve& curve, const Point& point, double tolerance) {
+
+    if (!curve.is_valid() || curve.dimension() != 3 || !std::isfinite(tolerance) ||
+        !(tolerance > 0))
+        return false;
+
+    for (int d = 0; d < 3; ++d)
+        if (!std::isfinite(point[d]))
+            return false;
+
+    std::array<nurbs_interval::Interval, 3> box;
+
+    for (int i = 0; i < curve.cv_count(); ++i)
+        if (!extend_control_box(
+            curve,
+            i,
+            point,
+            box
+        ))
+            return false;
+
+    nurbs_interval::Interval squared;
+
+    for (const nurbs_interval::Interval& x : box) {
+        const nurbs_interval::Interval nearest(least_magnitude(x));
+        squared = squared + nearest * nearest;
+    }
+
+    const nurbs_interval::Interval allowed = nurbs_interval::Interval(tolerance) *
+        nurbs_interval::Interval(tolerance);
+
+    return nurbs_interval::finite(squared) && nurbs_interval::finite(allowed) &&
+        squared.lo > allowed.hi;
+}
+
+/// Return whether a curve is proven to pass a point at a parameter within a tolerance.
+inline bool owns_point(
+    const NurbsCurve& target,
+    double parameter,
+    const Point& point,
+    double tolerance
+) {
+
+    if (!std::isfinite(parameter) || !(parameter >= target.domain_start()) ||
+        !(parameter <= target.domain_end()))
+        return false;
+
+    return nurbs_interval::curve_within_ball(
+        target,
+        {parameter, parameter},
+        {point[0], point[1], point[2]},
+        tolerance
+    );
+}
+
+}

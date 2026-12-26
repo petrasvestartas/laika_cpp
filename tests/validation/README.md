@@ -44,8 +44,13 @@ bash score/score.sh <build dir> <out dir> key|subset|full bop [--jobs 2] [--time
 10 min), `full` (every boolean of `cases.tsv`, 180 s each, hours). `bop` is the entry (`bop::apply`); `old` is
 `brep_boolean`. `link.sh` links `score_drv.cpp` against the build, `run.py` runs one process per boolean (a rerun of
 the same out dir resumes), `geo.py` compares each result's geometry with OCCT's stored shape, `judge.py` prints the
-summary and writes `judged.tsv`; `--prev` lists what changed against an earlier run. `pick_key.py` and
+summary and writes `judged.tsv`; `--prev` lists what changed against an earlier run. It also writes
+`operand_volumes.tsv`, the parts whose volume as measured in this run differs from OCCT's (the verdict on operands is
+stepfix's, made once), and with `--prev` `operands_moved.tsv`, the parts whose measured volume moved. `pick_key.py` and
 `pick_subset.py` chose the tiers once; `occt_ref.py` and `smlib_ref.py` made the references.
+
+Every STEP operand in `cases.tsv` names its shell (`step=<path>#<i>`). Without the index the driver takes the shell of
+largest volume, and refuses a file that holds equal copies of it: the reference was made on one of them.
 
 The three numbers, of the booleans where OCCT gives a valid result and our operands match OCCT's (30 of 30, 143 of 150).
 The rest is listed *apart*; so is every boolean of a case whose OCCT union is empty or whose OCCT volumes break

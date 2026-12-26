@@ -649,7 +649,7 @@ Point Xform::transform_point(const Point& p) const {
     const double z = m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14];
     const double w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
 
-    if (std::abs(w) < 1e-12)
+    if (std::abs(w) < Tolerance::ZERO_TOLERANCE)
         return Point(x, y, z);
 
     return Point(x / w, y / w, z / w);
@@ -662,6 +662,86 @@ Vector Xform::transform_vector(const Vector& v) const {
     const double z = m[2] * v[0] + m[6] * v[1] + m[10] * v[2];
 
     return Vector(x, y, z);
+}
+
+void Xform::transform_points(std::vector<double>& coords) const {
+
+    const size_t n = coords.size() - coords.size() % 3;
+    double* c = coords.data();
+
+    if (m[3] == 0.0 && m[7] == 0.0 && m[11] == 0.0 && m[15] == 1.0) {
+        for (size_t i = 0; i < n; i += 3) {
+            const double x = c[i];
+            const double y = c[i + 1];
+            const double z = c[i + 2];
+            c[i] = m[0] * x + m[4] * y + m[8] * z + m[12];
+            c[i + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+            c[i + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+        }
+        return;
+    }
+
+    for (size_t i = 0; i < n; i += 3) {
+        const double x = c[i];
+        const double y = c[i + 1];
+        const double z = c[i + 2];
+        const double w = m[3] * x + m[7] * y + m[11] * z + m[15];
+        const double d = std::abs(w) < Tolerance::ZERO_TOLERANCE ? 1.0 : w;
+        c[i] = (m[0] * x + m[4] * y + m[8] * z + m[12]) / d;
+        c[i + 1] = (m[1] * x + m[5] * y + m[9] * z + m[13]) / d;
+        c[i + 2] = (m[2] * x + m[6] * y + m[10] * z + m[14]) / d;
+    }
+}
+
+void Xform::transform_vectors(std::vector<double>& coords) const {
+
+    const size_t n = coords.size() - coords.size() % 3;
+    double* c = coords.data();
+
+    for (size_t i = 0; i < n; i += 3) {
+        const double x = c[i];
+        const double y = c[i + 1];
+        const double z = c[i + 2];
+        c[i] = m[0] * x + m[4] * y + m[8] * z;
+        c[i + 1] = m[1] * x + m[5] * y + m[9] * z;
+        c[i + 2] = m[2] * x + m[6] * y + m[10] * z;
+    }
+}
+
+void Xform::transform_normals(std::vector<double>& coords) const {
+
+    // Cofactor matrix of the linear part: det * inverse transpose, sign-corrected so mirrors keep orientation.
+    const double c00 = m[5] * m[10] - m[9] * m[6];
+    const double c01 = m[9] * m[2] - m[1] * m[10];
+    const double c02 = m[1] * m[6] - m[5] * m[2];
+    const double c10 = m[8] * m[6] - m[4] * m[10];
+    const double c11 = m[0] * m[10] - m[8] * m[2];
+    const double c12 = m[4] * m[2] - m[0] * m[6];
+    const double c20 = m[4] * m[9] - m[8] * m[5];
+    const double c21 = m[8] * m[1] - m[0] * m[9];
+    const double c22 = m[0] * m[5] - m[4] * m[1];
+    const double s = m[0] * c00 + m[4] * c01 + m[8] * c02 < 0.0 ? -1.0 : 1.0;
+    const size_t n = coords.size() - coords.size() % 3;
+    double* c = coords.data();
+
+    for (size_t i = 0; i < n; i += 3) {
+        const double x = s * (c00 * c[i] + c01 * c[i + 1] + c02 * c[i + 2]);
+        const double y = s * (c10 * c[i] + c11 * c[i + 1] + c12 * c[i + 2]);
+        const double z = s * (c20 * c[i] + c21 * c[i + 1] + c22 * c[i + 2]);
+        const double length = std::sqrt(x * x + y * y + z * z);
+        const double d = length > 0.0 ? length : 1.0;
+        c[i] = x / d;
+        c[i + 1] = y / d;
+        c[i + 2] = z / d;
+    }
+}
+
+void Xform::world_to_frame_points(const Plane& frame, std::vector<double>& coords) {
+    world_to_frame(frame.origin(), frame.x_axis(), frame.y_axis(), frame.z_axis()).transform_points(coords);
+}
+
+void Xform::frame_to_world_points(const Plane& frame, std::vector<double>& coords) {
+    frame_to_world(frame.origin(), frame.x_axis(), frame.y_axis(), frame.z_axis()).transform_points(coords);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

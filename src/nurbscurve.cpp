@@ -2,7 +2,6 @@
 #include "nurbs_offset.h"
 #include "closest.h"
 #include "nurbscurve.pb.h"
-#include <cstring>
 #include <fstream>
 #include <limits>
 #include <numeric>
@@ -10,14 +9,49 @@
 
 namespace laika_cpp {
 
-NurbsCurve NurbsCurve::offset(double distance, const Vector& normal, double tolerance) const {
-    return nurbs_offset::curve(*this, distance, normal, tolerance);
-}
-
 constexpr double SQRT_EPSILON = 1.490116119385e-8;
 
+constexpr double GL_X[10] = {
+    -0.9739065285171717,
+    -0.8650633666889845,
+    -0.6794095682990244,
+    -0.4333953941292472,
+    -0.1488743389816312,
+    0.1488743389816312,
+    0.4333953941292472,
+    0.6794095682990244,
+    0.8650633666889845,
+    0.9739065285171717
+};
+
+constexpr double GL_W[10] = {
+    0.0666713443086881,
+    0.1494513491505806,
+    0.2190863625159820,
+    0.2692667193099963,
+    0.2955242247147529,
+    0.2955242247147529,
+    0.2692667193099963,
+    0.2190863625159820,
+    0.1494513491505806,
+    0.0666713443086881
+};
+
+/// Return the parameter slack a domain leaves to rounding.
 static double curve_parameter_tolerance(double a, double b) {
-    return std::max({std::abs(a), std::abs(b), std::abs(b - a)}) * 4.0 * std::numeric_limits<double>::epsilon();
+
+    const double reach = std::max({std::abs(a), std::abs(b), std::abs(b - a)});
+
+    return reach * 4.0 * std::numeric_limits<double>::epsilon();
+}
+
+/// Return a coordinate of a control, zero past its dimension.
+static double coordinate_of(const double* cv, int dimension, int index) {
+
+    if (index < dimension)
+        return cv[index];
+
+    return 0.0;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -27,16 +61,38 @@ NurbsCurve::NurbsCurve() {
     initialize();
 }
 
-NurbsCurve::NurbsCurve(int dimension, bool is_rational, int order, int cv_count) {
+NurbsCurve::NurbsCurve(
+    int dimension,
+    bool is_rational,
+    int order,
+    int cv_count
+) {
 
     initialize();
-    create(dimension, is_rational, order, cv_count);
+    create(
+        dimension,
+        is_rational,
+        order,
+        cv_count
+    );
 }
 
 NurbsCurve::NurbsCurve(const NurbsCurve& other)
-    : name(other.name), is_visible(other.is_visible), is_locked(other.is_locked), width(other.width), pointcolors(other.pointcolors),
-      linecolors(other.linecolors), arrowhead(other.arrowhead), m_dim(other.m_dim), m_is_rat(other.m_is_rat), m_order(other.m_order),
-      m_cv_count(other.m_cv_count), m_cv_stride(other.m_cv_stride), m_nurbsknot(other.m_nurbsknot), m_cv(other.m_cv) {}
+    : name(other.name),
+    is_visible(other.is_visible),
+    is_locked(other.is_locked),
+    width(other.width),
+    pointcolors(other.pointcolors),
+    linecolors(other.linecolors),
+    arrowhead(other.arrowhead),
+    m_dim(other.m_dim),
+    m_is_rat(other.m_is_rat),
+    m_order(other.m_order),
+    m_cv_count(other.m_cv_count),
+    m_cv_stride(other.m_cv_stride),
+    m_nurbsknot(other.m_nurbsknot),
+    m_cv(other.m_cv) {
+}
 
 NurbsCurve& NurbsCurve::operator=(const NurbsCurve& other) {
 
@@ -51,15 +107,31 @@ NurbsCurve::~NurbsCurve() = default;
 // ═══════════════════════════════════════════════════════════════════════════
 // Static constructors
 // ═══════════════════════════════════════════════════════════════════════════
-NurbsCurve NurbsCurve::create(bool periodic, int degree, const std::vector<Point>& points, int dimension, double nurbsknot_delta) {
+NurbsCurve NurbsCurve::create(
+    bool periodic,
+    int degree,
+    const std::vector<Point>& points,
+    int dimension,
+    double nurbsknot_delta
+) {
 
     NurbsCurve curve;
     const int order = degree + 1;
 
     if (periodic)
-        curve.create_periodic_uniform(dimension, order, points, nurbsknot_delta);
+        curve.create_periodic_uniform(
+            dimension,
+            order,
+            points,
+            nurbsknot_delta
+        );
     else
-        curve.create_clamped_uniform(dimension, order, points, nurbsknot_delta);
+        curve.create_clamped_uniform(
+            dimension,
+            order,
+            points,
+            nurbsknot_delta
+        );
 
     if (!curve.is_valid())
         return curve;
@@ -84,14 +156,21 @@ NurbsCurve NurbsCurve::create(bool periodic, int degree, const std::vector<Point
     return curve;
 }
 
-NurbsCurve NurbsCurve::create_interpolated(const std::vector<Point>& points, CurveNurbsKnotStyle parameterization, CurveInterpStyle end_condition) {
+NurbsCurve NurbsCurve::create_interpolated(
+    const std::vector<Point>& points,
+    CurveNurbsKnotStyle parameterization,
+    CurveInterpStyle end_condition
+) {
 
     const int n = static_cast<int>(points.size());
 
     if (n < 2)
         return NurbsCurve();
 
-    const bool periodic = (parameterization == CurveNurbsKnotStyle::UniformPeriodic || parameterization == CurveNurbsKnotStyle::ChordPeriodic || parameterization == CurveNurbsKnotStyle::ChordSquareRootPeriodic);
+    const bool periodic =
+        (parameterization == CurveNurbsKnotStyle::UniformPeriodic ||
+        parameterization == CurveNurbsKnotStyle::ChordPeriodic ||
+        parameterization == CurveNurbsKnotStyle::ChordSquareRootPeriodic);
 
     if (periodic && n < 3)
         return NurbsCurve();
@@ -105,28 +184,11 @@ NurbsCurve NurbsCurve::create_interpolated(const std::vector<Point>& points, Cur
     return create_interpolated_clamped(points, parameterization, end_condition);
 }
 
-NurbsCurve NurbsCurve::create_from_parameters(const std::vector<Point>& points, const std::vector<double>& weights, const std::vector<double>& knots, const std::vector<int>& mults, int degree, bool periodic) {
-
-    const int n = static_cast<int>(points.size());
-    const int order = degree + 1;
-
-    if (n < order)
-        return NurbsCurve();
-
-    if (static_cast<int>(weights.size()) != n)
-        return NurbsCurve();
-
-    if (knots.size() != mults.size() || knots.empty())
-        return NurbsCurve();
-
-    if (periodic)
-        return NurbsCurve();
-
-    bool rational = false;
-
-    for (double w : weights)
-        if (std::abs(w - 1.0) > Tolerance::ZERO_TOLERANCE)
-            rational = true;
+/// Repeat each distinct knot by its multiplicity.
+static std::vector<double> repeated(
+    const std::vector<double>& knots,
+    const std::vector<int>& mults
+) {
 
     std::vector<double> full;
 
@@ -134,6 +196,34 @@ NurbsCurve NurbsCurve::create_from_parameters(const std::vector<Point>& points, 
         for (int m = 0; m < mults[i]; m++)
             full.push_back(knots[i]);
 
+    return full;
+}
+
+NurbsCurve NurbsCurve::create_from_parameters(
+    const std::vector<Point>& points,
+    const std::vector<double>& weights,
+    const std::vector<double>& knots,
+    const std::vector<int>& mults,
+    int degree,
+    bool periodic
+) {
+
+    const int n = static_cast<int>(points.size());
+    const int order = degree + 1;
+
+    if (periodic || n < order || static_cast<int>(weights.size()) != n)
+        return NurbsCurve();
+
+    if (knots.size() != mults.size() || knots.empty())
+        return NurbsCurve();
+
+    bool rational = false;
+
+    for (double w : weights)
+        if (std::abs(w - 1.0) > 1e-12)
+            rational = true;
+
+    const std::vector<double> full = repeated(knots, mults);
     const int kc = order + n - 2;
 
     if (static_cast<int>(full.size()) != kc + 2)
@@ -141,7 +231,12 @@ NurbsCurve NurbsCurve::create_from_parameters(const std::vector<Point>& points, 
 
     NurbsCurve curve;
 
-    if (!curve.create(3, rational, order, n))
+    if (!curve.create(
+        3,
+        rational,
+        order,
+        n
+    ))
         return NurbsCurve();
 
     for (int i = 0; i < kc; i++)
@@ -150,7 +245,13 @@ NurbsCurve NurbsCurve::create_from_parameters(const std::vector<Point>& points, 
     for (int i = 0; i < n; i++) {
         if (rational) {
             const double w = weights[i];
-            curve.set_cv_4d(i, points[i][0] * w, points[i][1] * w, points[i][2] * w, w);
+            curve.set_cv_4d(
+                i,
+                points[i][0] * w,
+                points[i][1] * w,
+                points[i][2] * w,
+                w
+            );
         } else {
             curve.set_cv(i, points[i]);
         }
@@ -159,7 +260,12 @@ NurbsCurve NurbsCurve::create_from_parameters(const std::vector<Point>& points, 
     return curve;
 }
 
-NurbsCurve NurbsCurve::create_fitted(const std::vector<Point>& points, int num_cvs, int degree, bool is_periodic) {
+NurbsCurve NurbsCurve::create_fitted(
+    const std::vector<Point>& points,
+    int num_cvs,
+    int degree,
+    bool is_periodic
+) {
 
     if (is_periodic)
         return create_fitted_periodic(points, num_cvs, degree);
@@ -203,7 +309,7 @@ bool NurbsCurve::operator==(const NurbsCurve& other) const {
     if (name != other.name)
         return false;
 
-    if (std::abs(width - other.width) > Tolerance::ZERO_TOLERANCE)
+    if (std::abs(width - other.width) > 1e-12)
         return false;
 
     if (pointcolors != other.pointcolors)
@@ -219,14 +325,14 @@ bool NurbsCurve::operator==(const NurbsCurve& other) const {
         return false;
 
     for (size_t i = 0; i < m_nurbsknot.size(); i++)
-        if (std::abs(m_nurbsknot[i] - other.m_nurbsknot[i]) > Tolerance::ZERO_TOLERANCE)
+        if (std::abs(m_nurbsknot[i] - other.m_nurbsknot[i]) > 1e-12)
             return false;
 
     if (m_cv.size() != other.m_cv.size())
         return false;
 
     for (size_t i = 0; i < m_cv.size(); i++)
-        if (std::abs(m_cv[i] - other.m_cv[i]) > Tolerance::ZERO_TOLERANCE)
+        if (std::abs(m_cv[i] - other.m_cv[i]) > 1e-12)
             return false;
 
     return true;
@@ -239,6 +345,15 @@ bool NurbsCurve::operator!=(const NurbsCurve& other) const {
 // ═══════════════════════════════════════════════════════════════════════════
 // Transformation
 // ═══════════════════════════════════════════════════════════════════════════
+NurbsCurve NurbsCurve::offset(double distance, const Vector& normal, double tolerance) const {
+    return nurbs_offset::curve(
+        *this,
+        distance,
+        normal,
+        tolerance
+    );
+}
+
 bool NurbsCurve::transform(const Xform& xform) {
 
     for (int i = 0; i < m_cv_count; i++) {
@@ -249,7 +364,13 @@ bool NurbsCurve::transform(const Xform& xform) {
 
         if (m_is_rat) {
             const double w = weight(i);
-            set_cv_4d(i, x * w, y * w, z * w, w);
+            set_cv_4d(
+                i,
+                x * w,
+                y * w,
+                z * w,
+                w
+            );
         } else {
             set_cv(i, Point(x, y, z));
         }
@@ -280,28 +401,43 @@ void NurbsCurve::initialize() {
     m_cv.clear();
 }
 
-bool NurbsCurve::create(int dimension, bool is_rational, int order, int cv_count) {
+bool NurbsCurve::create(
+    int dimension,
+    bool is_rational,
+    int order,
+    int cv_count
+) {
 
     if (dimension < 1 || order < 2 || cv_count < order)
         return false;
 
     destroy();
     m_dim = dimension;
-    m_is_rat = is_rational ? 1 : 0;
+    m_is_rat = static_cast<int>(is_rational);
     m_order = order;
     m_cv_count = cv_count;
-    m_cv_stride = is_rational ? (dimension + 1) : dimension;
+    m_cv_stride = cv_size();
     m_nurbsknot.resize(m_order + m_cv_count - 2, 0.0);
     m_cv.resize(m_cv_count * m_cv_stride, 0.0);
 
     return true;
 }
 
-bool NurbsCurve::create_clamped_uniform(int dimension, int order, const std::vector<Point>& points, double nurbsknot_delta) {
+bool NurbsCurve::create_clamped_uniform(
+    int dimension,
+    int order,
+    const std::vector<Point>& points,
+    double nurbsknot_delta
+) {
 
     const int point_count = static_cast<int>(points.size());
 
-    if (!create(dimension, false, order, point_count))
+    if (!create(
+        dimension,
+        false,
+        order,
+        point_count
+    ))
         return false;
 
     for (int i = 0; i < point_count; i++)
@@ -326,14 +462,24 @@ bool NurbsCurve::create_clamped_uniform(int dimension, int order, const std::vec
     return true;
 }
 
-bool NurbsCurve::create_periodic_uniform(int dimension, int order, const std::vector<Point>& points, double nurbsknot_delta) {
+bool NurbsCurve::create_periodic_uniform(
+    int dimension,
+    int order,
+    const std::vector<Point>& points,
+    double nurbsknot_delta
+) {
 
     const int point_count = static_cast<int>(points.size());
 
     if (point_count < order)
         return false;
 
-    if (!create(dimension, false, order, point_count + order - 1))
+    if (!create(
+        dimension,
+        false,
+        order,
+        point_count + order - 1
+    ))
         return false;
 
     for (int i = 0; i < point_count; i++)
@@ -388,9 +534,9 @@ bool NurbsCurve::is_valid() const {
 
 bool NurbsCurve::has_evaluation_tables() const {
 
-    return m_dim > 0 && m_order >= 2 && m_cv_count >= m_order && m_cv_stride >= cv_size()
-        && static_cast<int>(m_cv.size()) >= (m_cv_count - 1) * m_cv_stride + cv_size()
-        && static_cast<int>(m_nurbsknot.size()) == nurbsknot_count();
+    return m_dim > 0 && m_order >= 2 && m_cv_count >= m_order && m_cv_stride >= cv_size() &&
+        static_cast<int>(m_cv.size()) >= (m_cv_count - 1) * m_cv_stride + cv_size() &&
+        static_cast<int>(m_nurbsknot.size()) == nurbsknot_count();
 }
 
 bool NurbsCurve::is_closed() const {
@@ -398,7 +544,7 @@ bool NurbsCurve::is_closed() const {
     if (!is_valid())
         return false;
 
-    return point_at_start().distance(point_at_end()) < Tolerance::ZERO_TOLERANCE;
+    return point_at_start().distance(point_at_end()) < 1e-12;
 }
 
 bool NurbsCurve::is_periodic() const {
@@ -409,7 +555,7 @@ bool NurbsCurve::is_periodic() const {
     const int deg = degree();
 
     for (int i = 0; i < deg; i++)
-        if (get_cv(i).distance(get_cv(m_cv_count - deg + i)) > Tolerance::ZERO_TOLERANCE)
+        if (get_cv(i).distance(get_cv(m_cv_count - deg + i)) > 1e-12)
             return false;
 
     const int kc = nurbsknot_count();
@@ -419,11 +565,11 @@ bool NurbsCurve::is_periodic() const {
 
     const double delta = m_nurbsknot[m_order - 1] - m_nurbsknot[m_order - 2];
 
-    if (delta < Tolerance::ZERO_TOLERANCE)
+    if (delta < 1e-12)
         return false;
 
     for (int i = 1; i < kc; i++)
-        if (std::abs((m_nurbsknot[i] - m_nurbsknot[i - 1]) - delta) > Tolerance::ZERO_TOLERANCE)
+        if (std::abs((m_nurbsknot[i] - m_nurbsknot[i - 1]) - delta) > 1e-12)
             return false;
 
     return true;
@@ -458,33 +604,12 @@ bool NurbsCurve::is_planar(Plane* plane, double tolerance) const {
     if (!is_valid() || m_cv_count < 3)
         return true;
 
-    const Point p0 = get_cv(0);
-    const Point p1 = get_cv(m_cv_count / 2);
-    const Point p2 = get_cv(m_cv_count - 1);
-    const Vector v1 = p1 - p0;
-    const Vector v2 = p2 - p0;
-    Vector normal = v1.cross(v2);
+    std::vector<Point> points;
 
-    if (normal.magnitude() < tolerance)
-        return true;
+    for (int i = 0; i < m_cv_count; i++)
+        points.push_back(get_cv(i));
 
-    for (int i = 0; i < m_cv_count; i++) {
-        const Point p = get_cv(i);
-        const Vector v = p - p0;
-
-        if (std::abs(v.dot(normal)) / normal.magnitude() > tolerance)
-            return false;
-    }
-
-    if (plane) {
-        normal.normalize_self();
-
-        Vector x_axis = v1;
-        x_axis.normalize_self();
-        *plane = Plane(p0, x_axis, normal.cross(x_axis));
-    }
-
-    return true;
+    return Plane::is_planar(points, tolerance, plane);
 }
 
 bool NurbsCurve::is_arc(Plane* plane, double tolerance) const {
@@ -511,12 +636,17 @@ bool NurbsCurve::is_arc(Plane* plane, double tolerance) const {
     const Point p0 = point_at(t0);
     Point center;
 
-    if (!circle_center(p0, point_at((t0 + t1) * 0.5), point_at(t1), center))
+    if (!circle_center(
+        p0,
+        point_at((t0 + t1) * 0.5),
+        point_at(t1),
+        center
+    ))
         return false;
 
     const double radius = center.distance(p0);
 
-    if (radius < Tolerance::ZERO_TOLERANCE)
+    if (radius < 1e-12)
         return false;
 
     const int samples_per_span = std::max(4, 2 * degree() + 1);
@@ -551,29 +681,51 @@ bool NurbsCurve::is_in_plane(const Plane& test_plane, double tolerance) const {
     return true;
 }
 
+/// Return whether the second derivative vanishes at a parameter, beside the chord of two controls.
+static bool is_straight_at(
+    const NurbsCurve& curve,
+    double t,
+    int first,
+    int second
+) {
+
+    const std::vector<Vector> derivs = curve.evaluate(t, 2);
+
+    if (derivs.size() < 3)
+        return false;
+
+    const Point a = curve.get_cv(first);
+    const Point b = curve.get_cv(second);
+
+    return !(derivs[2].magnitude() > a.distance(b) * 1e-8);
+}
+
 bool NurbsCurve::is_natural(int end) const {
 
     if (!is_valid())
         return false;
 
-    const double tol_factor = 1e-8;
-    const double t0 = domain_start();
-    const double t1 = domain_end();
+    const int last = m_cv_count - 1;
+    const bool at_start = end == 0 || end == 2;
+    const bool at_end = end == 1 || end == 2;
 
-    for (int pass = ((end == 0 || end == 2) ? 0 : 1); pass < ((end == 1 || end == 2) ? 2 : 1); ++pass) {
-        const double t = (pass == 0) ? t0 : t1;
-        const std::vector<Vector> derivs = evaluate(t, 2);
+    if (at_start &&
+        !is_straight_at(
+            *this,
+            domain_start(),
+            0,
+            std::min(2, last)
+        ))
+        return false;
 
-        if (derivs.size() < 3)
-            return false;
-
-        const double d2_len = derivs[2].magnitude();
-        const Point cv0 = get_cv((pass == 0) ? 0 : m_cv_count - 1);
-        const Point cv2 = get_cv((pass == 0) ? std::min(2, m_cv_count - 1) : std::max(0, m_cv_count - 3));
-
-        if (d2_len > cv0.distance(cv2) * tol_factor)
-            return false;
-    }
+    if (at_end &&
+        !is_straight_at(
+            *this,
+            domain_end(),
+            last,
+            std::max(0, last - 2)
+        ))
+        return false;
 
     return true;
 }
@@ -608,7 +760,7 @@ int NurbsCurve::is_polyline(std::vector<Point>* points, std::vector<double>* par
         bool all_linear = true;
 
         for (int i = 0; i < span_cnt; i++) {
-            if (!span_is_linear(i, Tolerance::ZERO_TOLERANCE, Tolerance::ZERO_TOLERANCE)) {
+            if (!span_is_linear(i, 1e-12, 1e-12)) {
                 all_linear = false;
                 break;
             }
@@ -647,7 +799,11 @@ bool NurbsCurve::is_singular() const {
     return true;
 }
 
-bool NurbsCurve::is_duplicate(const NurbsCurve& other, bool ignore_parameterization, double tolerance) const {
+bool NurbsCurve::is_duplicate(
+    const NurbsCurve& other,
+    bool ignore_parameterization,
+    double tolerance
+) const {
 
     if (!is_valid() || !other.is_valid())
         return false;
@@ -680,7 +836,16 @@ bool NurbsCurve::is_duplicate(const NurbsCurve& other, bool ignore_parameterizat
     return true;
 }
 
-bool NurbsCurve::is_continuous(int continuity_type, double t, int* hint, double point_tolerance, double d1_tolerance, double d2_tolerance, double cos_angle_tolerance, double curvature_tolerance) const {
+bool NurbsCurve::is_continuous(
+    int continuity_type,
+    double t,
+    int* hint,
+    double point_tolerance,
+    double d1_tolerance,
+    double d2_tolerance,
+    double cos_angle_tolerance,
+    double curvature_tolerance
+) const {
 
     (void)point_tolerance;
     (void)d1_tolerance;
@@ -705,7 +870,7 @@ bool NurbsCurve::is_continuous(int continuity_type, double t, int* hint, double 
     int nurbsknot_idx = -1;
 
     for (int i = 0; i < nurbsknot_count(); i++) {
-        if (std::abs(m_nurbsknot[i] - t) < Tolerance::ZERO_TOLERANCE) {
+        if (std::abs(m_nurbsknot[i] - t) < 1e-12) {
             nurbsknot_idx = i;
             break;
         }
@@ -751,14 +916,26 @@ bool NurbsCurve::is_clamped(int end) const {
     if (!is_valid())
         return false;
 
-    return nurbsknot::is_clamped(m_order, m_cv_count, m_nurbsknot, end);
+    return nurbsknot::is_clamped(
+        m_order,
+        m_cv_count,
+        m_nurbsknot,
+        end
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Accessors
 // ═══════════════════════════════════════════════════════════════════════════
 int NurbsCurve::cv_size() const {
-    return (m_dim > 0) ? (m_is_rat ? (m_dim + 1) : m_dim) : 0;
+
+    if (m_dim <= 0)
+        return 0;
+
+    if (m_is_rat)
+        return m_dim + 1;
+
+    return m_dim;
 }
 
 int NurbsCurve::nurbsknot_count() const {
@@ -813,13 +990,27 @@ xyz NurbsCurve::control(int cv_index) const {
         if (w == 0.0)
             return {0.0, 0.0, 0.0};
 
-        return {cv_ptr[0] / w, m_dim > 1 ? cv_ptr[1] / w : 0.0, m_dim > 2 ? cv_ptr[2] / w : 0.0};
+        xyz value{cv_ptr[0] / w, 0.0, 0.0};
+
+        if (m_dim > 1)
+            value.y = cv_ptr[1] / w;
+
+        if (m_dim > 2)
+            value.z = cv_ptr[2] / w;
+
+        return value;
     }
 
-    return {cv_ptr[0], m_dim > 1 ? cv_ptr[1] : 0.0, m_dim > 2 ? cv_ptr[2] : 0.0};
+    return {cv_ptr[0], coordinate_of(cv_ptr, m_dim, 1), coordinate_of(cv_ptr, m_dim, 2)};
 }
 
-bool NurbsCurve::get_cv_4d(int cv_index, double& x, double& y, double& z, double& w) const {
+bool NurbsCurve::get_cv_4d(
+    int cv_index,
+    double& x,
+    double& y,
+    double& z,
+    double& w
+) const {
 
     const double* cv_ptr = cv(cv_index);
 
@@ -827,9 +1018,12 @@ bool NurbsCurve::get_cv_4d(int cv_index, double& x, double& y, double& z, double
         return false;
 
     x = cv_ptr[0];
-    y = m_dim > 1 ? cv_ptr[1] : 0.0;
-    z = m_dim > 2 ? cv_ptr[2] : 0.0;
-    w = m_is_rat ? cv_ptr[m_dim] : 1.0;
+    y = coordinate_of(cv_ptr, m_dim, 1);
+    z = coordinate_of(cv_ptr, m_dim, 2);
+    w = 1.0;
+
+    if (m_is_rat)
+        w = cv_ptr[m_dim];
 
     return true;
 }
@@ -840,7 +1034,13 @@ std::tuple<double, double, double, double> NurbsCurve::get_cv_4d(int cv_index) c
     double y = 0;
     double z = 0;
     double w = 1;
-    get_cv_4d(cv_index, x, y, z, w);
+    get_cv_4d(
+        cv_index,
+        x,
+        y,
+        z,
+        w
+    );
 
     return {x, y, z, w};
 }
@@ -866,7 +1066,13 @@ bool NurbsCurve::set_cv(int cv_index, const Point& point) {
     return true;
 }
 
-bool NurbsCurve::set_cv_4d(int cv_index, double x, double y, double z, double w) {
+bool NurbsCurve::set_cv_4d(
+    int cv_index,
+    double x,
+    double y,
+    double z,
+    double w
+) {
 
     if (cv_index < 0 || cv_index >= m_cv_count)
         return false;
@@ -900,7 +1106,10 @@ double NurbsCurve::weight(int cv_index) const {
 
     const double* cv_ptr = cv(cv_index);
 
-    return cv_ptr ? cv_ptr[m_dim] : 1.0;
+    if (!cv_ptr)
+        return 1.0;
+
+    return cv_ptr[m_dim];
 }
 
 bool NurbsCurve::set_weight(int cv_index, double weight) {
@@ -948,14 +1157,14 @@ int NurbsCurve::nurbsknot_multiplicity(int nurbsknot_index) const {
     int mult = 1;
 
     for (int i = nurbsknot_index + 1; i < nurbsknot_count(); i++) {
-        if (std::abs(m_nurbsknot[i] - nurbsknot_value) >= Tolerance::ZERO_TOLERANCE)
+        if (std::abs(m_nurbsknot[i] - nurbsknot_value) >= 1e-12)
             break;
 
         mult++;
     }
 
     for (int i = nurbsknot_index - 1; i >= 0; i--) {
-        if (std::abs(m_nurbsknot[i] - nurbsknot_value) >= Tolerance::ZERO_TOLERANCE)
+        if (std::abs(m_nurbsknot[i] - nurbsknot_value) >= 1e-12)
             break;
 
         mult++;
@@ -983,6 +1192,42 @@ bool NurbsCurve::insert_nurbsknot(double nurbsknot_value, int nurbsknot_multipli
     return insert_valid_nurbsknot(nurbsknot_value, nurbsknot_multiplicity);
 }
 
+/// Return how many knots of one period lie at a parameter, which moves onto the last of them.
+static int wrapped_multiplicity(const NurbsCurve& curve, double tolerance, double& t) {
+
+    int mult = 0;
+
+    for (int i = curve.degree() - 1; i < curve.m_cv_count - 1; i++)
+        if (std::abs(curve.m_nurbsknot[i] - t) <= tolerance) {
+            t = curve.m_nurbsknot[i];
+            mult++;
+        }
+
+    return mult;
+}
+
+/// Return how many knots lie at a value, both ends counted once more as in the full vector.
+static int full_multiplicity(
+    const std::vector<double>& nurbsknots,
+    double value,
+    double tolerance
+) {
+
+    int mult = 0;
+
+    if (std::abs(nurbsknots.front() - value) <= tolerance)
+        ++mult;
+
+    if (std::abs(nurbsknots.back() - value) <= tolerance)
+        ++mult;
+
+    for (double knot : nurbsknots)
+        if (std::abs(knot - value) <= tolerance)
+            ++mult;
+
+    return mult;
+}
+
 bool NurbsCurve::insert_valid_nurbsknot(double nurbsknot_value, int nurbsknot_multiplicity) {
 
     const int p = degree();
@@ -1007,13 +1252,7 @@ bool NurbsCurve::insert_valid_nurbsknot(double nurbsknot_value, int nurbsknot_mu
             return nurbsknot_multiplicity == 1;
         }
 
-        int mult = 0;
-
-        for (int i = p - 1; i < m_cv_count - 1; i++)
-            if (std::abs(m_nurbsknot[i] - t) <= tol) {
-                t = m_nurbsknot[i];
-                mult++;
-            }
+        const int mult = wrapped_multiplicity(*this, tol, t);
 
         for (int i = mult; i < nurbsknot_multiplicity; i++)
             insert_wrapped_nurbsknot_once(t);
@@ -1024,32 +1263,23 @@ bool NurbsCurve::insert_valid_nurbsknot(double nurbsknot_value, int nurbsknot_mu
     if (nurbsknot_value < d0 || nurbsknot_value > d1)
         return false;
 
-    if (nurbsknot_value == d0) {
-        if (nurbsknot_multiplicity == p)
+    if (nurbsknot_value == d0 || nurbsknot_value == d1) {
+        if (nurbsknot_multiplicity != p)
+            return nurbsknot_multiplicity == 1;
+
+        if (nurbsknot_value == d0)
             return clamp_end(0);
 
-        return nurbsknot_multiplicity == 1;
+        return clamp_end(1);
     }
 
-    if (nurbsknot_value == d1) {
-        if (nurbsknot_multiplicity == p)
-            return clamp_end(1);
+    const int present = full_multiplicity(m_nurbsknot, nurbsknot_value, tol);
 
-        return nurbsknot_multiplicity == 1;
-    }
-
-    // Counted over the knots with both ends once more, as in the full knot vector; each insertion adds the value itself.
-    int mult = (std::abs(m_nurbsknot.front() - nurbsknot_value) <= tol) + (std::abs(m_nurbsknot.back() - nurbsknot_value) <= tol);
-
-    for (double knot : m_nurbsknot)
-        if (std::abs(knot - nurbsknot_value) <= tol)
-            ++mult;
-
-    for (int insert_iter = 0; insert_iter < nurbsknot_multiplicity; ++insert_iter, ++mult) {
-        if (mult >= nurbsknot_multiplicity)
+    for (int i = 0; i < nurbsknot_multiplicity; ++i) {
+        if (present + i >= nurbsknot_multiplicity)
             return true;
 
-        if (mult >= p)
+        if (present + i >= p)
             return false;
 
         insert_nurbsknot_once(nurbsknot_value);
@@ -1081,7 +1311,8 @@ double NurbsCurve::greville_abcissa(int cv_index) const {
 
     g /= static_cast<double>(p);
 
-    if (std::fabs(2.0 * k - (k0 + k1)) <= tol && std::fabs(g - k) <= (std::fabs(g) * SQRT_EPSILON + tol))
+    if (std::fabs(2.0 * k - (k0 + k1)) <= tol &&
+        std::fabs(g - k) <= (std::fabs(g) * SQRT_EPSILON + tol))
         g = k;
 
     return g;
@@ -1155,7 +1386,9 @@ bool NurbsCurve::set_domain(double t0, double t1) {
         return false;
 
     const bool clamped_start = (m_order >= 2 && m_nurbsknot[0] == m_nurbsknot[m_order - 2]);
-    const bool clamped_end = (m_cv_count <= static_cast<int>(m_nurbsknot.size()) && m_nurbsknot.back() == m_nurbsknot[m_cv_count - 1]);
+    const bool clamped_end =
+        (m_cv_count <= static_cast<int>(m_nurbsknot.size()) &&
+        m_nurbsknot.back() == m_nurbsknot[m_cv_count - 1]);
     const double scale = (t1 - t0) / (d1 - d0);
 
     for (double& k : m_nurbsknot)
@@ -1183,7 +1416,15 @@ std::vector<double> NurbsCurve::get_span_vector() const {
 // ═══════════════════════════════════════════════════════════════════════════
 // Geometry
 // ═══════════════════════════════════════════════════════════════════════════
-bool NurbsCurve::get_next_discontinuity(int continuity_type, double t0, double t1, double& t_out, int* hint, double cos_angle_tolerance, double curvature_tolerance) const {
+bool NurbsCurve::get_next_discontinuity(
+    int continuity_type,
+    double t0,
+    double t1,
+    double& t_out,
+    int* hint,
+    double cos_angle_tolerance,
+    double curvature_tolerance
+) const {
 
     (void)cos_angle_tolerance;
     (void)curvature_tolerance;
@@ -1236,10 +1477,19 @@ bool NurbsCurve::get_next_discontinuity(int continuity_type, double t0, double t
     return false;
 }
 
-std::pair<bool, double> NurbsCurve::get_next_discontinuity(int continuity_type, double t0, double t1) const {
+std::pair<bool, double> NurbsCurve::get_next_discontinuity(
+    int continuity_type,
+    double t0,
+    double t1
+) const {
 
     double t_out = 0.0;
-    const bool found = get_next_discontinuity(continuity_type, t0, t1, t_out);
+    const bool found = get_next_discontinuity(
+        continuity_type,
+        t0,
+        t1,
+        t_out
+    );
 
     return {found, t_out};
 }
@@ -1250,9 +1500,6 @@ double NurbsCurve::length(double tolerance) const {
 
     if (!is_valid())
         return 0.0;
-
-    static const double GL_X[10] = {-0.9739065285171717, -0.8650633666889845, -0.6794095682990244, -0.4333953941292472, -0.1488743389816312, 0.1488743389816312, 0.4333953941292472, 0.6794095682990244, 0.8650633666889845, 0.9739065285171717};
-    static const double GL_W[10] = {0.0666713443086881, 0.1494513491505806, 0.2190863625159820, 0.2692667193099963, 0.2955242247147529, 0.2955242247147529, 0.2692667193099963, 0.2190863625159820, 0.1494513491505806, 0.0666713443086881};
 
     const int SUBDIVISIONS = 4;
     double total = 0.0;
@@ -1292,7 +1539,13 @@ static bool sample_before(const std::pair<double, Point>& a, const std::pair<dou
     return a.first < b.first;
 }
 
-bool NurbsCurve::to_polyline_adaptive(std::vector<Point>& points, std::vector<double>* params, double angle_tolerance, double min_edge_length, double max_edge_length) const {
+bool NurbsCurve::to_polyline_adaptive(
+    std::vector<Point>& points,
+    std::vector<double>* params,
+    double angle_tolerance,
+    double min_edge_length,
+    double max_edge_length
+) const {
 
     points.clear();
 
@@ -1316,7 +1569,11 @@ bool NurbsCurve::to_polyline_adaptive(std::vector<Point>& points, std::vector<do
     if (min_edge_length > max_edge_length)
         min_edge_length = max_edge_length * 0.1;
 
-    const std::vector<std::pair<double, Point>> samples = adaptive_samples(angle_tolerance, min_edge_length, max_edge_length);
+    const std::vector<std::pair<double, Point>> samples = adaptive_samples(
+        angle_tolerance,
+        min_edge_length,
+        max_edge_length
+    );
     points.reserve(samples.size());
 
     if (params)
@@ -1332,16 +1589,31 @@ bool NurbsCurve::to_polyline_adaptive(std::vector<Point>& points, std::vector<do
     return points.size() >= 2;
 }
 
-std::pair<std::vector<Point>, std::vector<double>> NurbsCurve::to_polyline_adaptive(double angle_tolerance, double min_edge_length, double max_edge_length) const {
+std::pair<std::vector<Point>, std::vector<double>> NurbsCurve::to_polyline_adaptive(
+    double angle_tolerance,
+    double min_edge_length,
+    double max_edge_length
+) const {
 
     std::vector<Point> pts;
     std::vector<double> params;
-    to_polyline_adaptive(pts, &params, angle_tolerance, min_edge_length, max_edge_length);
+    to_polyline_adaptive(
+        pts,
+        &params,
+        angle_tolerance,
+        min_edge_length,
+        max_edge_length
+    );
 
     return {pts, params};
 }
 
-bool NurbsCurve::divide_by_count(int count, std::vector<Point>& points, std::vector<double>* params, bool include_endpoints) const {
+bool NurbsCurve::divide_by_count(
+    int count,
+    std::vector<Point>& points,
+    std::vector<double>* params,
+    bool include_endpoints
+) const {
 
     points.clear();
 
@@ -1354,10 +1626,18 @@ bool NurbsCurve::divide_by_count(int count, std::vector<Point>& points, std::vec
     if (count < 2)
         return false;
 
-    std::vector<double> t_vals, s_vals;
+    std::vector<double> t_vals;
+    std::vector<double> s_vals;
     arc_length_table(t_vals, s_vals);
 
-    const int n_segs = include_endpoints ? (count - 1) : (count + 1);
+    int n_segs = count + 1;
+    int offset = 1;
+
+    if (include_endpoints) {
+        n_segs = count - 1;
+        offset = 0;
+    }
+
     const double seg_len = s_vals.back() / n_segs;
     points.reserve(count);
 
@@ -1365,7 +1645,7 @@ bool NurbsCurve::divide_by_count(int count, std::vector<Point>& points, std::vec
         params->reserve(count);
 
     for (int i = 0; i < count; i++) {
-        const double s_target = include_endpoints ? seg_len * i : seg_len * (i + 1);
+        const double s_target = seg_len * (i + offset);
         const double t = find_t_at_s(s_target, t_vals, s_vals);
         points.push_back(point_at(t));
 
@@ -1376,16 +1656,28 @@ bool NurbsCurve::divide_by_count(int count, std::vector<Point>& points, std::vec
     return true;
 }
 
-std::pair<std::vector<Point>, std::vector<double>> NurbsCurve::divide_by_count(int count, bool include_endpoints) const {
+std::pair<std::vector<Point>, std::vector<double>> NurbsCurve::divide_by_count(
+    int count,
+    bool include_endpoints
+) const {
 
     std::vector<Point> pts;
     std::vector<double> params;
-    divide_by_count(count, pts, &params, include_endpoints);
+    divide_by_count(
+        count,
+        pts,
+        &params,
+        include_endpoints
+    );
 
     return {pts, params};
 }
 
-bool NurbsCurve::divide_by_length(double segment_length, std::vector<Point>& points, std::vector<double>* params) const {
+bool NurbsCurve::divide_by_length(
+    double segment_length,
+    std::vector<Point>& points,
+    std::vector<double>* params
+) const {
 
     points.clear();
 
@@ -1398,7 +1690,8 @@ bool NurbsCurve::divide_by_length(double segment_length, std::vector<Point>& poi
     if (segment_length <= 0.0)
         return false;
 
-    std::vector<double> t_vals, s_vals;
+    std::vector<double> t_vals;
+    std::vector<double> s_vals;
     arc_length_table(t_vals, s_vals);
     const double total_len = s_vals.back();
 
@@ -1413,7 +1706,9 @@ bool NurbsCurve::divide_by_length(double segment_length, std::vector<Point>& poi
     return points.size() >= 2;
 }
 
-std::pair<std::vector<Point>, std::vector<double>> NurbsCurve::divide_by_length(double segment_length) const {
+std::pair<std::vector<Point>, std::vector<double>> NurbsCurve::divide_by_length(
+    double segment_length
+) const {
 
     std::vector<Point> pts;
     std::vector<double> params;
@@ -1425,44 +1720,132 @@ std::pair<std::vector<Point>, std::vector<double>> NurbsCurve::divide_by_length(
 // ═══════════════════════════════════════════════════════════════════════════
 // Evaluation
 // ═══════════════════════════════════════════════════════════════════════════
-static bool constant_span_coordinate(const NurbsCurve& curve, int span, int coordinate,
-                                     double t, double& value) {
+/// Return whether every control of a span shares a finite nonzero coordinate, and that coordinate.
+static bool constant_span_coordinate(
+    const NurbsCurve& curve,
+    int span,
+    int coordinate,
+    double t,
+    double& value
+) {
+
     if (curve.is_rational() || coordinate >= curve.dimension() || !std::isfinite(t) ||
         t < curve.domain_start() || t > curve.domain_end())
         return false;
+
     const double* first = &curve.m_cv[span * curve.m_cv_stride];
+
     if (!std::isfinite(first[coordinate]) || first[coordinate] == 0.0)
         return false;
+
     const double candidate = first[coordinate];
+
     for (int i = 1; i < curve.order(); ++i)
         if (first[i * curve.m_cv_stride + coordinate] != candidate)
             return false;
+
     value = candidate;
+
     return true;
 }
 
-static bool linear_span_values(const NurbsCurve& curve, int span, double t, xyz& point, xyz& derivative) {
+/// Return whether a span is a finite straight segment, and its point and derivative.
+static bool linear_span_values(
+    const NurbsCurve& curve,
+    int span,
+    double t,
+    xyz& point,
+    xyz& derivative
+) {
+
     if (curve.is_rational() || curve.degree() != 1 || !std::isfinite(t))
         return false;
-    const double first = curve.m_nurbsknot[span], last = curve.m_nurbsknot[span + 1];
+
+    const double first = curve.m_nurbsknot[span];
+    const double last = curve.m_nurbsknot[span + 1];
     const double width = last - first;
+
     if (!(t >= first && t <= last && width > 0.0 && std::isfinite(width)))
         return false;
+
     const double fraction = (t - first) / width;
     const double* a = &curve.m_cv[span * curve.m_cv_stride];
     const double* b = a + curve.m_cv_stride;
+
     for (int d = 0; d < 3; ++d) {
-        const double first_coordinate = d < curve.dimension() ? a[d] : 0.0;
-        const double last_coordinate = d < curve.dimension() ? b[d] : 0.0;
+        const double first_coordinate = coordinate_of(a, curve.dimension(), d);
+        const double last_coordinate = coordinate_of(b, curve.dimension(), d);
         const double difference = last_coordinate - first_coordinate;
         derivative[d] = difference / width;
-        if (!std::isfinite(difference) && std::isfinite(first_coordinate) && std::isfinite(last_coordinate))
+
+        if (!std::isfinite(difference) && std::isfinite(first_coordinate) &&
+            std::isfinite(last_coordinate))
             derivative[d] = last_coordinate / width - first_coordinate / width;
+
         if (!std::isfinite(derivative[d]))
             return false;
+
         point[d] = std::lerp(first_coordinate, last_coordinate, fraction);
     }
+
     return true;
+}
+
+/// Sum the controls of a span against one row of basis values, and return the weight sum.
+static double homogeneous_sum(
+    const NurbsCurve& curve,
+    int span,
+    const double* row,
+    xyz& sum
+) {
+
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double w = 0.0;
+
+    for (int j = 0; j < curve.m_order; ++j) {
+        const double* cv_ptr = &curve.m_cv[(span + j) * curve.m_cv_stride];
+        const double N = row[j];
+        x += N * cv_ptr[0];
+        y += N * coordinate_of(cv_ptr, curve.m_dim, 1);
+        z += N * coordinate_of(cv_ptr, curve.m_dim, 2);
+
+        if (curve.m_is_rat)
+            w += N * cv_ptr[curve.m_dim];
+    }
+
+    sum = {x, y, z};
+
+    return w;
+}
+
+/// Restore every coordinate the controls of a span share, whose derivatives are zero.
+static void restore_constant_coordinates(
+    const NurbsCurve& curve,
+    int span,
+    double t,
+    int derivative_count,
+    xyz* out
+) {
+
+    for (int coordinate = 0; coordinate < std::min(curve.m_dim, 3); ++coordinate) {
+        double constant;
+
+        if (!constant_span_coordinate(
+            curve,
+            span,
+            coordinate,
+            t,
+            constant
+        ))
+            continue;
+
+        out[0][coordinate] = constant;
+
+        for (int k = 1; k <= derivative_count; ++k)
+            out[k][coordinate] = 0.0;
+    }
 }
 
 xyz NurbsCurve::point(double t) const {
@@ -1473,39 +1856,45 @@ xyz NurbsCurve::point(double t) const {
     const int span = find_span(t);
     xyz linear;
     xyz derivative;
-    if (linear_span_values(*this, span, t, linear, derivative))
+
+    if (linear_span_values(
+        *this,
+        span,
+        t,
+        linear,
+        derivative
+    ))
         return linear;
+
     nurbsknot::Scratch<double, 640> scratch(3 * static_cast<std::size_t>(m_order));
     double* basis = scratch.data;
-    nurbsknot::basis_values(m_order, m_nurbsknot.data() + span, t, basis, basis + m_order);
+    nurbsknot::basis_values(
+        m_order,
+        m_nurbsknot.data() + span,
+        t,
+        basis,
+        basis + m_order
+    );
 
-    double x = 0.0;
-    double y = 0.0;
-    double z = 0.0;
-    double w = 0.0;
-
-    for (int i = 0; i < m_order; i++) {
-        const double* cv_ptr = &m_cv[(span + i) * m_cv_stride];
-        const double N = basis[i];
-        x += N * cv_ptr[0];
-        y += N * (m_dim > 1 ? cv_ptr[1] : 0.0);
-        z += N * (m_dim > 2 ? cv_ptr[2] : 0.0);
-
-        if (m_is_rat)
-            w += N * cv_ptr[m_dim];
-        else
-            w = 1.0;
-    }
+    xyz value;
+    const double w = homogeneous_sum(
+        *this,
+        span,
+        basis,
+        value
+    );
 
     if (m_is_rat && w != 0.0)
-        return {x / w, y / w, z / w};
+        return {value.x / w, value.y / w, value.z / w};
 
-    xyz value{x, y, z};
-    for (int coordinate = 0; coordinate < std::min(m_dim, 3); ++coordinate) {
-        double constant;
-        if (constant_span_coordinate(*this, span, coordinate, t, constant))
-            value[coordinate] = constant;
-    }
+    restore_constant_coordinates(
+        *this,
+        span,
+        t,
+        0,
+        &value
+    );
+
     return value;
 }
 
@@ -1513,6 +1902,7 @@ bool NurbsCurve::jet(double t, int derivative_count, std::array<xyz, 3>& out) co
 
     if (!has_evaluation_tables()) {
         out = {};
+
         return false;
     }
 
@@ -1521,74 +1911,128 @@ bool NurbsCurve::jet(double t, int derivative_count, std::array<xyz, 3>& out) co
     return true;
 }
 
-void NurbsCurve::jet_values(double t, int derivative_count, xyz* out) const {
+/// Return whether a span is a straight segment, and its derivatives.
+static bool linear_span_jet(
+    const NurbsCurve& curve,
+    int span,
+    double t,
+    int derivative_count,
+    xyz* out
+) {
 
-    const int max_derivs = m_is_rat ? derivative_count : std::min(derivative_count, degree());
-    const int span = find_span(t);
     xyz linear;
     xyz derivative;
-    if (linear_span_values(*this, span, t, linear, derivative)) {
-        out[0] = linear;
-        if (derivative_count > 0)
-            out[1] = derivative;
-        for (int k = 2; k <= derivative_count; ++k)
-            out[k] = {0.0, 0.0, 0.0};
-        return;
+
+    if (!linear_span_values(
+        curve,
+        span,
+        t,
+        linear,
+        derivative
+    ))
+        return false;
+
+    out[0] = linear;
+
+    if (derivative_count > 0)
+        out[1] = derivative;
+
+    for (int k = 2; k <= derivative_count; ++k)
+        out[k] = {0.0, 0.0, 0.0};
+
+    return true;
+}
+
+/// Turn homogeneous derivatives into rational ones in place, each from the ones below it.
+static void divide_by_weights(
+    const double* weights,
+    int degree,
+    int derivative_count,
+    xyz* out
+) {
+
+    double inv_w = 0.0;
+
+    if (weights[0] != 0.0)
+        inv_w = 1.0 / weights[0];
+
+    for (int k = 0; k <= derivative_count; ++k) {
+        double Ck_x = out[k].x;
+        double Ck_y = out[k].y;
+        double Ck_z = out[k].z;
+        double coeff = 1.0;
+
+        for (int j = 1; j <= std::min(k, degree); ++j) {
+            coeff *= static_cast<double>(k - j + 1) / j;
+            const double wj = weights[j];
+            Ck_x -= coeff * wj * out[k - j].x;
+            Ck_y -= coeff * wj * out[k - j].y;
+            Ck_z -= coeff * wj * out[k - j].z;
+        }
+
+        out[k] = {Ck_x * inv_w, Ck_y * inv_w, Ck_z * inv_w};
     }
+}
+
+void NurbsCurve::jet_values(double t, int derivative_count, xyz* out) const {
+
+    const int span = find_span(t);
+
+    if (linear_span_jet(
+        *this,
+        span,
+        t,
+        derivative_count,
+        out
+    ))
+        return;
+
+    int max_derivs = derivative_count;
+
+    if (!m_is_rat)
+        max_derivs = std::min(derivative_count, degree());
+
     const int rows = std::min(max_derivs, degree()) + 1;
     const std::size_t order = static_cast<std::size_t>(m_order);
     nurbsknot::Scratch<double, 640> scratch(rows * order + order * (order + 4) + (max_derivs + 1));
     double* ders = scratch.data;
     double* weights = ders + rows * order;
-    nurbsknot::basis_derivatives(m_order, m_nurbsknot.data() + span, t, rows - 1, ders, weights + max_derivs + 1);
+    double* work = weights + max_derivs + 1;
+    nurbsknot::basis_derivatives(
+        m_order,
+        m_nurbsknot.data() + span,
+        t,
+        rows - 1,
+        ders,
+        work
+    );
 
-    // out holds the homogeneous sums first, then the derivatives in place: derivative k reads only sums and derivatives below k.
-    for (int k = 0; k <= max_derivs; ++k) {
-        out[k] = {0.0, 0.0, 0.0};
-        weights[k] = 0.0;
+    std::fill_n(out, derivative_count + 1, xyz{0.0, 0.0, 0.0});
+    std::fill_n(weights, max_derivs + 1, 0.0);
 
-        for (int j = 0; k < rows && j < m_order; ++j) {
-            const double* cv_ptr = &m_cv[(span + j) * m_cv_stride];
-            const double Nx = ders[k * order + j];
-            out[k].x += Nx * cv_ptr[0];
-            out[k].y += Nx * ((m_dim > 1) ? cv_ptr[1] : 0.0);
-            out[k].z += Nx * ((m_dim > 2) ? cv_ptr[2] : 0.0);
-            weights[k] += Nx * (m_is_rat ? cv_ptr[m_dim] : 1.0);
-        }
-    }
+    for (int k = 0; k < rows; ++k)
+        weights[k] = homogeneous_sum(
+            *this,
+            span,
+            ders + k * order,
+            out[k]
+        );
 
-    if (m_is_rat) {
-        for (int k = 0; k <= max_derivs; ++k) {
-            const double w = weights[0];
-            const double inv_w = (w != 0.0) ? 1.0 / w : 0.0;
-            double Ck_x = out[k].x;
-            double Ck_y = out[k].y;
-            double Ck_z = out[k].z;
+    if (m_is_rat)
+        divide_by_weights(
+            weights,
+            degree(),
+            max_derivs,
+            out
+        );
 
-            double coeff = 1.0;
-            for (int j = 1; j <= std::min(k, degree()); ++j) {
-                coeff *= static_cast<double>(k - j + 1) / j;
-                const double wj = weights[j];
-                Ck_x -= coeff * wj * out[k - j].x;
-                Ck_y -= coeff * wj * out[k - j].y;
-                Ck_z -= coeff * wj * out[k - j].z;
-            }
-
-            out[k] = {Ck_x * inv_w, Ck_y * inv_w, Ck_z * inv_w};
-        }
-    }
-
-    for (int coordinate = 0; coordinate < std::min(m_dim, 3); ++coordinate) {
-        double constant;
-        if (constant_span_coordinate(*this, span, coordinate, t, constant)) {
-            out[0][coordinate] = constant;
-            for (int k = 1; k <= max_derivs; ++k)
-                out[k][coordinate] = 0.0;
-        }
-    }
-
-    for (int k = max_derivs + 1; k <= derivative_count; ++k)
-        out[k] = {0.0, 0.0, 0.0};
+    restore_constant_coordinates(
+        *this,
+        span,
+        t,
+        max_derivs,
+        out
+    );
 }
 
 Point NurbsCurve::point_at(double t) const {
@@ -1607,8 +2051,14 @@ std::vector<Vector> NurbsCurve::evaluate(double t, int derivative_count) const {
 
     derivative_count = std::max(derivative_count, 0);
     std::array<xyz, 8> few;
-    std::vector<xyz> many(derivative_count < 8 ? 0 : derivative_count + 1);
-    xyz* values = many.empty() ? few.data() : many.data();
+    std::vector<xyz> many;
+    xyz* values = few.data();
+
+    if (derivative_count >= 8) {
+        many.resize(derivative_count + 1);
+        values = many.data();
+    }
+
     jet_values(t, derivative_count, values);
     result.reserve(derivative_count + 1);
 
@@ -1626,21 +2076,21 @@ Vector NurbsCurve::tangent_at(double t) const {
     const double t0 = domain_start();
     const double t1 = domain_end();
     const double h = (t1 - t0) * 1e-7;
-    Point p1;
-    Point p2;
+    xyz p1;
+    xyz p2;
 
     if (t <= t0 + h) {
-        p1 = point_at(t0);
-        p2 = point_at(t0 + h);
+        p1 = point(t0);
+        p2 = point(t0 + h);
     } else if (t >= t1 - h) {
-        p1 = point_at(t1 - h);
-        p2 = point_at(t1);
+        p1 = point(t1 - h);
+        p2 = point(t1);
     } else {
-        p1 = point_at(t - h);
-        p2 = point_at(t + h);
+        p1 = point(t - h);
+        p2 = point(t + h);
     }
 
-    Vector tan = p2 - p1;
+    Vector tan(p2 - p1);
 
     if (tan.magnitude() > 1e-14)
         tan.normalize_self();
@@ -1657,7 +2107,7 @@ double NurbsCurve::curvature_at(double t) const {
 
     const double s = d[1].magnitude();
 
-    if (s < Tolerance::ZERO_TOLERANCE)
+    if (s < 1e-12)
         return 0.0;
 
     return d[1].cross(d[2]).magnitude() / (s * s * s);
@@ -1685,6 +2135,36 @@ std::pair<Point, Point> NurbsCurve::closest_points_curve(const NurbsCurve& other
     return {point_at(params.first), other.point_at(params.second)};
 }
 
+/// Return whether a parameter lies in the domain, and its value there when it was given in [0, 1].
+static bool domain_parameter(
+    double t0,
+    double t1,
+    double t,
+    bool normalized,
+    double& param
+) {
+
+    if (normalized) {
+        param = t0 + t * (t1 - t0);
+
+        return !(t < 0.0 || t > 1.0);
+    }
+
+    param = t;
+
+    return !(t < t0 || t > t1);
+}
+
+/// Return the second central difference of three points.
+static Vector second_difference(const Point& after, const Point& at, const Point& before) {
+
+    const double x = after[0] - 2 * at[0] + before[0];
+    const double y = after[1] - 2 * at[1] + before[1];
+    const double z = after[2] - 2 * at[2] + before[2];
+
+    return Vector(x, y, z);
+}
+
 Plane NurbsCurve::plane_at(double t, bool normalized) const {
 
     if (!is_valid())
@@ -1694,17 +2174,14 @@ Plane NurbsCurve::plane_at(double t, bool normalized) const {
     const double t1 = domain_end();
     double param;
 
-    if (normalized) {
-        if (t < 0.0 || t > 1.0)
-            return Plane::invalid();
-
-        param = t0 + t * (t1 - t0);
-    } else {
-        if (t < t0 || t > t1)
-            return Plane::invalid();
-
-        param = t;
-    }
+    if (!domain_parameter(
+        t0,
+        t1,
+        t,
+        normalized,
+        param
+    ))
+        return Plane::invalid();
 
     const double h = (t1 - t0) * 1e-5;
     const Point origin = point_at(param);
@@ -1713,27 +2190,23 @@ Plane NurbsCurve::plane_at(double t, bool normalized) const {
         const Point p0 = point_at(t0);
         const Point pp = point_at(t0 + h);
         const Point pp2 = point_at(t0 + 2 * h);
-        const Vector d1 = pp - p0;
-        const Vector d2((pp2[0] - 2 * pp[0] + p0[0]) / (h * h), (pp2[1] - 2 * pp[1] + p0[1]) / (h * h), (pp2[2] - 2 * pp[2] + p0[2]) / (h * h));
 
-        return frenet_frame(origin, d1, d2);
+        return frenet_frame(origin, pp - p0, second_difference(pp2, pp, p0) / (h * h));
     }
 
     if (param >= t1 - h) {
         const Point pm = point_at(t1 - h);
         const Point p0 = point_at(t1);
         const Point pm2 = point_at(t1 - 2 * h);
-        const Vector d1 = p0 - pm;
-        const Vector d2((p0[0] - 2 * pm[0] + pm2[0]) / (h * h), (p0[1] - 2 * pm[1] + pm2[1]) / (h * h), (p0[2] - 2 * pm[2] + pm2[2]) / (h * h));
 
-        return frenet_frame(origin, d1, d2);
+        return frenet_frame(origin, p0 - pm, second_difference(p0, pm, pm2) / (h * h));
     }
 
     const Point pm = point_at(param - h);
     const Point p0 = point_at(param);
     const Point pp = point_at(param + h);
     const Vector d1 = (pp - pm) / (2 * h);
-    const Vector d2((pp[0] - 2 * p0[0] + pm[0]) / (h * h), (pp[1] - 2 * p0[1] + pm[1]) / (h * h), (pp[2] - 2 * p0[2] + pm[2]) / (h * h));
+    const Vector d2 = second_difference(pp, p0, pm) / (h * h);
 
     return frenet_frame(origin, d1, d2);
 }
@@ -1744,20 +2217,16 @@ Plane NurbsCurve::perpendicular_plane_at(double t, bool normalized) const {
         return Plane::invalid();
 
     const double t0 = domain_start();
-    const double t1 = domain_end();
     double param;
 
-    if (normalized) {
-        if (t < 0.0 || t > 1.0)
-            return Plane::invalid();
-
-        param = t0 + t * (t1 - t0);
-    } else {
-        if (t < t0 || t > t1)
-            return Plane::invalid();
-
-        param = t;
-    }
+    if (!domain_parameter(
+        t0,
+        domain_end(),
+        t,
+        normalized,
+        param
+    ))
+        return Plane::invalid();
 
     Vector T0;
     Vector r0;
@@ -1771,7 +2240,12 @@ Plane NurbsCurve::perpendicular_plane_at(double t, bool normalized) const {
         Vector s0 = T0.cross(r0);
         s0.normalize_self();
 
-        return Plane::from_frame(origin, r0, s0, T0);
+        return Plane::from_frame(
+            origin,
+            r0,
+            s0,
+            T0
+        );
     }
 
     Vector ri = double_reflection(param, r0, T0);
@@ -1787,7 +2261,12 @@ Plane NurbsCurve::perpendicular_plane_at(double t, bool normalized) const {
     Vector s = T.cross(ri);
     s.normalize_self();
 
-    return Plane::from_frame(origin, ri, s, T);
+    return Plane::from_frame(
+        origin,
+        ri,
+        s,
+        T
+    );
 }
 
 std::vector<Plane> NurbsCurve::get_perpendicular_planes(int count) const {
@@ -1795,7 +2274,12 @@ std::vector<Plane> NurbsCurve::get_perpendicular_planes(int count) const {
     std::vector<Plane> frames;
     std::vector<Point> pts;
     std::vector<double> params;
-    divide_by_count(count + 1, pts, &params, true);
+    divide_by_count(
+        count + 1,
+        pts,
+        &params,
+        true
+    );
 
     for (double t : params)
         frames.push_back(perpendicular_plane_at(t, false));
@@ -1820,10 +2304,16 @@ bool NurbsCurve::set_start_point(const Point& start_point) {
     if (!is_valid() || !clamp_end(2))
         return false;
 
-    const double w = m_is_rat ? weight(0) : 1.0;
+    const double w = weight(0);
 
     if (m_is_rat && w != 1.0) {
-        set_cv_4d(0, start_point[0] * w, start_point[1] * w, start_point[2] * w, w);
+        set_cv_4d(
+            0,
+            start_point[0] * w,
+            start_point[1] * w,
+            start_point[2] * w,
+            w
+        );
     } else {
         set_cv(0, start_point);
 
@@ -1840,10 +2330,16 @@ bool NurbsCurve::set_end_point(const Point& end_point) {
         return false;
 
     const int last = m_cv_count - 1;
-    const double w = m_is_rat ? weight(last) : 1.0;
+    const double w = weight(last);
 
     if (m_is_rat && w != 1.0) {
-        set_cv_4d(last, end_point[0] * w, end_point[1] * w, end_point[2] * w, w);
+        set_cv_4d(
+            last,
+            end_point[0] * w,
+            end_point[1] * w,
+            end_point[2] * w,
+            w
+        );
     } else {
         set_cv(last, end_point);
 
@@ -1881,11 +2377,36 @@ bool NurbsCurve::reverse() {
         double zj;
         double wj;
 
-        if (!get_cv_4d(i, xi, yi, zi, wi) || !get_cv_4d(j, xj, yj, zj, wj))
+        if (!get_cv_4d(
+            i,
+            xi,
+            yi,
+            zi,
+            wi
+        ) ||
+            !get_cv_4d(
+                j,
+                xj,
+                yj,
+                zj,
+                wj
+            ))
             continue;
 
-        set_cv_4d(i, xj, yj, zj, wj);
-        set_cv_4d(j, xi, yi, zi, wi);
+        set_cv_4d(
+            i,
+            xj,
+            yj,
+            zj,
+            wj
+        );
+        set_cv_4d(
+            j,
+            xi,
+            yi,
+            zi,
+            wi
+        );
     }
 
     arrowhead = arrowhead_flipped(arrowhead);
@@ -1919,6 +2440,29 @@ bool NurbsCurve::trim(double t0, double t1) {
     return is_valid() && trim_valid(t0, t1);
 }
 
+/// Return the knot a parameter lies within tolerance of; a parameter that is a knot stays.
+static double snapped_to_knot(const std::vector<double>& nurbsknots, double t, double tolerance) {
+
+    if (std::find(nurbsknots.begin(), nurbsknots.end(), t) != nurbsknots.end())
+        return t;
+
+    for (double k : nurbsknots)
+        if (std::abs(k - t) <= tolerance && std::abs(k - t) > 0.0)
+            t = k;
+
+    return t;
+}
+
+/// Return whether the controls of the span starting at a control are finite.
+static bool has_finite_span(const NurbsCurve& curve, int first) {
+
+    const std::size_t stride = static_cast<std::size_t>(curve.m_cv_stride);
+    const std::size_t count = static_cast<std::size_t>(curve.m_order - 1) * stride +
+        curve.cv_size();
+
+    return nurbsknot::all_finite(&curve.m_cv[static_cast<std::size_t>(first) * stride], count);
+}
+
 bool NurbsCurve::trim_valid(double t0, double t1) {
 
     if (!std::isfinite(t0) || !std::isfinite(t1) || t0 >= t1)
@@ -1941,34 +2485,21 @@ bool NurbsCurve::trim_valid(double t0, double t1) {
     const bool trim_start = t0 > d0;
     const bool trim_end = t1 < d1;
 
-    const double stol = parameter_tolerance;
-    // Exact knot identity takes precedence over a nearby coordinate proposal.
-    // Otherwise an existing bound can walk through the next distinct tiny span.
-    const bool exact_start = std::find(m_nurbsknot.begin(), m_nurbsknot.end(), t0) != m_nurbsknot.end();
-    const bool exact_end = std::find(m_nurbsknot.begin(), m_nurbsknot.end(), t1) != m_nurbsknot.end();
+    if (trim_start)
+        t0 = snapped_to_knot(m_nurbsknot, t0, parameter_tolerance);
 
-    for (double k : m_nurbsknot) {
-        if (trim_start && !exact_start && std::abs(k - t0) <= stol && std::abs(k - t0) > 0.0)
-            t0 = k;
-
-        if (trim_end && !exact_end && std::abs(k - t1) <= stol && std::abs(k - t1) > 0.0)
-            t1 = k;
-    }
+    if (trim_end)
+        t1 = snapped_to_knot(m_nurbsknot, t1, parameter_tolerance);
 
     if (t0 >= t1)
         return false;
 
-    // A clamp sets end knots to the domain knot and rewrites the controls of its end span: the rest stays valid.
-    const std::size_t span = static_cast<std::size_t>(m_order - 1) * m_cv_stride + cv_size();
-    const auto finite = [&](int first) { return nurbsknot::all_finite(&m_cv[static_cast<std::size_t>(first) * m_cv_stride], span); };
-
-    if (t0 == d0 && !(clamp_valid_end(0) && finite(0)))
+    if (t0 == d0 && !(clamp_valid_end(0) && has_finite_span(*this, 0)))
         return false;
 
-    if (t1 == d1 && !(clamp_valid_end(1) && finite(m_cv_count - m_order)))
+    if (t1 == d1 && !(clamp_valid_end(1) && has_finite_span(*this, m_cv_count - m_order)))
         return false;
 
-    // An insertion keeps a valid curve valid.
     if (trim_start && !insert_valid_nurbsknot(t0, p))
         return false;
 
@@ -2023,7 +2554,16 @@ bool NurbsCurve::extend(double t0, double t1) {
     bool changed = false;
 
     if (t0 < d0) {
-        if (!clamp_end(0) || !evaluate_nurbs_de_boor(cvdim, m_order, m_cv_stride, &m_cv[0], &m_nurbsknot[0], 1, t0))
+        if (!clamp_end(0) ||
+            !evaluate_nurbs_de_boor(
+                cvdim,
+                m_order,
+                m_cv_stride,
+                &m_cv[0],
+                &m_nurbsknot[0],
+                1,
+                t0
+            ))
             return false;
 
         for (int i = 0; i < m_order - 1; i++)
@@ -2038,7 +2578,15 @@ bool NurbsCurve::extend(double t0, double t1) {
 
         const int i0 = m_cv_count - m_order;
 
-        if (!evaluate_nurbs_de_boor(cvdim, m_order, m_cv_stride, &m_cv[i0 * m_cv_stride], &m_nurbsknot[i0], -1, t1))
+        if (!evaluate_nurbs_de_boor(
+            cvdim,
+            m_order,
+            m_cv_stride,
+            &m_cv[i0 * m_cv_stride],
+            &m_nurbsknot[i0],
+            -1,
+            t1
+        ))
             return false;
 
         const int kc = nurbsknot_count();
@@ -2093,7 +2641,7 @@ bool NurbsCurve::to_non_rational(bool force) {
         const double w0 = weight(0);
 
         for (int i = 1; i < m_cv_count; i++)
-            if (std::abs(weight(i) - w0) > Tolerance::ZERO_TOLERANCE)
+            if (std::abs(weight(i) - w0) > 1e-12)
                 return false;
     }
 
@@ -2134,7 +2682,15 @@ bool NurbsCurve::clamp_valid_end(int end) {
     if (end == 0 || end == 2) {
         const double t = m_nurbsknot[m_order - 2];
 
-        if (evaluate_nurbs_de_boor(cvdim, m_order, m_cv_stride, &m_cv[0], &m_nurbsknot[0], 1, t)) {
+        if (evaluate_nurbs_de_boor(
+            cvdim,
+            m_order,
+            m_cv_stride,
+            &m_cv[0],
+            &m_nurbsknot[0],
+            1,
+            t
+        )) {
             for (int i = 0; i < m_order - 2; i++)
                 m_nurbsknot[i] = t;
         } else {
@@ -2146,7 +2702,15 @@ bool NurbsCurve::clamp_valid_end(int end) {
         const int i0 = m_cv_count - m_order;
         const double t = m_nurbsknot[m_cv_count - 1];
 
-        if (evaluate_nurbs_de_boor(cvdim, m_order, m_cv_stride, &m_cv[i0 * m_cv_stride], &m_nurbsknot[i0], -1, t)) {
+        if (evaluate_nurbs_de_boor(
+            cvdim,
+            m_order,
+            m_cv_stride,
+            &m_cv[i0 * m_cv_stride],
+            &m_nurbsknot[i0],
+            -1,
+            t
+        )) {
             const int kc = nurbsknot_count();
 
             for (int i = m_cv_count; i < kc; i++)
@@ -2160,7 +2724,15 @@ bool NurbsCurve::clamp_valid_end(int end) {
 }
 
 /// Compute the blossom of one span at order - 1 parameters by the de Boor recurrence.
-static bool evaluate_nurbs_blossom(int cvdim, int order, int cv_stride, const double* CV, const double* nurbsknot, const double* t, double* P) {
+static bool evaluate_nurbs_blossom(
+    int cvdim,
+    int order,
+    int cv_stride,
+    const double* CV,
+    const double* nurbsknot,
+    const double* t,
+    double* P
+) {
 
     if (!CV || !t || !nurbsknot)
         return false;
@@ -2190,7 +2762,8 @@ static bool evaluate_nurbs_blossom(int cvdim, int order, int cv_stride, const do
         for (int j = 1; j < order; j++) {
             for (int k = j; k < order; k++) {
                 const double denom = nurbsknot[degree + k - j] - nurbsknot[k - 1];
-                space[k - j] = (nurbsknot[degree + k - j] - t[j - 1]) / denom * space[k - j] + (t[j - 1] - nurbsknot[k - 1]) / denom * space[k - j + 1];
+                space[k - j] = (nurbsknot[degree + k - j] - t[j - 1]) / denom * space[k - j] +
+                    (t[j - 1] - nurbsknot[k - 1]) / denom * space[k - j + 1];
             }
         }
 
@@ -2201,7 +2774,16 @@ static bool evaluate_nurbs_blossom(int cvdim, int order, int cv_stride, const do
 }
 
 /// Compute one CV of the degree-raised span as the average of blossoms.
-static bool get_raised_degree_cv(int old_order, int cvdim, int old_cv_stride, const double* oldCV, const double* oldkn, const double* newkn, int cv_id, double* newCV) {
+static bool get_raised_degree_cv(
+    int old_order,
+    int cvdim,
+    int old_cv_stride,
+    const double* oldCV,
+    const double* oldkn,
+    const double* newkn,
+    int cv_id,
+    double* newCV
+) {
 
     if (!oldCV || !oldkn || !newkn || !newCV || cv_id < 0 || cv_id > old_order)
         return false;
@@ -2210,7 +2792,7 @@ static bool get_raised_degree_cv(int old_order, int cvdim, int old_cv_stride, co
     const int new_degree = old_degree + 1;
     std::vector<double> t(old_degree);
     std::vector<double> P(cvdim);
-    memset(newCV, 0, cvdim * sizeof(double));
+    std::fill_n(newCV, cvdim, 0.0);
 
     const double* kn = newkn + cv_id;
 
@@ -2224,7 +2806,15 @@ static bool get_raised_degree_cv(int old_order, int cvdim, int old_cv_stride, co
             }
         }
 
-        if (!evaluate_nurbs_blossom(cvdim, old_order, old_cv_stride, oldCV, oldkn, t.data(), P.data()))
+        if (!evaluate_nurbs_blossom(
+            cvdim,
+            old_order,
+            old_cv_stride,
+            oldCV,
+            oldkn,
+            t.data(),
+            P.data()
+        ))
             return false;
 
         for (k = 0; k < cvdim; k++)
@@ -2238,7 +2828,12 @@ static bool get_raised_degree_cv(int old_order, int cvdim, int old_cv_stride, co
 }
 
 /// Return the next span index past degenerate spans.
-static int next_span_index(int order, int cv_count, const double* nurbsknot, int span_index) {
+static int next_span_index(
+    int order,
+    int cv_count,
+    const double* nurbsknot,
+    int span_index
+) {
 
     if (span_index < 0 || span_index > cv_count - order || !nurbsknot)
         return -1;
@@ -2246,11 +2841,67 @@ static int next_span_index(int order, int cv_count, const double* nurbsknot, int
     if (span_index < cv_count - order) {
         span_index++;
 
-        while (span_index < cv_count - order && nurbsknot[span_index + order - 2] == nurbsknot[span_index + order - 1])
+        while (span_index < cv_count - order &&
+            nurbsknot[span_index + order - 2] == nurbsknot[span_index + order - 1])
             span_index++;
     }
 
     return span_index;
+}
+
+/// Write each run of equal knots with one more repeat.
+static void repeat_nurbsknots_once_more(const std::vector<double>& from, std::vector<double>& to) {
+
+    const int count = static_cast<int>(from.size());
+    int read = 0;
+    int write = 0;
+
+    while (read < count) {
+        const double knot = from[read];
+        int mult = 1;
+
+        while (read + mult < count && from[read + mult] == knot)
+            mult++;
+
+        for (int j = 0; j <= mult; j++)
+            to[write++] = knot;
+
+        read += mult;
+    }
+}
+
+/// Write the degree-raised controls of one span of M into N.
+static bool raise_span(
+    const NurbsCurve& M,
+    int siM,
+    int siN,
+    NurbsCurve& N
+) {
+
+    const std::vector<double>& knots = N.m_nurbsknot;
+    const double knot = knots[siN + N.degree() - 1];
+    const int span_mult = static_cast<int>(std::count(knots.begin(), knots.end(), knot));
+
+    if (span_mult < 1 || span_mult > N.order())
+        return false;
+
+    for (int j = N.order() - span_mult; j < N.order(); j++) {
+        const bool raised = get_raised_degree_cv(
+            M.order(),
+            M.cv_size(),
+            M.m_cv_stride,
+            &M.m_cv[siM * M.m_cv_stride],
+            &M.m_nurbsknot[siM],
+            &knots[siN],
+            j,
+            &N.m_cv[(siN + j) * N.m_cv_stride]
+        );
+
+        if (!raised)
+            return false;
+    }
+
+    return true;
 }
 
 /// Raise the degree of N by one.
@@ -2267,49 +2918,38 @@ static bool increment_nurbs_degree(NurbsCurve& N) {
     N.m_nurbsknot.resize(new_order + new_cv_count - 2);
     N.m_cv.assign(new_cv_count * N.m_cv_stride, 0.0);
 
-    int ki = 0;
-    int ko = 0;
-    const int mkc = M.nurbsknot_count();
-
-    while (ki < mkc) {
-        const double kn = M.m_nurbsknot[ki];
-        int mult = 1;
-
-        while (ki + mult < mkc && M.m_nurbsknot[ki + mult] == kn)
-            mult++;
-
-        for (int j = 0; j <= mult; j++)
-            N.m_nurbsknot[ko++] = kn;
-
-        ki += mult;
-    }
+    repeat_nurbsknots_once_more(M.m_nurbsknot, N.m_nurbsknot);
 
     int siN = 0;
     int siM = 0;
 
     for (int i = 0; i < sc; i++) {
-        const double* nurbsknotN = &N.m_nurbsknot[siN];
-        const double* nurbsknotM = &M.m_nurbsknot[siM];
-        const double* cvM = &M.m_cv[siM * M.m_cv_stride];
-        const int knot_index = siN + N.degree() - 1;
-        const double knot = N.m_nurbsknot[knot_index];
-        const int span_mult = static_cast<int>(std::count(
-            N.m_nurbsknot.begin(), N.m_nurbsknot.end(), knot));
-        if (span_mult < 1 || span_mult > N.order())
+        if (!raise_span(
+            M,
+            siM,
+            siN,
+            N
+        ))
             return false;
-        const int skip = N.order() - span_mult;
 
-        for (int j = skip; j < N.order(); j++)
-            if (!get_raised_degree_cv(M.order(), cvdim, M.m_cv_stride, cvM, nurbsknotM, nurbsknotN, j, &N.m_cv[(siN + j) * N.m_cv_stride]))
-                return false;
-
-        siN = next_span_index(N.order(), N.cv_count(), N.m_nurbsknot.data(), siN);
-        siM = next_span_index(M.order(), M.cv_count(), M.m_nurbsknot.data(), siM);
+        siN = next_span_index(
+            N.order(),
+            N.cv_count(),
+            N.m_nurbsknot.data(),
+            siN
+        );
+        siM = next_span_index(
+            M.order(),
+            M.cv_count(),
+            M.m_nurbsknot.data(),
+            siM
+        );
     }
 
     for (int i = 0; i < cvdim; i++) {
         N.m_cv[i] = M.m_cv[i];
-        N.m_cv[(N.cv_count() - 1) * N.m_cv_stride + i] = M.m_cv[(M.cv_count() - 1) * M.m_cv_stride + i];
+        N.m_cv[(N.cv_count() - 1) * N.m_cv_stride + i] =
+            M.m_cv[(M.cv_count() - 1) * M.m_cv_stride + i];
     }
 
     return true;
@@ -2360,7 +3000,7 @@ bool NurbsCurve::change_closed_curve_seam(double t) {
         t = t0 + s * dom_len;
     }
 
-    if (std::abs(t - t0) < Tolerance::ZERO_TOLERANCE || std::abs(t - t1) < Tolerance::ZERO_TOLERANCE)
+    if (std::abs(t - t0) < 1e-12 || std::abs(t - t1) < 1e-12)
         return true;
 
     if (t <= t0 || t >= t1)
@@ -2400,7 +3040,11 @@ nlohmann::ordered_json NurbsCurve::jsondump() const {
     for (int i = 0; i < m_cv_count; i++) {
         if (m_is_rat) {
             const std::tuple<double, double, double, double> xyzw = get_cv_4d(i);
-            cps.push_back({std::get<0>(xyzw), std::get<1>(xyzw), std::get<2>(xyzw), std::get<3>(xyzw)});
+            const double x = std::get<0>(xyzw);
+            const double y = std::get<1>(xyzw);
+            const double z = std::get<2>(xyzw);
+            const double w = std::get<3>(xyzw);
+            cps.push_back({x, y, z, w});
         } else {
             const Point p = get_cv(i);
             cps.push_back({p[0], p[1], p[2]});
@@ -2447,6 +3091,63 @@ nlohmann::ordered_json NurbsCurve::jsondump() const {
     return j;
 }
 
+/// Return the colors stored as four numbers each under a key.
+static std::vector<Color> colors_from_json(const nlohmann::json& data, const std::string& key) {
+
+    std::vector<Color> colors;
+
+    if (!data.contains(key) || !data[key].is_array())
+        return colors;
+
+    const nlohmann::json& arr = data[key];
+
+    for (size_t i = 0; i + 3 < arr.size(); i += 4) {
+        const float r = arr[i].get<float>();
+        const float g = arr[i + 1].get<float>();
+        const float b = arr[i + 2].get<float>();
+        const float a = arr[i + 3].get<float>();
+        colors.push_back(Color(
+            r,
+            g,
+            b,
+            a
+        ));
+    }
+
+    return colors;
+}
+
+/// Set the controls from arrays of two to four numbers, the fourth a weight.
+static void set_cvs_from_json(
+    const nlohmann::json& cps,
+    int cv_count,
+    bool is_rational,
+    NurbsCurve& curve
+) {
+
+    const int n = std::min(cv_count, static_cast<int>(cps.size()));
+
+    for (int i = 0; i < n; i++) {
+        const double x = cps[i].at(0);
+        const double y = cps[i].at(1);
+        double z = 0.0;
+
+        if (cps[i].size() > 2)
+            z = cps[i][2].get<double>();
+
+        if (is_rational && cps[i].size() > 3)
+            curve.set_cv_4d(
+                i,
+                x,
+                y,
+                z,
+                cps[i][3].get<double>()
+            );
+        else
+            curve.set_cv(i, Point(x, y, z));
+    }
+}
+
 NurbsCurve NurbsCurve::jsonload(const nlohmann::json& data) {
 
     NurbsCurve curve;
@@ -2458,26 +3159,23 @@ NurbsCurve NurbsCurve::jsonload(const nlohmann::json& data) {
     const bool is_rat = data.value("is_rational", false);
     const int order = data["order"];
     const int cv_count = data["cv_count"];
-    curve.create(dim, is_rat, order, cv_count);
+    curve.create(
+        dim,
+        is_rat,
+        order,
+        cv_count
+    );
 
     if (data.contains("nurbsknots"))
         curve.m_nurbsknot = data["nurbsknots"].get<std::vector<double>>();
 
-    if (data.contains("control_points")) {
-        const nlohmann::json& cps = data["control_points"];
-        const int n = std::min(cv_count, static_cast<int>(cps.size()));
-
-        for (int i = 0; i < n; i++) {
-            const double x = cps[i].at(0);
-            const double y = cps[i].at(1);
-            const double z = (cps[i].size() > 2) ? cps[i][2].get<double>() : 0.0;
-
-            if (is_rat && cps[i].size() > 3)
-                curve.set_cv_4d(i, x, y, z, cps[i][3].get<double>());
-            else
-                curve.set_cv(i, Point(x, y, z));
-        }
-    }
+    if (data.contains("control_points"))
+        set_cvs_from_json(
+            data["control_points"],
+            cv_count,
+            is_rat,
+            curve
+        );
 
     curve.guid() = data.value("guid", ::guid());
     curve.name = data.value("name", "my_nurbscurve");
@@ -2486,19 +3184,8 @@ NurbsCurve NurbsCurve::jsonload(const nlohmann::json& data) {
     curve.width = data.value("width", 1.0);
     curve.arrowhead = arrowhead_from_string(data.value("arrowhead", "none"));
 
-    if (data.contains("pointcolors") && data["pointcolors"].is_array()) {
-        const nlohmann::json& arr = data["pointcolors"];
-
-        for (size_t i = 0; i + 3 < arr.size(); i += 4)
-            curve.pointcolors.push_back(Color(arr[i].get<float>(), arr[i + 1].get<float>(), arr[i + 2].get<float>(), arr[i + 3].get<float>()));
-    }
-
-    if (data.contains("linecolors") && data["linecolors"].is_array()) {
-        const nlohmann::json& arr = data["linecolors"];
-
-        for (size_t i = 0; i + 3 < arr.size(); i += 4)
-            curve.linecolors.push_back(Color(arr[i].get<float>(), arr[i + 1].get<float>(), arr[i + 2].get<float>(), arr[i + 3].get<float>()));
-    }
+    curve.pointcolors = colors_from_json(data, "pointcolors");
+    curve.linecolors = colors_from_json(data, "linecolors");
 
     return curve;
 }
@@ -2581,7 +3268,12 @@ laika_proto::NurbsCurve NurbsCurve::to_proto() const {
 
 NurbsCurve NurbsCurve::from_proto(const laika_proto::NurbsCurve& proto) {
 
-    NurbsCurve curve(proto.dimension(), proto.is_rational(), proto.order(), proto.cv_count());
+    NurbsCurve curve(
+        proto.dimension(),
+        proto.is_rational(),
+        proto.order(),
+        proto.cv_count()
+    );
 
     if (!proto.guid().empty())
         curve.guid() = proto.guid();
@@ -2589,7 +3281,12 @@ NurbsCurve NurbsCurve::from_proto(const laika_proto::NurbsCurve& proto) {
     curve.name = proto.name();
     curve.is_visible = !proto.has_is_visible() || proto.is_visible();
     curve.is_locked = proto.is_locked();
-    curve.width = proto.width() != 0.0 ? proto.width() : 1.0;
+
+    if (proto.width() != 0.0)
+        curve.width = proto.width();
+    else
+        curve.width = 1.0;
+
     curve.m_nurbsknot.clear();
 
     for (int i = 0; i < proto.nurbsknots_size(); ++i)
@@ -2602,12 +3299,22 @@ NurbsCurve NurbsCurve::from_proto(const laika_proto::NurbsCurve& proto) {
 
     for (int i = 0; i < proto.pointcolors_size(); ++i) {
         const laika_proto::Color& c = proto.pointcolors(i);
-        curve.pointcolors.push_back(Color(c.r(), c.g(), c.b(), c.a()));
+        curve.pointcolors.push_back(Color(
+            c.r(),
+            c.g(),
+            c.b(),
+            c.a()
+        ));
     }
 
     for (int i = 0; i < proto.linecolors_size(); ++i) {
         const laika_proto::Color& c = proto.linecolors(i);
-        curve.linecolors.push_back(Color(c.r(), c.g(), c.b(), c.a()));
+        curve.linecolors.push_back(Color(
+            c.r(),
+            c.g(),
+            c.b(),
+            c.a()
+        ));
     }
 
     if (proto.arrowhead() > 0 && proto.arrowhead() < 4)
@@ -2640,7 +3347,10 @@ void NurbsCurve::pb_dump(const std::string& filename) const {
 NurbsCurve NurbsCurve::pb_load(const std::string& filename) {
 
     std::ifstream file(filename, std::ios::binary);
-    const std::string data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const std::string data(
+        (std::istreambuf_iterator<char>(file)),
+        std::istreambuf_iterator<char>()
+    );
 
     return pb_loads(data);
 }
@@ -2649,17 +3359,31 @@ NurbsCurve NurbsCurve::pb_load(const std::string& filename) {
 // String
 // ═══════════════════════════════════════════════════════════════════════════
 std::string NurbsCurve::str() const {
-    return fmt::format("NurbsCurve(name={}, degree={}, cvs={})", name, degree(), cv_count());
+    return fmt::format(
+        "NurbsCurve(name={}, degree={}, cvs={})",
+        name,
+        degree(),
+        cv_count()
+    );
 }
 
 std::string NurbsCurve::repr() const {
 
-    const int prec = static_cast<int>(Tolerance::ROUNDING);
-    std::string result = fmt::format("NurbsCurve(\n  name={},\n  degree={},\n  cvs={},\n  rational={},\n  control_points=[\n", name, degree(), m_cv_count, m_is_rat ? "true" : "false");
+    std::string result = "NurbsCurve(\n";
+    result += fmt::format("  name={},\n", name);
+    result += fmt::format("  degree={},\n", degree());
+    result += fmt::format("  cvs={},\n", m_cv_count);
+    result += fmt::format("  rational={},\n", m_is_rat != 0);
+    result += "  control_points=[\n";
 
     for (int i = 0; i < m_cv_count; ++i) {
         const Point p = get_cv(i);
-        result += fmt::format("    {}, {}, {}\n", TOLERANCE.format_number(p[0], prec), TOLERANCE.format_number(p[1], prec), TOLERANCE.format_number(p[2], prec));
+        result += fmt::format(
+            "    {:.6f}, {:.6f}, {:.6f}\n",
+            p[0],
+            p[1],
+            p[2]
+        );
     }
 
     result += "  ]\n)";
@@ -2747,7 +3471,7 @@ bool NurbsCurve::span_is_singular(int span_index) const {
     const Point p0 = get_cv(span_index);
 
     for (int i = 1; i < m_order; i++)
-        if (p0.distance(get_cv(span_index + i)) > Tolerance::ZERO_TOLERANCE)
+        if (p0.distance(get_cv(span_index + i)) > 1e-12)
             return false;
 
     return true;
@@ -2798,7 +3522,15 @@ void NurbsCurve::deep_copy_from(const NurbsCurve& src) {
     arrowhead = src.arrowhead;
 }
 
-bool NurbsCurve::evaluate_nurbs_de_boor(int cv_dim, int order, int cv_stride, double* cv, const double* nurbsknots, int side, double t) {
+bool NurbsCurve::evaluate_nurbs_de_boor(
+    int cv_dim,
+    int order,
+    int cv_stride,
+    double* cv,
+    const double* nurbsknots,
+    int side,
+    double t
+) {
 
     const int degree = order - 1;
 
@@ -2806,12 +3538,33 @@ bool NurbsCurve::evaluate_nurbs_de_boor(int cv_dim, int order, int cv_stride, do
         return false;
 
     if (side < 0)
-        return de_boor_end(cv_dim, order, cv_stride, cv, nurbsknots, t);
+        return de_boor_end(
+            cv_dim,
+            order,
+            cv_stride,
+            cv,
+            nurbsknots,
+            t
+        );
 
-    return de_boor_start(cv_dim, order, cv_stride, cv, nurbsknots, t);
+    return de_boor_start(
+        cv_dim,
+        order,
+        cv_stride,
+        cv,
+        nurbsknots,
+        t
+    );
 }
 
-bool NurbsCurve::de_boor_end(int cv_dim, int order, int cv_stride, double* cv, const double* nurbsknots, double t) {
+bool NurbsCurve::de_boor_end(
+    int cv_dim,
+    int order,
+    int cv_stride,
+    double* cv,
+    const double* nurbsknots,
+    double t
+) {
 
     const int degree = order - 1;
     const double t0 = nurbsknots[degree - 1];
@@ -2831,7 +3584,13 @@ bool NurbsCurve::de_boor_end(int cv_dim, int order, int cv_stride, double* cv, c
     for (int k = order - 1; k >= 1; k--) {
         for (int i = k - 1; i >= 0; i--) {
             const int di = k - 1 - i;
-            const double alpha1 = fully_multiple ? (t - t0) / (nurbsknots[kn + k - di] - t0) : delta_t[di] / (nurbsknots[kn + k - di] - nurbsknots[kn - di]);
+            double alpha1;
+
+            if (fully_multiple)
+                alpha1 = (t - t0) / (nurbsknots[kn + k - di] - t0);
+            else
+                alpha1 = delta_t[di] / (nurbsknots[kn + k - di] - nurbsknots[kn - di]);
+
             const double alpha0 = 1.0 - alpha1;
             const int row1 = (order - k + i) * cv_stride;
             const int row0 = row1 - cv_stride;
@@ -2844,7 +3603,14 @@ bool NurbsCurve::de_boor_end(int cv_dim, int order, int cv_stride, double* cv, c
     return true;
 }
 
-bool NurbsCurve::de_boor_start(int cv_dim, int order, int cv_stride, double* cv, const double* nurbsknots, double t) {
+bool NurbsCurve::de_boor_start(
+    int cv_dim,
+    int order,
+    int cv_stride,
+    double* cv,
+    const double* nurbsknots,
+    double t
+) {
 
     const int degree = order - 1;
     const double t0 = nurbsknots[degree - 1];
@@ -2863,7 +3629,13 @@ bool NurbsCurve::de_boor_start(int cv_dim, int order, int cv_stride, double* cv,
 
     for (int k = order - 1; k >= 1; k--) {
         for (int i = 0; i < k; i++) {
-            const double alpha0 = fully_multiple ? (t1 - t) / (t1 - nurbsknots[kn - k + i]) : delta_t[i] / (nurbsknots[kn + i] - nurbsknots[kn - k + i]);
+            double alpha0;
+
+            if (fully_multiple)
+                alpha0 = (t1 - t) / (t1 - nurbsknots[kn - k + i]);
+            else
+                alpha0 = delta_t[i] / (nurbsknots[kn + i] - nurbsknots[kn - k + i]);
+
             const double alpha1 = 1.0 - alpha0;
             const int row0 = i * cv_stride;
             const int row1 = row0 + cv_stride;
@@ -2876,7 +3648,12 @@ bool NurbsCurve::de_boor_start(int cv_dim, int order, int cv_stride, double* cv,
     return true;
 }
 
-bool NurbsCurve::solve_dense(std::vector<std::vector<double>>& matrix, std::vector<double>& rhs, int n, int dim) {
+bool NurbsCurve::solve_dense(
+    std::vector<std::vector<double>>& matrix,
+    std::vector<double>& rhs,
+    int n,
+    int dim
+) {
 
     for (int col = 0; col < n; col++) {
         int pivot = col;
@@ -2920,24 +3697,57 @@ bool NurbsCurve::solve_dense(std::vector<std::vector<double>>& matrix, std::vect
     return true;
 }
 
-void NurbsCurve::arc_length_table(std::vector<double>& parameters, std::vector<double>& lengths) const {
+void NurbsCurve::arc_length_table(
+    std::vector<double>& parameters,
+    std::vector<double>& lengths
+) const {
+
     const std::vector<double> spans = get_span_vector();
     parameters = {spans.front()};
     lengths = {0.0};
+
     for (size_t i = 1; i < spans.size(); ++i)
-        arc_length_interval(spans[i - 1], spans[i], arc_length_gauss(spans[i - 1], spans[i]), 0, parameters, lengths);
+        arc_length_interval(
+            spans[i - 1],
+            spans[i],
+            arc_length_gauss(spans[i - 1], spans[i]),
+            0,
+            parameters,
+            lengths
+        );
 }
 
-void NurbsCurve::arc_length_interval(double ta, double tb, double whole, int depth, std::vector<double>& parameters,
-    std::vector<double>& lengths) const {
+void NurbsCurve::arc_length_interval(
+    double ta,
+    double tb,
+    double whole,
+    int depth,
+    std::vector<double>& parameters,
+    std::vector<double>& lengths
+) const {
 
     const double mid = std::midpoint(ta, tb);
     const double left = arc_length_gauss(ta, mid);
     const double right = arc_length_gauss(mid, tb);
 
     if (depth < 12 && std::abs(left + right - whole) > 1e-12 * (left + right)) {
-        arc_length_interval(ta, mid, left, depth + 1, parameters, lengths);
-        arc_length_interval(mid, tb, right, depth + 1, parameters, lengths);
+        arc_length_interval(
+            ta,
+            mid,
+            left,
+            depth + 1,
+            parameters,
+            lengths
+        );
+        arc_length_interval(
+            mid,
+            tb,
+            right,
+            depth + 1,
+            parameters,
+            lengths
+        );
+
         return;
     }
 
@@ -2949,8 +3759,15 @@ void NurbsCurve::arc_length_interval(double ta, double tb, double whole, int dep
 
 double NurbsCurve::arc_length_gauss(double ta, double tb) const {
 
-    static const double GL_NODES[5] = {-0.9061798459386640, -0.5384693101056831, 0.0, 0.5384693101056831, 0.9061798459386640};
-    static const double GL_WEIGHTS[5] = {0.2369268850561891, 0.4786286704993665, 0.5688888888888889, 0.4786286704993665, 0.2369268850561891};
+    static const double GL_NODES[5] =
+        {-0.9061798459386640, -0.5384693101056831, 0.0, 0.5384693101056831, 0.9061798459386640};
+    static const double GL_WEIGHTS[5] = {
+        0.2369268850561891,
+        0.4786286704993665,
+        0.5688888888888889,
+        0.4786286704993665,
+        0.2369268850561891
+    };
 
     const double mid = (ta + tb) * 0.5;
     const double half = (tb - ta) * 0.5;
@@ -2962,7 +3779,11 @@ double NurbsCurve::arc_length_gauss(double ta, double tb) const {
     return half * sum;
 }
 
-double NurbsCurve::find_t_at_s(double s_target, const std::vector<double>& t_vals, const std::vector<double>& s_vals) const {
+double NurbsCurve::find_t_at_s(
+    double s_target,
+    const std::vector<double>& t_vals,
+    const std::vector<double>& s_vals
+) const {
 
     const int n_samples = static_cast<int>(t_vals.size()) - 1;
 
@@ -2992,7 +3813,8 @@ double NurbsCurve::find_t_at_s(double s_target, const std::vector<double>& t_val
     for (int iter = 0; iter < 20; iter++) {
         const double error = s_vals[lo] + arc_length_gauss(t_vals[lo], t) - s_target;
 
-        if (std::abs(error) < std::max(1e-12, s_target * 4.0 * std::numeric_limits<double>::epsilon()))
+        if (std::abs(error) <
+            std::max(1e-12, s_target * 4.0 * std::numeric_limits<double>::epsilon()))
             break;
 
         const double speed = evaluate(t, 1)[1].magnitude();
@@ -3041,10 +3863,20 @@ Plane NurbsCurve::frenet_frame(const Point& origin, const Vector& d1, const Vect
     Vector B = T.cross(N);
     B.normalize_self();
 
-    return Plane::from_frame(origin, T, N, B);
+    return Plane::from_frame(
+        origin,
+        T,
+        N,
+        B
+    );
 }
 
-Vector NurbsCurve::bessel_tangent(const std::vector<Point>& points, int i0, int i1, int i2) {
+Vector NurbsCurve::bessel_tangent(
+    const std::vector<Point>& points,
+    int i0,
+    int i1,
+    int i2
+) {
 
     const double d01 = points[i0].distance(points[i1]);
     const double d21 = points[i2].distance(points[i1]);
@@ -3059,7 +3891,10 @@ Vector NurbsCurve::bessel_tangent(const std::vector<Point>& points, int i0, int 
     if (denom < 1e-16) {
         Vector chord = points[i1] - points[i0];
 
-        return chord.normalize_self() ? chord : Vector(0, 0, 0);
+        if (!chord.normalize_self())
+            return Vector(0, 0, 0);
+
+        return chord;
     }
 
     const double cvx = (-t * t * points[i0][0] + points[i1][0] - s * s * points[i2][0]) / denom;
@@ -3067,10 +3902,19 @@ Vector NurbsCurve::bessel_tangent(const std::vector<Point>& points, int i0, int 
     const double cvz = (-t * t * points[i0][2] + points[i1][2] - s * s * points[i2][2]) / denom;
     Vector tangent = Point(cvx, cvy, cvz) - points[i0];
 
-    return tangent.normalize_self() ? tangent : Vector(0, 0, 0);
+    if (!tangent.normalize_self())
+        return Vector(0, 0, 0);
+
+    return tangent;
 }
 
-Vector NurbsCurve::lagrange_tangent(const std::vector<Point>& points, const std::vector<double>& params, int i0, int m, double t) {
+Vector NurbsCurve::lagrange_tangent(
+    const std::vector<Point>& points,
+    const std::vector<double>& params,
+    int i0,
+    int m,
+    double t
+) {
 
     Vector result(0, 0, 0);
 
@@ -3101,75 +3945,19 @@ Vector NurbsCurve::lagrange_tangent(const std::vector<Point>& points, const std:
     return result;
 }
 
-static bool periodic_interpolation_cvs(
-    const std::vector<Point>& points,
-    const std::vector<double>& params,
-    const std::vector<double>& knots,
-    std::vector<double>& cv
-) {
-    const int n = static_cast<int>(points.size());
-    std::vector<double> lower(n), diagonal(n), upper(n), rhs(n * 4, 0.0);
-    for (int i = 0; i < n; ++i) {
-        const std::vector<double> basis = nurbsknot::eval_basis(4, knots, i, params[i]);
-        lower[i] = basis[0];
-        diagonal[i] = basis[1];
-        upper[i] = basis[2];
-        for (int d = 0; d < 3; ++d)
-            rhs[i * 4 + d] = points[i][d];
-    }
-    const double alpha = lower.front();
-    const double beta = upper.back();
-    const double gamma = -diagonal.front();
-    if (std::abs(gamma) < 1e-14)
-        return false;
-    diagonal.front() -= gamma;
-    diagonal.back() -= alpha * beta / gamma;
-    lower.front() = 0.0;
-    upper.back() = 0.0;
-    rhs[3] = gamma;
-    rhs[(n - 1) * 4 + 3] = beta;
-    std::vector<double> solution;
-    if (!nurbsknot::solve_tridiagonal(4, n, lower, diagonal, upper, rhs, solution))
-        return false;
-    const double divisor = 1.0 + solution[3] + alpha * solution[(n - 1) * 4 + 3] / gamma;
-    if (std::abs(divisor) < 1e-14)
-        return false;
-    cv.resize(n * 3);
-    for (int d = 0; d < 3; ++d) {
-        const double correction = (solution[d] + alpha * solution[(n - 1) * 4 + d] / gamma) / divisor;
-        for (int i = 0; i < n; ++i)
-            cv[((i + 1) % n) * 3 + d] = solution[i * 4 + d] - correction * solution[i * 4 + 3];
-    }
+/// Return whether the parameters are finite and increase strictly.
+static bool is_increasing(const std::vector<double>& params) {
+
+    for (size_t i = 0; i < params.size(); ++i)
+        if (!std::isfinite(params[i]) || (i && params[i] <= params[i - 1]))
+            return false;
+
     return true;
 }
 
-NurbsCurve NurbsCurve::create_interpolated_periodic(const std::vector<Point>& points, CurveNurbsKnotStyle parameterization) {
+/// Return whether the smallest parameter step is more than rounding beside the largest.
+static bool has_resolvable_steps(const std::vector<double>& params) {
 
-    return create_interpolated(points, periodic_interpolation_parameters(points, parameterization), true);
-}
-
-NurbsCurve NurbsCurve::create_interpolated(
-    const std::vector<Point>& points,
-    const std::vector<double>& params,
-    bool periodic,
-    CurveInterpStyle end_condition
-) {
-
-    const int n = static_cast<int>(points.size());
-    if (n < 2 || (periodic && n < 3) || params.size() != points.size() + (periodic ? 1 : 0))
-        return NurbsCurve();
-    for (size_t i = 0; i < params.size(); ++i)
-        if (!std::isfinite(params[i]) || (i && params[i] <= params[i - 1]))
-            return NurbsCurve();
-    if (n == 2) {
-        NurbsCurve curve = create(false, 1, points);
-        curve.set_domain(params.front(), params.back());
-        return curve;
-    }
-    const int dim = 3;
-    const int order = 4;
-    const int cv_count = n + (periodic ? 3 : 2);
-    const int kc = cv_count + order - 2;
     double dmin = 1e300;
     double dmax = 0.0;
 
@@ -3183,79 +3971,283 @@ NurbsCurve NurbsCurve::create_interpolated(
             dmax = d;
     }
 
-    if (dmax <= 0.0 || dmax * SQRT_EPSILON >= dmin)
-        return NurbsCurve();
+    return dmax > 0.0 && dmax * SQRT_EPSILON < dmin;
+}
 
-    const std::vector<double> nurbsknots = periodic
-        ? periodic_interpolation_nurbsknots(params, cv_count)
-        : nurbsknot::build_interp_nurbsknots(params, order - 1);
-    std::vector<double> cv;
-    if (periodic) {
-        if (!periodic_interpolation_cvs(points, params, nurbsknots, cv))
-            return NurbsCurve();
-    } else {
-        cv = interpolation_end_cvs(points, params, end_condition);
-        if (!solve_interpolation_cvs(points, params, nurbsknots, cv))
-            return NurbsCurve();
+/// Rows of a cyclic tridiagonal system, whose corners sit in the first lower and last upper value.
+struct CyclicSystem {
+    std::vector<double> lower; // Coefficients left of the diagonal.
+    std::vector<double> diagonal; // Diagonal coefficients.
+    std::vector<double> upper; // Coefficients right of the diagonal.
+    std::vector<double> rhs; // Four right-hand columns per row, the last free.
+};
+
+/// Return the interpolation conditions of a periodic cubic.
+static CyclicSystem cyclic_system(
+    const std::vector<Point>& points,
+    const std::vector<double>& params,
+    const std::vector<double>& knots
+) {
+
+    const int n = static_cast<int>(points.size());
+    CyclicSystem system;
+    system.lower.resize(n);
+    system.diagonal.resize(n);
+    system.upper.resize(n);
+    system.rhs.assign(n * 4, 0.0);
+
+    for (int i = 0; i < n; ++i) {
+        const std::vector<double> basis = nurbsknot::eval_basis(
+            4,
+            knots,
+            i,
+            params[i]
+        );
+        system.lower[i] = basis[0];
+        system.diagonal[i] = basis[1];
+        system.upper[i] = basis[2];
+
+        for (int d = 0; d < 3; ++d)
+            system.rhs[i * 4 + d] = points[i][d];
     }
 
-    NurbsCurve curve(dim, false, order, cv_count);
+    return system;
+}
 
-    for (int i = 0; i < kc; i++)
+/// Return a 3D curve over the knots with its controls set from flat ones, from an index on.
+static NurbsCurve curve_from_flat(
+    int order,
+    int cv_count,
+    const std::vector<double>& nurbsknots,
+    const std::vector<double>& flat,
+    int first
+) {
+
+    NurbsCurve curve(
+        3,
+        false,
+        order,
+        cv_count
+    );
+    const int count = static_cast<int>(flat.size()) / 3;
+
+    for (int i = 0; i < order + cv_count - 2; i++)
         curve.set_nurbsknot(i, nurbsknots[i]);
 
-    for (int i = 0; i < (periodic ? n : cv_count); i++)
-        curve.set_cv(i, Point(cv[i * 3], cv[i * 3 + 1], cv[i * 3 + 2]));
-
-    if (periodic) {
-        curve.set_cv(n, curve.get_cv(0));
-        curve.set_cv(n + 1, curve.get_cv(1));
-        curve.set_cv(n + 2, curve.get_cv(2));
-    }
+    for (int i = 0; i < count; i++)
+        curve.set_cv(first + i, Point(flat[i * 3], flat[i * 3 + 1], flat[i * 3 + 2]));
 
     return curve;
+}
+
+/// Return a closed 3D curve over the knots, whose first controls repeat after its flat ones.
+static NurbsCurve wrapped_curve_from_flat(
+    int order,
+    const std::vector<double>& nurbsknots,
+    const std::vector<double>& flat
+) {
+
+    const int count = static_cast<int>(flat.size()) / 3;
+    NurbsCurve curve = curve_from_flat(
+        order,
+        count + order - 1,
+        nurbsknots,
+        flat,
+        0
+    );
+
+    for (int i = 0; i < order - 1; i++)
+        curve.set_cv(count + i, curve.get_cv(i));
+
+    return curve;
+}
+
+/// Solve the controls of a periodic cubic through the points by a bordered tridiagonal system.
+static bool periodic_interpolation_cvs(
+    const std::vector<Point>& points,
+    const std::vector<double>& params,
+    const std::vector<double>& knots,
+    std::vector<double>& cv
+) {
+
+    const int n = static_cast<int>(points.size());
+    CyclicSystem system = cyclic_system(points, params, knots);
+    const double alpha = system.lower.front();
+    const double beta = system.upper.back();
+    const double gamma = -system.diagonal.front();
+
+    if (std::abs(gamma) < 1e-14)
+        return false;
+
+    system.diagonal.front() -= gamma;
+    system.diagonal.back() -= alpha * beta / gamma;
+    system.lower.front() = 0.0;
+    system.upper.back() = 0.0;
+    system.rhs[3] = gamma;
+    system.rhs[(n - 1) * 4 + 3] = beta;
+    std::vector<double> solution;
+
+    if (!nurbsknot::solve_tridiagonal(
+        4,
+        n,
+        system.lower,
+        system.diagonal,
+        system.upper,
+        system.rhs,
+        solution
+    ))
+        return false;
+
+    const double divisor = 1.0 + solution[3] + alpha * solution[(n - 1) * 4 + 3] / gamma;
+
+    if (std::abs(divisor) < 1e-14)
+        return false;
+
+    cv.resize(n * 3);
+
+    for (int d = 0; d < 3; ++d) {
+        const double correction = (solution[d] + alpha * solution[(n - 1) * 4 + d] / gamma) /
+            divisor;
+
+        for (int i = 0; i < n; ++i)
+            cv[((i + 1) % n) * 3 + d] = solution[i * 4 + d] - correction * solution[i * 4 + 3];
+    }
+
+    return true;
+}
+
+NurbsCurve NurbsCurve::create_interpolated_periodic(
+    const std::vector<Point>& points,
+    CurveNurbsKnotStyle parameterization
+) {
+
+    return create_interpolated(
+        points,
+        periodic_interpolation_parameters(points, parameterization),
+        true
+    );
+}
+
+NurbsCurve NurbsCurve::create_interpolated(
+    const std::vector<Point>& points,
+    const std::vector<double>& params,
+    bool periodic,
+    CurveInterpStyle end_condition
+) {
+
+    const int n = static_cast<int>(points.size());
+
+    if (n < 2 || (periodic && n < 3) || !is_increasing(params))
+        return NurbsCurve();
+
+    if (params.size() != points.size() + static_cast<size_t>(periodic))
+        return NurbsCurve();
+
+    if (n == 2) {
+        NurbsCurve curve = create(false, 1, points);
+        curve.set_domain(params.front(), params.back());
+
+        return curve;
+    }
+
+    if (!has_resolvable_steps(params))
+        return NurbsCurve();
+
+    std::vector<double> cv;
+
+    if (periodic) {
+        const std::vector<double> knots = periodic_interpolation_nurbsknots(params, n + 3);
+
+        if (!periodic_interpolation_cvs(
+            points,
+            params,
+            knots,
+            cv
+        ))
+            return NurbsCurve();
+
+        return wrapped_curve_from_flat(4, knots, cv);
+    }
+
+    const std::vector<double> knots = nurbsknot::build_interp_nurbsknots(params, 3);
+    cv = interpolation_end_cvs(points, params, end_condition);
+
+    if (!solve_interpolation_cvs(
+        points,
+        params,
+        knots,
+        cv
+    ))
+        return NurbsCurve();
+
+    return curve_from_flat(
+        4,
+        n + 2,
+        knots,
+        cv,
+        0
+    );
 }
 
 NurbsCurve NurbsCurve::create_interpolated_with_end_derivatives(
-    const std::vector<Point>& points, const std::vector<double>& params,
-    const Vector& start_derivative, const Vector& end_derivative) {
+    const std::vector<Point>& points,
+    const std::vector<double>& params,
+    const Vector& start_derivative,
+    const Vector& end_derivative
+) {
+
     const int n = static_cast<int>(points.size());
-    if (n < 3 || params.size() != points.size())
+
+    if (n < 3 || params.size() != points.size() || !is_increasing(params))
         return NurbsCurve();
-    double minimum = std::numeric_limits<double>::infinity(), maximum = 0;
-    for (size_t i = 0; i < params.size(); ++i) {
-        if (!std::isfinite(params[i]) || (i && params[i] <= params[i - 1]))
+
+    for (const Point& point : points)
+        if (!std::isfinite(point[0]) || !std::isfinite(point[1]) || !std::isfinite(point[2]))
             return NurbsCurve();
-        for (int d = 0; d < 3; ++d)
-            if (!std::isfinite(points[i][d]) || !std::isfinite(start_derivative[d]) ||
-                !std::isfinite(end_derivative[d]))
-                return NurbsCurve();
-        if (i) {
-            minimum = std::min(minimum, params[i] - params[i - 1]);
-            maximum = std::max(maximum, params[i] - params[i - 1]);
-        }
+
+    double minimum = std::numeric_limits<double>::infinity();
+    double maximum = 0;
+
+    for (int i = 1; i < n; ++i) {
+        minimum = std::min(minimum, params[i] - params[i - 1]);
+        maximum = std::max(maximum, params[i] - params[i - 1]);
     }
+
     if (maximum <= 0 || maximum * SQRT_EPSILON >= minimum)
         return NurbsCurve();
-    const auto knots = nurbsknot::build_interp_nurbsknots(params, 3);
-    auto cv = interpolation_end_cvs(points, params, CurveInterpStyle::Occt);
+
+    const std::vector<double> knots = nurbsknot::build_interp_nurbsknots(params, 3);
+    std::vector<double> cv = interpolation_end_cvs(points, params, CurveInterpStyle::Occt);
+
     for (int d = 0; d < 3; ++d) {
         cv[3 + d] = points.front()[d] + (params[1] - params[0]) * start_derivative[d] / 3;
         cv[n * 3 + d] = points.back()[d] - (params[n - 1] - params[n - 2]) * end_derivative[d] / 3;
+
         if (!std::isfinite(cv[3 + d]) || !std::isfinite(cv[n * 3 + d]))
             return NurbsCurve();
     }
-    if (!solve_interpolation_cvs(points, params, knots, cv))
+
+    if (!solve_interpolation_cvs(
+        points,
+        params,
+        knots,
+        cv
+    ))
         return NurbsCurve();
-    NurbsCurve curve(3, false, 4, n + 2);
-    curve.m_nurbsknot = knots;
-    for (int i = 0; i < n + 2; ++i)
-        if (!curve.set_cv(i, Point(cv[i * 3], cv[i * 3 + 1], cv[i * 3 + 2])))
-            return NurbsCurve();
-    return curve;
+
+    return curve_from_flat(
+        4,
+        n + 2,
+        knots,
+        cv,
+        0
+    );
 }
 
-std::vector<double> NurbsCurve::periodic_interpolation_parameters(const std::vector<Point>& points, CurveNurbsKnotStyle parameterization) {
+std::vector<double> NurbsCurve::periodic_interpolation_parameters(
+    const std::vector<Point>& points,
+    CurveNurbsKnotStyle parameterization
+) {
 
     const int n = static_cast<int>(points.size());
     CurveNurbsKnotStyle base_style = CurveNurbsKnotStyle::Chord;
@@ -3294,7 +4286,10 @@ std::vector<double> NurbsCurve::periodic_interpolation_parameters(const std::vec
     return params;
 }
 
-std::vector<double> NurbsCurve::periodic_interpolation_nurbsknots(const std::vector<double>& params, int cv_count) {
+std::vector<double> NurbsCurve::periodic_interpolation_nurbsknots(
+    const std::vector<double>& params,
+    int cv_count
+) {
 
     const int n = static_cast<int>(params.size()) - 1;
     std::vector<double> nurbsknots(cv_count + 2);
@@ -3310,59 +4305,121 @@ std::vector<double> NurbsCurve::periodic_interpolation_nurbsknots(const std::vec
     return nurbsknots;
 }
 
-NurbsCurve NurbsCurve::create_interpolated_clamped(const std::vector<Point>& points, CurveNurbsKnotStyle parameterization, CurveInterpStyle end_condition) {
+NurbsCurve NurbsCurve::create_interpolated_clamped(
+    const std::vector<Point>& points,
+    CurveNurbsKnotStyle parameterization,
+    CurveInterpStyle end_condition
+) {
 
     const int n = static_cast<int>(points.size());
     const std::vector<double> pts = flatten_points(points, n);
-    return create_interpolated(points, nurbsknot::compute_parameters(pts.data(), n, 3, parameterization), false, end_condition);
+
+    return create_interpolated(
+        points,
+        nurbsknot::compute_parameters(
+            pts.data(),
+            n,
+            3,
+            parameterization
+        ),
+        false,
+        end_condition
+    );
 }
 
-std::vector<double> NurbsCurve::interpolation_end_cvs(const std::vector<Point>& points, const std::vector<double>& params, CurveInterpStyle end_condition) {
+/// Return flat controls that pass the points on, with a control along the tangent at either end.
+static std::vector<double> end_controls(
+    const std::vector<Point>& points,
+    double s0,
+    const Vector& tan_start,
+    double s1,
+    const Vector& tan_end
+) {
 
     const int n = static_cast<int>(points.size());
-    const int dim = 3;
+    std::vector<double> cv((n + 2) * 3);
+
+    for (int d = 0; d < 3; d++) {
+        cv[d] = points[0][d];
+        cv[3 + d] = points[0][d] + s0 * tan_start[d];
+        cv[n * 3 + d] = points[n - 1][d] + s1 * tan_end[d];
+        cv[(n + 1) * 3 + d] = points[n - 1][d];
+    }
+
+    for (int i = 1; i <= n - 2; i++)
+        for (int d = 0; d < 3; d++)
+            cv[(i + 1) * 3 + d] = points[i][d];
+
+    return cv;
+}
+
+std::vector<double> NurbsCurve::interpolation_end_cvs(
+    const std::vector<Point>& points,
+    const std::vector<double>& params,
+    CurveInterpStyle end_condition
+) {
+
+    const int n = static_cast<int>(points.size());
     Vector tan_start;
     Vector tan_end;
     double s0;
     double s1;
 
     if (end_condition == CurveInterpStyle::Occt) {
-        const int deg_t = (n == 3) ? 2 : 3;
-        tan_start = lagrange_tangent(points, params, 0, deg_t + 1, params[0]);
-        tan_end = lagrange_tangent(points, params, n - 1 - deg_t, deg_t + 1, params[n - 1]);
+        int deg_t = 3;
+
+        if (n == 3)
+            deg_t = 2;
+
+        tan_start = lagrange_tangent(
+            points,
+            params,
+            0,
+            deg_t + 1,
+            params[0]
+        );
+        tan_end = lagrange_tangent(
+            points,
+            params,
+            n - 1 - deg_t,
+            deg_t + 1,
+            params[n - 1]
+        );
         s0 = (params[1] - params[0]) / 3.0;
         s1 = -(params[n - 1] - params[n - 2]) / 3.0;
     } else {
-        tan_start = bessel_tangent(points, 0, 1, 2);
+        tan_start = bessel_tangent(
+            points,
+            0,
+            1,
+            2
+        );
 
-        const Vector end_raw = bessel_tangent(points, n - 1, n - 2, n - 3);
-        tan_end = -end_raw;
+        tan_end = -bessel_tangent(
+            points,
+            n - 1,
+            n - 2,
+            n - 3
+        );
         s0 = points[0].distance(points[1]) / 3.0;
         s1 = -points[n - 1].distance(points[n - 2]) / 3.0;
     }
 
-    std::vector<double> cv((n + 2) * dim);
-
-    for (int d = 0; d < dim; d++)
-        cv[d] = points[0][d];
-
-    for (int d = 0; d < dim; d++)
-        cv[dim + d] = points[0][d] + s0 * tan_start[d];
-
-    for (int i = 1; i <= n - 2; i++)
-        for (int d = 0; d < dim; d++)
-            cv[(i + 1) * dim + d] = points[i][d];
-
-    for (int d = 0; d < dim; d++)
-        cv[n * dim + d] = points[n - 1][d] + s1 * tan_end[d];
-
-    for (int d = 0; d < dim; d++)
-        cv[(n + 1) * dim + d] = points[n - 1][d];
-
-    return cv;
+    return end_controls(
+        points,
+        s0,
+        tan_start,
+        s1,
+        tan_end
+    );
 }
 
-bool NurbsCurve::solve_interpolation_cvs(const std::vector<Point>& points, const std::vector<double>& params, const std::vector<double>& nurbsknots, std::vector<double>& cv) {
+bool NurbsCurve::solve_interpolation_cvs(
+    const std::vector<Point>& points,
+    const std::vector<double>& params,
+    const std::vector<double>& nurbsknots,
+    std::vector<double>& cv
+) {
 
     const int n = static_cast<int>(points.size());
     const int dim = 3;
@@ -3378,7 +4435,12 @@ bool NurbsCurve::solve_interpolation_cvs(const std::vector<Point>& points, const
         rhs[d] = cv[dim + d];
 
     for (int i = 1; i <= n - 2; i++) {
-        const std::vector<double> basis = nurbsknot::eval_basis(order, nurbsknots, i, params[i]);
+        const std::vector<double> basis = nurbsknot::eval_basis(
+            order,
+            nurbsknots,
+            i,
+            params[i]
+        );
         lower[i] = basis[0];
         diag[i] = basis[1];
         upper[i] = basis[2];
@@ -3394,7 +4456,15 @@ bool NurbsCurve::solve_interpolation_cvs(const std::vector<Point>& points, const
 
     std::vector<double> solution;
 
-    if (!nurbsknot::solve_tridiagonal(dim, sys_n, lower, diag, upper, rhs, solution))
+    if (!nurbsknot::solve_tridiagonal(
+        dim,
+        sys_n,
+        lower,
+        diag,
+        upper,
+        rhs,
+        solution
+    ))
         return false;
 
     for (int i = 0; i < sys_n; i++)
@@ -3417,7 +4487,63 @@ std::vector<double> NurbsCurve::flatten_points(const std::vector<Point>& points,
     return flat;
 }
 
-NurbsCurve NurbsCurve::create_fitted_periodic(const std::vector<Point>& points, int num_cvs, int degree) {
+/// Return the chord length up to each of n points, and around back to the first.
+static std::vector<double> closed_chord_parameters(const std::vector<Point>& points, int n) {
+
+    std::vector<double> params(n + 1, 0.0);
+
+    for (int i = 1; i < n; i++)
+        params[i] = params[i - 1] + points[i - 1].distance(points[i]);
+
+    params[n] = params[n - 1] + points[n - 1].distance(points[0]);
+
+    return params;
+}
+
+/// Add the normal equations of a periodic least-squares fit, one row per distinct control.
+static void add_periodic_normal_rows(
+    const std::vector<Point>& points,
+    const std::vector<double>& params,
+    const std::vector<double>& nurbsknots,
+    int order,
+    std::vector<std::vector<double>>& NtN,
+    std::vector<double>& cv
+) {
+
+    const int n = static_cast<int>(params.size()) - 1;
+    const int period = static_cast<int>(NtN.size());
+
+    for (int k = 0; k < n; k++) {
+        const int span = nurbsknot::find_span(
+            order,
+            period + order - 1,
+            nurbsknots,
+            params[k]
+        );
+        const std::vector<double> basis = nurbsknot::eval_basis(
+            order,
+            nurbsknots,
+            span,
+            params[k]
+        );
+
+        for (int a = 0; a < order; a++) {
+            const int ci = (span + a) % period;
+
+            for (int d = 0; d < 3; d++)
+                cv[ci * 3 + d] += basis[a] * points[k][d];
+
+            for (int b = 0; b < order; b++)
+                NtN[ci][(span + b) % period] += basis[a] * basis[b];
+        }
+    }
+}
+
+NurbsCurve NurbsCurve::create_fitted_periodic(
+    const std::vector<Point>& points,
+    int num_cvs,
+    int degree
+) {
 
     const int dim = 3;
     const int order = degree + 1;
@@ -3426,94 +4552,148 @@ NurbsCurve NurbsCurve::create_fitted_periodic(const std::vector<Point>& points, 
     if (n >= 2 && points[0].distance(points[n - 1]) < 1e-10)
         n--;
 
-    if (n <= num_cvs || num_cvs < order)
-        return n < 3 ? NurbsCurve() : create_interpolated(std::vector<Point>(points.begin(), points.begin() + n), CurveNurbsKnotStyle::ChordPeriodic);
+    if (n <= num_cvs || num_cvs < order) {
+        if (n < 3)
+            return NurbsCurve();
 
-    const int cv_count = num_cvs + degree;
-    const int kc = cv_count + order - 2;
-    std::vector<double> params(n + 1, 0.0);
+        const std::vector<Point> distinct(points.begin(), points.begin() + n);
 
-    for (int i = 1; i < n; i++)
-        params[i] = params[i - 1] + points[i - 1].distance(points[i]);
+        return create_interpolated(distinct, CurveNurbsKnotStyle::ChordPeriodic);
+    }
 
-    params[n] = params[n - 1] + points[n - 1].distance(points[0]);
+    const std::vector<double> params = closed_chord_parameters(points, n);
 
     if (params[n] < 1e-14)
         return NurbsCurve();
 
     const std::vector<double> ppts = flatten_points(points, n);
-    const std::vector<double> nurbsknots = nurbsknot::build_fitted_nurbsknots_periodic_adaptive(params, ppts.data(), n, dim, num_cvs, degree);
+    const std::vector<double> nurbsknots = nurbsknot::build_fitted_nurbsknots_periodic_adaptive(
+        params,
+        ppts.data(),
+        n,
+        dim,
+        num_cvs,
+        degree
+    );
     std::vector<std::vector<double>> NtN(num_cvs, std::vector<double>(num_cvs, 0.0));
     std::vector<double> cv(num_cvs * dim, 0.0);
 
-    for (int k = 0; k < n; k++) {
-        const int span = nurbsknot::find_span(order, cv_count, nurbsknots, params[k]);
-        const std::vector<double> basis = nurbsknot::eval_basis(order, nurbsknots, span, params[k]);
+    add_periodic_normal_rows(
+        points,
+        params,
+        nurbsknots,
+        order,
+        NtN,
+        cv
+    );
 
-        for (int a = 0; a < order; a++) {
-            const int ci = (span + a) % num_cvs;
-
-            for (int d = 0; d < dim; d++)
-                cv[ci * dim + d] += basis[a] * points[k][d];
-
-            for (int b = 0; b < order; b++)
-                NtN[ci][(span + b) % num_cvs] += basis[a] * basis[b];
-        }
-    }
-
-    if (!solve_dense(NtN, cv, num_cvs, dim))
+    if (!solve_dense(
+        NtN,
+        cv,
+        num_cvs,
+        dim
+    ))
         return NurbsCurve();
 
-    NurbsCurve curve(dim, false, order, cv_count);
-
-    for (int i = 0; i < kc; i++)
-        curve.set_nurbsknot(i, nurbsknots[i]);
-
-    for (int i = 0; i < num_cvs; i++)
-        curve.set_cv(i, Point(cv[i * 3], cv[i * 3 + 1], cv[i * 3 + 2]));
-
-    for (int i = 0; i < degree; i++)
-        curve.set_cv(num_cvs + i, curve.get_cv(i));
-
-    return curve;
+    return wrapped_curve_from_flat(order, nurbsknots, cv);
 }
 
-NurbsCurve NurbsCurve::create_fitted_clamped(const std::vector<Point>& points, int num_cvs, int degree) {
+NurbsCurve NurbsCurve::create_fitted_clamped(
+    const std::vector<Point>& points,
+    int num_cvs,
+    int degree
+) {
 
     const int m = static_cast<int>(points.size());
-    const int dim = 3;
 
     if (m <= num_cvs || num_cvs < degree + 1)
         return create_interpolated(points);
 
     const std::vector<double> pts = flatten_points(points, m);
-    const std::vector<double> params = nurbsknot::compute_parameters(pts.data(), m, dim, CurveNurbsKnotStyle::Chord);
-    const std::vector<double> nurbsknots = nurbsknot::build_fitted_nurbsknots_adaptive(params, pts.data(), m, dim, num_cvs, degree);
+    const std::vector<double> params = nurbsknot::compute_parameters(
+        pts.data(),
+        m,
+        3,
+        CurveNurbsKnotStyle::Chord
+    );
+    const std::vector<double> nurbsknots = nurbsknot::build_fitted_nurbsknots_adaptive(
+        params,
+        pts.data(),
+        m,
+        3,
+        num_cvs,
+        degree
+    );
     const int sys_n = num_cvs - 2;
     std::vector<double> band(sys_n * (degree + 1), 0.0);
-    std::vector<double> rhs(sys_n * dim, 0.0);
-    fitted_band_system(points, params, nurbsknots, num_cvs, degree, band, rhs);
+    std::vector<double> rhs(sys_n * 3, 0.0);
+    fitted_band_system(
+        points,
+        params,
+        nurbsknots,
+        num_cvs,
+        degree,
+        band,
+        rhs
+    );
 
-    if (!nurbsknot::solve_banded_spd(dim, sys_n, degree, band, rhs))
+    if (!nurbsknot::solve_banded_spd(
+        3,
+        sys_n,
+        degree,
+        band,
+        rhs
+    ))
         return create_interpolated(points);
 
-    const int kc = static_cast<int>(nurbsknots.size());
-    NurbsCurve curve(dim, false, degree + 1, num_cvs);
-
-    for (int i = 0; i < kc; i++)
-        curve.set_nurbsknot(i, nurbsknots[i]);
-
+    NurbsCurve curve = curve_from_flat(
+        degree + 1,
+        num_cvs,
+        nurbsknots,
+        rhs,
+        1
+    );
     curve.set_cv(0, points[0]);
-
-    for (int i = 0; i < sys_n; i++)
-        curve.set_cv(i + 1, Point(rhs[i * 3], rhs[i * 3 + 1], rhs[i * 3 + 2]));
-
     curve.set_cv(num_cvs - 1, points[m - 1]);
 
     return curve;
 }
 
-void NurbsCurve::fitted_band_system(const std::vector<Point>& points, const std::vector<double>& params, const std::vector<double>& nurbsknots, int num_cvs, int degree, std::vector<double>& band, std::vector<double>& rhs) {
+/// Return point k less what the fixed end controls 0 and last give there.
+static xyz point_without_ends(
+    const std::vector<Point>& points,
+    int k,
+    const std::vector<double>& basis,
+    int span,
+    int last
+) {
+
+    xyz rest{points[k][0], points[k][1], points[k][2]};
+
+    for (size_t a = 0; a < basis.size(); a++) {
+        const int ci = span + static_cast<int>(a);
+
+        if (ci == 0)
+            for (int d = 0; d < 3; d++)
+                rest[d] -= basis[a] * points.front()[d];
+
+        if (ci == last)
+            for (int d = 0; d < 3; d++)
+                rest[d] -= basis[a] * points.back()[d];
+    }
+
+    return rest;
+}
+
+void NurbsCurve::fitted_band_system(
+    const std::vector<Point>& points,
+    const std::vector<double>& params,
+    const std::vector<double>& nurbsknots,
+    int num_cvs,
+    int degree,
+    std::vector<double>& band,
+    std::vector<double>& rhs
+) {
 
     const int m = static_cast<int>(points.size());
     const int dim = 3;
@@ -3522,24 +4702,25 @@ void NurbsCurve::fitted_band_system(const std::vector<Point>& points, const std:
     const int bw1 = degree + 1;
 
     for (int k = 1; k < m - 1; k++) {
-        const int span = nurbsknot::find_span(order, num_cvs, nurbsknots, params[k]);
-        const std::vector<double> basis = nurbsknot::eval_basis(order, nurbsknots, span, params[k]);
-        double rk[3];
-
-        for (int d = 0; d < dim; d++)
-            rk[d] = points[k][d];
-
-        for (int a = 0; a < order; a++) {
-            const int ci = span + a;
-
-            if (ci == 0)
-                for (int d = 0; d < dim; d++)
-                    rk[d] -= basis[a] * points[0][d];
-
-            if (ci == n)
-                for (int d = 0; d < dim; d++)
-                    rk[d] -= basis[a] * points[m - 1][d];
-        }
+        const int span = nurbsknot::find_span(
+            order,
+            num_cvs,
+            nurbsknots,
+            params[k]
+        );
+        const std::vector<double> basis = nurbsknot::eval_basis(
+            order,
+            nurbsknots,
+            span,
+            params[k]
+        );
+        const xyz rk = point_without_ends(
+            points,
+            k,
+            basis,
+            span,
+            n
+        );
 
         for (int a = 0; a < order; a++) {
             const int ci = span + a;
@@ -3602,7 +4783,10 @@ void NurbsCurve::promote_to_3d(std::vector<NurbsCurve>& segs) {
     }
 }
 
-std::vector<std::vector<NurbsCurve>> NurbsCurve::chain_segments(const std::vector<NurbsCurve>& segs, double tolerance) {
+std::vector<std::vector<NurbsCurve>> NurbsCurve::chain_segments(
+    const std::vector<NurbsCurve>& segs,
+    double tolerance
+) {
 
     std::vector<std::vector<NurbsCurve>> chains;
     std::vector<bool> used(segs.size(), false);
@@ -3693,7 +4877,10 @@ void NurbsCurve::join_chain(std::vector<NurbsCurve>& chain, std::vector<NurbsCur
         for (size_t ci = 1; ci < chain.size(); ci++)
             append_segment(joined, chain[ci], rational);
 
-    if (!aligned || static_cast<int>(joined.m_cv.size()) < (joined.m_cv_count - 1) * joined.m_cv_stride + joined.cv_size() || static_cast<int>(joined.m_nurbsknot.size()) != joined.m_cv_count + joined.m_order - 2) {
+    if (!aligned ||
+        static_cast<int>(joined.m_cv.size()) <
+        (joined.m_cv_count - 1) * joined.m_cv_stride + joined.cv_size() ||
+        static_cast<int>(joined.m_nurbsknot.size()) != joined.m_cv_count + joined.m_order - 2) {
         for (NurbsCurve& c : chain)
             result.push_back(c);
 
@@ -3701,6 +4888,30 @@ void NurbsCurve::join_chain(std::vector<NurbsCurve>& chain, std::vector<NurbsCur
     }
 
     result.push_back(joined);
+}
+
+/// Return whether two segments share a layout and hold every control and knot they count.
+static bool has_joinable_layout(const NurbsCurve& joined, const NurbsCurve& segment) {
+
+    const int stride = joined.m_cv_stride;
+    const int cvdim = joined.cv_size();
+    const int joined_size = static_cast<int>(joined.m_cv.size());
+    const int segment_size = static_cast<int>(segment.m_cv.size());
+    const int segment_knots = static_cast<int>(segment.m_nurbsknot.size());
+
+    if (stride <= 0 || cvdim <= 0 || segment.m_order != joined.m_order)
+        return false;
+
+    if (segment.m_cv_stride != stride || segment.cv_size() != cvdim)
+        return false;
+
+    if (joined_size < (joined.m_cv_count - 1) * stride + cvdim)
+        return false;
+
+    if (segment_size < segment.m_cv_count * stride || segment_size <= stride)
+        return false;
+
+    return segment_knots == segment.m_cv_count + segment.m_order - 2;
 }
 
 void NurbsCurve::append_segment(NurbsCurve& joined, NurbsCurve& segment, bool rational) {
@@ -3716,7 +4927,7 @@ void NurbsCurve::append_segment(NurbsCurve& joined, NurbsCurve& segment, bool ra
         const double w_end = joined.weight(joined.m_cv_count - 1);
         const double w_start = segment.weight(0);
 
-        if (std::fabs(w_start) > Tolerance::ZERO_TOLERANCE) {
+        if (std::fabs(w_start) > 1e-12) {
             const double scale = w_end / w_start;
 
             for (size_t k = 0; k < segment.m_cv.size(); k++)
@@ -3726,24 +4937,33 @@ void NurbsCurve::append_segment(NurbsCurve& joined, NurbsCurve& segment, bool ra
 
     const int last = (joined.m_cv_count - 1) * stride;
 
-    if (stride <= 0 || cvdim <= 0 || segment.m_order != joined.m_order || segment.m_cv_stride != stride || segment.cv_size() != cvdim || static_cast<int>(joined.m_cv.size()) < last + cvdim || static_cast<int>(segment.m_cv.size()) < segment.m_cv_count * stride || static_cast<int>(segment.m_cv.size()) <= stride || static_cast<int>(segment.m_nurbsknot.size()) != segment.m_cv_count + segment.m_order - 2)
+    if (!has_joinable_layout(joined, segment))
         return;
 
     for (int k = 0; k < cvdim; k++)
         joined.m_cv[last + k] = 0.5 * (joined.m_cv[last + k] + segment.m_cv[k]);
 
-    joined.m_nurbsknot.insert(joined.m_nurbsknot.end(), segment.m_nurbsknot.begin() + (joined.m_order - 1), segment.m_nurbsknot.end());
+    joined.m_nurbsknot.insert(
+        joined.m_nurbsknot.end(),
+        segment.m_nurbsknot.begin() + (joined.m_order - 1),
+        segment.m_nurbsknot.end()
+    );
     joined.m_cv.insert(joined.m_cv.end(), segment.m_cv.begin() + stride, segment.m_cv.end());
     joined.m_cv_count = joined.m_cv_count + segment.m_cv_count - 1;
 }
 
-bool NurbsCurve::circle_center(const Point& p0, const Point& p1, const Point& p2, Point& center) {
+bool NurbsCurve::circle_center(
+    const Point& p0,
+    const Point& p1,
+    const Point& p2,
+    Point& center
+) {
 
     const Vector d1 = p1 - p0;
     const Vector d2 = p2 - p1;
     Vector normal = d1.cross(d2);
 
-    if (normal.magnitude() < Tolerance::ZERO_TOLERANCE)
+    if (normal.magnitude() < 1e-12)
         return false;
 
     normal = normal.normalized();
@@ -3754,10 +4974,10 @@ bool NurbsCurve::circle_center(const Point& p0, const Point& p1, const Point& p2
     const Vector perp2 = d2.cross(normal).normalized();
     double denom = perp1[0] * perp2[1] - perp1[1] * perp2[0];
 
-    if (std::abs(denom) < Tolerance::ZERO_TOLERANCE)
+    if (std::abs(denom) < 1e-12)
         denom = perp1[0] * perp2[2] - perp1[2] * perp2[0];
 
-    if (std::abs(denom) < Tolerance::ZERO_TOLERANCE)
+    if (std::abs(denom) < 1e-12)
         return false;
 
     const double dx = m2[0] - m1[0];
@@ -3782,31 +5002,42 @@ std::vector<double> NurbsCurve::full_nurbsknots() const {
     return U;
 }
 
+/// Return knot i of the full knot vector, which repeats each end once more.
+static double full_nurbsknot(const std::vector<double>& nurbsknots, int i) {
+    return nurbsknots[std::clamp(i - 1, 0, static_cast<int>(nurbsknots.size()) - 1)];
+}
+
+/// Blend two coordinates, keeping a finite nonzero one they share.
+static double blended(double a, double b, double alpha) {
+
+    if (std::isfinite(a) && a != 0.0 && a == b)
+        return a;
+
+    return (1.0 - alpha) * a + alpha * b;
+}
+
 void NurbsCurve::insert_nurbsknot_once(double nurbsknot_value) {
 
     const int p = degree();
     const int k = find_span(nurbsknot_value) + m_order - 1;
-    const int last = static_cast<int>(m_nurbsknot.size()) - 1;
-    // Knot i of the full knot vector, which repeats each end once more.
-    const auto U = [this, last](int i) { return m_nurbsknot[std::clamp(i - 1, 0, last)]; };
     nurbsknot::Scratch<double, 64> fresh(static_cast<std::size_t>(p) * m_cv_stride);
 
     for (int i = k - p + 1; i <= k; ++i) {
         double alpha = 0.0;
-        const double denom = U(i + p) - U(i);
+        const double start = full_nurbsknot(m_nurbsknot, i);
+        const double denom = full_nurbsknot(m_nurbsknot, i + p) - start;
 
         if (denom != 0.0)
-            alpha = (nurbsknot_value - U(i)) / denom;
+            alpha = (nurbsknot_value - start) / denom;
 
         const double* Pi_1 = &m_cv[(i - 1) * m_cv_stride];
         const double* Pi = &m_cv[i * m_cv_stride];
         double* Qi = fresh.data + (i - (k - p + 1)) * m_cv_stride;
 
         for (int d = 0; d < m_cv_stride; ++d)
-            Qi[d] = std::isfinite(Pi[d]) && Pi[d] != 0.0 && Pi_1[d] == Pi[d] ? Pi[d] : (1.0 - alpha) * Pi_1[d] + alpha * Pi[d];
+            Qi[d] = blended(Pi_1[d], Pi[d], alpha);
     }
 
-    // The controls from k on move up by one; those of the span are the new ones.
     m_cv.resize(m_cv_count * m_cv_stride);
     m_cv.insert(m_cv.begin() + k * m_cv_stride, m_cv_stride, 0.0);
     std::copy_n(fresh.data, p * m_cv_stride, m_cv.begin() + (k - p + 1) * m_cv_stride);
@@ -3829,7 +5060,7 @@ bool NurbsCurve::is_wrapped() const {
             const double a = m_cv[i * m_cv_stride + d];
             const double b = m_cv[(i + period_cv_count) * m_cv_stride + d];
 
-            if (std::abs(a - b) > Tolerance::ZERO_TOLERANCE)
+            if (std::abs(a - b) > 1e-12)
                 return false;
         }
 
@@ -3840,65 +5071,155 @@ bool NurbsCurve::is_wrapped() const {
     return true;
 }
 
+/// Return the quotient of two integers rounded down, for a positive divisor.
+static int floor_divided(int a, int b) {
+
+    if (a >= 0)
+        return a / b;
+
+    return -((b - 1 - a) / b);
+}
+
+/// Return knot i of the full knot vector of a wrapped curve, continued by its period.
+static double wrapped_nurbsknot(
+    const std::vector<double>& nurbsknots,
+    int period_count,
+    double period,
+    int i
+) {
+
+    if (i > 0 && i <= static_cast<int>(nurbsknots.size()))
+        return nurbsknots[i - 1];
+
+    return nurbsknots[(i - 1) % period_count] + ((i - 1) / period_count) * period;
+}
+
+/// Return the knots of a wrapped curve with one more value in every period.
+static std::vector<double> wrapped_nurbsknots_with(
+    const std::vector<double>& nurbsknots,
+    int degree,
+    int period_count,
+    double period,
+    int k,
+    double value
+) {
+
+    std::vector<double> result(period_count + 2 * degree);
+
+    for (int i = 0; i < static_cast<int>(result.size()); i++) {
+        const int q = floor_divided(i - k, period_count + 1);
+        const int r = i - k - q * (period_count + 1);
+        const int turn = k + q * period_count;
+
+        if (r != 0) {
+            result[i] = wrapped_nurbsknot(
+                nurbsknots,
+                period_count,
+                period,
+                turn + r
+            );
+        } else if (q == 0) {
+            result[i] = value;
+        } else {
+            const double base = wrapped_nurbsknot(
+                nurbsknots,
+                period_count,
+                period,
+                k
+            );
+            const double lo = wrapped_nurbsknot(
+                nurbsknots,
+                period_count,
+                period,
+                turn
+            );
+            const double hi = wrapped_nurbsknot(
+                nurbsknots,
+                period_count,
+                period,
+                turn + 1
+            );
+            result[i] = std::min(std::max(lo + value - base, lo), hi);
+        }
+    }
+
+    return result;
+}
+
 void NurbsCurve::insert_wrapped_nurbsknot_once(double nurbsknot_value) {
 
     const int p = degree();
     const int period_cv_count = m_cv_count - p;
     const int new_period_cv_count = period_cv_count + 1;
     const double period = domain_end() - domain_start();
-    const std::vector<double> nurbsknot = m_nurbsknot;
-    const std::vector<double> cv = m_cv;
     const int stride = m_cv_stride;
-    const auto floor_div = [](int a, int b) {
-        return a >= 0 ? a / b : -((b - 1 - a) / b);
-    };
-    const auto knot_at = [&](int i) {
-        if (i > 0 && i <= static_cast<int>(nurbsknot.size()))
-            return nurbsknot[i - 1];
-
-        return nurbsknot[(i - 1) % period_cv_count] + ((i - 1) / period_cv_count) * period;
-    };
     int k = p;
 
-    while (k < m_cv_count - 1 && knot_at(k + 1) <= nurbsknot_value)
+    while (k < m_cv_count - 1 && full_nurbsknot(m_nurbsknot, k + 1) <= nurbsknot_value)
         k++;
-
-    std::vector<double> nurbsknot_new(new_period_cv_count + 2 * p - 1);
-
-    for (int i = 0; i < static_cast<int>(nurbsknot_new.size()); i++) {
-        const int q = floor_div(i - k, new_period_cv_count);
-        const int r = i - k - q * new_period_cv_count;
-
-        if (r != 0)
-            nurbsknot_new[i] = knot_at(k + r + q * period_cv_count);
-        else if (q == 0)
-            nurbsknot_new[i] = nurbsknot_value;
-        else {
-            const double lo = knot_at(k + q * period_cv_count);
-            const double hi = knot_at(k + 1 + q * period_cv_count);
-            nurbsknot_new[i] = std::min(std::max(lo + nurbsknot_value - knot_at(k), lo), hi);
-        }
-    }
 
     std::vector<double> cv_new((new_period_cv_count + p) * stride);
 
     for (int i = 0; i < new_period_cv_count + p; i++) {
-        const int idx = i - floor_div(i - (k - p + 1), new_period_cv_count) * new_period_cv_count;
-        const double denom = knot_at(idx + p) - knot_at(idx);
-        const double alpha = idx <= k && denom > 0.0 ? (nurbsknot_value - knot_at(idx)) / denom : 0.0;
-        const double* a = &cv[((idx - 1) % period_cv_count) * stride];
-        const double* b = &cv[(idx % period_cv_count) * stride];
+        const int turns = floor_divided(i - (k - p + 1), new_period_cv_count);
+        const int idx = i - turns * new_period_cv_count;
+        const double start = wrapped_nurbsknot(
+            m_nurbsknot,
+            period_cv_count,
+            period,
+            idx
+        );
+        const double stop = wrapped_nurbsknot(
+            m_nurbsknot,
+            period_cv_count,
+            period,
+            idx + p
+        );
+        const double denom = stop - start;
+        double alpha = 0.0;
+
+        if (idx <= k && denom > 0.0)
+            alpha = (nurbsknot_value - start) / denom;
+
+        const double* a = &m_cv[((idx - 1) % period_cv_count) * stride];
+        const double* b = &m_cv[(idx % period_cv_count) * stride];
 
         for (int d = 0; d < stride; d++)
-            cv_new[i * stride + d] = std::isfinite(a[d]) && a[d] != 0.0 && a[d] == b[d] ? a[d] : (1.0 - alpha) * a[d] + alpha * b[d];
+            cv_new[i * stride + d] = blended(a[d], b[d], alpha);
     }
 
     m_cv_count = new_period_cv_count + p;
     m_cv = std::move(cv_new);
-    m_nurbsknot = std::move(nurbsknot_new);
+    m_nurbsknot = wrapped_nurbsknots_with(
+        m_nurbsknot,
+        p,
+        period_cv_count,
+        period,
+        k,
+        nurbsknot_value
+    );
 }
 
-std::vector<std::pair<double, Point>> NurbsCurve::adaptive_samples(double angle_tolerance, double min_edge_length, double max_edge_length) const {
+/// Return the distance of a point from the line of a chord, zero for a chord without length.
+static double chord_deviation(const Point& pa, const Point& pb, const Point& pm) {
+
+    const Vector chord = pb - pa;
+    const Vector to_mid = pm - pa;
+    const double chord_len_sq = chord.dot(chord);
+
+    if (!(chord_len_sq > 1e-20))
+        return 0.0;
+
+    const double proj = to_mid.dot(chord) / chord_len_sq;
+
+    return pm.distance(pa + chord * proj);
+}
+
+std::vector<std::pair<double, Point>> NurbsCurve::adaptive_samples(
+    double angle_tolerance,
+    double min_edge_length,
+    double max_edge_length
+) const {
 
     const double t0 = domain_start();
     const double t1 = domain_end();
@@ -3934,16 +5255,7 @@ std::vector<std::pair<double, Point>> NurbsCurve::adaptive_samples(double angle_
 
         const double tm = (ta + tb) * 0.5;
         const Point pm = point_at(tm);
-        const Vector chord = pb - pa;
-        const Vector to_mid = pm - pa;
-        const double chord_len_sq = chord.dot(chord);
-        double deviation = 0.0;
-
-        if (chord_len_sq > 1e-20) {
-            const double proj = to_mid.dot(chord) / chord_len_sq;
-            deviation = pm.distance(pa + chord * proj);
-        }
-
+        const double deviation = chord_deviation(pa, pb, pm);
         const double deviation_tolerance = chord_length * angle_tolerance * 0.5;
 
         if (deviation > deviation_tolerance || chord_length > max_edge_length) {
@@ -4079,11 +5391,21 @@ bool NurbsCurve::keep_span_range(double t0, double t1) {
             return false;
     }
 
-    std::vector<double> new_nurbsknot = trimmed_nurbsknots(U, start_span, new_cv_count, t0, t1);
+    std::vector<double> new_nurbsknot = trimmed_nurbsknots(
+        U,
+        start_span,
+        new_cv_count,
+        t0,
+        t1
+    );
     std::vector<double> new_cv(new_cv_count * m_cv_stride);
 
     for (int i = 0; i < new_cv_count; ++i)
-        std::copy(&m_cv[(first_cv + i) * m_cv_stride], &m_cv[(first_cv + i) * m_cv_stride] + m_cv_stride, &new_cv[i * m_cv_stride]);
+        std::copy(
+            &m_cv[(first_cv + i) * m_cv_stride],
+            &m_cv[(first_cv + i) * m_cv_stride] + m_cv_stride,
+            &new_cv[i * m_cv_stride]
+        );
 
     m_cv_count = new_cv_count;
     m_cv = std::move(new_cv);
@@ -4092,7 +5414,13 @@ bool NurbsCurve::keep_span_range(double t0, double t1) {
     return true;
 }
 
-std::vector<double> NurbsCurve::trimmed_nurbsknots(const std::vector<double>& U, int start_span, int new_cv_count, double t0, double t1) const {
+std::vector<double> NurbsCurve::trimmed_nurbsknots(
+    const std::vector<double>& U,
+    int start_span,
+    int new_cv_count,
+    double t0,
+    double t1
+) const {
 
     const int p = degree();
     const int full_nurbsknot_count = static_cast<int>(U.size());
@@ -4106,7 +5434,11 @@ std::vector<double> NurbsCurve::trimmed_nurbsknots(const std::vector<double>& U,
 
     for (int i = 0; i < mid_count; ++i) {
         const int src_idx = start_span + i;
-        new_nurbsknot[p - 1 + i] = src_idx < full_nurbsknot_count ? U[src_idx] : t1;
+
+        if (src_idx < full_nurbsknot_count)
+            new_nurbsknot[p - 1 + i] = U[src_idx];
+        else
+            new_nurbsknot[p - 1 + i] = t1;
     }
 
     for (int i = 0; i < p - 1; ++i)
@@ -4131,16 +5463,16 @@ int NurbsCurve::seam_nurbsknot_index(double t, int nurbsknot_index) {
     const double d0 = t - m_nurbsknot[nurbsknot_index - 1];
     const double d1 = m_nurbsknot[nurbsknot_index] - t;
 
-    if (d0 <= d1 && d0 < Tolerance::ZERO_TOLERANCE)
+    if (d0 <= d1 && d0 < 1e-12)
         return nurbsknot_index - 1;
 
-    if (d0 > d1 && d1 < Tolerance::ZERO_TOLERANCE)
+    if (d0 > d1 && d1 < 1e-12)
         return nurbsknot_index;
 
     if (!insert_nurbsknot(t, 1))
         return -1;
 
-    return first_nurbsknot_above(t + Tolerance::ZERO_TOLERANCE);
+    return first_nurbsknot_above(t + 1e-12);
 }
 
 bool NurbsCurve::rotate_periodic_seam(int nurbsknot_index, double t, double dom_len) {
@@ -4165,8 +5497,10 @@ bool NurbsCurve::rotate_periodic_seam(int nurbsknot_index, double t, double dom_
     }
 
     for (int i = 0; i < p - 1; i++) {
-        m_nurbsknot[curr + i] = m_nurbsknot[curr + i - 1] + m_nurbsknot[p + i] - m_nurbsknot[p + i - 1];
-        m_nurbsknot[p - 2 - i] = m_nurbsknot[p - i - 1] - m_nurbsknot[curr - 1 - i] + m_nurbsknot[curr - 2 - i];
+        m_nurbsknot[curr + i] = m_nurbsknot[curr + i - 1] + m_nurbsknot[p + i] -
+            m_nurbsknot[p + i - 1];
+        m_nurbsknot[p - 2 - i] = m_nurbsknot[p - i - 1] - m_nurbsknot[curr - 1 - i] +
+            m_nurbsknot[curr - 2 - i];
     }
 
     int cv_id = nurbsknot_index - p + 1;
@@ -4229,4 +5563,4 @@ bool NurbsCurve::split_seam(double t, double dom_len) {
     return set_domain(t, t + dom_len);
 }
 
-} // namespace laika_cpp
+}

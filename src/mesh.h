@@ -46,6 +46,13 @@ enum class NormalWeighting {
     Uniform, // Weight every face equally.
 };
 
+/// Diagonal that splits a quad into two triangles.
+enum class QuadDiagonal {
+    Shortest,   // Shortest diagonal whose triangles keep the face orientation, else 02.
+    Diagonal02, // Diagonal from corner 0 to corner 2.
+    Diagonal13, // Diagonal from corner 1 to corner 3.
+};
+
 /// A vertex's attribute map, allocated only once something is stored in it.
 class Attributes {
 private:
@@ -321,6 +328,12 @@ public:
 
     /// Copy-assign with a new guid and the same data.
     Mesh& operator=(const Mesh& other);
+
+    /// Move while preserving the guid.
+    Mesh(Mesh&& other) noexcept = default;
+
+    /// Move-assign while preserving the guid.
+    Mesh& operator=(Mesh&& other) noexcept = default;
 
     /// Destroy the mesh.
     ~Mesh();
@@ -874,6 +887,12 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Triangle BVH
     // ═══════════════════════════════════════════════════════════════════════════
+    /// Return the triangles of a face: its stored triangulation, a quad split by diagonal, a fan that keeps the orientation, else a planar CDT.
+    std::optional<std::vector<std::array<size_t, 3>>> face_triangles(
+        size_t face_key,
+        QuadDiagonal diagonal = QuadDiagonal::Shortest
+    ) const;
+
     /// Build and cache the BVH over the triangulated faces.
     void build_triangle_bvh(bool force = false) const;
 
@@ -905,6 +924,15 @@ public:
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
+    // Signed distance
+    // ═══════════════════════════════════════════════════════════════════════════
+    /// Distances of many points with their closest points and face keys.
+    struct SignedDistance;
+
+    /// Return the distance of each point to the triangulated faces, negative inside a closed outward-wound mesh and unsigned for an open one.
+    SignedDistance signed_distance(const std::vector<Point>& points, bool with_closest = false, bool parallel = false) const;
+
+    // ═══════════════════════════════════════════════════════════════════════════
     // Transformation
     // ═══════════════════════════════════════════════════════════════════════════
     /// Transform every vertex in place and drop the triangle caches; always true.
@@ -921,6 +949,12 @@ public:
 
     /// Return where the plane cuts the faces crossing it: closed loops first, outer loops counter-clockwise about the plane normal and holes clockwise, then the open chains of an open surface; faces lying in the plane are skipped; empty when the mesh does not cross the plane.
     std::vector<Polyline> section_by_plane(const Plane& plane) const;
+
+    /// Return section_by_plane of every plane, the face rings and normals computed once.
+    std::vector<std::vector<Polyline>> sections_by_planes(const std::vector<Plane>& planes) const;
+
+    /// Return section_by_plane of plane moved along its normal by each offset, faces sorted by height once and swept level by level.
+    std::vector<std::vector<Polyline>> sections_by_parallel_planes(const Plane& plane, const std::vector<double>& offsets) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Offset
@@ -1003,6 +1037,13 @@ private:
 
     /// Return the face-derived halfedge connectivity, computed without mutating.
     std::map<size_t, std::map<size_t, std::optional<size_t>>> compute_halfedges() const;
+};
+
+/// Distances of many points with their closest points and face keys.
+struct Mesh::SignedDistance {
+    std::vector<double> distances; // Distance per point, negative inside a closed mesh.
+    std::vector<Point> points; // Closest point per point, empty unless asked.
+    std::vector<size_t> faces; // Face key of each closest point, empty unless asked.
 };
 
 /// Top, bottom and side meshes of a shell.

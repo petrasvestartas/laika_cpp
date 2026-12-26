@@ -7,10 +7,10 @@
 #include "nurbscurve.h"
 #include "plane.h"
 #include "point.h"
-#include "tolerance.h"
 #include "vector.h"
 #include "xform.h"
 #include <array>
+#include <atomic>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -26,10 +26,41 @@ class Line;
 class BRep;
 class NurbsSurfaceTrimmed;
 
-/// A NURBS surface: OpenNURBS layout, nurbsknot count = order + cv_count - 2 per direction, homogeneous row-major CVs when rational.
+/// NURBS surface in OpenNURBS layout: order + cv_count - 2 nurbsknots per direction, row-major CVs.
 class NurbsSurface {
 private:
+    /// Kept answer of is_valid(), which a copy starts without.
+    struct Kept {
+        std::atomic<bool> valid{false}; // Whether is_valid() held when last asked.
+
+        /// Construct without an answer.
+        Kept() = default;
+
+        /// Copy without the answer.
+        Kept(const Kept&) noexcept {
+        }
+
+        /// Assign by dropping the answer.
+        Kept& operator=(const Kept&) noexcept {
+
+            valid.store(false, std::memory_order_relaxed);
+
+            return *this;
+        }
+    };
+
+    /// Guard that drops the kept answer when a changing member returns.
+    struct Changing {
+        Kept& kept; // Answer to drop.
+
+        /// Drop the kept answer.
+        ~Changing() {
+            kept.valid.store(false, std::memory_order_relaxed);
+        }
+    };
+
     mutable std::string _guid; // Lazily minted GUID.
+    mutable Kept m_kept; // Whether is_valid() held since the last change.
 
 public:
     std::string name = "my_nurbssurface"; // Surface name.
@@ -44,10 +75,10 @@ public:
     int m_order[2]; // Degree + 1 per direction.
     int m_cv_count[2]; // Number of control vertices per direction.
     int m_cv_stride[2]; // Doubles between consecutive CVs per direction.
-    std::vector<double> m_nurbsknot[2]; // NurbsKnot vector per direction, order + cv_count - 2 values.
+    std::vector<double> m_nurbsknot[2]; // Nurbsknots per direction, order + cv_count - 2 values.
     std::vector<double> m_cv; // Flat CV array, homogeneous when rational.
     mutable Mesh m_mesh; // Cached mesh from mesh() or mesh_adaptive().
-    mutable std::vector<double> m_mesh_key; // Layout, knots and control points the cached mesh was built from.
+    mutable std::vector<double> m_mesh_key; // Layout, knots and CVs of the cached mesh.
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Constructors
@@ -56,7 +87,14 @@ public:
     NurbsSurface();
 
     /// Construct an unset surface with the given layout.
-    NurbsSurface(int dimension, bool is_rational, int order0, int order1, int cv_count0, int cv_count1);
+    NurbsSurface(
+        int dimension,
+        bool is_rational,
+        int order0,
+        int order1,
+        int cv_count0,
+        int cv_count1
+    );
 
     /// Copy with a new guid and the same data.
     NurbsSurface(const NurbsSurface& other);
@@ -76,7 +114,7 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Static constructors
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Construct a clamped or periodic uniform surface through cv_count_u x cv_count_v points in row-major order (u slowest).
+    /// Construct a clamped or periodic uniform surface over row-major points, u slowest.
     static NurbsSurface create(
         bool periodic_u,
         bool periodic_v,
@@ -87,7 +125,7 @@ public:
         const std::vector<Point>& points
     );
 
-    /// Construct from points[iv][iu], weights[iv][iu], distinct knots and multiplicities per direction (OCCT convention).
+    /// Construct from points[iv][iu], weights[iv][iu], distinct knots and multiplicities.
     static NurbsSurface create_from_parameters(
         const std::vector<std::vector<Point>>& points,
         const std::vector<std::vector<double>>& weights,
@@ -119,13 +157,16 @@ public:
     /// Return a transformed copy.
     NurbsSurface transformed(const Xform& xform) const;
 
+    /// Copy only the layout, nurbsknots and CVs, without display data or mesh.
+    NurbsSurface bare() const;
+
     // ═══════════════════════════════════════════════════════════════════════════
     // Initialization
     // ═══════════════════════════════════════════════════════════════════════════
     /// Reset every field to the empty invalid surface.
     void initialize();
 
-    /// Allocate nurbsknots (clamped or periodic uniform) and zeroed CVs; false when order < 2 or cv_count < order.
+    /// Allocate uniform nurbsknots and zeroed CVs, false when an order or cv_count is too small.
     bool create_raw(
         int dimension,
         bool is_rational,
@@ -156,7 +197,7 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Boolean queries
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Return whether orders >= 2, cv_count >= order, nurbsknot vectors are valid and the CV array is large enough.
+    /// Return whether the layout, nurbsknots and CVs are consistent.
     bool is_valid() const;
 
     /// Return whether the nurbsknot vector in dir has the right length and is non-decreasing.
@@ -167,26 +208,26 @@ public:
         return m_is_rat != 0;
     }
 
-    /// Return whether the first and last CV rows across dir coincide when clamped, else whether dir is periodic.
+    /// Return whether the first and last CV rows across dir coincide, or dir is periodic.
     bool is_closed(int dir) const;
 
-    /// Return whether dir has uniform nurbsknot spacing and the first degree CV rows repeat the last.
+    /// Return whether dir is uniform and its first degree CV rows repeat the last.
     bool is_periodic(int dir) const;
 
     /// Return whether every CV is within tolerance of one plane, written to plane when given.
-    bool is_planar(Plane* plane = nullptr, double tolerance = Tolerance::ZERO_TOLERANCE) const;
+    bool is_planar(Plane* plane = nullptr, double tolerance = 1e-12) const;
 
-    /// Return whether a clamped side collapses to one point; side: 0 south (v0), 1 east (u1), 2 north (v1), 3 west (u0).
+    /// Return whether side 0 (v0), 1 (u1), 2 (v1) or 3 (u0) collapses to one point.
     bool is_singular(int side) const;
 
     /// Return whether dir has full end multiplicity; end: 0 start, 1 end, 2 both.
     bool is_clamped(int dir, int end = 2) const;
 
-    /// Return whether layout, CVs and weights match within tolerance; nurbsknots too unless ignore_parameterization.
+    /// Return whether layout, CVs, weights and, unless ignored, nurbsknots match to tolerance.
     bool is_duplicate(
         const NurbsSurface& other,
         bool ignore_parameterization,
-        double tolerance = Tolerance::ZERO_TOLERANCE
+        double tolerance = 1e-12
     ) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -249,7 +290,7 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Control vertex access
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Return the mutable pointer to CV[i][j], cv_size() doubles (x*w, y*w, z*w, w when rational), nullptr when out of range.
+    /// Return the mutable pointer to the homogeneous CV[i][j], nullptr when out of range.
     double* cv(int i, int j);
 
     /// Return the pointer to CV[i][j], nullptr when out of range.
@@ -262,18 +303,32 @@ public:
     xyz control(int i, int j) const;
 
     /// Return the homogeneous CV (x, y, z, w), w = 1 when non-rational.
-    bool get_cv_4d(int i, int j, double& x, double& y, double& z, double& w) const;
+    bool get_cv_4d(
+        int i,
+        int j,
+        double& x,
+        double& y,
+        double& z,
+        double& w
+    ) const;
 
     /// Set the Euclidean CV, keeping its weight.
     bool set_cv(int i, int j, const Point& point);
 
     /// Set the homogeneous CV; w ignored when non-rational.
-    bool set_cv_4d(int i, int j, double x, double y, double z, double w);
+    bool set_cv_4d(
+        int i,
+        int j,
+        double x,
+        double y,
+        double z,
+        double w
+    );
 
     /// Return the weight of CV[i][j], 1 when non-rational.
     double weight(int i, int j) const;
 
-    /// Rescale the homogeneous CV to the new weight so the Euclidean point stays; false when non-rational.
+    /// Set the weight keeping the Euclidean point, false when non-rational.
     bool set_weight(int i, int j, double weight);
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -316,8 +371,10 @@ public:
         std::vector<std::vector<std::pair<double, double>>>>
     divide_by_count_points(int nu, int nv) const;
 
-    /// Return frames (x = dS/du, y = dS/dv) and (u, v) on a (nu + 1) x (nv + 1) grid over the domain.
-    std::pair<std::vector<std::vector<Plane>>, std::vector<std::vector<std::pair<double, double>>>>
+    /// Return frames and (u, v) on a (nu + 1) x (nv + 1) grid over the domain.
+    std::pair<
+        std::vector<std::vector<Plane>>,
+        std::vector<std::vector<std::pair<double, double>>>>
     divide_by_count_planes(int nu, int nv) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -327,7 +384,13 @@ public:
     Point point_at(double u, double v) const;
 
     /// Write S(u, v) into three doubles.
-    void point_at(double u, double v, double& px, double& py, double& pz) const {
+    void point_at(
+        double u,
+        double v,
+        double& px,
+        double& py,
+        double& pz
+    ) const {
 
         const Point p = point_at(u, v);
         px = p[0];
@@ -356,19 +419,24 @@ public:
     /// Return the points where the infinite line pierces the surface (grid seed + Newton).
     std::vector<Point> intersections_with_line(const Line& line) const;
 
-    /// Return the point and partials up to num_derivs (max 2) in (k, m) loop order: [S, Sv, Svv, Su, Suv, Suu].
+    /// Return the point and partials up to num_derivs (max 2) as [S, Sv, Svv, Su, Suv, Suu].
     std::vector<Vector> evaluate(double u, double v, int num_derivs = 0) const;
 
-    /// Return S(u, v) as a plain triple: the value of point_at, without allocation. Validity is the caller's to check, once: the control points are not scanned.
+    /// Return S(u, v) as a plain triple, without allocation or a check of the CVs.
     xyz point(double u, double v) const;
 
-    /// Write the point and the partials up to num_derivs (at most 2) in evaluate's order: the values of evaluate, without allocation. Validity is the caller's to check, once: the control points are not scanned. False when the layout is unset.
-    bool jet(double u, double v, int num_derivs, std::array<xyz, 6>& out) const;
+    /// Write the values of evaluate without allocation, false when the layout is unset.
+    bool jet(
+        double u,
+        double v,
+        int num_derivs,
+        std::array<xyz, 6>& out
+    ) const;
 
     /// Return the corner CV; u_end and v_end are 0 or 1.
     Point point_at_corner(int u_end, int v_end) const;
 
-    /// Return the iso-curve along dir at the other parameter c; rational surfaces give their exact rational curve.
+    /// Return the exact iso-curve along dir at the other parameter c.
     NurbsCurve iso_curve(int dir, double c) const;
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -386,8 +454,14 @@ public:
     /// Restrict dir to the sub-domain.
     bool trim(int dir, const std::pair<double, double>& domain);
 
-    /// trim on a surface known to be valid, dir 0 or 1.
+    /// Restrict dir (0 or 1) of a surface known to be valid.
     bool trim_valid(int dir, const std::pair<double, double>& domain);
+
+    /// Cut the piece of domain in dir from its own spans, false where only trim can.
+    bool trim_piece(int dir, const std::pair<double, double>& domain, NurbsSurface& piece) const;
+
+    /// Cut a bare piece in dir by trim_piece, else by trim.
+    bool trimmed_bare(int dir, const std::pair<double, double>& domain, NurbsSurface& out) const;
 
     /// Approximate a normal offset with native adaptive residual checks.
     NurbsSurface offset(double distance, double tolerance = 1e-7) const;
@@ -408,9 +482,12 @@ public:
     // Splitting
     // ═══════════════════════════════════════════════════════════════════════════
     /// Return the trimmed faces on each side of the plane.
-    std::vector<NurbsSurfaceTrimmed> split_by_plane(const Plane& plane, double tolerance = 0.0) const;
+    std::vector<NurbsSurfaceTrimmed> split_by_plane(
+        const Plane& plane,
+        double tolerance = 0.0
+    ) const;
 
-    /// Return the trimmed faces cut by curves pulled onto the surface; off-surface curves are skipped.
+    /// Return the trimmed faces cut by curves pulled onto the surface, others skipped.
     std::vector<NurbsSurfaceTrimmed> split_by_curves(
         const std::vector<NurbsCurve>& curves,
         double tolerance = 0.0
@@ -420,7 +497,10 @@ public:
     std::vector<NurbsSurfaceTrimmed> split_by_line(const Line& line, double tolerance = 0.0) const;
 
     /// Return the trimmed faces cut by the surface/surface intersection.
-    std::vector<NurbsSurfaceTrimmed> split_by_surface(const NurbsSurface& cutter, double tolerance = 0.0) const;
+    std::vector<NurbsSurfaceTrimmed> split_by_surface(
+        const NurbsSurface& cutter,
+        double tolerance = 0.0
+    ) const;
 
     /// Return the trimmed faces cut by every overlapping face of the brep.
     std::vector<NurbsSurfaceTrimmed> split_by_brep(const BRep& brep, double tolerance = 0.0) const;
@@ -436,7 +516,7 @@ public:
         double max_chord_height = 0.0
     ) const;
 
-    /// Return two triangles for a planar bilinear patch, else the span grid, vertices tagged u and v, cached in m_mesh.
+    /// Return two triangles for a planar bilinear patch, else the span grid, cached in m_mesh.
     Mesh mesh() const;
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -497,6 +577,9 @@ private:
     /// Copy every field but the guid.
     void deep_copy_from(const NurbsSurface& src);
 
+    /// Copy display fields and geometry without the guid or cached mesh.
+    NurbsSurface without_mesh() const;
+
     /// Zero every CV, false when the layout is unset.
     bool zero_cvs();
 
@@ -506,26 +589,50 @@ private:
     /// Fill the nurbsknot vector in dir with periodic uniform values of the given spacing.
     bool set_periodic_uniform_nurbsknot_vector(int dir, double delta = 1.0);
 
-    /// Array sizes an evaluation reads, in constant time: unlike is_valid() it leaves the values to the caller.
+    /// Return whether the arrays are large enough to evaluate, their values unchecked.
     bool has_evaluation_tables() const;
+
+    /// Return is_valid(), kept until a member changes the surface.
+    bool still_valid() const;
 
     /// Return the span index in dir containing t.
     int find_span(int dir, double t) const;
 
-    /// Run Newton on (n1, n2) . (S - p0) = 0 from (u, v); false when it leaves the domain or stalls.
-    bool line_newton(double& u, double& v, const Point& p0, const Vector& n1, const Vector& n2) const;
+    /// Run Newton from (u, v) onto the line n1 x n2 through p0, false when it fails.
+    bool line_newton(
+        double& u,
+        double& v,
+        const Point& p0,
+        const Vector& n1,
+        const Vector& n2
+    ) const;
 
     /// Compute the first and second fundamental forms at (u, v); false at a singular point.
-    bool fundamental_forms(double u, double v, double& E, double& F, double& G, double& L, double& M, double& N) const;
+    bool fundamental_forms(
+        double u,
+        double v,
+        double& E,
+        double& F,
+        double& G,
+        double& L,
+        double& M,
+        double& N
+    ) const;
 
-    /// Return two triangles through the corners tagged u and v, one when the u = 0 side is a point, one shared normal.
+    /// Return two triangles through the corners, one where the u = 0 side is a point.
     Mesh mesh_planar() const;
 
-    /// Pack the CV rows across dir into one curve along dir with cv_size * cv_count(1 - dir) doubles per CV.
+    /// Pack count CV rows across dir from first into one curve along dir.
+    NurbsCurve to_curve(int dir, int first, int count) const;
+
+    /// Pack every CV row across dir into one curve along dir.
     NurbsCurve to_curve(int dir) const;
 
-    /// Unpack a curve made by to_curve back into this surface along dir.
-    bool from_curve(const NurbsCurve& crv, int dir);
+    /// Move packed dir-0 CVs and knots into a curve, else copy by to_curve.
+    NurbsCurve take_curve(int dir);
+
+    /// Unpack or move a curve made by to_curve/take_curve back into this surface along dir.
+    bool from_curve(NurbsCurve&& crv, int dir);
 };
 
 } // namespace laika_cpp

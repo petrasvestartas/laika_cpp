@@ -64,7 +64,7 @@ struct Progress {
     Statistics* statistics = nullptr;
     ProgressCallback callback = nullptr;
     void* context = nullptr;
-    std::chrono::steady_clock::time_point started, reported;
+    std::chrono::steady_clock::time_point started{}, reported{};
 };
 
 inline thread_local Statistics* active = nullptr;

@@ -3,66 +3,100 @@
 #include "nurbssurface.h"
 #include "plane.h"
 #include "surface_point_preimages.h"
-#include <string>
+#include <array>
 #include <optional>
-#include <utility>
+#include <string>
+#include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace laika_cpp::surface_section {
 
-/// The rulings where a plane holding the extrusion direction meets a surface, on the surface by construction; nullopt when it is no such extrusion.
+/// Rulings and their pcurves on a plane holding the extrusion direction, none for other surfaces.
 std::optional<std::vector<std::pair<NurbsCurve, NurbsCurve>>> ruling_plane(
     const NurbsSurface& surface,
     const Plane& plane,
     double tolerance
 );
 
-/// Return exact paired extrusion/plane sections; nullopt denotes unsupported geometry or numerical conditioning.
+/// Exact sections of an extrusion by a plane and their pcurves, none for unsupported geometry.
 std::optional<std::vector<std::pair<NurbsCurve, NurbsCurve>>> extrusion_plane(
     const NurbsSurface& surface,
     const Plane& plane,
     double tolerance = 1e-7
 );
 
-/// Complete two-branch zero set for exact bilinear graphs with a common affine
-/// projected footprint; nullopt retains the generic SSI route and its proof gate.
-std::optional<std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>>>
-bilinear_crossing(const NurbsSurface& first, const NurbsSurface& second, double tolerance);
+/// Both crossing lines of two bilinear graphs over one affine footprint, none where unproved.
+std::optional<std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>>> bilinear_crossing(
+    const NurbsSurface& first,
+    const NurbsSurface& second,
+    double tolerance
+);
 
+/// How much of two original domains a section is proved to cover.
+enum class Coverage {
+    Unverified, // Not examined.
+    OriginalDomainExcluded, // Proved without contact.
+    GlobalContactPoint, // Proved to touch in one point.
+    LegacyLocusOnly, // Curves found, completeness unproved.
+    CoincidentUnverified, // One surface, unproved.
+    Unresolved, // A subdomain stayed undecided.
+};
 
-/// Full-domain qualification is independent of successful legacy locus fitting.
-enum class Coverage { Unverified, OriginalDomainExcluded, GlobalContactPoint,
-                      LegacyLocusOnly, CoincidentUnverified, Unresolved };
+/// Whether a coverage is a proof over the full domains.
 inline bool qualified(Coverage coverage) {
     return coverage == Coverage::OriginalDomainExcluded || coverage == Coverage::GlobalContactPoint;
 }
-inline const char* coverage_name(Coverage coverage) {
-    switch (coverage) {
-    case Coverage::OriginalDomainExcluded: return "original_domain_excluded";
-    case Coverage::GlobalContactPoint: return "global_contact_point";
-    case Coverage::LegacyLocusOnly: return "legacy_locus_only";
-    case Coverage::CoincidentUnverified: return "coincident_unverified";
-    case Coverage::Unresolved: return "unresolved";
-    default: return "unverified";
-    }
+
+/// Name of a coverage in snake case.
+inline std::string_view coverage_name(Coverage coverage) {
+
+    if (coverage == Coverage::OriginalDomainExcluded)
+        return "original_domain_excluded";
+
+    if (coverage == Coverage::GlobalContactPoint)
+        return "global_contact_point";
+
+    if (coverage == Coverage::LegacyLocusOnly)
+        return "legacy_locus_only";
+
+    if (coverage == Coverage::CoincidentUnverified)
+        return "coincident_unverified";
+
+    if (coverage == Coverage::Unresolved)
+        return "unresolved";
+
+    return "unverified";
 }
+
+/// A contact point of two surfaces.
 struct PointEvent {
-    Point point, first, second; // UVs are incidence witnesses, not exhaustive preimages.
-    surface_point_preimages::ProjectivePoint exact_witness{};
-    surface_point_preimages::Result first_preimages, second_preimages;
+    Point point; // In space.
+    Point first; // A parameter pair on the first surface, not every preimage.
+    Point second; // A parameter pair on the second surface, not every preimage.
+    std::array<double, 4> exact_witness{}; // Homogeneous control before rounding.
+    surface_point_preimages::Result first_preimages{}; // Preimages on the first surface.
+    surface_point_preimages::Result second_preimages{}; // Preimages on the second surface.
 };
+
+/// The section of two surfaces.
 struct Result {
-    std::vector<std::tuple<NurbsCurve,NurbsCurve,NurbsCurve>> curves;
-    std::vector<PointEvent> points;
-    bool coincident = false;
-    bool complete = false; // Execution status; inspect coverage separately.
-    Coverage coverage = Coverage::Unverified;
-    std::string failure;
-    std::array<double,8> unresolved_domains{}; // Original scopes, not an invented local root box.
-    bool world_coverage_complete() const { return complete && qualified(coverage); }
+    std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> curves; // Curve and two pcurves.
+    std::vector<PointEvent> points; // Contact points.
+    bool coincident = false; // Whether the two are one surface.
+    bool complete = false; // Whether the search ran to its end; see coverage for proof.
+    Coverage coverage = Coverage::Unverified; // Proof over the full domains.
+    std::string failure; // Reason where not complete.
+    std::array<double, 8> unresolved_domains{}; // Original u and v ranges left undecided.
+
+    /// Whether the search ended with a proof over the full domains.
+    bool world_coverage_complete() const {
+        return complete && qualified(coverage);
+    }
 };
-/// Shared support inventory: legacy positive curves remain explicitly unqualified.
+
+/// Section of two surfaces with its coverage; curves without a proof are marked as such.
 Result intersect(const NurbsSurface& first, const NurbsSurface& second, double tolerance = 1e-7);
 
-} // namespace laika_cpp::surface_section
+}

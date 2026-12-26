@@ -1,4 +1,5 @@
 #include "line.h"
+#include "exact_orientation.h"
 #include "polyline.h"
 #include "tolerance.h"
 #include "line.pb.h"
@@ -920,21 +921,35 @@ static void split_overlaps(std::vector<SplitSegment>& segments, double tolerance
                 split_overlap(segments, i, j, tolerance);
 }
 
-/// The crossing of segments first and second as a stop on both, when they cross within tolerance.
+/// Twice the signed xy area of a, b, c with an exact sign.
+static double split_side(const Point& a, const Point& b, const Point& c) {
+    return exact_orientation::orient2d(a[0], a[1], b[0], b[1], c[0], c[1]);
+}
+
+/// True unless both sides are strictly on one side.
+static bool split_straddles(double start, double end) {
+    return !(start > 0.0 && end > 0.0) && !(start < 0.0 && end < 0.0);
+}
+
+/// The crossing of segments first and second as a stop on both, when their ends straddle exactly or they cross within tolerance.
 static void split_crossing(std::vector<SplitSegment>& segments, size_t first, size_t second, double tolerance, std::vector<SplitStop>& stops) {
 
     const Vector along = segments[first].end - segments[first].start;
     const Vector across = segments[second].end - segments[second].start;
-    const double denominator = along.cross(across)[2];
+    const double start_side = split_side(segments[first].start, segments[first].end, segments[second].start);
+    const double end_side = split_side(segments[first].start, segments[first].end, segments[second].end);
+    const double from_side = split_side(segments[second].start, segments[second].end, segments[first].start);
+    const double to_side = split_side(segments[second].start, segments[second].end, segments[first].end);
+    const double denominator = from_side - to_side;
 
     if (std::abs(denominator) < Tolerance::ABSOLUTE * along.magnitude() * across.magnitude())
         return;
 
-    const Vector offset = segments[second].start - segments[first].start;
-    const double on_first = offset.cross(across)[2] / denominator;
-    const double on_second = offset.cross(along)[2] / denominator;
+    const double on_first = from_side / denominator;
+    const double on_second = start_side / (start_side - end_side);
+    const bool straddles = split_straddles(start_side, end_side) && split_straddles(from_side, to_side);
 
-    if (on_first < -tolerance / along.magnitude() || on_first > 1.0 + tolerance / along.magnitude() || on_second < -tolerance / across.magnitude() || on_second > 1.0 + tolerance / across.magnitude())
+    if (!straddles && (on_first < -tolerance / along.magnitude() || on_first > 1.0 + tolerance / along.magnitude() || on_second < -tolerance / across.magnitude() || on_second > 1.0 + tolerance / across.magnitude()))
         return;
 
     segments[first].stops.emplace_back(std::clamp(on_first, 0.0, 1.0) * along.magnitude(), stops.size());

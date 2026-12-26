@@ -1,6 +1,7 @@
 # judge.py <run dir> [--prev <run dir>] [--data <dir>]: every boolean of <run dir>/results.tsv against OCCT (ref.tsv).
 # equal: both valid, face/edge/vertex counts equal, volume within 1e-6 relative, within the operands' tolerance band or within
-# |dA| + |dB|, how far our operands' measured volumes are from OCCT's (those equals are counted in the summary line), or within
+# |dA| + |dB|, how far our operands' measured volumes are from OCCT's, each no further than our closure error of that
+# operand admits (those equals are counted in the summary line), or within
 # that bound widened by ours plus OCCT's closure error where either result's faces do not close (how far its volume can move with
 # the field's anchor: results.tsv's last column, <data>/occt_closure.tsv by occt_ref.py closure; also counted);
 # volume-only: volume within that bound, counts or validity differ; different: volume outside it; fail: no result.
@@ -25,6 +26,11 @@
 # correctly": the results whose every face the viewer's mesher gives triangles of the right area (a tessellation
 # matter, apart from equal). Writes geo_diff.tsv (every measured result that differs, worst first) and mesh.tsv (every
 # undrawn or wrongly drawn face with the mesher's reason).
+# Operands: stepfix's verdict was made once, so every operand this run measured is also set against OCCT's volume of it
+# (stepfix's where it has one, else occt_operands.tsv). operand_volumes.tsv lists the parts that differ by over 1e-6 or the
+# band, worst first, with our closure error and whether it admits the difference; the summary counts them and the counted
+# booleans that read one our closure error does not admit. The verdicts stay stepfix's. With --prev, operands_moved.tsv
+# lists the parts whose measured volume moved by over 1e-9 between the two runs.
 # Writes judged.tsv (and changed.tsv, oracles.tsv).
 import os, re, sys, json, collections
 run = sys.argv[1]
@@ -36,7 +42,7 @@ CATS = ['equal', 'volume-only', 'different', 'fail']
 
 def num(x):
     try:
-        return float(x.replace('(mesh)', ''))
+        return float(x.split('(')[0])
     except ValueError:
         return float('nan')
 
@@ -56,17 +62,19 @@ def cls(msg):
 
 
 family = {(w[0], w[1]): w[2] for w in tsv(D + '/cases.tsv')}
+spec = {(w[0], w[1], side): '/'.join(w[4 + i].split('|')[0].split('/')[-2:]) for w in tsv(D + '/cases.tsv') for i, side in enumerate('AB')}
 ref = {tuple(w[:3]): w[3:] for w in tsv(D + '/ref.tsv')}
 band = collections.defaultdict(float)
 occt_op = {}
 for w in tsv(D + '/occt_operands.tsv'):
     occt_op[(w[0], w[1], w[2])] = (num(w[3]), num(w[5]) if w[5] != 'nan' else 0.0)
     band[(w[0], w[1])] += occt_op[(w[0], w[1], w[2])][1]
-stepfix, outlier, occt_vol = collections.defaultdict(list), set(), {}
+stepfix, outlier, occt_vol, audit = collections.defaultdict(list), set(), {}, {}
 for w in tsv(STEPFIX):
     if w[0] != 'bench':
         key = ('cx' if w[0] == 'timber' else w[0], w[1])
         stepfix[key].append((w[7] == 'yes', w[8]))
+        audit[key + (w[2],)] = w[8]
         if re.search(r' volume \S+$', w[5]):
             occt_vol[key + (w[2],)] = num(w[5].split()[-1])
         if 'GProp is the outlier' in w[8]:
@@ -147,18 +155,40 @@ def operands_match(run_dir, results):
     return out
 
 
+def operand_volumes(run_dir):
+    # (suite, case, side) -> (volume, closure error) of every operand the run measured
+    out = {}
+    for w in tsv(run_dir + '/operands.tsv'):
+        for i, side in enumerate('AB'):
+            leak = num(w[6 + i]) if len(w) > 6 + i else 0.0
+            out[(w[0], w[1], side)] = (num(w[2 + 2 * i]), leak if leak == leak else 0.0)
+    return out
+
+
+def by_part(rows, name, head):
+    # rows (part, relative, columns...) to <run>/<name>: each part's worst row with the number of its operands, worst part first
+    parts = collections.defaultdict(list)
+    for r in rows:
+        parts[r[0]].append(r[1:])
+    with open(run + '/' + name, 'w') as f:
+        f.write('#part\toperands\t' + head + '\n')
+        for p, v in sorted(parts.items(), key=lambda x: -max(x[1])[0]):
+            f.write('\t'.join([p, str(len(v))] + [x if isinstance(x, str) else '%.15g' % x for x in max(v)]) + '\n')
+    return parts
+
+
 widened, leaked = set(), set()
 
 
 def judge(run_dir):
     results = {tuple(w[:3]): w[3:] for w in tsv(run_dir + '/results.tsv')}
     match = operands_match(run_dir, results)
-    # how far our operands' volumes are from OCCT's: a result may differ from OCCT's by that much
+    # how far our operands' volumes are from OCCT's, each no further than our closure error of it admits: a result may
+    # differ from OCCT's by that much (what lies beyond our own error is another solid or a misreading, and excuses nothing)
     gap = collections.defaultdict(float)
-    for w in tsv(run_dir + '/operands.tsv'):
-        for i, side in enumerate('AB'):
-            d = abs(num(w[2 + 2 * i]) - occt_op.get((w[0], w[1], side), (float('nan'), 0.0))[0])
-            gap[(w[0], w[1])] += d if d == d else 0.0
+    for key, (vo, leak) in operand_volumes(run_dir).items():
+        d = min(abs(vo - occt_op.get(key, (float('nan'), 0.0))[0]), leak)
+        gap[key[:2]] += d if d == d else 0.0
     out = {}
     for k, r in results.items():
         o = ref.get(k)
@@ -222,9 +252,10 @@ def geometry(k):
 
 if geo:
     counted = [k for k, v in now.items() if v[1] == 'N']
+    n_timeout = sum(1 for k in counted if now[k][4][0] == 'TIMEOUT')
     same = [k for k in counted if now[k][0] == 'equal' and not geometry(k)]
-    print('equal by counts %d / %d (%.1f %%)%s, volume-only %d, different %d, fail %d' % (t['equal'], n, 100.0 * t['equal'] / max(n, 1),
-          wide_text, t['volume-only'], t['different'], t['fail']))
+    print('equal by counts %d / %d (%.1f %%)%s, volume-only %d, different %d, fail %d, timeout %d' % (t['equal'], n, 100.0 * t['equal'] / max(n, 1),
+          wide_text, t['volume-only'], t['different'], t['fail'], n_timeout))
     drawn = [k for k in counted if geo.get(k, {}).get('draws') == '1']
     print('equal by geometry %d / %d (%.1f %%); draws correctly %d / %d (%.1f %%, %d not measured)' % (len(same), n, 100.0 * len(same) / max(n, 1), len(drawn), n,
           100.0 * len(drawn) / max(n, 1), sum(1 for k in counted if geo.get(k, {}).get('status') != 'ok')))
@@ -257,12 +288,41 @@ if geo:
                 for m in d['mesh']:
                     f.write('\t'.join(list(k) + [str(m['face']), m['what'], '%.9g' % m['area'], '%.9g' % m.get('mesh_area', 0), '%.3g' % m.get('allowed', 0), str(m.get('triangles', 0)), m.get('why', '')]) + '\n')
 else:
-    print('equal %d / %d (%.1f %%)%s, volume-only %d, different %d, fail %d' % (t['equal'], n, 100.0 * t['equal'] / max(n, 1), wide_text, t['volume-only'], t['different'], t['fail']))
+    n_timeout = sum(1 for k, v in now.items() if v[1] == 'N' and v[4][0] == 'TIMEOUT')
+    print('equal %d / %d (%.1f %%)%s, volume-only %d, different %d, fail %d, timeout %d' % (t['equal'], n, 100.0 * t['equal'] / max(n, 1), wide_text, t['volume-only'], t['different'], t['fail'], n_timeout))
 for w, label in (('operands', 'apart, operands differ from OCCT'), ('occt', 'apart, OCCT fails, invalid or inconsistent')):
     print('  %s: %d (%s)' % (label, sum(tally[w].values()), ', '.join('%s %d' % (c, tally[w][c]) for c in CATS)))
-by_identity = collections.Counter(b for k in now for b in occt_bad.get(k[:2], []))
+measured = operand_volumes(run)
+apart, unadmitted = [], set()
+for key, (vo, leak) in sorted(measured.items()):
+    vc, bc = occt_vol.get(key, occt_op.get(key, (float('nan'), 0.0))[0]), occt_op.get(key, (0.0, 0.0))[1]
+    if abs(vo - vc) > max(1e-6 * abs(vc), bc):
+        admitted = abs(vo - vc) <= max(1e-6 * abs(vc), bc) + leak
+        apart.append((spec.get(key, key[1] + ' ' + key[2]), abs(vo - vc) / max(abs(vc), 1e-300), vo, vc, leak, 'yes' if admitted else 'no', audit.get(key, '-'), key[1]))
+        if not admitted:
+            unadmitted.add(key[:2])
+if measured:
+    parts = by_part(apart, 'operand_volumes.tsv', 'relative difference\tours\tOCCT\tour closure error\tadmits it\tstepfix\tcase')
+    print('  operands as measured here: %d parts (%d of %d operands) differ from OCCT\'s volume by over 1e-6 or the band, %d parts beyond our closure error, read by %d counted booleans (operand_volumes.tsv)' % (
+        len(parts), len(apart), len(measured), sum(1 for v in parts.values() if any(x[4] == 'no' for x in v)), sum(1 for k, v in now.items() if v[1] == 'N' and k[:2] in unadmitted)))
+bad_rows = [k for k in now if k[:2] in occt_bad]
+by_identity = collections.Counter(b for k in bad_rows for b in occt_bad.get(k[:2], []))
 if by_identity:
-    print('    OCCT inconsistent, booleans by identity broken: ' + ', '.join('%s %d' % x for x in by_identity.most_common()))
+    print('    OCCT inconsistent (%d rows across %d cases break a volume identity), booleans by identity broken: ' % (len(bad_rows), len({k[:2] for k in bad_rows})) + ', '.join('%s %d' % x for x in by_identity.most_common()))
+speed_pairs = []
+for k, (cat, where, c, why, r, _, _) in now.items():
+    o = ref.get(k)
+    if r[0] == 'ok' and o and o[0] == 'ok' and len(o) >= 11:
+        bs, os_ = num(r[2]), num(o[10])
+        if bs == bs and os_ == os_ and bs > 0 and os_ > 0:
+            speed_pairs.append((bs, os_))
+if speed_pairs:
+    import math as _m
+    gm_u = 1000.0 * _m.exp(sum(_m.log(max(x, 1e-6)) for x, _ in speed_pairs) / len(speed_pairs))
+    gm_o = 1000.0 * _m.exp(sum(_m.log(max(y, 1e-6)) for _, y in speed_pairs) / len(speed_pairs))
+    sum_u, sum_o = sum(x for x, _ in speed_pairs), sum(y for _, y in speed_pairs)
+    print('  speed against OCCT on %d common ok booleans: geomean %.3f ms vs OCCT %.3f ms (%.2fx), bool sum %.2f s vs OCCT %.2f s (%.2fx)' % (
+        len(speed_pairs), gm_u, gm_o, gm_o / max(gm_u, 1e-9), sum_u, sum_o, sum_o / max(sum_u, 1e-9)))
 unmeasured = sum(1 for v in now.values() if v[3] == 'unmeasured')
 if unmeasured:
     print('  operands unmeasured (counted): %d booleans' % unmeasured)
@@ -311,3 +371,11 @@ if '--prev' in opt:
         for k, v in sorted(changed.items()):
             f.write('\t'.join(list(k) + ['; '.join(sorted(v))]) + '\n')
     print('  %d cases changed (changed.tsv)' % len(changed))
+    was, moved = operand_volumes(opt['--prev']), []
+    for key, (vo, leak) in sorted(measured.items()):
+        vb, vc = was.get(key, (vo, 0.0))[0], occt_vol.get(key, occt_op.get(key, (float('nan'), 0.0))[0])
+        if abs(vo - vb) > 1e-9 * abs(vo):
+            moved.append((spec.get(key, key[1] + ' ' + key[2]), abs(vo - vb) / abs(vo), vb, vo, vc, leak, 'closer' if abs(vo - vc) < abs(vb - vc) else 'further', key[1]))
+    parts = by_part(moved, 'operands_moved.tsv', 'relative move\tbefore\tnow\tOCCT\tour closure error\tto OCCT\tcase')
+    print('  operand volumes moved over 1e-9 on %d parts (%d operands), %d parts further from OCCT (operands_moved.tsv)' % (
+        len(parts), len(moved), sum(1 for v in parts.values() if max(v)[5] == 'further')))

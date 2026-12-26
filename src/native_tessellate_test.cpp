@@ -1,9 +1,11 @@
 #include "brep.h"
+#include "brep_area.h"
 #include "bop.h"
 #include "brep_assemble.h"
 #include "curve_surface_intersection.h"
 #include "mesh_parametric_metadata.h"
 #include "native_tessellate_diagnostics.h"
+#include <array>
 #include <fstream>
 #include <cstdlib>
 #include "file_step.h"
@@ -251,11 +253,19 @@ MINI_TEST("BRep Native Tessellate", "Shared C0 Boundary Nodes Precede Face Trian
     };
     for (BRepVertex& vertex : shape.m_vertices)
         vertex.point = warped(vertex.point);
-    for (Curve& curve_ : shape.m_curves_3d) { NurbsCurve curve = curve_.nurbs(); for (int i = 0; i < curve.cv_count(); ++i)
-            MINI_CHECK(curve.set_cv(i, warped(curve.get_cv(i)))); curve_ = curve; }
-    for (Surface& surface_ : shape.m_surfaces) { NurbsSurface surface = surface_.nurbs(); for (int i = 0; i < surface.cv_count(0); ++i)
+    for (Curve& curve_ : shape.m_curves_3d) {
+        NurbsCurve curve = curve_.nurbs();
+        for (int i = 0; i < curve.cv_count(); ++i)
+            MINI_CHECK(curve.set_cv(i, warped(curve.get_cv(i))));
+        curve_ = curve;
+    }
+    for (Surface& surface_ : shape.m_surfaces) {
+        NurbsSurface surface = surface_.nurbs();
+        for (int i = 0; i < surface.cv_count(0); ++i)
             for (int j = 0; j < surface.cv_count(1); ++j)
-                MINI_CHECK(surface.set_cv(i, j, warped(surface.get_cv(i, j)))); surface_ = surface; }
+                MINI_CHECK(surface.set_cv(i, j, warped(surface.get_cv(i, j))));
+        surface_ = surface;
+    }
     int cap = -1;
     for (int face = 0; face < shape.face_count(); ++face)
         if (!shape.m_surfaces[shape.m_faces[face].surface_index].nurbs().is_planar()) {
@@ -518,6 +528,57 @@ MINI_TEST("BRep Native Tessellate", "Face Without Triangles Is A Named Error") {
         named = std::string(error.what()).find("faces without triangles") != std::string::npos;
     }
     MINI_CHECK(named);
+}
+
+/// The error for a face without triangles names it and holds the meshes of the other faces.
+MINI_TEST("BRep Native Tessellate", "Face Without Triangles Keeps The Others") {
+    for (int edge = 0; edge < 12; edge += 5) {
+        BRep box = BRep::create_box(1, 1, 1).as_nurbs();
+        box.m_edges[edge].pcurves.pop_back();
+        std::vector<int> missing;
+        std::vector<Mesh> meshes;
+
+        try {
+            box.face_meshes();
+        } catch (const FaceMeshError& error) {
+            missing = error.faces;
+            meshes = error.meshes;
+        }
+
+        MINI_CHECK(missing.size() == 1);
+        MINI_CHECK(meshes.size() == 6);
+
+        for (int face = 0; face < static_cast<int>(meshes.size()); ++face) {
+            const bool absent = std::ranges::find(missing, face) != missing.end();
+            MINI_CHECK(absent == meshes[face].face.empty());
+            MINI_CHECK(absent || std::abs(meshes[face].area() - 1.0) < 1e-9);
+        }
+    }
+}
+
+/// Chords at the sag of the whole shape cut a tenth off a crescent a tenth wide on a radius of ten.
+MINI_TEST("BRep Native Tessellate", "Thin Crescent Cap Keeps Its Area In Every Pose") {
+    const std::array<Xform, 3> poses = {
+        Xform::identity(),
+        Xform::rotation(Vector(1, 0, 0), 30, true),
+        Xform::rotation(Vector(1, 1, 0), 17, true) * Xform::translation(3, -2, 5)
+    };
+
+    for (const Xform& pose : poses) {
+        BRep disk = BRep::create_cylinder(10, 1);
+        BRep cutter = BRep::create_cylinder(10, 3);
+        cutter.transform(Xform::translation(0.1, 0, -1));
+        disk.transform(pose);
+        cutter.transform(pose);
+        const BRep shape = bop::apply(disk, cutter, bop::Operation::Difference);
+        const std::vector<Mesh> meshes = shape.face_meshes();
+
+        for (size_t f = 0; f < meshes.size(); ++f) {
+            const double area = brep_area::face(shape, static_cast<int>(f));
+
+            MINI_CHECK(std::abs(meshes[f].area() / area - 1.0) < 0.03);
+        }
+    }
 }
 
 }

@@ -119,18 +119,6 @@ Point Point::operator/(double factor) const {
     return Point(_x / factor, _y / factor, _z / factor);
 }
 
-Point Point::operator+(const Vector& other) const {
-    return Point(_x + other[0], _y + other[1], _z + other[2]);
-}
-
-Point Point::operator-(const Vector& other) const {
-    return Point(_x - other[0], _y - other[1], _z - other[2]);
-}
-
-Vector Point::operator-(const Point& other) const {
-    return Vector(_x - other._x, _y - other._y, _z - other._z);
-}
-
 Point Point::sum(const Point& p0, const Point& p1) {
     return Point(p0[0] + p1[0], p0[1] + p1[1], p0[2] + p1[2]);
 }
@@ -145,11 +133,11 @@ void Point::transform(const Xform& xform) {
     const double z = _z;
     const std::array<double, 16>& m = xform.m;
     const double w = m[3] * x + m[7] * y + m[11] * z + m[15];
-    const double w_inv = std::abs(w) > 1e-10 ? 1.0 / w : 1.0;
+    const double d = std::abs(w) < Tolerance::ZERO_TOLERANCE ? 1.0 : w;
 
-    _x = (m[0] * x + m[4] * y + m[8] * z + m[12]) * w_inv;
-    _y = (m[1] * x + m[5] * y + m[9] * z + m[13]) * w_inv;
-    _z = (m[2] * x + m[6] * y + m[10] * z + m[14]) * w_inv;
+    _x = (m[0] * x + m[4] * y + m[8] * z + m[12]) / d;
+    _y = (m[1] * x + m[5] * y + m[9] * z + m[13]) / d;
+    _z = (m[2] * x + m[6] * y + m[10] * z + m[14]) / d;
 }
 
 Point Point::transformed(const Xform& xform) const {

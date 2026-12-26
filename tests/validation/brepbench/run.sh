@@ -15,7 +15,7 @@ for c in mass measure; do
   (cd "$OUT/bb_repo" && timeout 600 nice cargo build --release -j2 --manifest-path "harness/$c/Cargo.toml")
 done
 "$OUT/bb_laika" --list > "$OUT/list.tsv"
-suite() { (cd "$OUT/bb_repo" && ulimit -v 8000000 && timeout 1800 python3 -I harness/run.py --kernel laika_cpp --jobs 2 --timeout 60) > "$1" 2>&1; tail -1 "$1"; }
+suite() { (cd "$OUT/bb_repo" && ulimit -v 8000000 && timeout 1800 python3 -I harness/run.py --kernel laika_cpp --jobs 2 --timeout "${BENCH_TIMEOUT:-60}") > "$1" 2>&1; tail -1 "$1"; }
 BB_AS_IS=1 suite "$OUT/run_asis.log"
 cp "$OUT/bb_repo/results/laika_cpp.json" "$OUT/bb_repo/results/laika_cpp_asis.json"
 suite "$OUT/run_all.log"

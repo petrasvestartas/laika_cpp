@@ -2850,3 +2850,41 @@ std::vector<Polyline> laika_cpp::BooleanPolyline::compute_regions(const std::vec
 
     return rings;
 }
+
+std::vector<Polyline> laika_cpp::BooleanPolyline::compute_union(const std::vector<Polyline>& rings) {
+
+    std::vector<std::vector<double>> flat;
+    std::vector<double> coords;
+
+    for (const Polyline& ring : rings) {
+        int count = (int)(ring._coords.size() / 3);
+        v_strip_closing(ring._coords.data(), count);
+
+        if (count < 3)
+            continue;
+
+        flat.emplace_back(ring._coords.begin(), ring._coords.begin() + count * 3);
+        coords.insert(coords.end(), ring._coords.begin(), ring._coords.begin() + count * 3);
+    }
+
+    const double bool_scale = v_bool_scale(coords.data(), (int)(coords.size() / 3), nullptr, 0);
+    VattiScratch& sc = vtls;
+    sc.reset(coords.size() / 3);
+    int64_t min_x = 0;
+    int64_t max_x = 0;
+    int64_t min_y = 0;
+    int64_t max_y = 0;
+
+    for (const std::vector<double>& ring : flat)
+        v_add_path_from_doubles(ring.data(), (int)(ring.size() / 3), 0, v_scale(bool_scale), sc, min_x, max_x, min_y, max_y);
+
+    if (!v_execute_internal(sc, 1))
+        return {};
+
+    std::vector<Polyline> result = v_extract(sc, 1.0 / bool_scale);
+
+    for (Polyline& ring : result)
+        ring.add_point(ring.get_point(0));
+
+    return result;
+}

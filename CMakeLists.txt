@@ -62,6 +62,9 @@ set(UNITY_BUILD_EXCLUDE
     src/brep_offset.cpp
     src/brep_offset_inward.cpp
     src/brep_offset_join.cpp
+    src/brep_near.cpp
+    src/brep_thicken.cpp
+    src/brep_tweak.cpp
     src/intersection.cpp
     src/graph.cpp
     src/tree.cpp
@@ -318,7 +321,7 @@ endfunction()
 #############################################################################################
 # PROJECT SOURCES
 #############################################################################################
-file(GLOB PROJECT_SOURCES "src/*.cpp")
+file(GLOB PROJECT_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
 list(FILTER PROJECT_SOURCES EXCLUDE REGEX ".*_test\\.cpp$")
 list(FILTER PROJECT_SOURCES EXCLUDE REGEX ".*_minitest\\.cpp$")
 # tiny-yaml lives in src/yaml/ — non-recursive glob misses it.
@@ -390,6 +393,7 @@ set(MINITEST_SOURCES
     src/closest_test.cpp
     src/primitives_test.cpp
     src/nurbssurface_trimmed_test.cpp
+    src/int128_test.cpp
     src/remesh_cdt_test.cpp
     src/remesh_nurbssurface_adaptive_test.cpp
     src/remesh_nurbssurface_grid_test.cpp
@@ -418,6 +422,9 @@ set(MINITEST_SOURCES
     src/bop_test.cpp
     src/brep_check_test.cpp
     src/brep_sweep_test.cpp
+    src/brep_sweep_gear_test.cpp
+    src/brep_sweep_frame_test.cpp
+    src/brep_sweep_char_test.cpp
     src/brep_chamfer_test.cpp
     src/brep_draft_test.cpp
     src/brep_fillet_test.cpp
@@ -437,6 +444,7 @@ set(MINITEST_SOURCES
     src/brep_test.cpp
     src/brep_classify_test.cpp
     src/element_test.cpp
+    src/exact_orientation_test.cpp
     src/matrix_test.cpp
     src/convex_hull_test.cpp
     src/spatial_kdtree_test.cpp

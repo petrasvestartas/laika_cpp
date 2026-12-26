@@ -24,8 +24,7 @@ const Tags TAGS = {
         laika_proto::Session::kDefinitionsFieldNumber,
         0,
     },
-    laika_proto::Tree::kRootFieldNumber,
-    laika_proto::TreeNode::kChildrenFieldNumber,
+    laika_proto::Tree::kNodesFieldNumber,
     {
         laika_proto::Objects::kPointsFieldNumber,
         laika_proto::Objects::kLinesFieldNumber,
@@ -48,7 +47,7 @@ namespace {
 constexpr uint64_t LENGTH_DELIMITED = 2; // Protobuf wire type of a message or string field.
 constexpr size_t HEAD = 0;               // Checkpoint phase: the session name and guid.
 constexpr size_t OBJECTS = 1;            // Checkpoint phases 1..=13: the objects lists.
-constexpr size_t TREE = 14;              // Checkpoint phase: the tree, depth first.
+constexpr size_t TREE = 14;              // Checkpoint phase: the tree nodes in preorder.
 constexpr size_t VERTICES = 15;          // Checkpoint phase: the graph vertices.
 constexpr size_t EDGES = 16;             // Checkpoint phase: the graph edges.
 constexpr size_t ORDERED = 17;           // Checkpoint phases 17..=27: xforms in order() sequence.
@@ -741,14 +740,11 @@ Xform Session::xform(const std::string& guid) const {
 Xform Session::world_xform(const std::string& guid) const {
 
     Xform acc = xform(guid);
-    std::shared_ptr<TreeNode> node = get_node(guid);
+    const std::shared_ptr<TreeNode> node = get_node(guid);
 
-    if (!node)
-        return acc;
+    for (std::shared_ptr<TreeNode> at = node ? node->parent() : nullptr; at; at = at->parent()) {
 
-    for (TreeNode* ancestor : node->ancestors()) {
-
-        auto it = xforms.find(ancestor->name);
+        auto it = xforms.find(at->name);
 
         if (it != xforms.end())
             acc = it->second * acc;
@@ -764,22 +760,27 @@ std::unordered_map<std::string, Xform> Session::world_xforms() const {
     if (xforms.empty())
         return out;
 
-    std::vector<std::pair<TreeNode*, Xform>> stack;
+    std::vector<Xform> worlds = {Xform::identity()};
+    std::vector<std::pair<const TreeNode*, size_t>> stack;
 
     if (tree.root())
-        stack.emplace_back(tree.root().get(), Xform::identity());
+        stack.emplace_back(tree.root().get(), 0);
 
     while (!stack.empty()) {
 
-        TreeNode* node = stack.back().first;
-        const Xform parent_xform = stack.back().second;
+        const std::pair<const TreeNode*, size_t> top = stack.back();
         stack.pop_back();
-        auto it = xforms.find(node->name);
-        const Xform current = it == xforms.end() ? parent_xform : parent_xform * it->second;
-        out[node->name] = current;
+        auto it = xforms.find(top.first->name);
 
-        for (TreeNode* child : node->children())
-            stack.emplace_back(child, current);
+        if (it != xforms.end())
+            worlds.push_back(worlds[top.second] * it->second);
+
+        const size_t current = it == xforms.end() ? top.second : worlds.size() - 1;
+        out[top.first->name] = worlds[current];
+
+        for (const std::shared_ptr<TreeNode>& child : top.first->_children)
+            if (!child->_dead)
+                stack.emplace_back(child.get(), current);
     }
 
     for (const std::pair<const std::string, Xform>& entry : xforms)
@@ -789,7 +790,14 @@ std::unordered_map<std::string, Xform> Session::world_xforms() const {
 }
 
 std::vector<std::string> Session::get_children(const std::string& obj_guid) const {
-    return tree.get_children_guids(obj_guid);
+
+    std::vector<std::string> guids;
+
+    if (const std::shared_ptr<TreeNode> node = _node_by_guid(obj_guid))
+        for (const TreeNode* child : node->children())
+            guids.push_back(child->guid());
+
+    return guids;
 }
 
 std::vector<std::string> Session::get_neighbours(const std::string& obj_guid) {
@@ -861,10 +869,21 @@ std::optional<Geometry> Session::definition_of(const std::string& instance_guid)
 std::vector<std::string> Session::instances_of(const std::string& definition_guid) const {
 
     std::vector<std::string> guids;
+    auto found = _instances.find(definition_guid);
 
-    for (const std::shared_ptr<InstanceRef>& instance : *objects.instances)
-        if (instance->definition_guid == definition_guid)
-            guids.push_back(instance->guid());
+    if (found == _instances.end())
+        return guids;
+
+    std::vector<std::pair<size_t, std::string>> slots;
+
+    for (const std::string& guid : found->second)
+        if (const std::optional<size_t> slot = objects.instances->get_slot(guid))
+            slots.emplace_back(*slot, guid);
+
+    std::sort(slots.begin(), slots.end());
+
+    for (const std::pair<size_t, std::string>& slot : slots)
+        guids.push_back(slot.second);
 
     return guids;
 }
@@ -1182,7 +1201,15 @@ void Session::add(std::shared_ptr<TreeNode> node, std::shared_ptr<TreeNode> pare
 
     const std::shared_ptr<TreeNode> host = parent ? parent : tree.root();
 
-    if (!node || !host || node == host || node->parent() == host)
+    if (!node || !host || node == host || node->parent() == host || !_in_tree(host))
+        return;
+
+    std::shared_ptr<TreeNode> top = node;
+
+    while (top->_parent.lock())
+        top = top->_parent.lock();
+
+    if (top != node && top != tree.root())
         return;
 
     const std::string name = node->name;
@@ -1209,6 +1236,7 @@ void Session::add(std::shared_ptr<TreeNode> node, std::shared_ptr<TreeNode> pare
     if (_is_live(name))
         node_lookup[name] = node;
 
+    _track(node);
     _record_add(node, ghost, was_dead);
 }
 
@@ -1234,10 +1262,10 @@ std::shared_ptr<TreeNode> Session::group_named(const std::string& name, std::sha
 
 bool Session::rename_node(std::shared_ptr<TreeNode> node, const std::string& name) {
 
-    const std::string before = node->name;
-
-    if (_is_live(before) || node->is_dead() || before == name)
+    if (!node || !_in_tree(node) || _is_live(node->name) || node->name == name)
         return false;
+
+    const std::string before = node->name;
 
     node->name = name;
     revision++;
@@ -1253,33 +1281,41 @@ bool Session::rename_node(std::shared_ptr<TreeNode> node, const std::string& nam
 
 bool Session::set_node_color(std::shared_ptr<TreeNode> node, std::optional<Color> color, bool descendants) {
 
-    if (node->is_dead())
+    if (!node || !_in_tree(node))
         return false;
 
-    const std::optional<Color> before = node->color;
-    node->color = color;
-    revision++;
-
-    if (history.current) {
-
-        const std::string name = node->name;
-        const std::shared_ptr<Tomb> tomb = _node_tomb(node);
-        history.record(TreeOp(name, node, tomb, nullptr, name, name, before, color, false, false), RECORD);
-    }
+    std::vector<std::shared_ptr<TreeNode>> nodes = {node};
 
     if (descendants)
         for (TreeNode* child : node->descendants())
-            set_node_color(child->shared_from_this(), color);
+            nodes.push_back(child->shared_from_this());
+
+    for (const std::shared_ptr<TreeNode>& at : nodes) {
+
+        const std::optional<Color> before = at->color;
+        at->color = color;
+        revision++;
+
+        if (history.current) {
+
+            const std::string name = at->name;
+            const std::shared_ptr<Tomb> tomb = _node_tomb(at);
+            history.record(TreeOp(name, at, tomb, nullptr, name, name, before, color, false, false), RECORD);
+        }
+    }
 
     return true;
 }
 
 bool Session::remove_group(std::shared_ptr<TreeNode> node) {
 
+    if (!node || !_in_tree(node))
+        return false;
+
     const std::string name = node->name;
     const std::shared_ptr<TreeNode> parent = node->parent();
 
-    if (!parent || _is_live(name) || node->is_dead())
+    if (!parent || _is_live(name))
         return false;
 
     const std::shared_ptr<Tomb> tomb = _node_tomb(node);
@@ -1314,9 +1350,26 @@ void Session::add_edge(const std::string& guid1, const std::string& guid2, const
 
 bool Session::add_hierarchy(const std::string& parent_guid, const std::string& child_guid) {
 
-    revision++;
+    const std::shared_ptr<TreeNode> parent = _node_by_guid(parent_guid);
+    const std::shared_ptr<TreeNode> child = _node_by_guid(child_guid);
 
-    return tree.add_child_by_guid(parent_guid, child_guid);
+    if (!parent || !child || parent == child)
+        return false;
+
+    for (std::shared_ptr<TreeNode> ancestor = parent; ancestor; ancestor = ancestor->parent())
+        if (ancestor == child)
+            return false;
+
+    const std::shared_ptr<TreeNode> current = child->parent();
+
+    if (!current)
+        return false;
+
+    revision++;
+    (void)current->remove(child);
+    (void)parent->add(child);
+
+    return true;
 }
 
 void Session::add_relationship(
@@ -1465,7 +1518,7 @@ bool Session::remove_definition(const std::string& guid) {
 
     auto found = definition_lookup.find(guid);
 
-    if (found == definition_lookup.end() || !instances_of(guid).empty())
+    if (found == definition_lookup.end() || _instances.count(guid))
         return false;
 
     const Geometry before = found->second;
@@ -1511,7 +1564,7 @@ bool Session::to_instance(const std::string& guid, const std::string& definition
     const size_t slot = push(objects, "instances", instance);
     const std::shared_ptr<Tomb> added = std::make_shared<Tomb>("instances", false, slot, nullptr);
     pin(objects, "instances", slot, added);
-    instance_lookup[guid] = instance;
+    _hold(guid, instance);
     _label(guid, "instance_" + instance->name);
     _pair(guid, from, "instances", node, removed, added, RECORD + weight(object));
 
@@ -1596,6 +1649,11 @@ void Session::reindex() {
     adopt(definitions, definition_lookup);
     _reindex_components();
     _reindex_instances();
+    _instances.clear();
+
+    for (const std::pair<const std::string, std::shared_ptr<InstanceRef>>& entry : instance_lookup)
+        _link(entry.second, true);
+
     node_lookup.clear();
 
     for (const std::shared_ptr<TreeNode>& node : tree.nodes())
@@ -2058,10 +2116,7 @@ laika_proto::Session Session::to_proto() const {
         proto.set_guid(guid());
 
     *proto.mutable_objects() = objects.to_proto();
-
-    if (!proto.mutable_tree()->ParseFromString(tree.pb_dumps()))
-        throw std::runtime_error("Failed to parse Tree protobuf data");
-
+    *proto.mutable_tree() = tree.to_proto();
     *proto.mutable_graph() = graph.to_proto();
 
     for (const std::pair<std::string, const Xform*>& entry : _xforms_ordered()) {
@@ -2083,10 +2138,15 @@ laika_proto::Session Session::to_proto() const {
             *item->add_interactions() = interaction->to_proto();
     }
 
+    proto.set_version(VERSION);
+
     return proto;
 }
 
 Session Session::from_proto(const laika_proto::Session& proto) {
+
+    if (proto.version() > VERSION)
+        throw std::runtime_error("Session::from_proto: version " + std::to_string(proto.version()) + " is newer than " + std::to_string(VERSION));
 
     Session session(proto.name());
 
@@ -2097,7 +2157,7 @@ Session Session::from_proto(const laika_proto::Session& proto) {
         session.objects = Objects::from_proto(proto.objects());
 
     if (proto.has_tree())
-        session.tree = Tree::pb_loads(proto.tree().SerializeAsString());
+        session.tree = Tree::from_proto(proto.tree());
 
     if (proto.has_graph())
         session.graph = Graph::from_proto(proto.graph());
@@ -2182,7 +2242,7 @@ std::shared_ptr<TreeNode> Session::_add_object(
 
     const std::string guid = item_guid(obj);
 
-    if (_is_live(guid) || definition_lookup.count(guid))
+    if (_is_live(guid) || definition_lookup.count(guid) || (parent && !_in_tree(parent)))
         return nullptr;
 
     const size_t slot = push(objects, collection, obj);
@@ -2199,6 +2259,7 @@ std::shared_ptr<TreeNode> Session::_add_object(
     if (host) {
         tree.add(node, host);
         parent_guid = host->name;
+        _track(node);
     }
 
     if (history.current) {
@@ -2220,9 +2281,8 @@ void Session::graft(const Session& other, std::shared_ptr<TreeNode> parent) {
 
     const std::shared_ptr<TreeNode> host = parent ? parent : tree.root();
 
-    for (std::shared_ptr<TreeNode> at = host; at != tree.root(); at = at->parent())
-        if (!at || at->is_dead())
-            throw std::invalid_argument("Session::graft: the parent is not a live node of this session");
+    if (!host || !_in_tree(host))
+        throw std::invalid_argument("Session::graft: the parent is not a live node of this session");
 
     const Session copy(other);
     const std::shared_ptr<TreeNode> top = copy.tree.root();
@@ -2447,8 +2507,87 @@ void Session::_hold(const std::string& guid, const Item& item) {
         lookup[guid] = *geometry;
     else if (const Component* component = std::get_if<Component>(&item))
         component_lookup[guid] = *component;
-    else
+    else {
+
+        if (auto held = instance_lookup.find(guid); held != instance_lookup.end())
+            _link(held->second, false);
+
         instance_lookup[guid] = std::get<std::shared_ptr<InstanceRef>>(item);
+        _link(instance_lookup[guid], true);
+    }
+}
+
+void Session::_link(const std::shared_ptr<InstanceRef>& instance, bool live) {
+
+    if (live) {
+        _instances[instance->definition_guid].insert(instance->guid());
+
+        return;
+    }
+
+    auto found = _instances.find(instance->definition_guid);
+
+    if (found == _instances.end())
+        return;
+
+    found->second.erase(instance->guid());
+
+    if (found->second.empty())
+        _instances.erase(found);
+}
+
+bool Session::_in_tree(const std::shared_ptr<TreeNode>& node) const {
+
+    const std::shared_ptr<TreeNode> root = tree.root();
+    std::shared_ptr<TreeNode> at = node;
+
+    while (at && at != root)
+        at = at->parent();
+
+    return at && at == root;
+}
+
+void Session::_track(const std::shared_ptr<TreeNode>& node) {
+
+    if (_guid_nodes.empty())
+        return;
+
+    _unindexed.push_back(node);
+
+    if (_unindexed.size() > _guid_nodes.size()) {
+        _guid_nodes.clear();
+        _unindexed.clear();
+    }
+}
+
+std::shared_ptr<TreeNode> Session::_node_by_guid(const std::string& guid) const {
+
+    for (size_t pass = 0; pass < 3; ++pass) {
+
+        if (pass == 1) {
+
+            for (const std::weak_ptr<TreeNode>& queued : _unindexed)
+                if (const std::shared_ptr<TreeNode> node = queued.lock())
+                    _guid_nodes[node->guid()] = node;
+
+            _unindexed.clear();
+        }
+
+        if (pass == 2) {
+            _guid_nodes.clear();
+
+            for (const std::shared_ptr<TreeNode>& node : tree.nodes())
+                _guid_nodes.emplace(node->guid(), node);
+        }
+
+        auto it = _guid_nodes.find(guid);
+        const std::shared_ptr<TreeNode> node = it == _guid_nodes.end() ? nullptr : it->second.lock();
+
+        if (node && node->guid() == guid && _in_tree(node))
+            return node;
+    }
+
+    return nullptr;
 }
 
 std::shared_ptr<Tomb> Session::_tomb(const std::string& guid) {
@@ -2615,7 +2754,11 @@ void Session::_kill(const std::shared_ptr<Tomb>& tomb) {
     if (owner) {
         lookup.erase(guid);
         component_lookup.erase(guid);
-        instance_lookup.erase(guid);
+
+        if (auto held = instance_lookup.find(guid); held != instance_lookup.end()) {
+            _link(held->second, false);
+            instance_lookup.erase(held);
+        }
     }
 
     const std::shared_ptr<TreeNode>& node = tomb->node;
@@ -3070,19 +3213,24 @@ size_t Session::_write_list(Checkpoint& writer, bool definition, size_t work) co
 
 size_t Session::_write_tree(Checkpoint& writer, size_t work) const {
 
+    std::string& buffer = writer.sections[2];
+
     if (writer.cursor == 0) {
 
-        writer.cursor = 1;
         laika_proto::Tree head;
 
         if (tree.has_guid())
             head.set_guid(tree.guid());
 
         head.set_name(tree.name);
-        encode(writer.sections[2], head);
+        encode(buffer, head);
 
-        if (const std::shared_ptr<TreeNode> root = tree.root())
-            writer.stack.push_back(Frame{root, 0, root->_node_head()});
+        if (const std::shared_ptr<TreeNode> root = tree.root()) {
+            laika_proto::TreeNode entry;
+            root->_to_proto(0, entry);
+            encode(buffer, entry, TAGS.nodes);
+            writer.stack.push_back(Frame{root, 0, writer.cursor++});
+        }
     }
 
     size_t spent = 0;
@@ -3092,23 +3240,20 @@ size_t Session::_write_tree(Checkpoint& writer, size_t work) const {
         Frame& top = writer.stack.back();
         ++spent;
 
-        if (top.next < top.node->_children.size()) {
-
-            const std::shared_ptr<TreeNode> child = top.node->_children[top.next++];
-
-            if (!child->_dead)
-                writer.stack.push_back(Frame{child, 0, child->_node_head()});
-
+        if (top.next >= top.node->_children.size()) {
+            writer.stack.pop_back();
             continue;
         }
 
-        Frame done = std::move(top);
-        writer.stack.pop_back();
-        done.bytes += done.node->_node_tail();
-        const bool root = writer.stack.empty();
-        std::string& parent = root ? writer.sections[2] : writer.stack.back().bytes;
-        frame(parent, root ? TAGS.root : TAGS.children, done.bytes.size());
-        parent += done.bytes;
+        const std::shared_ptr<TreeNode> child = top.node->_children[top.next++];
+
+        if (child->_dead)
+            continue;
+
+        laika_proto::TreeNode entry;
+        child->_to_proto(top.index, entry);
+        encode(buffer, entry, TAGS.nodes);
+        writer.stack.push_back(Frame{child, 0, writer.cursor++});
     }
 
     if (writer.stack.empty()) {
@@ -3312,6 +3457,9 @@ size_t Session::_write_interactions(Checkpoint& writer, size_t work) const {
         return spent;
     }
 
+    laika_proto::Session tail;
+    tail.set_version(VERSION);
+    encode(writer.sections[6], tail);
     writer.cursor = 0;
     writer.phase = ASSEMBLY;
 

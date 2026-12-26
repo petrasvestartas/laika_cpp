@@ -5,6 +5,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace laika_proto {
 class Xform;
@@ -178,6 +179,21 @@ public:
 
     /// Transform a vector with rotation and scale only.
     Vector transform_vector(const Vector& v) const;
+
+    /// Transform a flat [x, y, z, ...] point buffer in place, dividing by w when projective.
+    void transform_points(std::vector<double>& coords) const;
+
+    /// Transform a flat [x, y, z, ...] vector buffer in place with rotation and scale only.
+    void transform_vectors(std::vector<double>& coords) const;
+
+    /// Transform a flat [x, y, z, ...] normal buffer in place by the inverse transpose and unitize.
+    void transform_normals(std::vector<double>& coords) const;
+
+    /// Map a flat [x, y, z, ...] world point buffer in place to coordinates in the frame.
+    static void world_to_frame_points(const Plane& frame, std::vector<double>& coords);
+
+    /// Map a flat [x, y, z, ...] buffer of frame coordinates in place to world points.
+    static void frame_to_world_points(const Plane& frame, std::vector<double>& coords);
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Details

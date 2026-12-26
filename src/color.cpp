@@ -11,13 +11,6 @@ namespace laika_cpp {
 // ═══════════════════════════════════════════════════════════════════════════
 // Constructors
 // ═══════════════════════════════════════════════════════════════════════════
-Color::Color(float r, float g, float b, float a, std::string name)
-    : name(std::move(name)),
-      r(std::clamp(r, 0.0f, 1.0f)),
-      g(std::clamp(g, 0.0f, 1.0f)),
-      b(std::clamp(b, 0.0f, 1.0f)),
-      a(std::clamp(a, 0.0f, 1.0f)) {}
-
 Color::Color(const Color& other) : name(other.name), r(other.r), g(other.g), b(other.b), a(other.a) {}
 
 Color& Color::operator=(const Color& other) {
@@ -103,10 +96,6 @@ bool Color::operator!=(const Color& other) const {
 // ═══════════════════════════════════════════════════════════════════════════
 Color Color::white() {
     return Color(1.0f, 1.0f, 1.0f, 1.0f, "white");
-}
-
-Color Color::black() {
-    return Color(0.0f, 0.0f, 0.0f, 1.0f, "black");
 }
 
 Color Color::grey() {

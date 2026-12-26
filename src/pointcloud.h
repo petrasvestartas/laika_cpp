@@ -111,7 +111,7 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Transformation
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Transform points and normals in place.
+    /// Transform points in place, and normals by the inverse transpose, unitized.
     void transform(const Xform& xform);
 
     /// Return a transformed copy.

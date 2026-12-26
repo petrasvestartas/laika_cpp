@@ -47,12 +47,12 @@ constexpr Tree::ParseTableT_ Tree::InternalGenerateParseTable_(const ::_pbi::Cla
     {
       PROTOBUF_FIELD_OFFSET(Tree, _impl_._has_bits_),
       0, // no _extensions_
-      3, 24,  // max_field_number, fast_idx_mask
+      4, 24,  // max_field_number, fast_idx_mask
       offsetof(ParseTableT_, field_lookup_table),
-      4294967288,  // skipmap
+      4294967280,  // skipmap
       offsetof(ParseTableT_, field_entries),
-      3,  // num_field_entries
-      1,  // num_aux_entries
+      4,  // num_field_entries
+      2,  // num_aux_entries
       offsetof(ParseTableT_, aux_entries),
       class_data,
       nullptr,  // post_loop_handler
@@ -61,30 +61,40 @@ constexpr Tree::ParseTableT_ Tree::InternalGenerateParseTable_(const ::_pbi::Cla
       ::_pbi::TcParser::GetTable<::laika_proto::Tree>(),  // to_prefetch
       #endif  // PROTOBUF_PREFETCH_PARSE_TABLE
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      // repeated .laika_proto.TreeNode nodes = 4;
+      {::_pbi::TcParser::FastMtR1,
+       {34, 0, 1,
+        PROTOBUF_FIELD_OFFSET(Tree, _impl_.nodes_)}},
       // string guid = 1;
       {::_pbi::TcParser::FastUS1,
-       {10, 0, 0,
+       {10, 1, 0,
         PROTOBUF_FIELD_OFFSET(Tree, _impl_.guid_)}},
       // string name = 2;
       {::_pbi::TcParser::FastUS1,
-       {18, 1, 0,
+       {18, 2, 0,
         PROTOBUF_FIELD_OFFSET(Tree, _impl_.name_)}},
       // .laika_proto.TreeNode root = 3;
       {::_pbi::TcParser::FastMtS1,
-       {26, 2, 0,
+       {26, 3, 0,
         PROTOBUF_FIELD_OFFSET(Tree, _impl_.root_)}},
     }}, {{
       65535, 65535
     }}, {{
       // string guid = 1;
-      {PROTOBUF_FIELD_OFFSET(Tree, _impl_.guid_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+      {PROTOBUF_FIELD_OFFSET(Tree, _impl_.guid_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
       // string name = 2;
-      {PROTOBUF_FIELD_OFFSET(Tree, _impl_.name_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+      {PROTOBUF_FIELD_OFFSET(Tree, _impl_.name_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
       // .laika_proto.TreeNode root = 3;
-      {PROTOBUF_FIELD_OFFSET(Tree, _impl_.root_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      {PROTOBUF_FIELD_OFFSET(Tree, _impl_.root_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+      // repeated .laika_proto.TreeNode nodes = 4;
+      {PROTOBUF_FIELD_OFFSET(Tree, _impl_.nodes_), _Internal::kHasBitsOffset + 0, 1, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvTable)},
     }},
     {{
+        #ifndef PROTOBUF_MESSAGE_GLOBALS
+        {::_pbi::TcParser::GetTable<::laika_proto::TreeNode>()},
+        #else
+        {::_pbi::FieldAuxMessageGlobals(), &::laika_proto::TreeNode_globals_},
+        #endif
         #ifndef PROTOBUF_MESSAGE_GLOBALS
         {::_pbi::TcParser::GetTable<::laika_proto::TreeNode>()},
         #else
@@ -104,7 +114,12 @@ constexpr Tree::ParseTableT_ Tree::InternalGenerateParseTable_(const ::_pbi::Cla
 inline constexpr Tree::Impl_::Impl_(
     [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
     ::_pbi::ConstantInitialized) noexcept
-      : guid_(
+      : nodes_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::Tree,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::Tree, _impl_.nodes_)>()
+         }
+        ,
+        guid_(
             &::google::protobuf::internal::fixed_address_empty_string,
             ::_pbi::ConstantInitialized()),
         name_(
@@ -214,13 +229,15 @@ const ::uint32_t
         protodesc_cold) = {
         0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::laika_proto::Tree, _impl_._has_bits_),
-        6, // hasbit index offset
+        7, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::laika_proto::Tree, _impl_.guid_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::Tree, _impl_.name_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::Tree, _impl_.root_),
-        0,
+        PROTOBUF_FIELD_OFFSET(::laika_proto::Tree, _impl_.nodes_),
         1,
         2,
+        3,
+        0,
 };
 
 static const ::_pbi::MigrationSchema
@@ -234,9 +251,9 @@ static const ::_pbi::MessageGlobalsBase* PROTOBUF_NONNULL const
 const char descriptor_table_protodef_tree_2eproto[] ABSL_ATTRIBUTE_SECTION_VARIABLE(
     protodesc_cold) = {
     "\n\ntree.proto\022\013laika_proto\032\016treenode.prot"
-    "o\"G\n\004Tree\022\014\n\004guid\030\001 \001(\t\022\014\n\004name\030\002 \001(\t\022#\n"
-    "\004root\030\003 \001(\0132\025.laika_proto.TreeNodeb\006prot"
-    "o3"
+    "o\"m\n\004Tree\022\014\n\004guid\030\001 \001(\t\022\014\n\004name\030\002 \001(\t\022#\n"
+    "\004root\030\003 \001(\0132\025.laika_proto.TreeNode\022$\n\005no"
+    "des\030\004 \003(\0132\025.laika_proto.TreeNodeb\006proto3"
 };
 static const ::_pbi::DescriptorTable* PROTOBUF_NONNULL const
     descriptor_table_tree_2eproto_deps[1] = {
@@ -246,7 +263,7 @@ static ::absl::once_flag descriptor_table_tree_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_tree_2eproto = {
     false,
     false,
-    122,
+    160,
     descriptor_table_protodef_tree_2eproto,
     "tree.proto",
     &descriptor_table_tree_2eproto_once,
@@ -265,7 +282,12 @@ namespace laika_proto {
 void Tree::clear_root() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   if (_impl_.root_ != nullptr) _impl_.root_->Clear();
-  ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00000008U);
+}
+void Tree::clear_nodes() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.nodes_.Clear();
+  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
 }
 Tree::Tree(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
 #if defined(PROTOBUF_CUSTOM_VTABLE)
@@ -281,6 +303,13 @@ PROTOBUF_NDEBUG_INLINE Tree::Impl_::Impl_(
     [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
     [[maybe_unused]] const ::laika_proto::Tree& from_msg)
       : _has_bits_{from._has_bits_},
+        nodes_ {
+          visibility, ::_pbi::InternalMetadataOffset::Build<
+              ::laika_proto::Tree,
+              PROTOBUF_FIELD_OFFSET(::laika_proto::Tree, _impl_.nodes_)>()
+          , arena, from.nodes_
+        }
+        ,
         guid_(arena, from.guid_),
         name_(arena, from.name_) {}
 
@@ -299,7 +328,7 @@ Tree::Tree(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
   ::uint32_t cached_has_bits = _impl_._has_bits_[0];
-  _impl_.root_ = (CheckHasBit(cached_has_bits, 0x00000004U))
+  _impl_.root_ = (CheckHasBit(cached_has_bits, 0x00000008U))
                  ? Super_::CopyConstruct(arena, *from._impl_.root_)
                  : nullptr;
 
@@ -308,7 +337,12 @@ Tree::Tree(
 PROTOBUF_NDEBUG_INLINE Tree::Impl_::Impl_(
     [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
     [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-      : guid_(arena),
+      : nodes_ { visibility, ::_pbi::InternalMetadataOffset::Build<
+            ::laika_proto::Tree,
+            PROTOBUF_FIELD_OFFSET(::laika_proto::Tree, _impl_.nodes_)>()
+         }
+        ,
+        guid_(arena),
         name_(arena) {}
 
 inline void Tree::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
@@ -365,14 +399,17 @@ PROTOBUF_NOINLINE void Tree::Clear() {
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
   cached_has_bits = this_._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x00000007U)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
-      this_._impl_.guid_.ClearNonDefaultToEmpty();
+      _impl_.nodes_.Clear();
     }
     if (CheckHasBit(cached_has_bits, 0x00000002U)) {
-      this_._impl_.name_.ClearNonDefaultToEmpty();
+      this_._impl_.guid_.ClearNonDefaultToEmpty();
     }
     if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      this_._impl_.name_.ClearNonDefaultToEmpty();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
       ABSL_DCHECK(this_._impl_.root_ != nullptr);
       this_._impl_.root_->Clear();
     }
@@ -401,7 +438,7 @@ PROTOBUF_NOINLINE void Tree::Clear() {
 
   cached_has_bits = this_._impl_._has_bits_[0];
   // string guid = 1;
-  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
     if (!this_._internal_guid().empty()) {
       const ::std::string& _s = this_._internal_guid();
       ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
@@ -411,7 +448,7 @@ PROTOBUF_NOINLINE void Tree::Clear() {
   }
 
   // string name = 2;
-  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
     if (!this_._internal_name().empty()) {
       const ::std::string& _s = this_._internal_name();
       ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
@@ -421,10 +458,22 @@ PROTOBUF_NOINLINE void Tree::Clear() {
   }
 
   // .laika_proto.TreeNode root = 3;
-  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
     target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
         3, *this_._impl_.root_, this_._impl_.root_->GetCachedSize(), target,
         stream);
+  }
+
+  // repeated .laika_proto.TreeNode nodes = 4;
+  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+    for (unsigned i = 0, n = static_cast<unsigned>(
+                             this_._internal_nodes_size());
+         i < n; i++) {
+      const auto& repfield = this_._internal_nodes().Get(i);
+      target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+          4, repfield, repfield.GetCachedSize(), target,
+          stream);
+    }
   }
 
   if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
@@ -450,23 +499,30 @@ PROTOBUF_NOINLINE void Tree::Clear() {
 
   ::_pbi::Prefetch5LinesFrom7Lines(&this_);
   cached_has_bits = this_._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x00000007U)) {
-    // string guid = 1;
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+    // repeated .laika_proto.TreeNode nodes = 4;
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      total_size += 1UL * this_._internal_nodes_size();
+      for (const auto& msg : this_._internal_nodes()) {
+        total_size += ::google::protobuf::internal::WireFormatLite::MessageSize(msg);
+      }
+    }
+    // string guid = 1;
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
       if (!this_._internal_guid().empty()) {
         total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
                                         this_._internal_guid());
       }
     }
     // string name = 2;
-    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
       if (!this_._internal_name().empty()) {
         total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
                                         this_._internal_name());
       }
     }
     // .laika_proto.TreeNode root = 3;
-    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
       total_size += 1 +
                     ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.root_);
     }
@@ -489,8 +545,13 @@ void Tree::MergeImpl(::google::protobuf::MessageLite& to_msg,
   (void)cached_has_bits;
 
   cached_has_bits = from._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x00000007U)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      _this->_internal_mutable_nodes()->InternalMergeFromWithArena(
+          ::google::protobuf::MessageLite::internal_visibility(), arena,
+          from._internal_nodes());
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
       if (!from._internal_guid().empty()) {
         _this->_internal_set_guid(from._internal_guid());
       } else {
@@ -499,7 +560,7 @@ void Tree::MergeImpl(::google::protobuf::MessageLite& to_msg,
         }
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
       if (!from._internal_name().empty()) {
         _this->_internal_set_name(from._internal_name());
       } else {
@@ -508,7 +569,7 @@ void Tree::MergeImpl(::google::protobuf::MessageLite& to_msg,
         }
       }
     }
-    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
       ABSL_DCHECK(from._impl_.root_ != nullptr);
       if (_this->_impl_.root_ == nullptr) {
         _this->_impl_.root_ = Super_::CopyConstruct(arena, *from._impl_.root_);
@@ -536,6 +597,7 @@ void Tree::InternalSwap(Tree* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   ABSL_DCHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  _impl_.nodes_.InternalSwap(&other->_impl_.nodes_);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.guid_, &other->_impl_.guid_, arena);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_, &other->_impl_.name_, arena);
   swap(_impl_.root_, other->_impl_.root_);

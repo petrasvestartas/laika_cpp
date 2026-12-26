@@ -125,23 +125,15 @@ std::optional<size_t> TreeNode::_position(const std::shared_ptr<TreeNode>& child
     return std::nullopt;
 }
 
-std::string TreeNode::_node_head() const {
+void TreeNode::_to_proto(size_t parent, laika_proto::TreeNode& proto) const {
 
-    laika_proto::TreeNode proto;
     proto.set_guid(guid());
     proto.set_name(name);
-
-    return proto.SerializeAsString();
-}
-
-std::string TreeNode::_node_tail() const {
-
-    laika_proto::TreeNode proto;
 
     if (color)
         color_to_proto(*color, proto);
 
-    return proto.SerializeAsString();
+    proto.set_parent_index(static_cast<uint32_t>(parent));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -432,31 +424,22 @@ std::shared_ptr<TreeNode> clone_node(const TreeNode& node) {
     return copy;
 }
 
-/// Convert a node and its subtree to protobuf.
-laika_proto::TreeNode node_to_proto(const TreeNode& node) {
-
-    laika_proto::TreeNode proto;
-    proto.set_guid(node.guid());
-    proto.set_name(node.name);
-    proto.set_parent_guid("");
-
-    if (node.color)
-        color_to_proto(*node.color, proto);
-
-    for (const TreeNode* child : node.children())
-        *proto.add_children() = node_to_proto(*child);
-
-    return proto;
-}
-
-/// Convert a protobuf node and its subtree to a TreeNode.
-std::shared_ptr<TreeNode> proto_to_node(const laika_proto::TreeNode& proto) {
+/// Convert a protobuf node to a TreeNode without its children.
+std::shared_ptr<TreeNode> proto_to_leaf(const laika_proto::TreeNode& proto) {
 
     std::shared_ptr<TreeNode> node = std::make_shared<TreeNode>(proto.name());
     node->guid() = proto.guid();
 
     if (proto.has_color() && proto.color().a() > 0)
         node->color = Color(proto.color().r(), proto.color().g(), proto.color().b(), proto.color().a());
+
+    return node;
+}
+
+/// Convert a protobuf node and its nested subtree to a TreeNode.
+std::shared_ptr<TreeNode> proto_to_node(const laika_proto::TreeNode& proto) {
+
+    std::shared_ptr<TreeNode> node = proto_to_leaf(proto);
 
     for (const laika_proto::TreeNode& child : proto.children())
         node->add(proto_to_node(child));
@@ -707,7 +690,7 @@ Tree Tree::file_json_load(const std::string& filename) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Protobuf
 // ═══════════════════════════════════════════════════════════════════════════
-std::string Tree::pb_dumps() const {
+laika_proto::Tree Tree::to_proto() const {
 
     laika_proto::Tree proto;
 
@@ -715,11 +698,58 @@ std::string Tree::pb_dumps() const {
         proto.set_guid(guid());
 
     proto.set_name(name);
+    std::vector<std::pair<const TreeNode*, size_t>> stack;
 
     if (_root)
-        *proto.mutable_root() = node_to_proto(*_root);
+        stack.emplace_back(_root.get(), 0);
 
-    return proto.SerializeAsString();
+    while (!stack.empty()) {
+
+        const std::pair<const TreeNode*, size_t> top = stack.back();
+        stack.pop_back();
+        const size_t index = static_cast<size_t>(proto.nodes_size());
+        top.first->_to_proto(top.second, *proto.add_nodes());
+        const std::vector<TreeNode*> children = top.first->children();
+
+        for (auto child = children.rbegin(); child != children.rend(); ++child)
+            stack.emplace_back(*child, index);
+    }
+
+    return proto;
+}
+
+Tree Tree::from_proto(const laika_proto::Tree& proto) {
+
+    Tree tree(proto.name());
+
+    if (!proto.guid().empty())
+        tree.guid() = proto.guid();
+
+    if (proto.nodes().empty() && proto.has_root())
+        tree.add(proto_to_node(proto.root()));
+
+    std::vector<std::shared_ptr<TreeNode>> nodes;
+    nodes.reserve(proto.nodes_size());
+
+    for (const laika_proto::TreeNode& entry : proto.nodes()) {
+
+        std::shared_ptr<TreeNode> node = proto_to_leaf(entry);
+
+        if (nodes.empty())
+            tree.add(node);
+        else if (entry.parent_index() < nodes.size())
+            (void)nodes[entry.parent_index()]->add(node);
+        else
+            throw std::runtime_error("Tree::from_proto: node " + std::to_string(nodes.size()) + " has no parent before it");
+
+        nodes.push_back(node);
+    }
+
+    return tree;
+}
+
+std::string Tree::pb_dumps() const {
+    return to_proto().SerializeAsString();
 }
 
 Tree Tree::pb_loads(const std::string& data) {
@@ -728,15 +758,7 @@ Tree Tree::pb_loads(const std::string& data) {
     if (!proto.ParseFromString(data))
         throw std::runtime_error("Failed to parse Tree protobuf data");
 
-    Tree tree(proto.name());
-
-    if (!proto.guid().empty())
-        tree.guid() = proto.guid();
-
-    if (proto.has_root())
-        tree.add(proto_to_node(proto.root()));
-
-    return tree;
+    return from_proto(proto);
 }
 
 void Tree::pb_dump(const std::string& filename) const {

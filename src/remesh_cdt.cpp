@@ -1,9 +1,12 @@
 #include "remesh_cdt.h"
+#include "int128.h"
 #include "session_config.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <numeric>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -14,8 +17,14 @@ namespace {
 // Integer geometry
 // ═══════════════════════════════════════════════════════════════════════════
 constexpr size_t NULL_IDX = static_cast<size_t>(-1);
-constexpr double MAX_COORD64 = 9e17;
-constexpr int MAX_PRECISION = 6;
+constexpr double TARGET_INT_SPAN = 5e8;
+
+/// Centered scaling mapping 2D floating-point rings into exact integer grid coordinates.
+struct CdtFrame {
+    double cx = 0.0; // Bounding-box midpoint X.
+    double cy = 0.0; // Bounding-box midpoint Y.
+    double scale = 1e6; // Uniform coordinate scale factor.
+};
 
 /// Hash of an integer point.
 struct Point64Hash {
@@ -32,24 +41,26 @@ int64_t to_int64(double x) {
     return static_cast<int64_t>(std::round(x));
 }
 
-/// Scale a 2D point to integer coordinates.
-std::array<int64_t, 2> to_point64(const std::pair<double, double>& p, double scale) {
-    return {to_int64(p.first * scale), to_int64(p.second * scale)};
+/// Scale a 2D point to centered integer coordinates.
+std::array<int64_t, 2> to_point64(const std::pair<double, double>& p, const CdtFrame& frame) {
+    return {
+        to_int64((p.first - frame.cx) * frame.scale),
+        to_int64((p.second - frame.cy) * frame.scale)
+    };
 }
 
-/// Sign of the turn p1 -> p2 -> p3.
-int cross_sign(const std::array<int64_t, 2>& p1, const std::array<int64_t, 2>& p2, const std::array<int64_t, 2>& p3) {
+/// Exact sign of the turn p1 -> p2 -> p3.
+int cross_sign(
+    const std::array<int64_t, 2>& p1,
+    const std::array<int64_t, 2>& p2,
+    const std::array<int64_t, 2>& p3
+) {
 
-    const double cp = static_cast<double>(p2[0] - p1[0]) * static_cast<double>(p3[1] - p2[1]) -
-        static_cast<double>(p2[1] - p1[1]) * static_cast<double>(p3[0] - p2[0]);
+    const Int128 cp =
+        Int128(p2[0] - p1[0]) * Int128(p3[1] - p2[1]) -
+        Int128(p2[1] - p1[1]) * Int128(p3[0] - p2[0]);
 
-    if (cp > 0)
-        return 1;
-
-    if (cp < 0)
-        return -1;
-
-    return 0;
+    return cp.sign();
 }
 
 /// True when path vertex `cur` adds nothing between `prev` and `next`: it repeats `prev`, or `next` lies back along the way it came; a vertex that only continues straight on stays, since every input vertex must reach the triangulation.
@@ -92,25 +103,29 @@ double dist_sqr(const std::array<int64_t, 2>& a, const std::array<int64_t, 2>& b
     return dx * dx + dy * dy;
 }
 
-/// Positive when d lies inside the circumcircle of the counter-clockwise triangle a, b, c.
-double in_circle(
+/// Exact sign of the circumcircle determinant for triangle (a, b, c) and point d.
+int in_circle_sign(
     const std::array<int64_t, 2>& a,
     const std::array<int64_t, 2>& b,
     const std::array<int64_t, 2>& c,
     const std::array<int64_t, 2>& d
 ) {
 
-    const double m00 = static_cast<double>(a[0] - d[0]);
-    const double m01 = static_cast<double>(a[1] - d[1]);
-    const double m02 = m00 * m00 + m01 * m01;
-    const double m10 = static_cast<double>(b[0] - d[0]);
-    const double m11 = static_cast<double>(b[1] - d[1]);
-    const double m12 = m10 * m10 + m11 * m11;
-    const double m20 = static_cast<double>(c[0] - d[0]);
-    const double m21 = static_cast<double>(c[1] - d[1]);
-    const double m22 = m20 * m20 + m21 * m21;
+    const int64_t m00 = a[0] - d[0];
+    const int64_t m01 = a[1] - d[1];
+    const int64_t m02 = m00 * m00 + m01 * m01;
+    const int64_t m10 = b[0] - d[0];
+    const int64_t m11 = b[1] - d[1];
+    const int64_t m12 = m10 * m10 + m11 * m11;
+    const int64_t m20 = c[0] - d[0];
+    const int64_t m21 = c[1] - d[1];
+    const int64_t m22 = m20 * m20 + m21 * m21;
+    const Int128 det =
+        Int128(m00) * (Int128(m11) * m22 - Int128(m21) * m12) -
+        Int128(m10) * (Int128(m01) * m22 - Int128(m21) * m02) +
+        Int128(m20) * (Int128(m01) * m12 - Int128(m11) * m02);
 
-    return m00 * (m11 * m22 - m21 * m12) - m10 * (m01 * m22 - m21 * m02) + m20 * (m01 * m12 - m11 * m02);
+    return det.sign();
 }
 
 /// Squared distance from p to the segment a-b.
@@ -142,16 +157,18 @@ bool segments_intersect(
     if (a1 == b1 || a2 == b1 || a2 == b2 || a1 == b2)
         return false;
 
-    const double dy1 = static_cast<double>(a2[1] - a1[1]);
-    const double dx1 = static_cast<double>(a2[0] - a1[0]);
-    const double dy2 = static_cast<double>(b2[1] - b1[1]);
-    const double dx2 = static_cast<double>(b2[0] - b1[0]);
-    const double cp = dy1 * dx2 - dy2 * dx1;
+    const int64_t dy1 = a2[1] - a1[1];
+    const int64_t dx1 = a2[0] - a1[0];
+    const int64_t dy2 = b2[1] - b1[1];
+    const int64_t dx2 = b2[0] - b1[0];
+    const Int128 cp = Int128(dy1) * dx2 - Int128(dy2) * dx1;
 
     if (cp == 0)
         return false;
 
-    const double t = static_cast<double>(a1[0] - b1[0]) * dy2 - static_cast<double>(a1[1] - b1[1]) * dx2;
+    const int64_t rx = a1[0] - b1[0];
+    const int64_t ry = a1[1] - b1[1];
+    const Int128 t = Int128(rx) * dy2 - Int128(ry) * dx2;
 
     if (t >= 0 && (cp < 0 || t >= cp))
         return false;
@@ -159,7 +176,7 @@ bool segments_intersect(
     if (t < 0 && (cp > 0 || t <= cp))
         return false;
 
-    const double u = static_cast<double>(a1[0] - b1[0]) * dy1 - static_cast<double>(a1[1] - b1[1]) * dx1;
+    const Int128 u = Int128(rx) * dy1 - Int128(ry) * dx1;
 
     if (u >= 0)
         return cp > 0 && u < cp;
@@ -167,27 +184,16 @@ bool segments_intersect(
     return cp < 0 && u > cp;
 }
 
-/// Even-odd test of a point against an integer ring.
-bool inside_path64(const std::array<double, 2>& p, const std::vector<std::array<int64_t, 2>>& poly) {
-
-    bool inside = false;
-    const size_t n = poly.size();
-    size_t j = n - 1;
-
-    for (size_t i = 0; i < n; ++i) {
-        if ((poly[i][1] > p[1]) != (poly[j][1] > p[1])) {
-            const double x = static_cast<double>(poly[i][0]) +
-                static_cast<double>(p[1] - poly[i][1]) * static_cast<double>(poly[j][0] - poly[i][0]) /
-                    static_cast<double>(poly[j][1] - poly[i][1]);
-
-            if (p[0] < x)
-                inside = !inside;
-        }
-
-        j = i;
-    }
-
-    return inside;
+/// True when q lies on the segment a-b strictly between its ends.
+bool strictly_between(
+    const std::array<int64_t, 2>& a,
+    const std::array<int64_t, 2>& q,
+    const std::array<int64_t, 2>& b
+) {
+    if (q == a || q == b || cross_sign(a, q, b) != 0)
+        return false;
+    return std::min(a[0], b[0]) <= q[0] && q[0] <= std::max(a[0], b[0])
+        && std::min(a[1], b[1]) <= q[1] && q[1] <= std::max(a[1], b[1]);
 }
 
 /// Index before i on a ring of n.
@@ -329,6 +335,10 @@ private:
 
     /// Endpoint of e_below visible from v_above, moved past every active edge crossing the connection.
     size_t visible_vertex(size_t e_below, size_t v_above) const;
+
+    /// The vertex of an active edge nearest v_to on the segment from v_from, v_from when the way
+    /// is clear: a connection through a vertex would leave that vertex inside an edge.
+    size_t vertex_on_the_way(size_t v_from, size_t v_to) const;
 
     /// Connect a hole local minimum to the visible vertex of the nearest active edge below it.
     size_t create_loc_min_edge(size_t v_above);
@@ -663,6 +673,23 @@ size_t Delaunay::visible_vertex(size_t e_below, size_t v_above) const {
         e = es[e].next;
     }
 
+    return vertex_on_the_way(best, v_above);
+}
+
+size_t Delaunay::vertex_on_the_way(size_t v_from, size_t v_to) const {
+    const std::array<int64_t, 2> pa = vs[v_to].pt;
+    size_t best = v_from;
+    for (bool moved = true; moved;) {
+        moved = false;
+        for (size_t e = first_active; e != NULL_IDX; e = es[e].next) {
+            for (const size_t v : {es[e].vb, es[e].vt}) {
+                if (strictly_between(vs[best].pt, vs[v].pt, pa)) {
+                    best = v;
+                    moved = true;
+                }
+            }
+        }
+    }
     return best;
 }
 
@@ -812,10 +839,24 @@ void Delaunay::force_legal(size_t edge) {
     if (va == NULL_IDX || vb == NULL_IDX || b1 == NULL_IDX || b2 == NULL_IDX)
         return;
 
-    if (cross_sign(vs[va].pt, vs[vl].pt, vs[vr].pt) == 0)
+    const int side_a = cross_sign(vs[vl].pt, vs[vr].pt, vs[va].pt);
+    const int side_b = cross_sign(vs[vl].pt, vs[vr].pt, vs[vb].pt);
+
+    if (side_a == 0 || side_b == 0 || side_a == side_b)
         return;
 
-    const double ict = in_circle(vs[va].pt, vs[vl].pt, vs[vr].pt, vs[vb].pt);
+    const int quad_l = cross_sign(vs[va].pt, vs[vb].pt, vs[vl].pt);
+    const int quad_r = cross_sign(vs[va].pt, vs[vb].pt, vs[vr].pt);
+
+    if (quad_l == 0 || quad_r == 0 || quad_l == quad_r)
+        return;
+
+    const int ict = in_circle_sign(
+        vs[va].pt,
+        vs[vl].pt,
+        vs[vr].pt,
+        vs[vb].pt
+    );
 
     if (ict == 0 || right_turning(vs[va].pt, vs[vl].pt, vs[vr].pt) == (ict < 0))
         return;
@@ -951,7 +992,7 @@ void Delaunay::add_path(const std::vector<std::array<int64_t, 2>>& path) {
     }
 
     const size_t count = vs.size() - start;
-    const bool tiny = count == 3 &&
+    const bool tiny = start > 0 && count == 3 &&
         (dist_sqr(vs[start].pt, vs[start + 1].pt) <= 1 || dist_sqr(vs[start + 1].pt, vs[start + 2].pt) <= 1 ||
          dist_sqr(vs[start + 2].pt, vs[start].pt) <= 1);
 
@@ -1172,62 +1213,114 @@ std::vector<std::array<std::array<int64_t, 2>, 3>> Delaunay::execute(const std::
 // ═══════════════════════════════════════════════════════════════════════════
 // Triangulation
 // ═══════════════════════════════════════════════════════════════════════════
-/// Power of ten keeping the largest coordinate inside int64 headroom.
-double cdt_scale(
+
+/// Centered integer scaling frame keeping all coordinates within the range of Int128.
+CdtFrame cdt_frame(
     const std::vector<std::pair<double, double>>& border_2d,
     const std::vector<std::vector<std::pair<double, double>>>& holes_2d
 ) {
 
-    double max_coord = 1.0;
+    double lo_x = 1e300;
+    double hi_x = -1e300;
+    double lo_y = 1e300;
+    double hi_y = -1e300;
 
-    for (const std::pair<double, double>& p : border_2d)
-        max_coord = std::max({max_coord, std::abs(p.first), std::abs(p.second)});
+    for (const std::pair<double, double>& p : border_2d) {
+        lo_x = std::min(lo_x, p.first);
+        hi_x = std::max(hi_x, p.first);
+        lo_y = std::min(lo_y, p.second);
+        hi_y = std::max(hi_y, p.second);
+    }
 
     for (const std::vector<std::pair<double, double>>& hole : holes_2d)
-        for (const std::pair<double, double>& p : hole)
-            max_coord = std::max({max_coord, std::abs(p.first), std::abs(p.second)});
+        for (const std::pair<double, double>& p : hole) {
+            lo_x = std::min(lo_x, p.first);
+            hi_x = std::max(hi_x, p.first);
+            lo_y = std::min(lo_y, p.second);
+            hi_y = std::max(hi_y, p.second);
+        }
 
-    int precision = MAX_PRECISION;
+    if (lo_x > hi_x)
+        return CdtFrame{};
 
-    while (precision > 0 && max_coord * std::pow(10.0, precision) > MAX_COORD64)
-        --precision;
+    CdtFrame frame;
+    frame.cx = 0.5 * (lo_x + hi_x);
+    frame.cy = 0.5 * (lo_y + hi_y);
+    const double half_span = std::max({hi_x - frame.cx, hi_y - frame.cy, 1e-30});
+    const double exp10 =
+        std::clamp(std::floor(std::log10(TARGET_INT_SPAN / half_span)), -12.0, 18.0);
+    frame.scale = std::pow(10.0, exp10);
 
-    return std::pow(10.0, precision);
+    return frame;
 }
 
-/// Hole rows sharing an integer y with a border row move one unit down so the sweep never sees a collinear constraint.
+/// Nudges hole vertices no other ring shares into the hole, off the rows of the border and of
+/// the holes before it: a hole that starts on a row is not seen from that row by the others.
 std::vector<std::vector<std::pair<double, double>>> shift_hole_rows(
     const std::vector<std::pair<double, double>>& border_2d,
     const std::vector<std::vector<std::pair<double, double>>>& holes_2d,
-    double scale
+    const CdtFrame& frame
 ) {
+    std::unordered_set<int64_t> used_ys;
+    std::unordered_set<std::array<int64_t, 2>, Point64Hash> used_pts;
+    for (const std::pair<double, double>& p : border_2d) {
+        const std::array<int64_t, 2> ip = to_point64(p, frame);
+        used_ys.insert(ip[1]);
+        used_pts.insert(ip);
+    }
 
-    std::unordered_set<int64_t> border_ys;
-
-    for (const std::pair<double, double>& p : border_2d)
-        border_ys.insert(to_int64(p.second * scale));
+    std::unordered_map<std::array<int64_t, 2>, size_t, Point64Hash> last_hole;
+    for (size_t h = 0; h < holes_2d.size(); ++h) {
+        for (const std::pair<double, double>& p : holes_2d[h]) {
+            const std::array<int64_t, 2> ip = to_point64(p, frame);
+            const std::unordered_map<std::array<int64_t, 2>, size_t, Point64Hash>::iterator
+                hit = last_hole.find(ip);
+            if (hit != last_hole.end() && hit->second != h)
+                used_pts.insert(ip);
+            last_hole[ip] = h;
+        }
+    }
 
     std::vector<std::vector<std::pair<double, double>>> holes = holes_2d;
+    for (std::vector<std::pair<double, double>>& hole : holes) {
+        double mean_y = 0.0;
+        for (const std::pair<double, double>& p : hole)
+            mean_y += p.second;
+        if (!hole.empty())
+            mean_y /= static_cast<double>(hole.size());
 
-    for (std::vector<std::pair<double, double>>& hole : holes)
         for (std::pair<double, double>& p : hole) {
-            const int64_t iy = to_int64(p.second * scale);
-
-            if (border_ys.count(iy))
-                p.second = static_cast<double>(iy - 1) / scale;
+            const std::array<int64_t, 2> ip = to_point64(p, frame);
+            if (used_pts.count(ip) > 0 || used_ys.count(ip[1]) == 0)
+                continue;
+            int64_t step = -1;
+            if (mean_y > p.second)
+                step = 1;
+            int64_t row = ip[1] + step;
+            while (used_ys.count(row) > 0)
+                row += step;
+            p.second = frame.cy + static_cast<double>(row) / frame.scale;
         }
-
+        for (const std::pair<double, double>& p : hole) {
+            const std::array<int64_t, 2> ip = to_point64(p, frame);
+            used_ys.insert(ip[1]);
+            used_pts.insert(ip);
+        }
+    }
     return holes;
 }
 
 /// Integer ring, closing duplicate dropped.
-std::vector<std::array<int64_t, 2>> to_path64(const std::vector<std::pair<double, double>>& pts, double scale) {
+std::vector<std::array<int64_t, 2>> to_path64(
+    const std::vector<std::pair<double, double>>& pts,
+    const CdtFrame& frame
+) {
 
     std::vector<std::array<int64_t, 2>> path;
     path.reserve(pts.size());
 
     for (const std::pair<double, double>& p : pts)
-        path.push_back(to_point64(p, scale));
+        path.push_back(to_point64(p, frame));
 
     if (path.size() > 1 && path.front() == path.back())
         path.pop_back();
@@ -1239,38 +1332,101 @@ std::vector<std::array<int64_t, 2>> to_path64(const std::vector<std::pair<double
 std::unordered_map<std::array<int64_t, 2>, int, Point64Hash> index_map(
     const std::vector<std::pair<double, double>>& border_2d,
     const std::vector<std::vector<std::pair<double, double>>>& holes_2d,
-    double scale
+    const CdtFrame& frame
 ) {
 
     std::unordered_map<std::array<int64_t, 2>, int, Point64Hash> indices;
     int index = 0;
 
     for (const std::pair<double, double>& p : border_2d) {
-        indices.emplace(to_point64(p, scale), index);
+        indices.emplace(to_point64(p, frame), index);
         ++index;
     }
 
     for (const std::vector<std::pair<double, double>>& hole : holes_2d)
         for (const std::pair<double, double>& p : hole) {
-            indices.emplace(to_point64(p, scale), index);
+            indices.emplace(to_point64(p, frame), index);
             ++index;
         }
 
     return indices;
 }
 
+/// Exact even-odd test of triangle centroid `(cx3 / 3, cy3 / 3)` against integer ring `poly`.
+bool inside_path64_centroid3(
+    const std::array<std::array<int64_t, 2>, 3>& tri,
+    const std::vector<std::array<int64_t, 2>>& poly
+) {
+
+    const int64_t cx3 = tri[0][0] + tri[1][0] + tri[2][0];
+    const int64_t cy3 = tri[0][1] + tri[1][1] + tri[2][1];
+    bool inside = false;
+    const size_t n = poly.size();
+    size_t j = n - 1;
+
+    for (size_t i = 0; i < n; ++i) {
+        const int64_t yi3 = 3 * poly[i][1];
+        const int64_t yj3 = 3 * poly[j][1];
+
+        if ((yi3 > cy3) != (yj3 > cy3)) {
+            const int64_t dy = poly[j][1] - poly[i][1];
+            const int64_t dx = poly[j][0] - poly[i][0];
+            const Int128 lhs = Int128(cx3 - 3 * poly[i][0]) * dy;
+            const Int128 rhs = Int128(cy3 - yi3) * dx;
+
+            if (dy > 0) {
+                if (lhs < rhs)
+                    inside = !inside;
+            } else if (lhs > rhs) {
+                inside = !inside;
+            }
+        }
+
+        j = i;
+    }
+
+    return inside;
+}
+
+/// Integer bounding box `(lo_x, lo_y, hi_x, hi_y)` of a ring.
+std::array<int64_t, 4> path_box(const std::vector<std::array<int64_t, 2>>& poly) {
+
+    std::array<int64_t, 4> box = {INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN};
+
+    for (const std::array<int64_t, 2>& p : poly) {
+        box[0] = std::min(box[0], p[0]);
+        box[1] = std::min(box[1], p[1]);
+        box[2] = std::max(box[2], p[0]);
+        box[3] = std::max(box[3], p[1]);
+    }
+
+    return box;
+}
+
+/// True when the centroid of tri can lie inside box.
+bool centroid_in_box(
+    const std::array<std::array<int64_t, 2>, 3>& tri,
+    const std::array<int64_t, 4>& box
+) {
+
+    const int64_t cx3 = tri[0][0] + tri[1][0] + tri[2][0];
+    const int64_t cy3 = tri[0][1] + tri[1][1] + tri[2][1];
+
+    return cx3 >= 3 * box[0] && cx3 <= 3 * box[2] && cy3 >= 3 * box[1] && cy3 <= 3 * box[3];
+}
+
 /// A triangle lies in a hole when its centroid, unrounded, is outside the border or inside a hole.
-bool inside_hole(const std::array<std::array<int64_t, 2>, 3>& tri, const std::vector<std::vector<std::array<int64_t, 2>>>& paths) {
+bool inside_hole(
+    const std::array<std::array<int64_t, 2>, 3>& tri,
+    const std::vector<std::vector<std::array<int64_t, 2>>>& paths,
+    const std::vector<std::array<int64_t, 4>>& boxes
+) {
 
-    // corners alone do not decide: a triangle with every corner on a concave hole's ring can close a pocket of the face
-    const std::array<double, 2> c = {(static_cast<double>(tri[0][0]) + tri[1][0] + tri[2][0]) / 3,
-        (static_cast<double>(tri[0][1]) + tri[1][1] + tri[2][1]) / 3};
-
-    if (!inside_path64(c, paths[0]))
+    if (!centroid_in_box(tri, boxes[0]) || !inside_path64_centroid3(tri, paths[0]))
         return true;
 
     for (size_t h = 1; h < paths.size(); ++h)
-        if (inside_path64(c, paths[h]))
+        if (centroid_in_box(tri, boxes[h]) && inside_path64_centroid3(tri, paths[h]))
             return true;
 
     return false;
@@ -1282,11 +1438,16 @@ void remove_hole_triangles(
     const std::vector<std::vector<std::array<int64_t, 2>>>& paths
 ) {
 
+    std::vector<std::array<int64_t, 4>> boxes;
+
+    for (const std::vector<std::array<int64_t, 2>>& path : paths)
+        boxes.push_back(path_box(path));
+
     std::vector<std::array<std::array<int64_t, 2>, 3>> kept;
     kept.reserve(tris.size());
 
     for (const std::array<std::array<int64_t, 2>, 3>& tri : tris)
-        if (!inside_hole(tri, paths))
+        if (!inside_hole(tri, paths, boxes))
             kept.push_back(tri);
 
     tris = kept;
@@ -1480,6 +1641,613 @@ Mesh build_mesh(
     return mesh;
 }
 
+/// Computes the 2D cross product `(b - a) x (c - a)` in double precision.
+double cross2d_double(
+    const std::pair<double, double>& a,
+    const std::pair<double, double>& b,
+    const std::pair<double, double>& c
+) {
+    return (b.first - a.first) * (c.second - a.second)
+        - (b.second - a.second) * (c.first - a.first);
+}
+
+/// Computes centered signed area of 2D polygon `pts`.
+double signed_area_double(const std::vector<std::pair<double, double>>& pts) {
+    if (pts.size() < 3)
+        return 0.0;
+    const std::pair<double, double>& o = pts[0];
+    double sum = 0.0;
+    for (size_t i = 1; i + 1 < pts.size(); ++i)
+        sum += cross2d_double(o, pts[i], pts[i + 1]);
+    return 0.5 * sum;
+}
+
+/// Computes total unsigned triangle area of `tris` over `pts`.
+double triangles_area_double(
+    const std::vector<std::pair<double, double>>& pts,
+    const std::vector<std::array<int, 3>>& tris
+) {
+    double sum = 0.0;
+    for (const std::array<int, 3>& t : tris)
+        sum += 0.5 * std::abs(cross2d_double(pts[t[0]], pts[t[1]], pts[t[2]]));
+    return sum;
+}
+
+/// Returns true when non-adjacent segments of `pts` cross strictly in their interiors.
+bool border_has_self_crossing_double(
+    const std::vector<std::pair<double, double>>& pts,
+    const std::vector<int>& ring
+) {
+    const size_t n = ring.size();
+    for (size_t i = 0; i < n; ++i) {
+        const std::pair<double, double>& a0 = pts[ring[i]];
+        const std::pair<double, double>& a1 = pts[ring[(i + 1) % n]];
+        const double ax_lo = std::min(a0.first, a1.first);
+        const double ax_hi = std::max(a0.first, a1.first);
+        const double ay_lo = std::min(a0.second, a1.second);
+        const double ay_hi = std::max(a0.second, a1.second);
+        for (size_t j = i + 2; j < n; ++j) {
+            if (i == 0 && j + 1 == n)
+                continue;
+            const std::pair<double, double>& b0 = pts[ring[j]];
+            const std::pair<double, double>& b1 = pts[ring[(j + 1) % n]];
+            if (ax_hi < std::min(b0.first, b1.first) || std::max(b0.first, b1.first) < ax_lo
+                || ay_hi < std::min(b0.second, b1.second) || std::max(b0.second, b1.second) < ay_lo)
+                continue;
+            const double dax = a1.first - a0.first;
+            const double day = a1.second - a0.second;
+            const double dbx = b1.first - b0.first;
+            const double dby = b1.second - b0.second;
+            const double det = dax * (-dby) - day * (-dbx);
+            if (std::abs(det) <= 1e-30)
+                continue;
+            const double rx = b0.first - a0.first;
+            const double ry = b0.second - a0.second;
+            const double ta = (rx * (-dby) - ry * (-dbx)) / det;
+            const double tb = (dax * ry - day * rx) / det;
+            if (ta > 1e-8 && ta < 1.0 - 1e-8 && tb > 1e-8 && tb < 1.0 - 1e-8)
+                return true;
+        }
+    }
+    return false;
+}
+
+/// Returns true when `p` lies inside or on the boundary of counter-clockwise triangle `(a, b, c)`.
+bool point_in_ccw_tri_double(
+    const std::pair<double, double>& a,
+    const std::pair<double, double>& b,
+    const std::pair<double, double>& c,
+    const std::pair<double, double>& p
+) {
+    if (p.first < std::min({a.first, b.first, c.first})
+        || p.first > std::max({a.first, b.first, c.first})
+        || p.second < std::min({a.second, b.second, c.second})
+        || p.second > std::max({a.second, b.second, c.second}))
+        return false;
+    return cross2d_double(a, b, p) >= 0.0
+        && cross2d_double(b, c, p) >= 0.0
+        && cross2d_double(c, a, p) >= 0.0;
+}
+
+/// Evaluates ear quality of `ring[idx]` in `pts`, returning `-1.0` when invalid or blocked.
+double ear_quality_at(
+    const std::vector<std::pair<double, double>>& pts,
+    const std::vector<int>& ring,
+    size_t idx,
+    bool allow_flat
+) {
+    const size_t n = ring.size();
+    const int ia = ring[(idx + n - 1) % n];
+    const int ib = ring[idx];
+    const int ic = ring[(idx + 1) % n];
+    const std::pair<double, double>& a = pts[ia];
+    const std::pair<double, double>& b = pts[ib];
+    const std::pair<double, double>& c = pts[ic];
+    const double area2 = cross2d_double(a, b, c);
+    if (area2 < 0.0 || (!allow_flat && area2 <= 0.0))
+        return -1.0;
+    if (area2 == 0.0)
+        return 0.0;
+    for (size_t k = 0; k < n; ++k) {
+        const int ip = ring[k];
+        if (ip == ia || ip == ib || ip == ic)
+            continue;
+        if (pts[ip] == a || pts[ip] == b || pts[ip] == c)
+            continue;
+        if (point_in_ccw_tri_double(
+            a,
+            b,
+            c,
+            pts[ip]
+        ))
+            return -1.0;
+    }
+    const double l2 = (b.first - a.first) * (b.first - a.first)
+        + (b.second - a.second) * (b.second - a.second)
+        + (c.first - b.first) * (c.first - b.first)
+        + (c.second - b.second) * (c.second - b.second)
+        + (a.first - c.first) * (a.first - c.first)
+        + (a.second - c.second) * (a.second - c.second);
+    return area2 / std::max(l2, 1e-300);
+}
+
+/// Selects the highest-quality valid ear in `ring`, refreshing `cached_q` only when exhausted.
+size_t select_best_cached_ear(
+    const std::vector<std::pair<double, double>>& pts,
+    const std::vector<int>& ring,
+    std::vector<double>& cached_q
+) {
+    size_t best = ring.size();
+    double best_q = -1.0;
+    for (size_t i = 0; i < ring.size(); ++i) {
+        if (cached_q[i] > best_q) {
+            best_q = cached_q[i];
+            best = i;
+        }
+    }
+    if (best < ring.size() && best_q >= 0.0)
+        return best;
+    best = ring.size();
+    best_q = -1.0;
+    for (size_t i = 0; i < ring.size(); ++i) {
+        cached_q[i] = ear_quality_at(
+            pts,
+            ring,
+            i,
+            false
+        );
+        if (cached_q[i] > best_q) {
+            best_q = cached_q[i];
+            best = i;
+        }
+    }
+    if (best < ring.size() && best_q >= 0.0)
+        return best;
+    for (size_t i = 0; i < ring.size(); ++i) {
+        const double q = ear_quality_at(
+            pts,
+            ring,
+            i,
+            true
+        );
+        if (q >= 0.0)
+            return i;
+    }
+    return ring.size();
+}
+
+/// Triangulates simple 2D polygon `pts` directly in double precision via cached ear-clipping.
+std::vector<std::array<int, 3>> ear_clip_simple_border(
+    const std::vector<std::pair<double, double>>& pts
+) {
+    std::vector<int> ring;
+    ring.reserve(pts.size());
+    for (size_t i = 0; i < pts.size(); ++i) {
+        if (ring.empty() || pts[i] != pts[ring.back()])
+            ring.push_back(static_cast<int>(i));
+    }
+    while (ring.size() > 1 && pts[ring.back()] == pts[ring.front()])
+        ring.pop_back();
+    if (ring.size() < 3 || border_has_self_crossing_double(pts, ring))
+        return {};
+
+    double signed_sum = 0.0;
+    for (size_t i = 1; i + 1 < ring.size(); ++i)
+        signed_sum += cross2d_double(pts[ring[0]], pts[ring[i]], pts[ring[i + 1]]);
+    if (signed_sum < 0.0)
+        std::reverse(ring.begin(), ring.end());
+
+    std::vector<double> cached_q(ring.size(), -1.0);
+    for (size_t i = 0; i < ring.size(); ++i)
+        cached_q[i] = ear_quality_at(
+            pts,
+            ring,
+            i,
+            false
+        );
+
+    std::vector<std::array<int, 3>> out;
+    out.reserve(ring.size() - 2);
+    while (ring.size() > 3) {
+        const size_t best = select_best_cached_ear(pts, ring, cached_q);
+        if (best == ring.size())
+            return {};
+        const size_t n = ring.size();
+        out.push_back({ring[(best + n - 1) % n], ring[best], ring[(best + 1) % n]});
+        ring.erase(ring.begin() + static_cast<ptrdiff_t>(best));
+        cached_q.erase(cached_q.begin() + static_cast<ptrdiff_t>(best));
+        const size_t m = ring.size();
+        const size_t prev_i = (best + m - 1) % m;
+        const size_t next_i = best % m;
+        cached_q[prev_i] = ear_quality_at(
+            pts,
+            ring,
+            prev_i,
+            false
+        );
+        cached_q[next_i] = ear_quality_at(
+            pts,
+            ring,
+            next_i,
+            false
+        );
+    }
+    out.push_back({ring[0], ring[1], ring[2]});
+    return out;
+}
+
+/// Swept triangles of a border with holes as indices into the flat list, not yet checked.
+std::vector<std::array<int, 3>> swept_triangles(
+    const std::vector<std::pair<double, double>>& border_2d,
+    const std::vector<std::vector<std::pair<double, double>>>& holes_2d
+) {
+    const CdtFrame frame = cdt_frame(border_2d, holes_2d);
+    const std::vector<std::vector<std::pair<double, double>>> holes =
+        shift_hole_rows(border_2d, holes_2d, frame);
+    std::vector<std::vector<std::array<int64_t, 2>>> paths;
+    paths.push_back(to_path64(border_2d, frame));
+    for (const std::vector<std::pair<double, double>>& hole : holes)
+        paths.push_back(to_path64(hole, frame));
+
+    Delaunay delaunay;
+    std::vector<std::array<std::array<int64_t, 2>, 3>> tris = delaunay.execute(paths);
+    if (!holes.empty())
+        remove_hole_triangles(tris, paths);
+    return to_indices(tris, index_map(border_2d, holes, frame));
+}
+
+/// Squared distance from `p` to the segment `(a, b)`, its nearest parameter in `t`.
+double segment_distance_sqr(
+    const std::pair<double, double>& p,
+    const std::pair<double, double>& a,
+    const std::pair<double, double>& b,
+    double& t
+) {
+    const double dx = b.first - a.first;
+    const double dy = b.second - a.second;
+    const double len2 = dx * dx + dy * dy;
+    t = 0.0;
+    if (len2 > 0.0)
+        t = std::clamp(((p.first - a.first) * dx + (p.second - a.second) * dy) / len2, 0.0, 1.0);
+    const double ex = p.first - (a.first + t * dx);
+    const double ey = p.second - (a.second + t * dy);
+    return ex * ex + ey * ey;
+}
+
+/// True when the segments `(a, b)` and `(p, q)` cross strictly inside both, `t` along `(a, b)`.
+bool crossing_parameter(
+    const std::pair<double, double>& a,
+    const std::pair<double, double>& b,
+    const std::pair<double, double>& p,
+    const std::pair<double, double>& q,
+    double& t
+) {
+    const double da = cross2d_double(p, q, a);
+    const double db = cross2d_double(p, q, b);
+    const double dp = cross2d_double(a, b, p);
+    const double dq = cross2d_double(a, b, q);
+    if (da * db >= 0.0 || dp * dq >= 0.0)
+        return false;
+    t = da / (da - db);
+    return true;
+}
+
+/// Adds the crossing of the segments `one` and `other`, each a (ring, place): of their four ends
+/// the nearest to the crossing stands for it and is put into the segment it does not end.
+void add_crossing(
+    const std::vector<std::pair<double, double>>& pts,
+    const std::vector<std::vector<int>>& rings,
+    const std::pair<size_t, size_t>& one,
+    const std::pair<size_t, size_t>& other,
+    std::vector<std::tuple<size_t, size_t, double, int>>& touches
+) {
+    const std::vector<int>& ring_a = rings[one.first];
+    const std::vector<int>& ring_b = rings[other.first];
+    const int a0 = ring_a[one.second];
+    const int a1 = ring_a[(one.second + 1) % ring_a.size()];
+    const int b0 = ring_b[other.second];
+    const int b1 = ring_b[(other.second + 1) % ring_b.size()];
+    double t = 0.0;
+    double u = 0.0;
+    if (!crossing_parameter(pts[a0], pts[a1], pts[b0], pts[b1], t)
+        || !crossing_parameter(pts[b0], pts[b1], pts[a0], pts[a1], u))
+        return;
+    const double away_a = std::min(t, 1.0 - t)
+        * std::hypot(pts[a1].first - pts[a0].first, pts[a1].second - pts[a0].second);
+    const double away_b = std::min(u, 1.0 - u)
+        * std::hypot(pts[b1].first - pts[b0].first, pts[b1].second - pts[b0].second);
+    int nearest_a = a0;
+    if (t > 0.5)
+        nearest_a = a1;
+    int nearest_b = b0;
+    if (u > 0.5)
+        nearest_b = b1;
+    if (away_b <= away_a)
+        touches.emplace_back(one.first, one.second, t, nearest_b);
+    else
+        touches.emplace_back(other.first, other.second, u, nearest_a);
+}
+
+/// Adds where the vertex starting segment `v` and its two segments meet segment `k`.
+void add_touches(
+    const std::vector<std::pair<double, double>>& pts,
+    const std::vector<std::vector<int>>& rings,
+    const std::vector<std::pair<size_t, size_t>>& segs,
+    size_t v,
+    size_t k,
+    double eps,
+    std::vector<std::tuple<size_t, size_t, double, int>>& touches
+) {
+    const std::vector<int>& ring_v = rings[segs[v].first];
+    const std::vector<int>& ring_k = rings[segs[k].first];
+    const size_t place = segs[v].second;
+    const size_t before = (place + ring_v.size() - 1) % ring_v.size();
+    const size_t after_k = (segs[k].second + 1) % ring_k.size();
+    const std::pair<double, double>& p0 = pts[ring_k[segs[k].second]];
+    const std::pair<double, double>& p1 = pts[ring_k[after_k]];
+    const bool same = segs[v].first == segs[k].first;
+    double t = 0.0;
+    if (!(same && (segs[k].second == place || segs[k].second == before))
+        && segment_distance_sqr(pts[ring_v[place]], p0, p1, t) <= eps * eps)
+        touches.emplace_back(segs[k].first, segs[k].second, t, ring_v[place]);
+    for (const size_t s : {place, before}) {
+        const std::pair<size_t, size_t> seg_s(segs[v].first, s);
+        if (seg_s < segs[k])
+            add_crossing(pts, rings, seg_s, segs[k], touches);
+        else if (segs[k] < seg_s)
+            add_crossing(pts, rings, segs[k], seg_s, touches);
+    }
+}
+
+/// Where rings meet, as (ring, segment, parameter, vertex): a vertex within `eps` of a segment
+/// it does not end, and for two crossing segments the end of the later one on the earlier.
+std::vector<std::tuple<size_t, size_t, double, int>> ring_touches(
+    const std::vector<std::pair<double, double>>& pts,
+    const std::vector<std::vector<int>>& rings,
+    double eps
+) {
+    std::vector<std::pair<size_t, size_t>> segs;
+    std::vector<std::pair<double, size_t>> by_x;
+    std::vector<std::pair<double, size_t>> starts;
+    for (size_t r = 0; r < rings.size(); ++r) {
+        for (size_t k = 0; k < rings[r].size(); ++k) {
+            const double x0 = pts[rings[r][k]].first;
+            const double x1 = pts[rings[r][(k + 1) % rings[r].size()]].first;
+            by_x.emplace_back(x0, segs.size());
+            starts.emplace_back(std::min(x0, x1), segs.size());
+            segs.emplace_back(r, k);
+        }
+    }
+    std::sort(by_x.begin(), by_x.end());
+    std::sort(starts.begin(), starts.end());
+
+    std::vector<std::tuple<size_t, size_t, double, int>> touches;
+    std::vector<size_t> active;
+    size_t next = 0;
+    for (const std::pair<double, size_t>& vertex : by_x) {
+        for (; next < starts.size() && starts[next].first <= vertex.first + eps; ++next)
+            active.push_back(starts[next].second);
+        for (size_t a = 0; a < active.size();) {
+            const std::vector<int>& ring = rings[segs[active[a]].first];
+            const size_t k = segs[active[a]].second;
+            if (std::max(pts[ring[k]].first, pts[ring[(k + 1) % ring.size()]].first)
+                < vertex.first - eps) {
+                active[a] = active.back();
+                active.pop_back();
+                continue;
+            }
+            add_touches(pts, rings, segs, vertex.second, active[a], eps, touches);
+            ++a;
+        }
+    }
+    std::sort(touches.begin(), touches.end());
+    touches.erase(std::unique(touches.begin(), touches.end()), touches.end());
+    return touches;
+}
+
+/// Closed walks over the rings with every touching vertex put into the segment it touches; a
+/// walk changes ring wherever its vertex is met again, so rings that meet are joined and a ring
+/// that meets itself is parted.
+std::vector<std::vector<int>> switched_walks(
+    const std::vector<std::vector<int>>& rings,
+    const std::map<std::pair<size_t, size_t>, std::vector<int>>& met
+) {
+    std::vector<int> vertex;
+    std::vector<size_t> next;
+    for (size_t r = 0; r < rings.size(); ++r) {
+        const size_t first = vertex.size();
+        for (size_t k = 0; k < rings[r].size(); ++k) {
+            vertex.push_back(rings[r][k]);
+            const std::map<std::pair<size_t, size_t>, std::vector<int>>::const_iterator hit =
+                met.find({r, k});
+            if (hit != met.end())
+                vertex.insert(vertex.end(), hit->second.begin(), hit->second.end());
+        }
+        for (size_t i = first; i < vertex.size(); ++i)
+            next.push_back(i + 1);
+        next.back() = first;
+    }
+    std::map<int, std::vector<size_t>> places;
+    for (size_t i = 0; i < vertex.size(); ++i)
+        places[vertex[i]].push_back(i);
+    std::vector<size_t> follow(vertex.size());
+    for (const std::pair<const int, std::vector<size_t>>& place : places) {
+        for (size_t j = 0; j < place.second.size(); ++j)
+            follow[place.second[j]] = next[place.second[(j + 1) % place.second.size()]];
+    }
+
+    std::vector<std::vector<int>> walks;
+    std::vector<bool> visited(vertex.size(), false);
+    for (size_t i = 0; i < vertex.size(); ++i) {
+        if (visited[i])
+            continue;
+        walks.emplace_back();
+        for (size_t o = i; !visited[o]; o = follow[o]) {
+            visited[o] = true;
+            walks.back().push_back(vertex[o]);
+        }
+    }
+    return walks;
+}
+
+/// Simple rings a walk falls into, cut wherever it comes back to a vertex.
+std::vector<std::vector<int>> rings_cut_at_repeats(const std::vector<int>& walk) {
+    std::vector<std::vector<int>> rings;
+    std::vector<int> stack;
+    std::unordered_map<int, size_t> seat;
+    for (const int v : walk) {
+        const std::unordered_map<int, size_t>::iterator hit = seat.find(v);
+        if (hit == seat.end()) {
+            seat[v] = stack.size();
+            stack.push_back(v);
+            continue;
+        }
+        const size_t from = hit->second;
+        if (stack.size() - from >= 3)
+            rings.emplace_back(stack.begin() + static_cast<ptrdiff_t>(from), stack.end());
+        for (size_t i = from + 1; i < stack.size(); ++i)
+            seat.erase(stack[i]);
+        stack.resize(from + 1);
+    }
+    if (stack.size() >= 3)
+        rings.push_back(stack);
+    return rings;
+}
+
+/// True when `p` lies inside the ring `ring` of `pts`, by the crossings of a ray.
+bool inside_ring(
+    const std::vector<std::pair<double, double>>& pts,
+    const std::vector<int>& ring,
+    const std::pair<double, double>& p
+) {
+    bool inside = false;
+    for (size_t i = 0; i < ring.size(); ++i) {
+        const std::pair<double, double>& a = pts[ring[i]];
+        const std::pair<double, double>& b = pts[ring[(i + 1) % ring.size()]];
+        if ((a.second > p.second) != (b.second > p.second)
+            && p.first < a.first
+                + (p.second - a.second) * (b.first - a.first) / (b.second - a.second))
+            inside = !inside;
+    }
+    return inside;
+}
+
+/// Signed area of the ring `ring` of `pts`.
+double ring_area_double(
+    const std::vector<std::pair<double, double>>& pts,
+    const std::vector<int>& ring
+) {
+    std::vector<std::pair<double, double>> ring_pts;
+    for (const int v : ring)
+        ring_pts.push_back(pts[v]);
+    return signed_area_double(ring_pts);
+}
+
+/// Adds the triangles of `lobe` less the `empty` lobes inside it, wound like `turn`; skipped
+/// when its points and holes count `limit` or more: a retry no smaller than what failed.
+void add_lobe_triangles(
+    const std::vector<std::pair<double, double>>& pts,
+    const std::vector<int>& lobe,
+    const std::vector<std::vector<int>>& empty,
+    double turn,
+    size_t limit,
+    std::vector<std::array<int, 3>>& out
+) {
+    std::vector<int> flat = lobe;
+    std::vector<std::pair<double, double>> lobe_pts;
+    for (const int v : lobe)
+        lobe_pts.push_back(pts[v]);
+    const std::unordered_set<int> own(lobe.begin(), lobe.end());
+    std::vector<std::vector<std::pair<double, double>>> holes;
+    for (const std::vector<int>& hole : empty) {
+        size_t apart = 0;
+        while (apart < hole.size() && own.count(hole[apart]) > 0)
+            ++apart;
+        if (apart == hole.size() || !inside_ring(pts, lobe, pts[hole[apart]]))
+            continue;
+        holes.emplace_back();
+        for (const int v : hole)
+            holes.back().push_back(pts[v]);
+        flat.insert(flat.end(), hole.begin(), hole.end());
+    }
+    if (flat.size() + holes.size() >= limit)
+        return;
+    for (const std::array<int, 3>& t : cdt_triangulate(lobe_pts, holes)) {
+        out.push_back({flat[t[0]], flat[t[1]], flat[t[2]]});
+        if (cross2d_double(pts[flat[t[0]]], pts[flat[t[1]]], pts[flat[t[2]]]) * turn < 0.0)
+            std::swap(out.back()[1], out.back()[2]);
+    }
+}
+
+/// Rings of the flat list `pts` as indices, repeated neighbours dropped.
+std::vector<std::vector<int>> index_rings(
+    const std::vector<std::pair<double, double>>& pts,
+    const std::vector<size_t>& sizes
+) {
+    std::vector<std::vector<int>> rings;
+    size_t first = 0;
+    for (const size_t size : sizes) {
+        std::vector<int> ring;
+        for (size_t i = first; i < first + size; ++i) {
+            if (ring.empty() || pts[i] != pts[ring.back()])
+                ring.push_back(static_cast<int>(i));
+        }
+        while (ring.size() > 1 && pts[ring.back()] == pts[ring.front()])
+            ring.pop_back();
+        first += size;
+        if (ring.size() >= 3 || rings.empty())
+            rings.push_back(ring);
+    }
+    return rings;
+}
+
+/// Triangles of rings that cross or touch closer than the integer grid tells apart: rounding
+/// moves a point by up to 0.71 cells, so the rings are joined and parted where they come within
+/// 2 cells of each other or of themselves; a lobe wound like the border is triangulated alone,
+/// one wound the other way is a hole of the lobe around it.
+std::vector<std::array<int, 3>> pinched_triangles(
+    const std::vector<std::pair<double, double>>& border_2d,
+    const std::vector<std::vector<std::pair<double, double>>>& holes_2d
+) {
+    std::vector<std::pair<double, double>> pts = border_2d;
+    std::vector<size_t> sizes = {border_2d.size()};
+    for (const std::vector<std::pair<double, double>>& hole : holes_2d) {
+        pts.insert(pts.end(), hole.begin(), hole.end());
+        sizes.push_back(hole.size());
+    }
+    const std::vector<std::vector<int>> rings = index_rings(pts, sizes);
+    const double eps = 2.0 / cdt_frame(border_2d, holes_2d).scale;
+    std::map<std::pair<size_t, size_t>, std::vector<int>> met;
+    for (const std::tuple<size_t, size_t, double, int>& touch : ring_touches(pts, rings, eps))
+        met[{std::get<0>(touch), std::get<1>(touch)}].push_back(std::get<3>(touch));
+    if (met.empty())
+        return {};
+
+    const double turn = signed_area_double(border_2d);
+    std::vector<std::vector<int>> filled;
+    std::vector<std::vector<int>> empty;
+    for (const std::vector<int>& walk : switched_walks(rings, met)) {
+        for (const std::vector<int>& lobe : rings_cut_at_repeats(walk)) {
+            const double area = ring_area_double(pts, lobe) * turn;
+            if (area > 0.0)
+                filled.push_back(lobe);
+            else if (area < 0.0)
+                empty.push_back(lobe);
+        }
+    }
+    std::vector<std::array<int, 3>> out;
+    for (const std::vector<int>& lobe : filled)
+        add_lobe_triangles(
+            pts,
+            lobe,
+            empty,
+            turn,
+            pts.size() + holes_2d.size(),
+            out
+        );
+    return out;
+}
+
 } // namespace
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1489,23 +2257,25 @@ std::vector<std::array<int, 3>> cdt_triangulate(
     const std::vector<std::pair<double, double>>& border_2d,
     const std::vector<std::vector<std::pair<double, double>>>& holes_2d
 ) {
-
-    const double scale = cdt_scale(border_2d, holes_2d);
-    const std::vector<std::vector<std::pair<double, double>>> holes = shift_hole_rows(border_2d, holes_2d, scale);
-    std::vector<std::vector<std::array<int64_t, 2>>> paths;
-
-    paths.push_back(to_path64(border_2d, scale));
-
-    for (const std::vector<std::pair<double, double>>& hole : holes)
-        paths.push_back(to_path64(hole, scale));
-
-    Delaunay delaunay;
-    std::vector<std::array<std::array<int64_t, 2>, 3>> tris = delaunay.execute(paths);
-
-    if (!holes.empty())
-        remove_hole_triangles(tris, paths);
-
-    return to_indices(tris, index_map(border_2d, holes, scale));
+    const std::vector<std::array<int, 3>> out = swept_triangles(border_2d, holes_2d);
+    std::vector<std::pair<double, double>> all = border_2d;
+    double poly_area = std::abs(signed_area_double(border_2d));
+    for (const std::vector<std::pair<double, double>>& hole : holes_2d) {
+        all.insert(all.end(), hole.begin(), hole.end());
+        poly_area -= std::abs(signed_area_double(hole));
+    }
+    const double mesh_area = triangles_area_double(all, out);
+    if (poly_area <= 0.0 || std::abs(mesh_area - poly_area) <= 1e-2 * poly_area)
+        return out;
+    if (holes_2d.empty()) {
+        const std::vector<std::array<int, 3>> ear = ear_clip_simple_border(border_2d);
+        if (std::abs(triangles_area_double(border_2d, ear) - poly_area) <= 2e-2 * poly_area)
+            return ear;
+    }
+    const std::vector<std::array<int, 3>> lobes = pinched_triangles(border_2d, holes_2d);
+    if (std::abs(triangles_area_double(all, lobes) - poly_area) <= 1e-2 * poly_area)
+        return lobes;
+    return {};
 }
 
 std::vector<std::array<int, 3>> RemeshCDT::triangulate(const std::vector<Polyline>& polylines) {

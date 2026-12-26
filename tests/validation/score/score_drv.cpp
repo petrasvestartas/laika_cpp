@@ -2,6 +2,7 @@
 //   score_drv bool <specA> <specB> <op> <tol> [dump.json]
 //     OPS <volA> <validA> <volB> <validB>                       only with SCORE_OPS=1, before the boolean
 //     BOOL <op> <status> <bool_s> <faces> <edges> <vertices> <valid> <solid> <volume> [message]
+//       volume: exact; where that throws, the sum of its solids' exact ones marked "(solids)", else brep_check's over the pcurves marked "(sampled)", else the mesh's marked "(mesh)"
 //     CLOSURE <error>                                           after an ok BOOL, built with -DSCORE_CLOSURE (link.sh, where
 //       brep_measure has volume_closure): how far the result's volume can move as its faces do not close; OPS then ends
 //       with the operands' closure errors
@@ -19,7 +20,8 @@
 // Picture dumps mesh the faces coarsely (edges and vertices only where meshing throws, or with SCORE_NOMESH=1); "ftri" is
 // the number of triangles per face, "farea" their area, "fcen" their centroid and "fedge" the drawn edges of each face, for pics.py to mark the
 // faces without a mesh or with a wrong one.
-// A spec is step=<path> (the shell of largest volume) or step=<path>#<i>, box=sx,sy,sz (centred), cyl=r,h, cone=r,h
+// A spec is step=<path> (the shell of largest volume; refused where copies share that volume, as the reference was made on
+// one of them) or step=<path>#<i>, box=sx,sy,sz (centred), cyl=r,h, cone=r,h
 // or sph=r, then |-separated moves in order: t=x,y,z, r=ax,ay,az,deg,cx,cy,cz or m=<3x4 row-major>. op: intersection
 // union a-b b-a xor.
 #include "brep.h"
@@ -75,30 +77,51 @@ static std::string clean(std::string m) {
 static BRep largest(const std::vector<BRep>& breps) {
     if (breps.empty()) throw std::runtime_error("STEP file holds no BRep");
     if (breps.size() == 1) return breps[0];
+    bool has_solid = false;
+    for (const BRep& x : breps) if (!x.m_solids.empty()) { has_solid = true; break; }
     size_t best = 0;
     double best_volume = -1.0;
+    std::vector<double> volumes(breps.size(), -1.0);
     for (size_t i = 0; i < breps.size(); ++i) {
+        if (has_solid && breps[i].m_solids.empty()) continue;
         double v = std::nan("");
-        try { v = std::abs(breps[i].volume()); } catch (...) {}
+        try { v = std::abs(breps[i].volume_exact(1e-5)); } catch (...) {}
+#if __has_include("brep_check.h")
+        if (!std::isfinite(v)) v = std::abs(brep_check::solid_volume(breps[i]));
+#endif
         if (!std::isfinite(v)) {
             double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
             for (const BRepVertex& p : breps[i].m_vertices)
                 for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], p.point[k]); hi[k] = std::max(hi[k], p.point[k]); }
             v = breps[i].m_vertices.empty() ? 0.0 : (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
         }
+        volumes[i] = v;
         if (v > best_volume) { best_volume = v; best = i; }
     }
+    // equal copies: the last bits of their volumes would decide, and OCCT's (integrated to 1e-7) decide otherwise
+    std::string copies;
+    for (size_t i = 0; i < breps.size(); ++i)
+        if (best_volume > 0.0 && std::abs(volumes[i] - best_volume) <= 1e-7 * best_volume) copies += " " + std::to_string(i);
+    if (copies.size() > 1 + std::to_string(best).size())
+        throw std::runtime_error("STEP file holds equal copies of its largest shell (" + copies.substr(1) + "): name one, step=<path>#<i>");
     return breps[best];
 }
 
 static BRep build(const std::string& spec) {
+    static std::string cached_path;
+    static std::vector<BRep> cached_breps;
     const std::vector<std::string> parts = split(spec, '|');
     const size_t eq = parts[0].find('=');
     const std::string kind = parts[0].substr(0, eq), arg = parts[0].substr(eq + 1);
     BRep b;
     if (kind == "step") {
         const size_t hash = arg.rfind('#');
-        const std::vector<BRep> breps = file_step::read_file_step_breps(arg.substr(0, hash));
+        const std::string path = arg.substr(0, hash);
+        if (path != cached_path) {
+            cached_breps = file_step::read_file_step_breps(path);
+            cached_path = path;
+        }
+        const std::vector<BRep>& breps = cached_breps;
         if (hash == std::string::npos) b = largest(breps);
         else {
             const size_t index = std::stoul(arg.substr(hash + 1));
@@ -144,7 +167,22 @@ static std::string volume_text(const BRep& r, double& closure) {
 #else
     try { o << r.volume_exact(); } catch (const std::exception&) {
 #endif
-        double v = std::nan("");
+        double v = r.m_solids.empty() ? std::nan("") : 0.0;
+        try {
+            for (int i = 0; i < static_cast<int>(r.m_solids.size()); ++i)
+                v += brep_measure::solid_volume(r, i, 1e-7);
+        } catch (...) { v = std::nan(""); }
+        if (std::isfinite(v)) {
+            o << v << "(solids)";
+            return o.str();
+        }
+#if __has_include("brep_check.h")
+        try { v = brep_check::solid_volume(r); } catch (...) {}
+        if (std::isfinite(v)) {
+            o << v << "(sampled)";
+            return o.str();
+        }
+#endif
         try { v = r.volume(); } catch (...) {}
         o << v << "(mesh)";
     }
@@ -152,7 +190,7 @@ static std::string volume_text(const BRep& r, double& closure) {
 }
 
 static int valid_solid(const BRep& r) {
-    try { return r.is_valid() && r.is_solid(); } catch (...) { return 0; }
+    try { return r.is_solid(); } catch (...) { return 0; }
 }
 
 // position of every edge among the drawn ones (not degenerated, with a 3D curve), -1 for the rest
@@ -190,6 +228,7 @@ static FaceMeasure face_measure(const BRep& r, int fi, int level) {
         const std::vector<BRepRef> uses = r.wire_edges(wire);
         std::vector<std::array<double, 4>> ends;
         for (const BRepRef& er : uses) {
+            if (er.orientation == BRepOrientation::Internal || er.orientation == BRepOrientation::External) continue;
             const BRepCurveOnSurface* use = nullptr;
             for (const BRepCurveOnSurface& pc : r.m_edges[er.index].pcurves)
                 if (pc.surface_index == face.surface_index) { use = &pc; break; }
@@ -362,7 +401,7 @@ static void geo(const BRep& r, const std::string& path) {
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<Mesh> meshes;
     std::string whole;
-    try { meshes = r.face_meshes(); } catch (const std::exception& x) { whole = x.what(); }
+    try { meshes = r.face_meshes(); } catch (const FaceMeshError& x) { whole = x.what(); meshes = x.meshes; } catch (const std::exception& x) { whole = x.what(); }
     const double seconds = since(t0);
     BRep nurbs;
     try { nurbs = r.is_nurbs() ? r : r.as_nurbs(); } catch (const std::exception&) {}
@@ -445,33 +484,131 @@ static std::string dump(const BRep& r) {
     return o.str();
 }
 
-static BRep apply(const BRep& a, const BRep& b, const std::string& op, double tol, std::string& notes) {
+#if __has_include("brep_check.h")
+static std::pair<bool, bool> valid_and_solid(const BRep& r, const brep_check::Report& chk) {
+    using S = brep_check::Status;
+    const auto solid_ok = [](const brep_check::Issue& i) {
+        return i.status == S::SolidInsideOut || i.status == S::LoopOrientation || i.status == S::SameParameter
+            || i.status == S::EdgeOffPCurve || i.status == S::VertexOffEdge || i.status == S::EdgeWithoutPCurve;
+    };
+    const bool valid = !r.m_faces.empty() && std::all_of(chk.issues.begin(), chk.issues.end(), [&](const brep_check::Issue& i) {
+        return solid_ok(i) || i.status == S::EdgeUses || i.status == S::ShellOpen || i.status == S::ShellNotOrientable;
+    });
+    const bool solid = !r.m_solids.empty() && !r.m_faces.empty() && std::all_of(chk.issues.begin(), chk.issues.end(), solid_ok);
+    return {valid, solid};
+}
+#endif
+
+static BRep apply(const BRep& a, const BRep& b, const std::string& op, double tol, std::string& notes, double& seconds, bool& valid, bool& solid) {
     using O = SCORE_OP;
     const O o = op == "intersection" ? O::Intersection : op == "union" ? O::Union : op == "xor" ? O::Xor : O::Difference;
     const BRep& first = op == "b-a" ? b : a;
     const BRep& second = op == "b-a" ? a : b;
+    const auto t0 = std::chrono::steady_clock::now();
 #ifdef SCORE_BOP
     bop::Report report;
-    const BRep r = bop::apply(first, second, o, tol, &report);
+    BRep r;
+    try {
+        r = bop::apply(first, second, o, tol, &report);
+    } catch (...) {
+        seconds = since(t0);
+        throw;
+    }
+    seconds = since(t0);
     std::vector<std::string> seen;
     for (const std::string& note : report.log)
         if (std::find(seen.begin(), seen.end(), note) == seen.end()) { seen.push_back(note); notes += (notes.empty() ? "" : "; ") + note; }
+    // the further attempts an accepted result came from close the free text: "attempts: cuts mended"
+    if constexpr (requires { report.attempts; })
+        for (std::size_t i = 0; i < report.attempts.size(); ++i) notes += (i ? ", " : (notes.empty() ? "attempts: " : "; attempts: ")) + report.attempts[i];
 #if __has_include("brep_check.h")
     // the check of what bop returned leads the message; SCORE_STEP=<file> also writes it, failed or not
-    notes = "check: " + brep_check::check(r).summary() + (notes.empty() ? "" : "; " + notes);
+    const brep_check::Report chk = brep_check::check(r);
+    std::tie(valid, solid) = valid_and_solid(r, chk);
+    notes = "check: " + chk.summary() + (notes.empty() ? "" : "; " + notes);
     if (const char* path = std::getenv("SCORE_STEP")) file_step::write_file_step_brep(r, path);
+#else
+    try { valid = r.is_valid(); } catch (...) {}
+    try { solid = r.is_solid(); } catch (...) {}
 #endif
     // a result bop itself declares untrustworthy is no result: FAIL with its reason (builds before Report::failure have none)
     if constexpr (requires { report.failure; })
         if (!report.failure.empty()) throw std::runtime_error("bop: " + report.failure + (notes.empty() ? "" : "; " + notes));
     return r;
 #else
-    return brep_boolean::apply(first, second, o, tol);
+    BRep r;
+    try {
+        r = brep_boolean::apply(first, second, o, tol);
+    } catch (...) {
+        seconds = since(t0);
+        throw;
+    }
+    seconds = since(t0);
+#if __has_include("brep_check.h")
+    try { std::tie(valid, solid) = valid_and_solid(r, brep_check::check(r)); } catch (...) {}
+#else
+    try { valid = r.is_valid(); } catch (...) {}
+    try { solid = r.is_solid(); } catch (...) {}
 #endif
+    return r;
+#endif
+}
+
+static void run_bool(const std::string& sa, const std::string& sb, const std::string& op, double tol, bool do_ops, const std::string& geo_path, const std::string& dump_path) {
+    BRep a, b;
+    try {
+        a = build(sa);
+        b = build(sb);
+    } catch (const std::exception& e) {
+        std::cout << "BOOL " << op << " LOADFAIL 0 0 0 0 0 0 nan " << clean(e.what()) << "\n" << std::flush;
+        return;
+    }
+    double closure = 0.0, closure_b = 0.0;
+    if (do_ops) {
+        const std::string va = volume_text(a, closure), vb = volume_text(b, closure_b);
+        std::cout << "OPS " << va << " " << valid_solid(a) << " " << vb << " " << valid_solid(b);
+#ifdef SCORE_CLOSURE
+        std::cout << " " << closure << " " << closure_b;
+#endif
+        std::cout << "\n" << std::flush;
+    }
+    BRep r;
+    std::string notes;
+    double seconds = 0.0;
+    bool valid = false, solid = false;
+    try {
+        r = apply(a, b, op, tol, notes, seconds, valid, solid);
+    } catch (const std::exception& e) {
+        std::cout << "BOOL " << op << " FAIL " << seconds << " 0 0 0 0 0 nan " << clean(e.what()) << "\n" << std::flush;
+        return;
+    }
+    std::cout << "BOOL " << op << " ok " << seconds << " " << r.face_count() << " " << r.edge_count() << " " << r.vertex_count() << " "
+              << valid << " " << solid << " " << std::flush << volume_text(r, closure) << " " << clean(notes) << "\n" << std::flush;
+#ifdef SCORE_CLOSURE
+    std::cout << "CLOSURE " << closure << "\n" << std::flush;
+#endif
+    if (!dump_path.empty()) {
+        std::ofstream out(dump_path);
+        out << dump(r);
+    }
+    if (!geo_path.empty()) {
+        try { geo(r, geo_path); } catch (const std::exception& e) { std::cout << "GEO FAIL " << clean(e.what()) << "\n" << std::flush; }
+    }
 }
 
 int main(int argc, char** argv) {
     std::cout.precision(15);
+    if (argc == 2 && std::string(argv[1]) == "batch") {
+        std::string line;
+        while (std::getline(std::cin, line)) {
+            if (line.empty()) continue;
+            const std::vector<std::string> f = split(line, '\t');
+            if (f.size() < 5) continue;
+            run_bool(f[0], f[1], f[2], std::stod(f[3]), f[4] == "1", f.size() > 5 ? f[5] : "", "");
+            std::cout << "BATCH_DONE\n" << std::flush;
+        }
+        return 0;
+    }
     if (argc < 5) { std::cerr << "usage: see header\n"; return 2; }
     const std::string mode = argv[1];
     if (mode == "operands") {
@@ -483,49 +620,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (mode != "bool" || argc < 6) return 2;
-    const std::string op = argv[4];
-    const double tol = std::stod(argv[5]);
-    BRep a, b;
-    try {
-        a = build(argv[2]);
-        b = build(argv[3]);
-    } catch (const std::exception& e) {
-        std::cout << "BOOL " << op << " LOADFAIL 0 0 0 0 0 0 nan " << clean(e.what()) << "\n";
-        return 0;
-    }
-    double closure = 0.0, closure_b = 0.0;
-    if (std::getenv("SCORE_OPS")) {
-        const std::string va = volume_text(a, closure), vb = volume_text(b, closure_b);
-        std::cout << "OPS " << va << " " << valid_solid(a) << " " << vb << " " << valid_solid(b);
-#ifdef SCORE_CLOSURE
-        std::cout << " " << closure << " " << closure_b;
-#endif
-        std::cout << "\n" << std::flush;
-    }
-    BRep r;
-    std::string notes;
-    const auto t0 = std::chrono::steady_clock::now();
-    try {
-        r = apply(a, b, op, tol, notes);
-    } catch (const std::exception& e) {
-        std::cout << "BOOL " << op << " FAIL " << since(t0) << " 0 0 0 0 0 nan " << clean(e.what()) << "\n";
-        return 0;
-    }
-    const double seconds = since(t0);
-    bool valid = false, solid = false;
-    try { valid = r.is_valid(); } catch (...) {}
-    try { solid = r.is_solid(); } catch (...) {}
-    std::cout << "BOOL " << op << " ok " << seconds << " " << r.face_count() << " " << r.edge_count() << " " << r.vertex_count() << " "
-              << valid << " " << solid << " " << std::flush << volume_text(r, closure) << " " << clean(notes) << "\n" << std::flush;
-#ifdef SCORE_CLOSURE
-    std::cout << "CLOSURE " << closure << "\n" << std::flush;
-#endif
-    if (argc > 6) {
-        std::ofstream out(argv[6]);
-        out << dump(r);
-    }
-    if (const char* path = std::getenv("SCORE_GEO")) {
-        try { geo(r, path); } catch (const std::exception& e) { std::cout << "GEO FAIL " << clean(e.what()) << "\n"; }
-    }
+    const char* gp = std::getenv("SCORE_GEO");
+    run_bool(argv[2], argv[3], argv[4], std::stod(argv[5]), std::getenv("SCORE_OPS") != nullptr, gp ? gp : "", argc > 6 ? argv[6] : "");
     return 0;
 }

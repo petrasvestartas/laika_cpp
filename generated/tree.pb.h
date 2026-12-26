@@ -215,10 +215,31 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Tree final : public ::google::proto
 
   // accessors -------------------------------------------------------
   enum : int {
+    kNodesFieldNumber = 4,
     kGuidFieldNumber = 1,
     kNameFieldNumber = 2,
     kRootFieldNumber = 3,
   };
+  // repeated .laika_proto.TreeNode nodes = 4;
+  [[nodiscard]] int nodes_size() const;
+  private:
+  int _internal_nodes_size() const;
+
+  public:
+  void clear_nodes() ;
+  [[nodiscard]] const ::laika_proto::TreeNode& nodes(int index) const;
+  [[nodiscard]] ::laika_proto::TreeNode* PROTOBUF_NONNULL mutable_nodes(int index);
+  ::laika_proto::TreeNode* PROTOBUF_NONNULL add_nodes();
+  [[nodiscard]] const ::google::protobuf::RepeatedPtrField<::laika_proto::TreeNode>&
+  nodes() const;
+  [[nodiscard]] ::google::protobuf::RepeatedPtrField<::laika_proto::TreeNode>* PROTOBUF_NONNULL
+  mutable_nodes();
+
+  private:
+  const ::google::protobuf::RepeatedPtrField<::laika_proto::TreeNode>& _internal_nodes() const;
+  ::google::protobuf::RepeatedPtrField<::laika_proto::TreeNode>* PROTOBUF_NONNULL _internal_mutable_nodes();
+
+  public:
   // string guid = 1;
   void clear_guid() ;
   [[nodiscard]] const ::std::string& guid() const;
@@ -268,8 +289,8 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Tree final : public ::google::proto
  private:
   class _Internal;
   using ParseTableT_ =
-      ::google::protobuf::internal::TcParseTable<2, 3,
-                          1, 33,
+      ::google::protobuf::internal::TcParseTable<2, 4,
+                          2, 33,
                           2>;
   static constexpr ParseTableT_ InternalGenerateParseTable_(
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
@@ -297,6 +318,7 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Tree final : public ::google::proto
         const Tree& from_msg);
     ::google::protobuf::internal::HasBits<1> _has_bits_;
     ::google::protobuf::internal::CachedSize _cached_size_;
+    ::google::protobuf::RepeatedPtrField< ::laika_proto::TreeNode > nodes_;
     ::google::protobuf::internal::ArenaStringPtr guid_;
     ::google::protobuf::internal::ArenaStringPtr name_;
     ::laika_proto::TreeNode* PROTOBUF_NULLABLE root_;
@@ -326,7 +348,7 @@ class  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Tree final : public ::google::proto
 inline void Tree::clear_guid() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.guid_.ClearToEmpty();
-  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
 }
 inline const ::std::string& Tree::guid() const
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
@@ -336,13 +358,13 @@ inline const ::std::string& Tree::guid() const
 template <typename Arg_, typename... Args_>
 PROTOBUF_ALWAYS_INLINE void Tree::set_guid(Arg_&& arg, Args_... args) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
-  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
   _impl_.guid_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
   // @@protoc_insertion_point(field_set:laika_proto.Tree.guid)
 }
 inline ::std::string* PROTOBUF_NONNULL Tree::mutable_guid()
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
-  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
   ::std::string* _s = _internal_mutable_guid();
   // @@protoc_insertion_point(field_mutable:laika_proto.Tree.guid)
   return _s;
@@ -362,10 +384,10 @@ inline ::std::string* PROTOBUF_NONNULL Tree::_internal_mutable_guid() {
 inline ::std::string* PROTOBUF_NULLABLE Tree::release_guid() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   // @@protoc_insertion_point(field_release:laika_proto.Tree.guid)
-  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000001U)) {
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000002U)) {
     return nullptr;
   }
-  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
   auto* released = _impl_.guid_.Release();
   if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
     _impl_.guid_.Set("", GetArena());
@@ -375,9 +397,9 @@ inline ::std::string* PROTOBUF_NULLABLE Tree::release_guid() {
 inline void Tree::set_allocated_guid(::std::string* PROTOBUF_NULLABLE value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   if (value != nullptr) {
-    SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+    SetHasBit(_impl_._has_bits_[0], 0x00000002U);
   } else {
-    ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+    ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
   }
   _impl_.guid_.SetAllocated(value, GetArena());
   if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.guid_.IsDefault()) {
@@ -390,7 +412,7 @@ inline void Tree::set_allocated_guid(::std::string* PROTOBUF_NULLABLE value) {
 inline void Tree::clear_name() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.name_.ClearToEmpty();
-  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
 }
 inline const ::std::string& Tree::name() const
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
@@ -400,13 +422,13 @@ inline const ::std::string& Tree::name() const
 template <typename Arg_, typename... Args_>
 PROTOBUF_ALWAYS_INLINE void Tree::set_name(Arg_&& arg, Args_... args) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
-  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
   _impl_.name_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
   // @@protoc_insertion_point(field_set:laika_proto.Tree.name)
 }
 inline ::std::string* PROTOBUF_NONNULL Tree::mutable_name()
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
-  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
   ::std::string* _s = _internal_mutable_name();
   // @@protoc_insertion_point(field_mutable:laika_proto.Tree.name)
   return _s;
@@ -426,10 +448,10 @@ inline ::std::string* PROTOBUF_NONNULL Tree::_internal_mutable_name() {
 inline ::std::string* PROTOBUF_NULLABLE Tree::release_name() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   // @@protoc_insertion_point(field_release:laika_proto.Tree.name)
-  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000002U)) {
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000004U)) {
     return nullptr;
   }
-  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
   auto* released = _impl_.name_.Release();
   if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
     _impl_.name_.Set("", GetArena());
@@ -439,9 +461,9 @@ inline ::std::string* PROTOBUF_NULLABLE Tree::release_name() {
 inline void Tree::set_allocated_name(::std::string* PROTOBUF_NULLABLE value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   if (value != nullptr) {
-    SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+    SetHasBit(_impl_._has_bits_[0], 0x00000004U);
   } else {
-    ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+    ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
   }
   _impl_.name_.SetAllocated(value, GetArena());
   if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.name_.IsDefault()) {
@@ -452,7 +474,7 @@ inline void Tree::set_allocated_name(::std::string* PROTOBUF_NULLABLE value) {
 
 // .laika_proto.TreeNode root = 3;
 inline bool Tree::has_root() const {
-  bool value = CheckHasBit(_impl_._has_bits_[0], 0x00000004U);
+  bool value = CheckHasBit(_impl_._has_bits_[0], 0x00000008U);
   PROTOBUF_ASSUME(!value || _impl_.root_ != nullptr);
   return value;
 }
@@ -473,16 +495,16 @@ inline void Tree::unsafe_arena_set_allocated_root(
   }
   _impl_.root_ = reinterpret_cast<::laika_proto::TreeNode*>(value);
   if (value != nullptr) {
-    SetHasBit(_impl_._has_bits_[0], 0x00000004U);
+    SetHasBit(_impl_._has_bits_[0], 0x00000008U);
   } else {
-    ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
+    ClearHasBit(_impl_._has_bits_[0], 0x00000008U);
   }
   // @@protoc_insertion_point(field_unsafe_arena_set_allocated:laika_proto.Tree.root)
 }
 inline ::laika_proto::TreeNode* PROTOBUF_NULLABLE Tree::release_root() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
 
-  ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00000008U);
   ::laika_proto::TreeNode* released = _impl_.root_;
   _impl_.root_ = nullptr;
   if (::google::protobuf::internal::DebugHardenForceCopyInRelease()) {
@@ -502,7 +524,7 @@ inline ::laika_proto::TreeNode* PROTOBUF_NULLABLE Tree::unsafe_arena_release_roo
   ::google::protobuf::internal::TSanWrite(&_impl_);
   // @@protoc_insertion_point(field_release:laika_proto.Tree.root)
 
-  ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
+  ClearHasBit(_impl_._has_bits_[0], 0x00000008U);
   ::laika_proto::TreeNode* temp = _impl_.root_;
   _impl_.root_ = nullptr;
   return temp;
@@ -517,7 +539,7 @@ inline ::laika_proto::TreeNode* PROTOBUF_NONNULL Tree::_internal_mutable_root() 
 }
 inline ::laika_proto::TreeNode* PROTOBUF_NONNULL Tree::mutable_root()
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
-  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
   ::laika_proto::TreeNode* _msg = _internal_mutable_root();
   // @@protoc_insertion_point(field_mutable:laika_proto.Tree.root)
   return _msg;
@@ -534,13 +556,63 @@ inline void Tree::set_allocated_root(::laika_proto::TreeNode* PROTOBUF_NULLABLE 
     if (message_arena != submessage_arena) {
       value = ::google::protobuf::internal::GetOwnedMessage(message_arena, value, submessage_arena);
     }
-    SetHasBit(_impl_._has_bits_[0], 0x00000004U);
+    SetHasBit(_impl_._has_bits_[0], 0x00000008U);
   } else {
-    ClearHasBit(_impl_._has_bits_[0], 0x00000004U);
+    ClearHasBit(_impl_._has_bits_[0], 0x00000008U);
   }
 
   _impl_.root_ = reinterpret_cast<::laika_proto::TreeNode*>(value);
   // @@protoc_insertion_point(field_set_allocated:laika_proto.Tree.root)
+}
+
+// repeated .laika_proto.TreeNode nodes = 4;
+inline int Tree::_internal_nodes_size() const {
+  return _internal_nodes().size();
+}
+inline int Tree::nodes_size() const {
+  return _internal_nodes_size();
+}
+inline const ::laika_proto::TreeNode& Tree::nodes(int index) const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:laika_proto.Tree.nodes)
+  return _internal_nodes().Get(index);
+}
+inline ::laika_proto::TreeNode* PROTOBUF_NONNULL Tree::mutable_nodes(int index)
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_mutable:laika_proto.Tree.nodes)
+  return _internal_mutable_nodes()->Mutable(index);
+}
+inline ::laika_proto::TreeNode* PROTOBUF_NONNULL Tree::add_nodes()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  ::laika_proto::TreeNode* _add =
+      _internal_mutable_nodes()->InternalAddWithArena(
+          ::google::protobuf::MessageLite::internal_visibility(), GetArena());
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  // @@protoc_insertion_point(field_add:laika_proto.Tree.nodes)
+  return _add;
+}
+inline const ::google::protobuf::RepeatedPtrField<::laika_proto::TreeNode>& Tree::nodes() const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_list:laika_proto.Tree.nodes)
+  return _internal_nodes();
+}
+inline ::google::protobuf::RepeatedPtrField<::laika_proto::TreeNode>* PROTOBUF_NONNULL
+Tree::mutable_nodes() ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  // @@protoc_insertion_point(field_mutable_list:laika_proto.Tree.nodes)
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _internal_mutable_nodes();
+}
+inline const ::google::protobuf::RepeatedPtrField<::laika_proto::TreeNode>&
+Tree::_internal_nodes() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.nodes_;
+}
+inline ::google::protobuf::RepeatedPtrField<::laika_proto::TreeNode>* PROTOBUF_NONNULL
+Tree::_internal_mutable_nodes() {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return &_impl_.nodes_;
 }
 
 #ifdef __GNUC__

@@ -2,43 +2,54 @@
 
 #include "curve.h"
 #include "surface.h"
+#include <functional>
 #include <utility>
 #include <vector>
 
 namespace laika_cpp::intersection_analytic {
 
-/// A section curve and its pcurves in the true parameters of both surfaces, all three on the curve's parameter. The curve is a line, circle, ellipse, parabola or hyperbola, or, for the quartic sections (two quadrics in general position, a torus cut by a general plane), a NURBS curve of degree seven with simple knots through true points of the section, by its length, `fit` its measured distance from the two surfaces. A pcurve is a 2D line where the section is a ruling or a circle about the axis, a 2D conic or the exact image of the NURBS on a plane, and otherwise a NURBS curve of degree seven through the true parameters, on the knots of a fitted section; deviation_a and deviation_b are the measured largest distances of the surface point under each pcurve from the curve, to set the edge tolerance from. Fit and deviations are held to a tenth of the tolerance. Pcurves run on across a seam; a section over a pole of a sphere or the apex of a cone is cut there, and its pcurve ends at the pole or apex with the angle it arrives at. tangent where the surfaces touch along the curve.
+/// A section curve and its pcurves, all three on the parameter of the curve.
 struct Section {
-    Curve curve;
-    Curve2d on_a;
-    Curve2d on_b;
-    bool tangent = false;
-    double fit = 0.0;
-    double deviation_a = 0.0;
-    double deviation_b = 0.0;
+    Curve curve; // A conic, or a fitted curve of degree seven.
+    Curve2d on_a; // Pcurve on the first surface.
+    Curve2d on_b; // Pcurve on the second surface.
+    bool tangent = false; // The surfaces touch along the curve.
+    double fit = 0.0; // Measured distance of a fitted curve from both surfaces.
+    double deviation_a = 0.0; // Measured distance of on_a from the curve.
+    double deviation_b = 0.0; // Measured distance of on_b from the curve.
 };
 
-/// An isolated point: where surfaces touch (tangent) or meet in a point (a cone's apex), or where a curve meets a surface at its parameter t (tangent where it only touches).
+/// An isolated point of two surfaces, or of a curve and a surface.
 struct Hit {
-    Point point;
-    double t = 0.0;
-    std::pair<double, double> uv_a;
-    std::pair<double, double> uv_b;
-    bool tangent = false;
+    Point point; // The point.
+    double t = 0.0; // Parameter on the curve.
+    std::pair<double, double> uv_a; // Parameters on the first or only surface.
+    std::pair<double, double> uv_b; // Parameters on the second surface.
+    bool tangent = false; // The inputs only touch there.
 };
 
-/// done is false where no closed form applies, or where a section measures off its surfaces or pcurves by more than the tolerance, and the pair is left to the marcher; coincident as Surface::coincident (1, -1) where the two are one surface, 1 where a curve lies on the surface.
+/// All sections and points of a pair.
 struct Result {
-    bool done = false;
-    int coincident = 0;
-    std::vector<Section> curves;
-    std::vector<Hit> points;
+    bool done = false; // A closed form applies and measures within the tolerance.
+    int coincident =
+        0; // One surface with equal (1) or opposite (-1) normals, or a curve on the surface (1).
+    std::vector<Section> curves; // Section curves.
+    std::vector<Hit> points; // Isolated points.
 };
 
-/// A pair with a revolution or extrusion is handed to intersection_sweep::surface_surface. IntAna_QuadQuadGeo on the whole surfaces: plane against plane, cylinder, cone, sphere, and torus (planes across or through its axis, and the two Villarceau circles of a plane through the centre that touches the tube twice); sphere pairs; parallel cylinders; equal cylinders with crossing axes; every pair of surfaces of revolution about one axis. Beyond it, IntAna_IntQuadQuad: two of sphere, cylinder and cone in general position, and a torus cut by any plane, swept over one surface's angle; a planar branch comes back as the conic it is, a ruling of both surfaces as a line, the rest fitted. Lines, parabolas and hyperbolas are returned over the parameters where they pass the boxes of both surfaces' domains.
-Result surface_surface(const Surface& a, const Surface& b, double tolerance);
+/// Intersect two analytic surfaces, without the conics wanted refuses, gaps up to slack touching.
+Result surface_surface(
+    const Surface& a,
+    const Surface& b,
+    double tolerance,
+    double slack = 1e-13,
+    const std::function<bool(const Curve&)>& wanted = {}
+);
 
-/// IntAna_IntConicQuad on the whole curve and surface: a line, circle or ellipse against a plane, cylinder, cone, sphere or torus (done is false for any other kind); t of a conic lies in its first turn from the domain start, uv_a holds the surface parameters.
+/// Whether two equal tori on parallel axes lie so close that four circles are their sections.
+bool mirrored_tori(const Surface& a, const Surface& b, double tolerance);
+
+/// Intersect a line, circle or ellipse with a plane, cylinder, cone, sphere or torus.
 Result curve_surface(const Curve& curve, const Surface& surface, double tolerance);
 
 }

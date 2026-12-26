@@ -8,8 +8,10 @@
 #include "spatial_kdtree.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 namespace laika_cpp {
@@ -17,20 +19,114 @@ namespace laika_cpp {
 const int STACK_SIZE = 64;
 
 // ═══════════════════════════════════════════════════════════════════════════
+// Seed grids
+// ═══════════════════════════════════════════════════════════════════════════
+/// A patch of a surface grid with the boxes of the middles and steps of its neighbouring samples.
+struct SeedBlock {
+    std::array<int, 4> range{}; // First and last sample along u, then along v.
+    std::array<std::array<xyz, 2>, 2> middle{}; // Box of the middles of the pairs along u, then v.
+    std::array<std::array<xyz, 2>, 2> step{}; // Box of the steps of the pairs along u, then v.
+};
+
+/// The sampled points of a curve or surface window, kept for the next query on the same geometry.
+struct SeedGrid {
+    std::uint64_t hash = 0; // Hash of the layout, knots and control points.
+    std::array<double, 12> layout{}; // Dimensions, orders, counts, strides and window.
+    std::vector<double> knots0; // Knots in the first direction.
+    std::vector<double> knots1; // Knots in the second direction, empty for a curve.
+    std::vector<double> cv; // Control point values.
+    std::vector<xyz> points; // Sampled points.
+    std::vector<SeedBlock> blocks; // Patches of a surface grid, empty until a query asks for them.
+};
+
+/// Hash with one more value mixed in; both zeros count as one.
+static std::uint64_t hash_value(std::uint64_t hash, double value) {
+    return (hash ^ std::bit_cast<std::uint64_t>(value == 0.0 ? 0.0 : value)) * 1099511628211ull;
+}
+
+/// The kept grid of this geometry, filled when none of the slots holds it.
+template <size_t Slots, class Fill>
+static SeedGrid& seed_grid(
+    const std::array<double, 12>& layout,
+    const std::vector<double>& knots0,
+    const std::vector<double>& knots1,
+    const std::vector<double>& cv,
+    const Fill& fill
+) {
+
+    std::uint64_t hash = 14695981039346656037ull;
+
+    for (double v : layout)
+        hash = hash_value(hash, v);
+
+    for (const std::vector<double>* vec : {&knots0, &knots1, &cv}) {
+        hash = (hash ^ static_cast<std::uint64_t>(vec->size())) * 1099511628211ull;
+        size_t step = 1;
+
+        if (vec == &cv)
+            step = 8;
+
+        for (size_t i = 0; i < vec->size(); i += step)
+            hash = hash_value(hash, (*vec)[i]);
+    }
+
+    thread_local std::array<SeedGrid, Slots> kept;
+    thread_local size_t next = 0;
+
+    for (SeedGrid& grid : kept)
+        if (grid.hash == hash && grid.layout == layout && grid.cv == cv && grid.knots0 == knots0 &&
+            grid.knots1 == knots1)
+            return grid;
+
+    SeedGrid& grid = kept[next++ % kept.size()];
+    grid = {hash, layout, knots0, knots1, cv, {}, {}};
+    fill(grid.points);
+
+    return grid;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // Curve helpers
 // ═══════════════════════════════════════════════════════════════════════════
-/// Parameter of the closest sample on a grid over [t0, t1], ten samples per control point of the window's share of the domain, never under fifty.
-static double curve_seed(const NurbsCurve& curve, const Point& test_point, double t0, double t1) {
+/// Parameter of the closest sample on a grid over [t0, t1], ten per control point and at least fifty.
+static double curve_seed(
+    const NurbsCurve& curve,
+    const Point& test_point,
+    double t0,
+    double t1
+) {
 
-    const double share = (t1 - t0) / std::max(curve.domain_end() - curve.domain_start(), std::numeric_limits<double>::min());
-    const int num_samples = std::max(50, (int)std::ceil(curve.cv_count() * 10 * std::min(share, 1.0)));
+    const double length = curve.domain_end() - curve.domain_start();
+    const double share = (t1 - t0) / std::max(length, std::numeric_limits<double>::min());
+    const int wanted = (int)std::ceil(curve.cv_count() * 10 * std::min(share, 1.0));
+    const int num_samples = std::max(50, wanted);
     const double dt = (t1 - t0) / num_samples;
+    const std::array<double, 12> key{
+        double(curve.m_dim),
+        double(curve.m_is_rat),
+        double(curve.m_order),
+        double(curve.m_cv_count),
+        double(curve.m_cv_stride),
+        t0,
+        t1
+    };
+    static const std::vector<double> no_kv;
+    const std::vector<xyz>& points = seed_grid<256>(
+        key,
+        curve.m_nurbsknot,
+        no_kv,
+        curve.m_cv,
+        [&](std::vector<xyz>& grid) {
+            for (int i = 0; i <= num_samples; i++)
+                grid.push_back(curve.point(i == num_samples ? t1 : t0 + i * dt));
+        }
+    ).points;
     double best_t = t0;
-    double best_dist = curve.point(t0).distance(test_point);
+    double best_dist = points[0].distance(test_point);
 
     for (int i = 0; i <= num_samples; i++) {
-        const double t = t0 + i * dt;
-        const double dist = curve.point(t).distance(test_point);
+        const double t = i == num_samples ? t1 : t0 + i * dt;
+        const double dist = points[i].distance(test_point);
 
         if (dist < best_dist) {
             best_dist = dist;
@@ -42,7 +138,13 @@ static double curve_seed(const NurbsCurve& curve, const Point& test_point, doubl
 }
 
 /// Newton on (C(t) - P) . C'(t) = 0 from t, clamped to [t0, t1].
-static double curve_newton(const NurbsCurve& curve, const Point& test_point, double t0, double t1, double t) {
+static double curve_newton(
+    const NurbsCurve& curve,
+    const Point& test_point,
+    double t0,
+    double t1,
+    double t
+) {
 
     const int max_iterations = 32;
     const double step_tolerance = (t1 - t0) * 1e-12;
@@ -60,13 +162,14 @@ static double curve_newton(const NurbsCurve& curve, const Point& test_point, dou
         const double ry = pt[1] - test_point[1];
         const double rz = pt[2] - test_point[2];
         const double f = rx * d1[0] + ry * d1[1] + rz * d1[2];
+        const double d1_sq = d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2];
 
-        if (std::abs(f) < step_tolerance)
+        if (!(d1_sq > 0.0) || std::abs(f) <= step_tolerance * std::min(1.0, d1_sq))
             break;
 
-        const double df = d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2] + rx * d2[0] + ry * d2[1] + rz * d2[2];
+        const double df = d1_sq + rx * d2[0] + ry * d2[1] + rz * d2[2];
 
-        if (std::abs(df) < 1e-14)
+        if (std::abs(df) <= 1e-14 * std::min(1.0, d1_sq))
             break;
 
         double dt_step = -f / df;
@@ -74,6 +177,7 @@ static double curve_newton(const NurbsCurve& curve, const Point& test_point, dou
         if (std::abs(dt_step) > (t1 - t0) * 0.5)
             dt_step = std::copysign((t1 - t0) * 0.5, dt_step);
 
+        const double before = t;
         t += dt_step;
 
         if (t < t0)
@@ -82,7 +186,7 @@ static double curve_newton(const NurbsCurve& curve, const Point& test_point, dou
         if (t > t1)
             t = t1;
 
-        if (std::abs(dt_step) < step_tolerance)
+        if (std::abs(dt_step) < step_tolerance || t == before)
             break;
     }
 
@@ -90,7 +194,13 @@ static double curve_newton(const NurbsCurve& curve, const Point& test_point, dou
 }
 
 /// Parameter of the foot of the perpendicular from a point on a straight unweighted span, clamped to [t0, t1].
-static bool segment_foot(const NurbsCurve& curve, const Point& test_point, double t0, double t1, double& t) {
+static bool segment_foot(
+    const NurbsCurve& curve,
+    const Point& test_point,
+    double t0,
+    double t1,
+    double& t
+) {
 
     if (curve.m_order != 2 || curve.m_cv_count != 2 || curve.m_is_rat || !(t0 < t1))
         return false;
@@ -116,7 +226,10 @@ static bool segment_foot(const NurbsCurve& curve, const Point& test_point, doubl
 }
 
 /// Parameters of the closest pair on dense grids over both domains.
-static std::pair<double, double> curve_curve_seed(const NurbsCurve& curve0, const NurbsCurve& curve1) {
+static std::pair<double, double> curve_curve_seed(
+    const NurbsCurve& curve0,
+    const NurbsCurve& curve1
+) {
 
     const double u0 = curve0.domain_start();
     const double u1 = curve0.domain_end();
@@ -155,7 +268,267 @@ static std::pair<double, double> curve_curve_seed(const NurbsCurve& curve0, cons
 // ═══════════════════════════════════════════════════════════════════════════
 // Surface helpers
 // ═══════════════════════════════════════════════════════════════════════════
-/// Parameters of the closest samples on a grid whose resolution follows the window size and the spans.
+/// Whether grid sample (i, j) is no farther than any of its neighbours.
+static bool grid_low(
+    const std::vector<double>& dist,
+    int u_samples,
+    int v_samples,
+    int i,
+    int j
+) {
+
+    const double here = dist[i * (v_samples + 1) + j];
+
+    for (int a = std::max(0, i - 1); a <= std::min(u_samples, i + 1); a++)
+        for (int b = std::max(0, j - 1); b <= std::min(v_samples, j + 1); b++)
+            if (!(dist[a * (v_samples + 1) + b] >= here))
+                return false;
+
+    return true;
+}
+
+/// Order of two grid lows [distance, u, v] by distance.
+static bool low_nearer(const std::array<double, 3>& a, const std::array<double, 3>& b) {
+    return a[0] < b[0];
+}
+
+/// Widen the boxes of the middles and the steps by the pair of neighbouring samples a and b.
+static void add_pair(
+    const xyz& a,
+    const xyz& b,
+    std::array<xyz, 2>& middle,
+    std::array<xyz, 2>& step
+) {
+
+    for (int d = 0; d < 3; d++) {
+        const double half = 0.5 * (a[d] + b[d]);
+        const double move = b[d] - a[d];
+        middle[0][d] = std::min(middle[0][d], half);
+        middle[1][d] = std::max(middle[1][d], half);
+        step[0][d] = std::min(step[0][d], move);
+        step[1][d] = std::max(step[1][d], move);
+    }
+}
+
+/// The patch of a grid over a range of samples, with every pair that has a sample in it.
+static SeedBlock seed_block(
+    const std::vector<xyz>& points,
+    int u_samples,
+    int v_samples,
+    const std::array<int, 4>& range
+) {
+
+    const double far = std::numeric_limits<double>::infinity();
+    SeedBlock block;
+    block.range = range;
+
+    for (int direction = 0; direction < 2; direction++) {
+        block.middle[direction] = {xyz{far, far, far}, xyz{-far, -far, -far}};
+        block.step[direction] = block.middle[direction];
+    }
+
+    for (int i = std::max(range[0] - 1, 0); i <= range[1]; i++)
+        for (int j = std::max(range[2] - 1, 0); j <= range[3]; j++) {
+            const xyz& here = points[i * (v_samples + 1) + j];
+
+            if (i < u_samples && j >= range[2])
+                add_pair(
+                    here,
+                    points[(i + 1) * (v_samples + 1) + j],
+                    block.middle[0],
+                    block.step[0]
+                );
+
+            if (j < v_samples && i >= range[0])
+                add_pair(here, points[i * (v_samples + 1) + j + 1], block.middle[1], block.step[1]);
+        }
+
+    return block;
+}
+
+/// The patches of a grid, four samples wide.
+static std::vector<SeedBlock> seed_blocks(
+    const std::vector<xyz>& points,
+    int u_samples,
+    int v_samples
+) {
+
+    std::vector<SeedBlock> blocks;
+
+    for (int i = 0; i <= u_samples; i += 4)
+        for (int j = 0; j <= v_samples; j += 4)
+            blocks.push_back(seed_block(
+                points,
+                u_samples,
+                v_samples,
+                {i, std::min(i + 3, u_samples), j, std::min(j + 3, v_samples)}
+            ));
+
+    return blocks;
+}
+
+/// How the distance from a point changes along one direction over a whole patch: 1 where it surely
+/// grows from each sample to the next, -1 where it surely falls, 0 where neither is sure.
+static int block_trend(const SeedBlock& block, int direction, const Point& p) {
+
+    double least = 0.0;
+    double most = 0.0;
+    double scale = 0.0;
+    double reach = 0.0;
+
+    for (int d = 0; d < 3; d++) {
+        const double m0 = block.middle[direction][0][d] - p[d];
+        const double m1 = block.middle[direction][1][d] - p[d];
+        const double e0 = block.step[direction][0][d];
+        const double e1 = block.step[direction][1][d];
+        const double far = std::max(std::abs(m0), std::abs(m1));
+        const double wide = std::max(std::abs(e0), std::abs(e1));
+        least += std::min({m0 * e0, m0 * e1, m1 * e0, m1 * e1});
+        most += std::max({m0 * e0, m0 * e1, m1 * e0, m1 * e1});
+        scale += far * wide;
+        reach += (far + 0.5 * wide) * (far + 0.5 * wide);
+    }
+
+    const double margin = 1e-12 * (scale + reach) + 1e-22;
+
+    if (least > margin)
+        return 1;
+
+    if (most < -margin)
+        return -1;
+
+    return 0;
+}
+
+/// Whether every sample of a patch surely has a nearer neighbour, so that none is a low.
+static bool block_without_low(
+    const SeedBlock& block,
+    int u_samples,
+    int v_samples,
+    const Point& p
+) {
+
+    const std::array<int, 2> last = {u_samples, v_samples};
+
+    for (int direction = 0; direction < 2; direction++) {
+        const int trend = block_trend(block, direction, p);
+
+        if (trend > 0 && block.range[2 * direction] > 0)
+            return true;
+
+        if (trend < 0 && block.range[2 * direction + 1] < last[direction])
+            return true;
+    }
+
+    return false;
+}
+
+/// The samples of a grid no farther from a point than their neighbours, in the order of the grid;
+/// dist holds the distances of the samples looked at and is negative at the others.
+static std::vector<int> block_lows(
+    const SeedGrid& grid,
+    int u_samples,
+    int v_samples,
+    const Point& p,
+    std::vector<double>& dist
+) {
+
+    std::vector<int> lows;
+
+    for (const SeedBlock& block : grid.blocks) {
+        if (block_without_low(
+            block,
+            u_samples,
+            v_samples,
+            p
+        ))
+            continue;
+
+        const std::array<int, 4>& r = block.range;
+
+        for (int i = std::max(r[0] - 1, 0); i <= std::min(r[1] + 1, u_samples); i++)
+            for (int j = std::max(r[2] - 1, 0); j <= std::min(r[3] + 1, v_samples); j++) {
+                const int k = i * (v_samples + 1) + j;
+
+                if (dist[k] >= 0.0)
+                    continue;
+
+                dist[k] = grid.points[k].distance(p);
+                ++Closest::seed_samples();
+            }
+
+        for (int i = r[0]; i <= r[1]; i++)
+            for (int j = r[2]; j <= r[3]; j++)
+                if (grid_low(
+                    dist,
+                    u_samples,
+                    v_samples,
+                    i,
+                    j
+                ))
+                    lows.push_back(i * (v_samples + 1) + j);
+    }
+
+    std::sort(lows.begin(), lows.end());
+
+    return lows;
+}
+
+/// Every sample of a grid no farther from a point than its neighbours, in the order of the grid.
+static std::vector<int> grid_lows(
+    const std::vector<xyz>& points,
+    int u_samples,
+    int v_samples,
+    const Point& p,
+    std::vector<double>& dist
+) {
+
+    std::vector<int> lows;
+
+    for (size_t k = 0; k < dist.size(); k++)
+        dist[k] = points[k].distance(p);
+
+    Closest::seed_samples() += dist.size();
+
+    for (int i = 0; i <= u_samples; i++)
+        for (int j = 0; j <= v_samples; j++)
+            if (grid_low(
+                dist,
+                u_samples,
+                v_samples,
+                i,
+                j
+            ))
+                lows.push_back(i * (v_samples + 1) + j);
+
+    return lows;
+}
+
+/// The layout of a surface and a window of its domain, as the key of its kept grid.
+static std::array<double, 12> window_key(
+    const NurbsSurface& surface,
+    double u0,
+    double u1,
+    double v0,
+    double v1
+) {
+    return {
+        double(surface.m_dim),
+        double(surface.m_is_rat),
+        double(surface.m_order[0]),
+        double(surface.m_order[1]),
+        double(surface.m_cv_count[0]),
+        double(surface.m_cv_count[1]),
+        double(surface.m_cv_stride[0]),
+        double(surface.m_cv_stride[1]),
+        u0,
+        u1,
+        v0,
+        v1
+    };
+}
+
+/// Parameters of the three nearest lows of a grid with at least one sample per span.
 static std::vector<std::pair<double, double>> surface_seeds(
     const NurbsSurface& surface,
     const Point& test_point,
@@ -172,7 +545,6 @@ static std::vector<std::pair<double, double>> surface_seeds(
     std::tie(domain_u0, domain_u1) = surface.domain(0);
     std::tie(domain_v0, domain_v1) = surface.domain(1);
 
-    // A sample for every span: a surface of many turns (a thread) has a foot on each, and Newton reaches only the one it starts beside.
     const int full_u = std::max({10, surface.order(0), surface.span_count(0)});
     const int full_v = std::max({10, surface.order(1), surface.span_count(1)});
     const double u_frac = (u1 - u0) / std::max(domain_u1 - domain_u0, 1e-12);
@@ -181,29 +553,70 @@ static std::vector<std::pair<double, double>> surface_seeds(
     const int v_samples = std::max(3, (int)std::ceil(full_v * std::min(1.0, v_frac)));
     const double du_param = (u1 - u0) / u_samples;
     const double dv_param = (v1 - v0) / v_samples;
-    std::vector<double> dist((u_samples + 1) * (v_samples + 1));
+    std::vector<double> dist((u_samples + 1) * (v_samples + 1), -1.0);
+    const auto fill = [&](std::vector<xyz>& grid) {
+        for (int i = 0; i <= u_samples; i++)
+            for (int j = 0; j <= v_samples; j++)
+                grid.push_back(surface.point(u0 + i * du_param, v0 + j * dv_param));
+    };
+    std::vector<xyz> own;
+    const std::array<double, 12> key = window_key(
+        surface,
+        u0,
+        u1,
+        v0,
+        v1
+    );
+    std::vector<int> found;
 
-    for (int i = 0; i <= u_samples; i++)
-        for (int j = 0; j <= v_samples; j++)
-            dist[i * (v_samples + 1) + j] = surface.point(u0 + i * du_param, v0 + j * dv_param).distance(test_point);
+    if (u0 == domain_u0 && u1 == domain_u1 && v0 == domain_v0 && v1 == domain_v1) {
+        SeedGrid& grid = seed_grid<64>(
+            key,
+            surface.m_nurbsknot[0],
+            surface.m_nurbsknot[1],
+            surface.m_cv,
+            fill
+        );
 
-    // The lows of the grid, nearest first: the three nearest stand for the turns and folds the point may be closest to.
+        if (grid.blocks.empty() && dist.size() >= 256)
+            grid.blocks = seed_blocks(grid.points, u_samples, v_samples);
+
+        if (grid.blocks.empty())
+            found = grid_lows(
+                grid.points,
+                u_samples,
+                v_samples,
+                test_point,
+                dist
+            );
+        else
+            found = block_lows(
+                grid,
+                u_samples,
+                v_samples,
+                test_point,
+                dist
+            );
+    } else {
+        fill(own);
+        found = grid_lows(
+            own,
+            u_samples,
+            v_samples,
+            test_point,
+            dist
+        );
+    }
+
     std::vector<std::array<double, 3>> lows;
 
-    for (int i = 0; i <= u_samples; i++)
-        for (int j = 0; j <= v_samples; j++) {
-            const double here = dist[i * (v_samples + 1) + j];
-            bool low = true;
+    for (int k : found) {
+        const int i = k / (v_samples + 1);
+        const int j = k % (v_samples + 1);
+        lows.push_back({dist[k], u0 + i * du_param, v0 + j * dv_param});
+    }
 
-            for (int a = std::max(0, i - 1); a <= std::min(u_samples, i + 1) && low; a++)
-                for (int b = std::max(0, j - 1); b <= std::min(v_samples, j + 1) && low; b++)
-                    low = dist[a * (v_samples + 1) + b] >= here;
-
-            if (low)
-                lows.push_back({here, u0 + i * du_param, v0 + j * dv_param});
-        }
-
-    std::stable_sort(lows.begin(), lows.end(), [](const std::array<double, 3>& a, const std::array<double, 3>& b) { return a[0] < b[0]; });
+    std::stable_sort(lows.begin(), lows.end(), low_nearer);
     std::vector<std::pair<double, double>> seeds;
 
     for (size_t k = 0; k < lows.size() && k < 3; k++)
@@ -225,54 +638,69 @@ static std::pair<double, double> surface_newton(
 
     double u = seed.first;
     double v = seed.second;
-    const int max_iterations = 20;
-    const double step_tolerance = std::min(u1 - u0, v1 - v0) * 1e-10;
-    const double max_step = std::min(u1 - u0, v1 - v0) * 0.5;
+    const int max_iterations = 24;
+    const double step_tol_u = (u1 - u0) * 1e-10;
+    const double step_tol_v = (v1 - v0) * 1e-10;
+    const double max_step_u = (u1 - u0) * 0.5;
+    const double max_step_v = (v1 - v0) * 0.5;
 
     for (int iter = 0; iter < max_iterations; iter++) {
         std::array<xyz, 6> derivs;
 
-        if (!surface.jet(u, v, 1, derivs))
+        if (!surface.jet(
+            u,
+            v,
+            1,
+            derivs
+        ))
             break;
 
-        const xyz pt = surface.point(u, v);
+        const xyz& pt = derivs[0];
         const xyz& du_vec = derivs[2];
         const xyz& dv_vec = derivs[1];
         const xyz delta = test_point - pt;
         const double fu = -delta.dot(du_vec);
         const double fv = -delta.dot(dv_vec);
-
-        if (std::abs(fu) < step_tolerance && std::abs(fv) < step_tolerance)
-            break;
-
         const double duu = du_vec.dot(du_vec);
         const double dvv = dv_vec.dot(dv_vec);
         const double duv = du_vec.dot(dv_vec);
+
+        if (!(duu > 0.0 && dvv > 0.0))
+            break;
+
+        if (std::abs(fu) <= step_tol_u * std::min(1.0, duu) &&
+            std::abs(fv) <= step_tol_v * std::min(1.0, dvv))
+            break;
+
         const double det = duu * dvv - duv * duv;
 
-        if (std::abs(det) < 1e-12)
+        if (std::abs(det) <= 1e-12 * std::min(1.0, duu * dvv))
             break;
 
         double du_step = (dvv * fu - duv * fv) / det;
         double dv_step = (duu * fv - duv * fu) / det;
 
-        if (std::abs(du_step) > max_step)
-            du_step = std::copysign(max_step, du_step);
+        if (std::abs(du_step) > max_step_u)
+            du_step = std::copysign(max_step_u, du_step);
 
-        if (std::abs(dv_step) > max_step)
-            dv_step = std::copysign(max_step, dv_step);
+        if (std::abs(dv_step) > max_step_v)
+            dv_step = std::copysign(max_step_v, dv_step);
 
+        const std::pair<double, double> before{u, v};
         u = std::max(u0, std::min(u1, u - du_step));
         v = std::max(v0, std::min(v1, v - dv_step));
 
-        if (std::abs(du_step) < step_tolerance && std::abs(dv_step) < step_tolerance)
+        if (std::abs(du_step) < step_tol_u && std::abs(dv_step) < step_tol_v)
+            break;
+
+        if (u == before.first && v == before.second)
             break;
     }
 
     return {u, v};
 }
 
-/// Parameters of the foot of the perpendicular on a flat patch of four corners with parallel sides, each clamped to its window: where the Newton above comes to rest.
+/// Parameters of the perpendicular foot on a flat patch of four corners with parallel sides, clamped to the window.
 static bool parallelogram_foot(
     const NurbsSurface& surface,
     const Point& test_point,
@@ -284,8 +712,9 @@ static bool parallelogram_foot(
     double& v
 ) {
 
-    if (surface.m_is_rat || surface.m_dim != 3 || surface.m_order[0] != 2 || surface.m_order[1] != 2
-        || surface.m_cv_count[0] != 2 || surface.m_cv_count[1] != 2 || !(u0 < u1) || !(v0 < v1))
+    if (surface.m_is_rat || surface.m_dim != 3 || surface.m_order[0] != 2 ||
+        surface.m_order[1] != 2 || surface.m_cv_count[0] != 2 || surface.m_cv_count[1] != 2 ||
+        !(u0 < u1) || !(v0 < v1))
         return false;
 
     const double* corner = surface.cv(0, 0);
@@ -310,7 +739,13 @@ static bool parallelogram_foot(
         ru += r * a;
         rv += r * b;
         twist = std::max(twist, std::abs(opposite[d] - along_u[d] - b));
-        scale = std::max({scale, std::abs(corner[d]), std::abs(along_u[d]), std::abs(along_v[d]), std::abs(opposite[d])});
+        scale = std::max({
+            scale,
+            std::abs(corner[d]),
+            std::abs(along_u[d]),
+            std::abs(along_v[d]),
+            std::abs(opposite[d])
+        });
     }
 
     const double det = uu * vv - uv * uv;
@@ -328,6 +763,60 @@ static bool parallelogram_foot(
     v = std::clamp(std::lerp(surface.m_nurbsknot[1][0], surface.m_nurbsknot[1][1], t), v0, v1);
 
     return true;
+}
+
+/// Whether a parameter sits at either end of a whole closed direction of the surface.
+static bool surface_seam(
+    const NurbsSurface& surface,
+    int dir,
+    double at,
+    double low,
+    double high
+) {
+
+    const std::vector<double>& knots = surface.m_nurbsknot[dir];
+    const std::pair<double, double> domain = nurbsknot::get_domain(
+        surface.order(dir),
+        surface.cv_count(dir),
+        knots
+    );
+
+    return low == domain.first && high == domain.second &&
+        std::min(at - low, high - at) <= (high - low) * 1e-9 && surface.is_closed(dir);
+}
+
+/// Newton from the seed, kept in (u, v, gap) when it ends nearer than gap.
+static void surface_improve(
+    const NurbsSurface& surface,
+    const Point& test_point,
+    double u0,
+    double u1,
+    double v0,
+    double v1,
+    const std::pair<double, double>& seed,
+    double& u,
+    double& v,
+    double& gap
+) {
+
+    double other_u = 0.0;
+    double other_v = 0.0;
+    std::tie(other_u, other_v) = surface_newton(
+        surface,
+        test_point,
+        u0,
+        u1,
+        v0,
+        v1,
+        seed
+    );
+    const double other_gap = surface.point(other_u, other_v).distance(test_point);
+
+    if (other_gap < gap) {
+        u = other_u;
+        v = other_v;
+        gap = other_gap;
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -398,7 +887,12 @@ static Pullback pullback_setup(const NurbsSurface& surface, double tolerance) {
 }
 
 /// x folded into [x0, x1] by period when closed, clamped otherwise.
-static double pullback_wrap(double x, double x0, double x1, bool closed) {
+static double pullback_wrap(
+    double x,
+    double x0,
+    double x1,
+    bool closed
+) {
 
     if (!closed)
         return std::max(x0, std::min(x, x1));
@@ -412,7 +906,12 @@ static double pullback_wrap(double x, double x0, double x1, bool closed) {
 }
 
 /// x shifted by whole periods to within half a period of prev.
-static double pullback_unwrap(double prev, double x, double range, bool closed) {
+static double pullback_unwrap(
+    double prev,
+    double x,
+    double range,
+    bool closed
+) {
 
     if (!closed)
         return x;
@@ -465,7 +964,14 @@ static std::tuple<double, double, double> pullback_invert(
             if (wu1 - wu0 < 1e-14 || wv1 - wv0 < 1e-14)
                 continue;
 
-            const std::tuple<double, double, double> res = Closest::surface_point(surface, pt, wu0, wu1, wv0, wv1);
+            const std::tuple<double, double, double> res = Closest::surface_point(
+                surface,
+                pt,
+                wu0,
+                wu1,
+                wv0,
+                wv1
+            );
 
             if (std::get<2>(res) < std::get<2>(best))
                 best = res;
@@ -500,23 +1006,65 @@ static std::vector<std::array<double, 4>> pullback_samples(
         double rd = 0.0;
 
         if (i == 0) {
-            std::tie(uu, vv, rd) = Closest::surface_point(surface, pt, 0.0, 0.0, 0.0, 0.0);
+            std::tie(uu, vv, rd) = Closest::surface_point(
+                surface,
+                pt,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            );
         } else {
             const std::array<double, 4> prev = samples.back();
             const std::array<double, 4> prev2 = samples[std::max(0, (int)samples.size() - 2)];
             const double wu = std::max(pb.du, pb.dv) * 2.0 + std::abs(prev[1] - prev2[1]);
             const double wv = std::max(pb.du, pb.dv) * 2.0 + std::abs(prev[2] - prev2[2]);
-            const double up = pullback_wrap(prev[1], pb.u0, pb.u1, pb.closed_u);
-            const double vp = pullback_wrap(prev[2], pb.v0, pb.v1, pb.closed_v);
+            const double up = pullback_wrap(
+                prev[1],
+                pb.u0,
+                pb.u1,
+                pb.closed_u
+            );
+            const double vp = pullback_wrap(
+                prev[2],
+                pb.v0,
+                pb.v1,
+                pb.closed_v
+            );
             double ru = 0.0;
             double rv = 0.0;
-            std::tie(ru, rv, rd) = pullback_invert(surface, pb, pt, up, vp, wu, wv);
+            std::tie(ru, rv, rd) = pullback_invert(
+                surface,
+                pb,
+                pt,
+                up,
+                vp,
+                wu,
+                wv
+            );
 
             if (rd > pb.reject_tol)
-                std::tie(ru, rv, rd) = Closest::surface_point(surface, pt, 0.0, 0.0, 0.0, 0.0);
+                std::tie(ru, rv, rd) = Closest::surface_point(
+                    surface,
+                    pt,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                );
 
-            uu = pullback_unwrap(prev[1], ru, pb.range_u, pb.closed_u);
-            vv = pullback_unwrap(prev[2], rv, pb.range_v, pb.closed_v);
+            uu = pullback_unwrap(
+                prev[1],
+                ru,
+                pb.range_u,
+                pb.closed_u
+            );
+            vv = pullback_unwrap(
+                prev[2],
+                rv,
+                pb.range_v,
+                pb.closed_v
+            );
         }
 
         samples.push_back(std::array<double, 4>{t, uu, vv, rd});
@@ -546,8 +1094,18 @@ static void pullback_refine(
             const std::array<double, 4> a = samples[i];
             const std::array<double, 4> b = samples[i + 1];
             const double tm = (a[0] + b[0]) * 0.5;
-            const double um = pullback_wrap((a[1] + b[1]) * 0.5, pb.u0, pb.u1, pb.closed_u);
-            const double vm = pullback_wrap((a[2] + b[2]) * 0.5, pb.v0, pb.v1, pb.closed_v);
+            const double um = pullback_wrap(
+                (a[1] + b[1]) * 0.5,
+                pb.u0,
+                pb.u1,
+                pb.closed_u
+            );
+            const double vm = pullback_wrap(
+                (a[2] + b[2]) * 0.5,
+                pb.v0,
+                pb.v1,
+                pb.closed_v
+            );
             const Point pm = curve.point_at(tm);
 
             if (surface.point_at(um, vm).distance(pm) <= pb.fit_tol || samples.size() >= 4096) {
@@ -560,15 +1118,33 @@ static void pullback_refine(
             double ru = 0.0;
             double rv = 0.0;
             double rd = 0.0;
-            std::tie(ru, rv, rd) = pullback_invert(surface, pb, pm, um, vm, wu, wv);
+            std::tie(ru, rv, rd) = pullback_invert(
+                surface,
+                pb,
+                pm,
+                um,
+                vm,
+                wu,
+                wv
+            );
 
             if (rd > pb.on_surf_tol) {
                 i += 1;
                 continue;
             }
 
-            const double uu = pullback_unwrap(a[1], ru, pb.range_u, pb.closed_u);
-            const double vv = pullback_unwrap(a[2], rv, pb.range_v, pb.closed_v);
+            const double uu = pullback_unwrap(
+                a[1],
+                ru,
+                pb.range_u,
+                pb.closed_u
+            );
+            const double vv = pullback_unwrap(
+                a[2],
+                rv,
+                pb.range_v,
+                pb.closed_v
+            );
 
             samples.insert(samples.begin() + i + 1, std::array<double, 4>{tm, uu, vv, rd});
             inserted += 1;
@@ -625,13 +1201,29 @@ static bool pullback_first_seam(
     double level = 0.0;
     bool found = false;
 
-    if (pullback_seam_axis(a.first, b.first, pb.u0, pb.range_u, pb.closed_u, bestt, level)) {
+    if (pullback_seam_axis(
+        a.first,
+        b.first,
+        pb.u0,
+        pb.range_u,
+        pb.closed_u,
+        bestt,
+        level
+    )) {
         found = true;
         cu = level;
         cv = a.second + (b.second - a.second) * bestt;
     }
 
-    if (pullback_seam_axis(a.second, b.second, pb.v0, pb.range_v, pb.closed_v, bestt, level)) {
+    if (pullback_seam_axis(
+        a.second,
+        b.second,
+        pb.v0,
+        pb.range_v,
+        pb.closed_v,
+        bestt,
+        level
+    )) {
         found = true;
         cv = level;
         cu = a.first + (b.first - a.first) * bestt;
@@ -641,7 +1233,12 @@ static bool pullback_first_seam(
 }
 
 /// True when x sits on a seam level of a closed axis.
-static bool pullback_at_seam(double x, double x0, double range, bool closed) {
+static bool pullback_at_seam(
+    double x,
+    double x0,
+    double range,
+    bool closed
+) {
 
     if (!closed)
         return false;
@@ -654,8 +1251,20 @@ static bool pullback_at_seam(double x, double x0, double range, bool closed) {
 /// True when p sits on a seam of either closed axis.
 static bool pullback_on_seam(const Pullback& pb, const std::pair<double, double>& p) {
 
-    return pullback_at_seam(p.first, pb.u0, pb.range_u, pb.closed_u) ||
-        pullback_at_seam(p.second, pb.v0, pb.range_v, pb.closed_v);
+    if (pullback_at_seam(
+        p.first,
+        pb.u0,
+        pb.range_u,
+        pb.closed_u
+    ))
+        return true;
+
+    return pullback_at_seam(
+        p.second,
+        pb.v0,
+        pb.range_v,
+        pb.closed_v
+    );
 }
 
 /// Shift a segment by whole periods so its middle point lies inside the domain.
@@ -689,7 +1298,13 @@ static std::vector<std::vector<std::pair<double, double>>> pullback_split(
         double cu = 0.0;
         double cv = 0.0;
 
-        while (pullback_first_seam(pb, a, b, cu, cv)) {
+        while (pullback_first_seam(
+            pb,
+            a,
+            b,
+            cu,
+            cv
+        )) {
             cur.push_back({cu, cv});
             raw.push_back(cur);
             cur = {{cu, cv}};
@@ -721,6 +1336,11 @@ static std::vector<std::vector<std::pair<double, double>>> pullback_split(
     return raw;
 }
 
+/// Length of the uv step from a to b.
+static double uv_distance(const std::pair<double, double>& a, const std::pair<double, double>& b) {
+    return std::hypot(b.first - a.first, b.second - a.second);
+}
+
 /// In-domain uv pieces with a closed flag, slivers dropped.
 static std::vector<std::pair<std::vector<std::pair<double, double>>, bool>> pullback_pieces(
     const Pullback& pb,
@@ -745,7 +1365,12 @@ static std::vector<std::pair<std::vector<std::pair<double, double>>, bool>> pull
     const bool crosses = std::abs(wind_u) > pb.range_u * 0.5 || std::abs(wind_v) > pb.range_v * 0.5;
     const bool rejoin = is_loop && !crosses && !pullback_on_seam(pb, pts[0]);
     bool any_cross = false;
-    std::vector<std::vector<std::pair<double, double>>> raw = pullback_split(pb, pts, rejoin, any_cross);
+    std::vector<std::vector<std::pair<double, double>>> raw = pullback_split(
+        pb,
+        pts,
+        rejoin,
+        any_cross
+    );
     std::vector<std::pair<std::vector<std::pair<double, double>>, bool>> pieces;
 
     for (std::vector<std::pair<double, double>>& seg : raw) {
@@ -767,13 +1392,14 @@ static std::vector<std::pair<std::vector<std::pair<double, double>>, bool>> pull
             vmax = std::max(vmax, seg[i].second);
 
             if (i > 0)
-                len += std::hypot(seg[i].first - seg[i - 1].first, seg[i].second - seg[i - 1].second);
+                len += uv_distance(seg[i - 1], seg[i]);
         }
 
         if (len < std::min(pb.range_u, pb.range_v) * 1e-4)
             continue;
 
-        const bool seg_loop = is_loop && !any_cross && umax - umin < pb.range_u * 0.9 && vmax - vmin < pb.range_v * 0.9;
+        const bool inside = umax - umin < pb.range_u * 0.9 && vmax - vmin < pb.range_v * 0.9;
+        const bool seg_loop = is_loop && !any_cross && inside;
 
         pieces.push_back({seg, seg_loop});
     }
@@ -851,7 +1477,12 @@ static NurbsCurve pullback_fit(
         if (target_cvs > max_cvs)
             break;
 
-        pcurve = NurbsCurve::create_fitted(pts_uv, target_cvs, 3, piece_loop);
+        pcurve = NurbsCurve::create_fitted(
+            pts_uv,
+            target_cvs,
+            3,
+            piece_loop
+        );
 
         if (!pcurve.is_valid())
             break;
@@ -860,8 +1491,10 @@ static NurbsCurve pullback_fit(
         const double ft1 = pcurve.domain_end();
         double max_dev = 0.0;
 
-        for (int i = 0; i < mp; i++)
-            max_dev = std::max(max_dev, pcurve.point_at(ft0 + (ft1 - ft0) * chords[i]).distance(pts_uv[i]));
+        for (int i = 0; i < mp; i++) {
+            const Point fitted = pcurve.point_at(ft0 + (ft1 - ft0) * chords[i]);
+            max_dev = std::max(max_dev, fitted.distance(pts_uv[i]));
+        }
 
         if (max_dev < pb.step)
             break;
@@ -889,7 +1522,12 @@ static NurbsCurve pullback_fit(
 // Mesh helpers
 // ═══════════════════════════════════════════════════════════════════════════
 /// Closest point on triangle abc to p (Ericson, Real-Time Collision Detection 5.1.5).
-static Point closest_point_on_triangle(const Point& p, const Point& a, const Point& b, const Point& c) {
+static Point closest_point_on_triangle(
+    const Point& p,
+    const Point& a,
+    const Point& b,
+    const Point& c
+) {
 
     const Vector ab = b - a;
     const Vector ac = c - a;
@@ -978,7 +1616,12 @@ static std::vector<size_t> mesh_face_keys(const Mesh& mesh) {
 }
 
 /// Closest point, face key and distance on triangle object_id of mesh; infinite distance for an invalid id.
-static std::tuple<Point, size_t, double> mesh_triangle_point(const Mesh& mesh, const std::vector<size_t>& face_keys, int object_id, const Point& test_point) {
+static std::tuple<Point, size_t, double> mesh_triangle_point(
+    const Mesh& mesh,
+    const std::vector<size_t>& face_keys,
+    int object_id,
+    const Point& test_point
+) {
 
     Point v0;
     Point v1;
@@ -986,16 +1629,36 @@ static std::tuple<Point, size_t, double> mesh_triangle_point(const Mesh& mesh, c
     size_t face_idx = 0;
     size_t sub_idx = 0;
 
-    if (!mesh.get_triangle_by_id(object_id, face_idx, sub_idx, v0, v1, v2))
+    if (!mesh.get_triangle_by_id(
+        object_id,
+        face_idx,
+        sub_idx,
+        v0,
+        v1,
+        v2
+    ))
         return {Point(0, 0, 0), 0, std::numeric_limits<double>::infinity()};
 
-    const Point cp = closest_point_on_triangle(test_point, v0, v1, v2);
+    const Point cp = closest_point_on_triangle(
+        test_point,
+        v0,
+        v1,
+        v2
+    );
 
     return {cp, face_keys[face_idx], cp.distance(test_point)};
 }
 
 /// Push the children nearer than best_dist, the nearer one last so it pops first.
-static void push_nearer_last(int* stack, int& top, int left, int right, double ld, double rd, double best_dist) {
+static void push_nearer_last(
+    int* stack,
+    int& top,
+    int left,
+    int right,
+    double ld,
+    double rd,
+    double best_dist
+) {
 
     assert(top + 2 <= STACK_SIZE);
 
@@ -1017,7 +1680,12 @@ static void push_nearer_last(int* stack, int& top, int left, int right, double l
 // ═══════════════════════════════════════════════════════════════════════════
 // Curves
 // ═══════════════════════════════════════════════════════════════════════════
-std::pair<double, double> Closest::curve_point(const NurbsCurve& curve, const Point& test_point, double t0, double t1) {
+std::pair<double, double> Closest::curve_point(
+    const NurbsCurve& curve,
+    const Point& test_point,
+    double t0,
+    double t1
+) {
 
     if (!curve.is_valid())
         return {0.0, std::numeric_limits<double>::infinity()};
@@ -1036,8 +1704,40 @@ std::pair<double, double> Closest::curve_point(const NurbsCurve& curve, const Po
 
     double t = 0.0;
 
-    if (!segment_foot(curve, test_point, t0, t1, t))
-        t = curve_newton(curve, test_point, t0, t1, curve_seed(curve, test_point, t0, t1));
+    if (!segment_foot(
+        curve,
+        test_point,
+        t0,
+        t1,
+        t
+    )) {
+        const double seed = curve_seed(
+            curve,
+            test_point,
+            t0,
+            t1
+        );
+        t = curve_newton(
+            curve,
+            test_point,
+            t0,
+            t1,
+            seed
+        );
+
+        if (t == t0 || t == t1) {
+            const double alt = curve_newton(
+                curve,
+                test_point,
+                t0,
+                t1,
+                t == t0 ? t1 : t0
+            );
+
+            if (curve.point(alt).distance(test_point) < curve.point(t).distance(test_point))
+                t = alt;
+        }
+    }
 
     double final_dist = curve.point(t).distance(test_point);
     const double dist_start = curve.point(t0).distance(test_point);
@@ -1056,7 +1756,10 @@ std::pair<double, double> Closest::curve_point(const NurbsCurve& curve, const Po
     return {t, final_dist};
 }
 
-std::tuple<double, double, double> Closest::curve_curve(const NurbsCurve& curve0, const NurbsCurve& curve1) {
+std::tuple<double, double, double> Closest::curve_curve(
+    const NurbsCurve& curve0,
+    const NurbsCurve& curve1
+) {
 
     if (!curve0.is_valid() || !curve1.is_valid())
         return {0.0, 0.0, std::numeric_limits<double>::infinity()};
@@ -1068,6 +1771,10 @@ std::tuple<double, double, double> Closest::curve_curve(const NurbsCurve& curve0
     double u = 0.0;
     double v = 0.0;
     std::tie(u, v) = curve_curve_seed(curve0, curve1);
+    std::pair<double, double> before{
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::quiet_NaN()
+    };
 
     for (int iter = 0; iter < 64; iter++) {
         std::array<xyz, 3> e0;
@@ -1087,12 +1794,16 @@ std::tuple<double, double, double> Closest::curve_curve(const NurbsCurve& curve0
         const double rz = c0[2] - c1[2];
         const double gu = rx * c0p[0] + ry * c0p[1] + rz * c0p[2];
         const double gv = -(rx * c1p[0] + ry * c1p[1] + rz * c1p[2]);
-        const double huu = c0p[0] * c0p[0] + c0p[1] * c0p[1] + c0p[2] * c0p[2] + rx * c0pp[0] + ry * c0pp[1] + rz * c0pp[2];
+        const double huu = c0p[0] * c0p[0] + c0p[1] * c0p[1] + c0p[2] * c0p[2] + rx * c0pp[0] +
+            ry * c0pp[1] + rz * c0pp[2];
         const double huv = -(c0p[0] * c1p[0] + c0p[1] * c1p[1] + c0p[2] * c1p[2]);
-        const double hvv = c1p[0] * c1p[0] + c1p[1] * c1p[1] + c1p[2] * c1p[2] - (rx * c1pp[0] + ry * c1pp[1] + rz * c1pp[2]);
+        const double hvv = c1p[0] * c1p[0] + c1p[1] * c1p[1] + c1p[2] * c1p[2] -
+            (rx * c1pp[0] + ry * c1pp[1] + rz * c1pp[2]);
         const double det = huu * hvv - huv * huv;
+        const double c0s = c0p[0] * c0p[0] + c0p[1] * c0p[1] + c0p[2] * c0p[2];
+        const double c1s = c1p[0] * c1p[0] + c1p[1] * c1p[1] + c1p[2] * c1p[2];
 
-        if (std::abs(det) < 1e-14)
+        if (!(c0s > 0.0 && c1s > 0.0) || std::abs(det) <= 1e-14 * std::min(1.0, c0s * c1s))
             break;
 
         double du = -(hvv * gu - huv * gv) / det;
@@ -1104,11 +1815,17 @@ std::tuple<double, double, double> Closest::curve_curve(const NurbsCurve& curve0
         if (std::abs(dv) > (v1 - v0) * 0.5)
             dv = std::copysign((v1 - v0) * 0.5, dv);
 
+        const std::pair<double, double> here{u, v};
         u = std::min(std::max(u + du, u0), u1);
         v = std::min(std::max(v + dv, v0), v1);
 
-        if (std::max(std::abs(du), std::abs(dv)) < 1e-13)
+        if (std::max(std::abs(du), std::abs(dv)) < 1e-13 || (u == here.first && v == here.second))
             break;
+
+        if (u == before.first && v == before.second)
+            iter += (63 - iter) / 2 * 2;
+
+        before = here;
     }
 
     const double dist = curve0.point(u).distance(curve1.point(v));
@@ -1132,7 +1849,10 @@ std::tuple<Point, double, double> Closest::line_point(const Line& line, const Po
     return {closest, t, closest.distance(test_point)};
 }
 
-std::tuple<Point, double, double> Closest::polyline_point(const Polyline& polyline, const Point& test_point) {
+std::tuple<Point, double, double> Closest::polyline_point(
+    const Polyline& polyline,
+    const Point& test_point
+) {
 
     const std::vector<Point> points = polyline.get_points();
 
@@ -1175,6 +1895,13 @@ std::tuple<Point, double, double> Closest::polyline_point(const Polyline& polyli
 // ═══════════════════════════════════════════════════════════════════════════
 // Surfaces
 // ═══════════════════════════════════════════════════════════════════════════
+std::size_t& Closest::seed_samples() {
+
+    thread_local std::size_t count = 0;
+
+    return count;
+}
+
 std::tuple<double, double, double> Closest::surface_point(
     const NurbsSurface& surface,
     const Point& test_point,
@@ -1191,8 +1918,16 @@ std::tuple<double, double, double> Closest::surface_point(
     double domain_u1 = 0.0;
     double domain_v0 = 0.0;
     double domain_v1 = 0.0;
-    std::tie(domain_u0, domain_u1) = nurbsknot::get_domain(surface.order(0), surface.cv_count(0), surface.m_nurbsknot[0]);
-    std::tie(domain_v0, domain_v1) = nurbsknot::get_domain(surface.order(1), surface.cv_count(1), surface.m_nurbsknot[1]);
+    const std::vector<double>& knots_u = surface.m_nurbsknot[0];
+    const std::vector<double>& knots_v = surface.m_nurbsknot[1];
+    std::tie(
+        domain_u0,
+        domain_u1
+    ) = nurbsknot::get_domain(surface.order(0), surface.cv_count(0), knots_u);
+    std::tie(
+        domain_v0,
+        domain_v1
+    ) = nurbsknot::get_domain(surface.order(1), surface.cv_count(1), knots_v);
 
     if (u0 <= 0.0)
         u0 = domain_u0;
@@ -1214,54 +1949,93 @@ std::tuple<double, double, double> Closest::surface_point(
     double foot_u = 0.0;
     double foot_v = 0.0;
 
-    if (parallelogram_foot(surface, test_point, u0, u1, v0, v1, foot_u, foot_v))
+    if (parallelogram_foot(
+        surface,
+        test_point,
+        u0,
+        u1,
+        v0,
+        v1,
+        foot_u,
+        foot_v
+    ))
         return {foot_u, foot_v, surface.point_at(foot_u, foot_v).distance(test_point)};
 
-    const std::vector<std::pair<double, double>> seeds = surface_seeds(surface, test_point, u0, u1, v0, v1);
+    const std::vector<std::pair<double, double>> seeds = surface_seeds(
+        surface,
+        test_point,
+        u0,
+        u1,
+        v0,
+        v1
+    );
     const std::pair<double, double> seed = seeds[0];
     double u = 0.0;
     double v = 0.0;
-    std::tie(u, v) = surface_newton(surface, test_point, u0, u1, v0, v1, seed);
+    std::tie(u, v) = surface_newton(
+        surface,
+        test_point,
+        u0,
+        u1,
+        v0,
+        v1,
+        seed
+    );
     double gap = surface.point(u, v).distance(test_point);
-
-    // On a closed surface a seed on the seam stands for both ends of the domain, and Newton from the wrong end stays clamped there.
-    const auto on_seam = [&](int dir, double at, double low, double high) {
-        const std::pair<double, double> domain = nurbsknot::get_domain(surface.order(dir), surface.cv_count(dir), surface.m_nurbsknot[dir]);
-        return low == domain.first && high == domain.second
-            && std::min(at - low, high - at) <= (high - low) * 1e-9 && surface.is_closed(dir);
-    };
-    const bool seam_u = on_seam(0, seed.first, u0, u1);
-    const bool seam_v = on_seam(1, seed.second, v0, v1);
+    const bool seam_u = surface_seam(
+        surface,
+        0,
+        seed.first,
+        u0,
+        u1
+    );
+    const bool seam_v = surface_seam(
+        surface,
+        1,
+        seed.second,
+        v0,
+        v1
+    );
 
     for (int ends = 1; ends < 4; ++ends) {
         if (((ends & 1) && !seam_u) || ((ends & 2) && !seam_v))
             continue;
 
-        double other_u = 0.0;
-        double other_v = 0.0;
-        std::tie(other_u, other_v) = surface_newton(surface, test_point, u0, u1, v0, v1,
-            {(ends & 1) ? u0 + u1 - seed.first : seed.first, (ends & 2) ? v0 + v1 - seed.second : seed.second});
-        const double other_gap = surface.point(other_u, other_v).distance(test_point);
+        std::pair<double, double> end = seed;
 
-        if (other_gap < gap) {
-            u = other_u;
-            v = other_v;
-            gap = other_gap;
-        }
+        if (ends & 1)
+            end.first = u0 + u1 - seed.first;
+
+        if (ends & 2)
+            end.second = v0 + v1 - seed.second;
+
+        surface_improve(
+            surface,
+            test_point,
+            u0,
+            u1,
+            v0,
+            v1,
+            end,
+            u,
+            v,
+            gap
+        );
     }
 
-    for (size_t k = 1; k < seeds.size() && gap > 1e-7; ++k) {
-        double other_u = 0.0;
-        double other_v = 0.0;
-        std::tie(other_u, other_v) = surface_newton(surface, test_point, u0, u1, v0, v1, seeds[k]);
-        const double other_gap = surface.point(other_u, other_v).distance(test_point);
-
-        if (other_gap < gap) {
-            u = other_u;
-            v = other_v;
-            gap = other_gap;
-        }
-    }
+    for (size_t k = 1; k < seeds.size() && gap > 1e-7; ++k)
+        surface_improve(
+            surface,
+            test_point,
+            u0,
+            u1,
+            v0,
+            v1,
+            seeds[k],
+            u,
+            v,
+            gap
+        );
 
     return {u, v, gap};
 }
@@ -1293,16 +2067,33 @@ std::vector<NurbsCurve> Closest::surface_curve(
         return {};
 
     const Pullback pb = pullback_setup(surface, tolerance);
-    std::vector<std::array<double, 4>> samples = pullback_samples(surface, curve, pb, t0, t1);
+    std::vector<std::array<double, 4>> samples = pullback_samples(
+        surface,
+        curve,
+        pb,
+        t0,
+        t1
+    );
 
     if (samples.empty())
         return {};
 
-    pullback_refine(surface, curve, pb, samples);
+    pullback_refine(
+        surface,
+        curve,
+        pb,
+        samples
+    );
 
     std::vector<NurbsCurve> result;
 
-    for (std::pair<std::vector<std::pair<double, double>>, bool>& piece : pullback_pieces(pb, curve, samples)) {
+    std::vector<std::pair<std::vector<std::pair<double, double>>, bool>> pieces = pullback_pieces(
+        pb,
+        curve,
+        samples
+    );
+
+    for (std::pair<std::vector<std::pair<double, double>>, bool>& piece : pieces) {
         const NurbsCurve pcurve = pullback_fit(pb, piece.first, piece.second);
 
         if (pcurve.is_valid())
@@ -1315,7 +2106,6 @@ std::vector<NurbsCurve> Closest::surface_curve(
 // ═══════════════════════════════════════════════════════════════════════════
 // Meshes and clouds
 // ═══════════════════════════════════════════════════════════════════════════
-
 std::tuple<Point, size_t, double> Closest::mesh_point(const Mesh& mesh, const Point& test_point) {
 
     Point best_point(0, 0, 0);
@@ -1343,7 +2133,12 @@ std::tuple<Point, size_t, double> Closest::mesh_point(const Mesh& mesh, const Po
             continue;
 
         if (node.is_leaf()) {
-            const std::tuple<Point, size_t, double> hit = mesh_triangle_point(mesh, face_keys, node.object_id, test_point);
+            const std::tuple<Point, size_t, double> hit = mesh_triangle_point(
+                mesh,
+                face_keys,
+                node.object_id,
+                test_point
+            );
 
             if (std::get<2>(hit) < best_dist)
                 std::tie(best_point, best_face_key, best_dist) = hit;
@@ -1354,13 +2149,24 @@ std::tuple<Point, size_t, double> Closest::mesh_point(const Mesh& mesh, const Po
         const double ld = aabb_min_distance(bvh->nodes[node.left].aabb, test_point);
         const double rd = aabb_min_distance(bvh->nodes[node.right].aabb, test_point);
 
-        push_nearer_last(stack, top, node.left, node.right, ld, rd, best_dist);
+        push_nearer_last(
+            stack,
+            top,
+            node.left,
+            node.right,
+            ld,
+            rd,
+            best_dist
+        );
     }
 
     return {best_point, best_face_key, best_dist};
 }
 
-std::tuple<Point, size_t, double> Closest::mesh_point_aabb(const Mesh& mesh, const Point& test_point) {
+std::tuple<Point, size_t, double> Closest::mesh_point_aabb(
+    const Mesh& mesh,
+    const Point& test_point
+) {
 
     Point best_point(0, 0, 0);
     size_t best_face_key = 0;
@@ -1388,7 +2194,12 @@ std::tuple<Point, size_t, double> Closest::mesh_point_aabb(const Mesh& mesh, con
             continue;
 
         if (node.object_id >= 0) {
-            const std::tuple<Point, size_t, double> hit = mesh_triangle_point(mesh, face_keys, node.object_id, test_point);
+            const std::tuple<Point, size_t, double> hit = mesh_triangle_point(
+                mesh,
+                face_keys,
+                node.object_id,
+                test_point
+            );
 
             if (std::get<2>(hit) < best_dist)
                 std::tie(best_point, best_face_key, best_dist) = hit;
@@ -1401,13 +2212,24 @@ std::tuple<Point, size_t, double> Closest::mesh_point_aabb(const Mesh& mesh, con
         const double ld = aabb_min_distance(tree->nodes[left].aabb, test_point);
         const double rd = aabb_min_distance(tree->nodes[right].aabb, test_point);
 
-        push_nearer_last(stack, top, left, right, ld, rd, best_dist);
+        push_nearer_last(
+            stack,
+            top,
+            left,
+            right,
+            ld,
+            rd,
+            best_dist
+        );
     }
 
     return {best_point, best_face_key, best_dist};
 }
 
-std::tuple<Point, size_t, double> Closest::pointcloud_point(const PointCloud& cloud, const Point& test_point) {
+std::tuple<Point, size_t, double> Closest::pointcloud_point(
+    const PointCloud& cloud,
+    const Point& test_point
+) {
 
     if (cloud.point_count() == 0)
         return {Point(0, 0, 0), 0, std::numeric_limits<double>::infinity()};
@@ -1430,7 +2252,10 @@ std::tuple<Point, size_t, double> Closest::pointcloud_point(const PointCloud& cl
     return {best_point, best_index, best_dist};
 }
 
-std::tuple<Point, size_t, double> Closest::pointcloud_point_kdtree(const PointCloud& cloud, const Point& test_point) {
+std::tuple<Point, size_t, double> Closest::pointcloud_point_kdtree(
+    const PointCloud& cloud,
+    const Point& test_point
+) {
 
     if (cloud.point_count() == 0)
         return {Point(0, 0, 0), 0, std::numeric_limits<double>::infinity()};
@@ -1452,7 +2277,10 @@ std::tuple<Point, size_t, double> Closest::pointcloud_point_kdtree(const PointCl
 // ═══════════════════════════════════════════════════════════════════════════
 // Collections
 // ═══════════════════════════════════════════════════════════════════════════
-std::vector<std::pair<size_t, size_t>> Closest::lines_closest(const std::vector<Line>& lines, double threshold) {
+std::vector<std::pair<size_t, size_t>> Closest::lines_closest(
+    const std::vector<Line>& lines,
+    double threshold
+) {
 
     std::vector<std::pair<size_t, size_t>> pairs;
 
@@ -1570,7 +2398,10 @@ std::vector<std::pair<size_t, size_t>> Closest::nurbscurves_closest(
     return pairs;
 }
 
-std::vector<std::pair<size_t, size_t>> Closest::boxes_closest(const std::vector<AABB>& boxes, double threshold) {
+std::vector<std::pair<size_t, size_t>> Closest::boxes_closest(
+    const std::vector<AABB>& boxes,
+    double threshold
+) {
 
     std::vector<std::pair<size_t, size_t>> pairs;
 

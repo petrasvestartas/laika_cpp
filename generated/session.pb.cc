@@ -371,11 +371,11 @@ constexpr Session::ParseTableT_ Session::InternalGenerateParseTable_(const ::_pb
     {
       PROTOBUF_FIELD_OFFSET(Session, _impl_._has_bits_),
       0, // no _extensions_
-      9, 120,  // max_field_number, fast_idx_mask
+      10, 120,  // max_field_number, fast_idx_mask
       offsetof(ParseTableT_, field_lookup_table),
-      4294966784,  // skipmap
+      4294966272,  // skipmap
       offsetof(ParseTableT_, field_entries),
-      9,  // num_field_entries
+      10,  // num_field_entries
       7,  // num_aux_entries
       offsetof(ParseTableT_, aux_entries),
       class_data,
@@ -422,7 +422,10 @@ constexpr Session::ParseTableT_ Session::InternalGenerateParseTable_(const ::_pb
       {::_pbi::TcParser::FastMtR1,
        {74, 2, 6,
         PROTOBUF_FIELD_OFFSET(Session, _impl_.interactions_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      // uint32 version = 10;
+      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(Session, _impl_.version_), 9>(),
+       {80, 9, 0,
+        PROTOBUF_FIELD_OFFSET(Session, _impl_.version_)}},
       {::_pbi::TcParser::MiniParse, {}},
       {::_pbi::TcParser::MiniParse, {}},
       {::_pbi::TcParser::MiniParse, {}},
@@ -449,6 +452,8 @@ constexpr Session::ParseTableT_ Session::InternalGenerateParseTable_(const ::_pb
       {PROTOBUF_FIELD_OFFSET(Session, _impl_.definitions_), _Internal::kHasBitsOffset + 8, 5, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
       // repeated .laika_proto.InteractionEntry interactions = 9;
       {PROTOBUF_FIELD_OFFSET(Session, _impl_.interactions_), _Internal::kHasBitsOffset + 2, 6, (0 | ::_fl::kFcRepeated | ::_fl::kMessage | ::_fl::kTvTable)},
+      // uint32 version = 10;
+      {PROTOBUF_FIELD_OFFSET(Session, _impl_.version_), _Internal::kHasBitsOffset + 9, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt32)},
     }},
     {{
         #ifndef PROTOBUF_MESSAGE_GLOBALS
@@ -524,7 +529,8 @@ inline constexpr Session::Impl_::Impl_(
         objects_{nullptr},
         tree_{nullptr},
         graph_{nullptr},
-        definitions_{nullptr} {}
+        definitions_{nullptr},
+        version_{0u} {}
 
 template <typename>
 constexpr Session::Session(::_pbi::ConstantInitialized,
@@ -642,7 +648,7 @@ const ::uint32_t
         0,
         0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::laika_proto::Session, _impl_._has_bits_),
-        12, // hasbit index offset
+        13, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::laika_proto::Session, _impl_.name_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::Session, _impl_.guid_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::Session, _impl_.objects_),
@@ -652,6 +658,7 @@ const ::uint32_t
         PROTOBUF_FIELD_OFFSET(::laika_proto::Session, _impl_.xforms_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::Session, _impl_.definitions_),
         PROTOBUF_FIELD_OFFSET(::laika_proto::Session, _impl_.interactions_),
+        PROTOBUF_FIELD_OFFSET(::laika_proto::Session, _impl_.version_),
         3,
         4,
         5,
@@ -661,6 +668,7 @@ const ::uint32_t
         1,
         8,
         2,
+        9,
 };
 
 static const ::_pbi::MigrationSchema
@@ -683,7 +691,7 @@ const char descriptor_table_protodef_session_2eproto[] ABSL_ATTRIBUTE_SECTION_VA
     "=\n\nXformEntry\022\014\n\004guid\030\001 \001(\t\022!\n\005xform\030\002 \001"
     "(\0132\022.laika_proto.Xform\"P\n\020InteractionEnt"
     "ry\022\014\n\004guid\030\001 \001(\t\022.\n\014interactions\030\002 \003(\0132\030"
-    ".laika_proto.Interaction\"\306\002\n\007Session\022\014\n\004"
+    ".laika_proto.Interaction\"\327\002\n\007Session\022\014\n\004"
     "name\030\001 \001(\t\022\014\n\004guid\030\002 \001(\t\022%\n\007objects\030\003 \001("
     "\0132\024.laika_proto.Objects\022\037\n\004tree\030\004 \001(\0132\021."
     "laika_proto.Tree\022!\n\005graph\030\005 \001(\0132\022.laika_"
@@ -691,8 +699,8 @@ const char descriptor_table_protodef_session_2eproto[] ABSL_ATTRIBUTE_SECTION_VA
     "roto.BoundingBox\022\'\n\006xforms\030\007 \003(\0132\027.laika"
     "_proto.XformEntry\022)\n\013definitions\030\010 \001(\0132\024"
     ".laika_proto.Objects\0223\n\014interactions\030\t \003"
-    "(\0132\035.laika_proto.InteractionEntryb\006proto"
-    "3"
+    "(\0132\035.laika_proto.InteractionEntry\022\017\n\007ver"
+    "sion\030\n \001(\rb\006proto3"
 };
 static const ::_pbi::DescriptorTable* PROTOBUF_NONNULL const
     descriptor_table_session_2eproto_deps[6] = {
@@ -707,7 +715,7 @@ static ::absl::once_flag descriptor_table_session_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_session_2eproto = {
     false,
     false,
-    601,
+    618,
     descriptor_table_protodef_session_2eproto,
     "session.proto",
     &descriptor_table_session_2eproto_once,
@@ -1324,6 +1332,7 @@ Session::Session(
   _impl_.definitions_ = (CheckHasBit(cached_has_bits, 0x00000100U))
                  ? Super_::CopyConstruct(arena, *from._impl_.definitions_)
                  : nullptr;
+  _impl_.version_ = from._impl_.version_;
 
   // @@protoc_insertion_point(copy_constructor:laika_proto.Session)
 }
@@ -1353,9 +1362,9 @@ inline void Session::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   ::memset(reinterpret_cast<char*>(&_impl_) +
                offsetof(Impl_, objects_),
            0,
-           offsetof(Impl_, definitions_) -
+           offsetof(Impl_, version_) -
                offsetof(Impl_, objects_) +
-               sizeof(Impl_::definitions_));
+               sizeof(Impl_::version_));
 }
 Session::~Session() {
   // @@protoc_insertion_point(destructor:laika_proto.Session)
@@ -1443,6 +1452,7 @@ PROTOBUF_NOINLINE void Session::Clear() {
     ABSL_DCHECK(this_._impl_.definitions_ != nullptr);
     this_._impl_.definitions_->Clear();
   }
+  this_._impl_.version_ = 0u;
   _impl_._has_bits_.Clear();
   _internal_metadata_.Clear<::google::protobuf::UnknownFieldSet>();
 }
@@ -1550,6 +1560,15 @@ PROTOBUF_NOINLINE void Session::Clear() {
     }
   }
 
+  // uint32 version = 10;
+  if (CheckHasBit(cached_has_bits, 0x00000200U)) {
+    if (this_._internal_version() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteUInt32ToArray(
+          10, this_._internal_version(), target);
+    }
+  }
+
   if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
     target =
         ::_pbi::WireFormat::InternalSerializeUnknownFieldsToArray(
@@ -1625,11 +1644,18 @@ PROTOBUF_NOINLINE void Session::Clear() {
                     ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.graph_);
     }
   }
-   {
+  if (BatchCheckHasBit(cached_has_bits, 0x00000300U)) {
     // .laika_proto.Objects definitions = 8;
     if (CheckHasBit(cached_has_bits, 0x00000100U)) {
       total_size += 1 +
                     ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.definitions_);
+    }
+    // uint32 version = 10;
+    if (CheckHasBit(cached_has_bits, 0x00000200U)) {
+      if (this_._internal_version() != 0) {
+        total_size += ::_pbi::WireFormatLite::UInt32SizePlusOne(
+            this_._internal_version());
+      }
     }
   }
   return this_.MaybeComputeUnknownFieldsSize(total_size,
@@ -1709,12 +1735,19 @@ void Session::MergeImpl(::google::protobuf::MessageLite& to_msg,
       }
     }
   }
-  if (CheckHasBit(cached_has_bits, 0x00000100U)) {
-    ABSL_DCHECK(from._impl_.definitions_ != nullptr);
-    if (_this->_impl_.definitions_ == nullptr) {
-      _this->_impl_.definitions_ = Super_::CopyConstruct(arena, *from._impl_.definitions_);
-    } else {
-      _this->_impl_.definitions_->MergeFrom(*from._impl_.definitions_);
+  if (BatchCheckHasBit(cached_has_bits, 0x00000300U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000100U)) {
+      ABSL_DCHECK(from._impl_.definitions_ != nullptr);
+      if (_this->_impl_.definitions_ == nullptr) {
+        _this->_impl_.definitions_ = Super_::CopyConstruct(arena, *from._impl_.definitions_);
+      } else {
+        _this->_impl_.definitions_->MergeFrom(*from._impl_.definitions_);
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000200U)) {
+      if (from._internal_version() != 0) {
+        _this->_impl_.version_ = from._impl_.version_;
+      }
     }
   }
   _this->_impl_._has_bits_[0] |= cached_has_bits;
@@ -1742,8 +1775,8 @@ void Session::InternalSwap(Session* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_, &other->_impl_.name_, arena);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.guid_, &other->_impl_.guid_, arena);
   ::google::protobuf::internal::memswap<
-      PROTOBUF_FIELD_OFFSET(Session, _impl_.definitions_)
-      + sizeof(Session::_impl_.definitions_)
+      PROTOBUF_FIELD_OFFSET(Session, _impl_.version_)
+      + sizeof(Session::_impl_.version_)
       - PROTOBUF_FIELD_OFFSET(Session, _impl_.objects_)>(
           reinterpret_cast<char*>(&_impl_.objects_),
           reinterpret_cast<char*>(&other->_impl_.objects_));

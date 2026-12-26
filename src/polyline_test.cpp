@@ -483,6 +483,109 @@ namespace laika_cpp {
         MINI_CHECK(!sq.point_in_polygon_2d(Point(2.0, 2.0, 0.0)));
     }
 
+    MINI_TEST("Polyline", "Classify Point") {
+        // using laika_cpp::Polyline;
+        // using laika_cpp::Point;
+
+        const Polyline sq({
+            Point(0.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0),
+            Point(1.0, 1.0, 0.0),
+            Point(0.0, 1.0, 0.0),
+            Point(0.0, 0.0, 0.0),
+        });
+        const Polyline notch({
+            Point(0.0, 0.0, 0.0),
+            Point(3.0, 0.0, 0.0),
+            Point(3.0, 3.0, 0.0),
+            Point(2.0, 3.0, 0.0),
+            Point(2.0, 1.0, 0.0),
+            Point(1.0, 1.0, 0.0),
+            Point(1.0, 3.0, 0.0),
+            Point(0.0, 3.0, 0.0),
+            Point(0.0, 0.0, 0.0),
+        });
+        const Polyline wall({
+            Point(0.0, 0.0, 0.0),
+            Point(3.0, 3.0, 0.0),
+            Point(3.0, 3.0, 3.0),
+            Point(2.0, 2.0, 3.0),
+            Point(2.0, 2.0, 1.0),
+            Point(1.0, 1.0, 1.0),
+            Point(1.0, 1.0, 3.0),
+            Point(0.0, 0.0, 3.0),
+        });
+        const std::vector<Point> probes = {
+            Point(0.5, 0.5, 0.0),
+            Point(2.0, 2.0, 0.0),
+            Point(0.5, 0.0, 0.0),
+            Point(1.0, 1.0, 0.0),
+            Point(0.0, 0.3, 0.0),
+        };
+        int agree = 0;
+
+        for (const Point& probe : probes)
+            if (sq.point_in_polygon_2d(probe) == (sq.classify_point(probe, 0.0) >= 0))
+                agree++;
+
+        MINI_CHECK(sq.classify_point(Point(0.5, 0.5, 0.0), 0.01) == 1);
+        MINI_CHECK(sq.classify_point(Point(2.0, 2.0, 0.0), 0.01) == -1);
+        MINI_CHECK(sq.classify_point(Point(0.5, 0.0, 0.0), 0.0) == 0);
+        MINI_CHECK(sq.classify_point(Point(1.0, 1.0, 0.0), 0.0) == 0);
+        MINI_CHECK(sq.classify_point(Point(0.5, 0.005, 0.0), 0.01) == 0);
+        MINI_CHECK(sq.classify_point(Point(0.5, 0.005, 0.0), 0.001) == 1);
+        MINI_CHECK(sq.classify_point(Point(0.5, -0.005, 0.0), 0.001) == -1);
+        MINI_CHECK(agree == 5);
+        MINI_CHECK(notch.classify_point(Point(0.5, 2.0, 0.0), 0.01) == 1);
+        MINI_CHECK(notch.classify_point(Point(1.5, 2.0, 0.0), 0.01) == -1);
+        MINI_CHECK(notch.classify_point(Point(1.5, 1.0, 0.0), 0.01) == 0);
+        MINI_CHECK(notch.classify_point(Point(2.0, 3.0, 0.0), 0.01) == 0);
+        MINI_CHECK(wall.classify_point(Point(0.5, 0.5, 2.0), 0.01) == 1);
+        MINI_CHECK(wall.classify_point(Point(0.8, 0.2, 2.0), 0.01) == 1);
+        MINI_CHECK(wall.classify_point(Point(1.5, 1.5, 2.0), 0.01) == -1);
+        MINI_CHECK(wall.classify_point(Point(0.0, 0.0, 1.5), 0.01) == 0);
+        MINI_CHECK(!wall.point_in_polygon_2d(Point(0.8, 0.2, 2.0)));
+    }
+
+    MINI_TEST("Polyline", "Is Planar") {
+        // using laika_cpp::Polyline;
+        // using laika_cpp::Point;
+
+        const Polyline skipped({
+            Point(0.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0),
+            Point(2.0, 0.0, 0.0),
+            Point(0.0, 0.0, 1.0),
+            Point(0.0, 1.0, 1.0),
+            Point(1.0, 0.0, 1.0),
+        });
+        const Polyline tilted({
+            Point(0.0, 0.0, 0.0),
+            Point(2.0, 0.0, 2.0),
+            Point(2.0, 2.0, 2.0),
+            Point(0.0, 2.0, 0.0),
+            Point(0.0, 0.0, 0.0),
+        });
+        const Polyline collinear({
+            Point(0.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0),
+            Point(3.0, 0.0, 0.0),
+        });
+        const Polyline warped({
+            Point(0.0, 0.0, 0.0),
+            Point(2.0, 0.0, 0.0),
+            Point(2.0, 2.0, 0.018),
+            Point(0.0, 2.0, 0.0),
+        });
+
+        MINI_CHECK(!skipped.is_planar(0.01));
+        MINI_CHECK(tilted.is_planar(1e-9));
+        MINI_CHECK(collinear.is_planar(0.0));
+        MINI_CHECK(warped.is_planar(0.01));
+        MINI_CHECK(warped.is_planar(0.005));
+        MINI_CHECK(!warped.is_planar(0.004));
+    }
+
     MINI_TEST("Polyline", "Trim Rectangles By Plane") {
         // using laika_cpp::Plane;
         // using laika_cpp::Point;
@@ -1234,6 +1337,126 @@ namespace laika_cpp {
         MINI_CHECK(short_distances.point_count() == 0);
     }
 
+    MINI_TEST("Polyline", "Offset") {
+        // using laika_cpp::OffsetJoin;
+        // using laika_cpp::Point;
+        // using laika_cpp::Polyline;
+
+        const Polyline square(std::vector<Point>{
+            Point(0.0, 0.0, 0.0),
+            Point(2.0, 0.0, 0.0),
+            Point(2.0, 2.0, 0.0),
+            Point(0.0, 2.0, 0.0),
+            Point(0.0, 0.0, 0.0),
+        });
+        const Polyline corner(std::vector<Point>{
+            Point(0.0, 0.0, 0.0),
+            Point(4.0, 0.0, 0.0),
+            Point(4.0, 2.0, 0.0),
+            Point(2.0, 2.0, 0.0),
+            Point(2.0, 4.0, 0.0),
+            Point(0.0, 4.0, 0.0),
+            Point(0.0, 0.0, 0.0),
+        });
+        const Polyline dumbbell(std::vector<Point>{
+            Point(0.0, 0.0, 0.0),
+            Point(2.0, 0.0, 0.0),
+            Point(2.0, 0.75, 0.0),
+            Point(4.0, 0.75, 0.0),
+            Point(4.0, 0.0, 0.0),
+            Point(6.0, 0.0, 0.0),
+            Point(6.0, 2.0, 0.0),
+            Point(4.0, 2.0, 0.0),
+            Point(4.0, 1.25, 0.0),
+            Point(2.0, 1.25, 0.0),
+            Point(2.0, 2.0, 0.0),
+            Point(0.0, 2.0, 0.0),
+            Point(0.0, 0.0, 0.0),
+        });
+        const Polyline path(std::vector<Point>{
+            Point(0.0, 0.0, 0.0),
+            Point(4.0, 0.0, 0.0),
+            Point(4.0, 4.0, 0.0)
+        });
+        const std::vector<Polyline> square_miter = square.offset(1.0, OffsetJoin::Miter, 1e-3, 2.0);
+        const std::vector<Polyline> square_round = square.offset(1.0, OffsetJoin::Round, 1e-3, 2.0);
+        const std::vector<Polyline> square_bevel = square.offset(1.0, OffsetJoin::Bevel, 1e-3, 2.0);
+        const std::vector<Polyline> square_inset = square.offset(-0.5, OffsetJoin::Miter, 1e-3, 2.0);
+        const std::vector<Polyline> square_gone = square.offset(-1.5, OffsetJoin::Round, 1e-3, 2.0);
+        const std::vector<Polyline> corner_miter = corner.offset(1.0, OffsetJoin::Miter, 1e-3, 2.0);
+        const std::vector<Polyline> corner_round = corner.offset(1.0, OffsetJoin::Round, 1e-3, 2.0);
+        const std::vector<Polyline> corner_bevel = corner.offset(1.0, OffsetJoin::Bevel, 1e-3, 2.0);
+        const std::vector<Polyline> inset_miter = corner.offset(-0.5, OffsetJoin::Miter, 1e-3, 2.0);
+        const std::vector<Polyline> inset_round = corner.offset(-0.5, OffsetJoin::Round, 1e-3, 2.0);
+        const std::vector<Polyline> inset_bevel = corner.offset(-0.5, OffsetJoin::Bevel, 1e-3, 2.0);
+        const std::vector<Polyline> halves = dumbbell.offset(-0.5, OffsetJoin::Miter, 1e-3, 2.0);
+        const std::vector<Polyline> band_miter = path.offset(1.0, OffsetJoin::Miter, 1e-3, 2.0);
+        const std::vector<Polyline> band_round = path.offset(1.0, OffsetJoin::Round, 1e-3, 2.0);
+        const std::vector<Polyline> band_bevel = path.offset(1.0, OffsetJoin::Bevel, 1e-3, 2.0);
+
+        MINI_CHECK(square_miter.size() == 1);
+        MINI_CHECK(square_miter[0].point_count() == 5);
+        MINI_CHECK(square_miter[0].is_closed());
+        MINI_CHECK(TOLERANCE.is_close(square_miter[0].area(), 16.0));
+        MINI_CHECK(std::abs(square_round[0].area() - (12.0 + Tolerance::PI)) < 0.01);
+        MINI_CHECK(TOLERANCE.is_close(square_bevel[0].area(), 14.0));
+        MINI_CHECK(TOLERANCE.is_close(square_inset[0].area(), 1.0));
+        MINI_CHECK(square_gone.empty());
+        MINI_CHECK(TOLERANCE.is_close(corner_miter[0].area(), 32.0));
+        MINI_CHECK(std::abs(corner_round[0].area() - (27.0 + 1.25 * Tolerance::PI)) < 0.01);
+        MINI_CHECK(TOLERANCE.is_close(corner_bevel[0].area(), 29.5));
+        MINI_CHECK(TOLERANCE.is_close(inset_miter[0].area(), 5.0));
+        MINI_CHECK(std::abs(inset_round[0].area() - (5.25 - Tolerance::PI / 16.0)) < 0.01);
+        MINI_CHECK(TOLERANCE.is_close(inset_bevel[0].area(), 5.125));
+        MINI_CHECK(halves.size() == 2);
+        MINI_CHECK(TOLERANCE.is_close(halves[0].area(), 1.0));
+        MINI_CHECK(TOLERANCE.is_close(halves[1].area(), 1.0));
+        MINI_CHECK(band_miter.size() == 1);
+        MINI_CHECK(TOLERANCE.is_close(band_miter[0].area(), 16.0));
+        MINI_CHECK(std::abs(band_round[0].area() - (15.0 + 1.25 * Tolerance::PI)) < 0.01);
+        MINI_CHECK(TOLERANCE.is_close(band_bevel[0].area(), 15.5));
+    }
+
+    MINI_TEST("Polyline", "Offset Regions") {
+        // using laika_cpp::OffsetJoin;
+        // using laika_cpp::Plane;
+        // using laika_cpp::Point;
+        // using laika_cpp::Polyline;
+        // using laika_cpp::Vector;
+
+        const Plane plane = Plane::xy_plane();
+        const Polyline outer = Polyline::rectangle(Point(0.0, 0.0, 0.0), Vector(1.0, 0.0, 0.0), Vector(0.0, 1.0, 0.0), 6.0, 6.0);
+        const Polyline hole = Polyline::rectangle(Point(2.0, 2.0, 0.0), Vector(1.0, 0.0, 0.0), Vector(0.0, 1.0, 0.0), 2.0, 2.0);
+        const std::vector<Polyline> same = Polyline::offset_regions({outer, hole}, 0.0, OffsetJoin::Miter, 1e-3, 2.0);
+        const std::vector<Polyline> grown = Polyline::offset_regions({outer, hole}, 0.5, OffsetJoin::Miter, 1e-3, 2.0);
+        const std::vector<Polyline> filled = Polyline::offset_regions({outer, hole}, 1.5, OffsetJoin::Miter, 1e-3, 2.0);
+        const std::vector<Polyline> shrunk = Polyline::offset_regions({outer, hole}, -0.5, OffsetJoin::Miter, 1e-3, 2.0);
+        const std::vector<Polyline> rounded = Polyline::offset_regions({outer, hole}, -0.5, OffsetJoin::Round, 1e-3, 2.0);
+        const std::vector<Polyline> gone = Polyline::offset_regions({outer, hole}, -1.5, OffsetJoin::Miter, 1e-3, 2.0);
+        double grown_area = 0.0;
+        double shrunk_area = 0.0;
+        double rounded_area = 0.0;
+
+        for (const Polyline& ring : grown)
+            grown_area += ring.is_clockwise(plane) ? -ring.area() : ring.area();
+
+        for (const Polyline& ring : shrunk)
+            shrunk_area += ring.is_clockwise(plane) ? -ring.area() : ring.area();
+
+        for (const Polyline& ring : rounded)
+            rounded_area += ring.is_clockwise(plane) ? -ring.area() : ring.area();
+
+        MINI_CHECK(same.size() == 2);
+        MINI_CHECK(grown.size() == 2);
+        MINI_CHECK(TOLERANCE.is_close(grown_area, 48.0));
+        MINI_CHECK(filled.size() == 1);
+        MINI_CHECK(TOLERANCE.is_close(filled[0].area(), 81.0));
+        MINI_CHECK(shrunk.size() == 2);
+        MINI_CHECK(TOLERANCE.is_close(shrunk_area, 16.0));
+        MINI_CHECK(std::abs(rounded_area - (17.0 - 0.25 * Tolerance::PI)) < 0.01);
+        MINI_CHECK(gone.empty());
+    }
+
     MINI_TEST("Polyline", "Is Visible Round Trip") {
         // using laika_cpp::Polyline;
         // using laika_cpp::Point;
@@ -1438,6 +1661,123 @@ namespace laika_cpp {
         MINI_CHECK(outside.point_count() == 3);
         MINI_CHECK(TOLERANCE.is_close(outside.get_point(0)[0], -5.0));
         MINI_CHECK(TOLERANCE.is_close(outside.get_point(2)[0], 25.0));
+    }
+
+    MINI_TEST("Polyline", "Split By Plane") {
+        // using laika_cpp::Plane;
+        // using laika_cpp::Point;
+        // using laika_cpp::Polyline;
+        // using laika_cpp::Vector;
+
+        const Plane plane = Plane::from_point_normal(Point(0.0, 0.0, 0.0), Vector(1.0, 0.0, 0.0));
+        const Plane shifted = Plane::from_point_normal(Point(2.0, 0.0, 0.0), Vector(1.0, 0.0, 0.0));
+        const Polyline zigzag(std::vector<Point>{
+            Point(-1.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0),
+            Point(-1.0, 2.0, 0.0)
+        });
+        const Polyline through(std::vector<Point>{
+            Point(-1.0, 0.0, 0.0),
+            Point(0.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0)
+        });
+        const Polyline along(std::vector<Point>{
+            Point(-1.0, 0.0, 0.0),
+            Point(0.0, 0.0, 0.0),
+            Point(0.0, 1.0, 0.0),
+            Point(1.0, 1.0, 0.0),
+        });
+        const Polyline loop(std::vector<Point>{
+            Point(-1.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0),
+            Point(1.0, 2.0, 0.0),
+            Point(-1.0, 2.0, 0.0),
+            Point(-1.0, 0.0, 0.0),
+        });
+        const Polyline near(std::vector<Point>{
+            Point(1.0, 0.0, 0.0),
+            Point(2.125, 1.0, 0.0),
+            Point(3.0, 1.0, 0.0)
+        });
+        const Polyline apart(std::vector<Point>{
+            Point(1.0, 0.0, 0.0),
+            Point(2.0, 0.0, 0.0)
+        });
+        const std::vector<Polyline> zigzag_pieces = zigzag.split_by_plane(plane);
+        const std::vector<Polyline> through_pieces = through.split_by_plane(plane);
+        const std::vector<Polyline> along_pieces = along.split_by_plane(plane);
+        const std::vector<Polyline> loop_pieces = loop.split_by_plane(plane);
+        const std::vector<Polyline> loose = near.split_by_plane(shifted, 0.125);
+        const std::vector<Polyline> exact = near.split_by_plane(shifted, 0.0);
+        const std::vector<Polyline> apart_pieces = apart.split_by_plane(plane);
+        double length = 0.0;
+
+        for (const Polyline& piece : zigzag_pieces)
+            length += piece.length();
+
+        MINI_CHECK(zigzag_pieces.size() == 3);
+        MINI_CHECK(zigzag_pieces[1].point_count() == 3);
+        MINI_CHECK(zigzag_pieces[1].get_point(2) == Point(0.0, 1.0, 0.0));
+        MINI_CHECK(TOLERANCE.is_close(length, zigzag.length()));
+        MINI_CHECK(through_pieces.size() == 2);
+        MINI_CHECK(through_pieces[0].point_count() == 2);
+        MINI_CHECK(through_pieces[1].get_point(0) == Point(0.0, 0.0, 0.0));
+        MINI_CHECK(along_pieces.size() == 2);
+        MINI_CHECK(along_pieces[0].point_count() == 3);
+        MINI_CHECK(along_pieces[1].get_point(0) == Point(0.0, 1.0, 0.0));
+        MINI_CHECK(loop_pieces.size() == 2);
+        MINI_CHECK(loop_pieces[0].point_count() == 4);
+        MINI_CHECK(loop_pieces[0].get_point(0) == Point(0.0, 2.0, 0.0));
+        MINI_CHECK(loop_pieces[1].get_point(3) == Point(0.0, 2.0, 0.0));
+        MINI_CHECK(loose[0].get_point(1) == Point(2.125, 1.0, 0.0));
+        MINI_CHECK(exact[0].get_point(1) == Point(2.0, 8.0 / 9.0, 0.0));
+        MINI_CHECK(apart_pieces.size() == 1);
+        MINI_CHECK(apart_pieces[0] == apart);
+    }
+
+    MINI_TEST("Polyline", "Cut By Plane") {
+        // using laika_cpp::Plane;
+        // using laika_cpp::Point;
+        // using laika_cpp::Polyline;
+        // using laika_cpp::Vector;
+
+        const Plane plane = Plane::from_point_normal(Point(0.0, 0.0, 0.0), Vector(1.0, 0.0, 0.0));
+        const Polyline meander(std::vector<Point>{
+            Point(-1.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0),
+            Point(1.0, 1.0, 0.0),
+            Point(-1.0, 1.0, 0.0),
+            Point(-1.0, 2.0, 0.0),
+            Point(1.0, 2.0, 0.0),
+        });
+        const Polyline loop(std::vector<Point>{
+            Point(1.0, 0.0, 0.0),
+            Point(1.0, 2.0, 0.0),
+            Point(-1.0, 2.0, 0.0),
+            Point(-1.0, 0.0, 0.0),
+            Point(1.0, 0.0, 0.0),
+        });
+        const Polyline touch(std::vector<Point>{
+            Point(-1.0, 0.0, 0.0),
+            Point(1e-10, 1.0, 0.0),
+            Point(-1.0, 2.0, 0.0)
+        });
+        const Polyline positive = meander.cut_by_plane(plane, true);
+        const Polyline negative = meander.cut_by_plane(plane, false);
+        const Polyline middle = meander.cut_by_plane(plane);
+        const Polyline seam = loop.cut_by_plane(plane, true);
+        const Polyline touched = touch.cut_by_plane(plane, true);
+
+        MINI_CHECK(positive.point_count() == 4);
+        MINI_CHECK(positive.get_point(0) == Point(0.0, 0.0, 0.0));
+        MINI_CHECK(positive.get_point(3) == Point(0.0, 1.0, 0.0));
+        MINI_CHECK(negative.point_count() == 2);
+        MINI_CHECK(negative.get_point(1) == Point(0.0, 0.0, 0.0));
+        MINI_CHECK(middle.point_count() == 4);
+        MINI_CHECK(seam.point_count() == 4);
+        MINI_CHECK(seam.get_point(0) == Point(0.0, 0.0, 0.0));
+        MINI_CHECK(seam.get_point(3) == Point(0.0, 2.0, 0.0));
+        MINI_CHECK(touched.point_count() == 0);
     }
 
     MINI_TEST("Polyline", "Trimmed Alike") {

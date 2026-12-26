@@ -10,7 +10,6 @@
 #include "spatial_bvh.h"
 #include "element.h"
 #include "nurbscurve.h"
-#include "tolerance.h"
 #include <array>
 #include <tuple>
 #include <utility>
@@ -23,55 +22,90 @@ class NurbsCurve;
 class NurbsSurface;
 class BRep;
 
-/// Isolated intersection points and overlapping or section curves.
-/// Coverage is reported only by the shared BRep interference consumer.
-enum class SectionCoverage { Unreported, OriginalDomainQualified, LegacyLocusUnqualified };
+/// How much of the original face domains a section is known to cover.
+enum class SectionCoverage {
+    Unreported, // The routine does not report coverage.
+    OriginalDomainQualified, // Every face pair was resolved on its original domain.
+    LegacyLocusUnqualified, // Some face pair was not resolved on its original domain.
+};
 
+/// Isolated intersection points and overlapping or section curves.
 struct SectionResult {
-    std::vector<Point> points;
-    std::vector<NurbsCurve> curves;
-    SectionCoverage coverage = SectionCoverage::Unreported;
+    std::vector<Point> points; // Isolated intersection points.
+    std::vector<NurbsCurve> curves; // Overlapping or section curves.
+    SectionCoverage coverage = SectionCoverage::Unreported; // Set only by brep_brep.
 };
 
 /// Static intersection routines for lines, planes, rays, NURBS, polylines and elements.
 class Intersection {
 public:
-    /// Intersect bounded 3D curves natively, including certified coincident intervals.
-    static SectionResult curve_curve(const NurbsCurve& a, const NurbsCurve& b, double tolerance = 1e-7);
-
-    /// Intersect a bounded curve and surface natively; unresolved cases raise an error.
-    static SectionResult curve_surface(const NurbsCurve& curve, const NurbsSurface& surface, double tolerance = 1e-7);
-
-    /// Intersect a curve with trimmed BRep boundaries using native geometry and trim classification.
-    static SectionResult curve_brep(const NurbsCurve& curve, const BRep& brep, double tolerance = 1e-7);
-
-    /// Return native section curves and isolated points between trimmed BRep boundaries; unresolved cases raise an error.
-    static SectionResult brep_brep(const BRep& a, const BRep& b, double tolerance = 1e-7);
-
     // ═══════════════════════════════════════════════════════════════════════════
     // Types
     // ═══════════════════════════════════════════════════════════════════════════
     /// Ray-mesh hit.
     struct RayHit {
-        double t;       // Parameter along the ray.
-        Point point;    // Hit point.
-        double u;       // Barycentric u.
-        double v;       // Barycentric v.
-        int face_index; // Hit face.
+        double t = 0.0; // Parameter along the ray.
+        Point point; // Hit point.
+        double u = 0.0; // Barycentric u.
+        double v = 0.0; // Barycentric v.
+        int face_index = -1; // Hit face, -1 for a miss.
 
         /// Construct an empty miss.
-        RayHit() : t(0.0), point(), u(0.0), v(0.0), face_index(-1) {}
+        RayHit() = default;
 
         /// Construct from ray parameter, point, barycentrics and face.
-        RayHit(double t_, const Point& p, double u_ = 0.0, double v_ = 0.0, int face_idx = -1)
-            : t(t_), point(p), u(u_), v(v_), face_index(face_idx) {}
+        RayHit(
+            double t_,
+            const Point& p,
+            double u_ = 0.0,
+            double v_ = 0.0,
+            int face_idx = -1
+        )
+            : t(t_),
+            point(p),
+            u(u_),
+            v(v_),
+            face_index(face_idx) {
+        }
     };
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Native sections
+    // ═══════════════════════════════════════════════════════════════════════════
+    /// Intersect bounded 3D curves, including certified coincident intervals.
+    static SectionResult curve_curve(
+        const NurbsCurve& a,
+        const NurbsCurve& b,
+        double tolerance = 1e-7
+    );
+
+    /// Intersect a bounded curve and surface; unresolved cases raise an error.
+    static SectionResult curve_surface(
+        const NurbsCurve& curve,
+        const NurbsSurface& surface,
+        double tolerance = 1e-7
+    );
+
+    /// Intersect a curve with trimmed BRep boundaries by trim classification.
+    static SectionResult curve_brep(
+        const NurbsCurve& curve,
+        const BRep& brep,
+        double tolerance = 1e-7
+    );
+
+    /// Intersect trimmed BRep boundaries; unresolved cases raise an error.
+    static SectionResult brep_brep(const BRep& a, const BRep& b, double tolerance = 1e-7);
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Lines and planes
     // ═══════════════════════════════════════════════════════════════════════════
     /// Intersection point of two segments, the midpoint of closest approach within tolerance.
-    static bool line_line(const Line& line0, const Line& line1, Point& output, double tolerance);
+    static bool line_line(
+        const Line& line0,
+        const Line& line1,
+        Point& output,
+        double tolerance
+    );
 
     /// Parameters of closest approach of two lines, clamped to the segments when requested.
     static bool line_line_parameters(
@@ -88,22 +122,44 @@ public:
     static bool plane_plane(const Plane& plane0, const Plane& plane1, Line& output);
 
     /// Intersection line of two planes, anchored at the foot of the world origin.
-    static bool plane_plane_to_line_canonical(const Plane& plane0, const Plane& plane1, Line& output);
+    static bool plane_plane_to_line_canonical(
+        const Plane& plane0,
+        const Plane& plane1,
+        Line& output
+    );
 
     /// Intersection point of a line and a plane.
-    static bool line_plane(const Line& line, const Plane& plane, Point& output, bool is_finite = true);
+    static bool line_plane(
+        const Line& line,
+        const Plane& plane,
+        Point& output,
+        bool is_finite = true
+    );
 
     /// Intersection point of three planes.
-    static bool plane_plane_plane(const Plane& plane0, const Plane& plane1, const Plane& plane2, Point& output);
+    static bool plane_plane_plane(
+        const Plane& plane0,
+        const Plane& plane1,
+        const Plane& plane2,
+        Point& output
+    );
 
     /// Intersection line of two planes, anchored on plane0's origin; empty when parallel.
     static std::optional<Line> plane_plane(const Plane& plane0, const Plane& plane1);
 
-    /// Intersection point of a line and a plane; empty when parallel or, for a finite line, past its ends.
-    static std::optional<Point> line_plane(const Line& line, const Plane& plane, bool is_finite = true);
+    /// Intersection point of a line and a plane; empty when parallel or past a finite line's ends.
+    static std::optional<Point> line_plane(
+        const Line& line,
+        const Plane& plane,
+        bool is_finite = true
+    );
 
     /// Intersection point of three planes; empty when two are parallel.
-    static std::optional<Point> plane_plane_plane(const Plane& plane0, const Plane& plane1, const Plane& plane2);
+    static std::optional<Point> plane_plane_plane(
+        const Plane& plane0,
+        const Plane& plane1,
+        const Plane& plane2
+    );
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Rays
@@ -120,7 +176,14 @@ public:
     );
 
     /// Line-box slab test returning the entry and exit parameters.
-    static bool ray_box(const Line& line, const OBB& box, double t0, double t1, double& tmin, double& tmax);
+    static bool ray_box(
+        const Line& line,
+        const OBB& box,
+        double t0,
+        double t1,
+        double& tmin,
+        double& tmax
+    );
 
     /// Line-box entry and exit points.
     static bool ray_box(
@@ -180,7 +243,7 @@ public:
         const Mesh& mesh,
         std::vector<RayHit>& hits,
         bool find_all = false,
-        double epsilon = Tolerance::ZERO_TOLERANCE
+        double epsilon = 1e-12
     );
 
     /// Ray-mesh hits through the mesh's triangle BVH sorted by t, only the nearest unless find_all.
@@ -190,14 +253,24 @@ public:
         const Mesh& mesh,
         std::vector<RayHit>& hits,
         bool find_all = false,
-        double epsilon = Tolerance::ZERO_TOLERANCE
+        double epsilon = 1e-12
     );
 
     /// Line-mesh hit points by brute force sorted by t, only the nearest unless find_all.
-    static std::vector<Point> ray_mesh(const Line& line, const Mesh& mesh, double epsilon, bool find_all = false);
+    static std::vector<Point> ray_mesh(
+        const Line& line,
+        const Mesh& mesh,
+        double epsilon,
+        bool find_all = false
+    );
 
-    /// Line-mesh hit points through the mesh's triangle BVH sorted by t, only the nearest unless find_all.
-    static std::vector<Point> ray_mesh_bvh(const Line& line, const Mesh& mesh, double epsilon, bool find_all = false);
+    /// Line-mesh hit points through the mesh's BVH sorted by t, only the nearest unless find_all.
+    static std::vector<Point> ray_mesh_bvh(
+        const Line& line,
+        const Mesh& mesh,
+        double epsilon,
+        bool find_all = false
+    );
 
     // ═══════════════════════════════════════════════════════════════════════════
     // NURBS curves
@@ -206,35 +279,35 @@ public:
     static std::vector<double> curve_plane(
         const NurbsCurve& curve,
         const Plane& plane,
-        double tolerance = Tolerance::ZERO_TOLERANCE
+        double tolerance = 1e-12
     );
 
     /// Curve-plane intersection points.
     static std::vector<Point> curve_plane_points(
         const NurbsCurve& curve,
         const Plane& plane,
-        double tolerance = Tolerance::ZERO_TOLERANCE
+        double tolerance = 1e-12
     );
 
     /// Curve-plane parameters using the shared Bernstein root isolator.
     static std::vector<double> curve_plane_bezier_clipping(
         const NurbsCurve& curve,
         const Plane& plane,
-        double tolerance = Tolerance::ZERO_TOLERANCE
+        double tolerance = 1e-12
     );
 
     /// Curve-plane parameters using the shared Bernstein root isolator.
     static std::vector<double> curve_plane_algebraic(
         const NurbsCurve& curve,
         const Plane& plane,
-        double tolerance = Tolerance::ZERO_TOLERANCE
+        double tolerance = 1e-12
     );
 
     /// Curve-plane parameters using the shared Bernstein root isolator.
     static std::vector<double> curve_plane_production(
         const NurbsCurve& curve,
         const Plane& plane,
-        double tolerance = Tolerance::ZERO_TOLERANCE
+        double tolerance = 1e-12
     );
 
     /// Closest curve parameter and distance to a point, optionally within [t0, t1].
@@ -252,21 +325,21 @@ public:
     static std::vector<NurbsCurve> surface_plane(
         const NurbsSurface& surface,
         const Plane& plane,
-        double tolerance = Tolerance::ZERO_TOLERANCE
+        double tolerance = 1e-12
     );
 
     /// Surface-plane section curves paired with their UV pcurves.
     static std::vector<std::pair<NurbsCurve, NurbsCurve>> surface_plane_uv(
         const NurbsSurface& surface,
         const Plane& plane,
-        double tolerance = Tolerance::ZERO_TOLERANCE
+        double tolerance = 1e-12
     );
 
-    /// Surface-surface section curves with their UV pcurves on both surfaces; chart_pieces also cuts them at crease knots and fits each piece from exact jets, for trims a volume is measured on.
+    /// Section curves with UV pcurves on both surfaces, split at creases with chart_pieces.
     static std::vector<std::tuple<NurbsCurve, NurbsCurve, NurbsCurve>> surface_surface(
         const NurbsSurface& a,
         const NurbsSurface& b,
-        double tolerance = Tolerance::ZERO_TOLERANCE,
+        double tolerance = 1e-12,
         bool chart_pieces = false
     );
 
@@ -274,7 +347,7 @@ public:
     static std::vector<NurbsCurve> cut_curves_on_surface(
         const NurbsSurface& target,
         const NurbsSurface& cutter,
-        double tolerance = Tolerance::ZERO_TOLERANCE
+        double tolerance = 1e-12
     );
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -290,16 +363,35 @@ public:
     );
 
     /// Linear remap of val from [from1, to1] to [from2, to2].
-    static double remap(double val, double from1, double to1, double from2, double to2);
+    static double remap(
+        double val,
+        double from1,
+        double to1,
+        double from2,
+        double to2
+    );
 
     /// Closest point on a finite segment and its parameter in [0, 1].
-    static bool closest_point_on_segment(const Point& pt, const Line& seg, Point& output, double& t);
+    static bool closest_point_on_segment(
+        const Point& pt,
+        const Line& seg,
+        Point& output,
+        double& t
+    );
 
     /// Closed quad of the main plane cut by four ordered boundary planes.
-    static bool plane_4planes(const Plane& main_plane, const std::array<Plane, 4>& planes, Polyline& output);
+    static bool plane_4planes(
+        const Plane& main_plane,
+        const std::array<Plane, 4>& planes,
+        Polyline& output
+    );
 
     /// Open four-point polyline of the main plane cut by four ordered boundary planes.
-    static bool plane_4planes_open(const Plane& main_plane, const std::array<Plane, 4>& planes, Polyline& output);
+    static bool plane_4planes_open(
+        const Plane& main_plane,
+        const std::array<Plane, 4>& planes,
+        Polyline& output
+    );
 
     /// Closed quad of a plane cut by four infinite lines.
     static bool plane_4lines(
@@ -311,8 +403,13 @@ public:
         Polyline& output
     );
 
-    /// Clips a segment to the two plane intersections.
-    static bool line_two_planes(const Line& line, const Plane& plane0, const Plane& plane1, Line& output);
+    /// Clip a segment to its two plane intersections.
+    static bool line_two_planes(
+        const Line& line,
+        const Plane& plane0,
+        const Plane& plane1,
+        Line& output
+    );
 
     /// Polyline edge crossings with a plane and their edge indices.
     static bool polyline_plane(
@@ -337,12 +434,16 @@ public:
     // Polyline booleans
     // ═══════════════════════════════════════════════════════════════════════════
     /// Boolean of two closed planar polylines, clip_type 0 intersection, 1 union, 2 difference.
-    static std::vector<Polyline> polyline_boolean(const Polyline& a, const Polyline& b, int clip_type);
+    static std::vector<Polyline> polyline_boolean(
+        const Polyline& a,
+        const Polyline& b,
+        int clip_type
+    );
 
     /// Miter offset of a closed polyline in the plane's 2D frame, positive outward, in place.
     static bool offset_in_3d(Polyline& polyline, const Plane& plane, double offset);
 
-    /// Boolean in the plane's 2D frame, intersection_type 0 intersect, 1 union, 2 difference, 3 xor.
+    /// Boolean in the plane's 2D frame, type 0 intersect, 1 union, 2 difference, 3 xor.
     static bool polyline_boolean_2d_in_plane(
         const Polyline& polyline0,
         const Polyline& polyline1,
@@ -358,7 +459,12 @@ public:
     // Joints
     // ═══════════════════════════════════════════════════════════════════════════
     /// Polyline-plane crossings as one line oriented from align_start.
-    static bool polyline_plane_to_line(const Polyline& poly, const Plane& plane, const Point& align_start, Line& out);
+    static bool polyline_plane_to_line(
+        const Polyline& poly,
+        const Plane& plane,
+        const Point& align_start,
+        Line& out
+    );
 
     /// Closed quad from a joint line bounded by top and bottom planes on a face plane.
     static bool quad_from_line_top_bottom_planes(
@@ -389,7 +495,7 @@ public:
     // ═══════════════════════════════════════════════════════════════════════════
     // Elements
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Face-to-face contacts (a, b, face_a, face_b, type, polyline) with type 0 side-side, 1 side-top, 2 top-top.
+    /// Contacts (a, b, face_a, face_b, type, polyline), type 0 side-side, 1 side-top, 2 top-top.
     static std::vector<std::tuple<int, int, int, int, int, Polyline>> face_to_face(
         const std::vector<int>& adjacency,
         const std::vector<std::vector<Polyline>>& polylines,
@@ -407,7 +513,7 @@ public:
     /// Adjacent element pairs by BVH broad phase and OBB narrow phase.
     static std::vector<int> adjacency_search(std::vector<Element*>& elements, double inflate = 5.0);
 
-    /// Classifies two segments as end-to-end, side-to-end or cross with closest points and directions.
+    /// Classify two segments as end-to-end, side-to-end or cross with closest points.
     static bool line_line_classified(
         const Line& s0,
         const Line& s1,
@@ -449,8 +555,15 @@ private:
 };
 
 namespace surface_section {
-/// Whether a curve keeps within tolerance of an unweighted patch of four corners at a parameter curve of its own knots and weights, proved on the controls with outward rounding; false where the controls do not decide.
-bool on_flat_patch(const NurbsCurve& world, const NurbsCurve& pcurve, const NurbsSurface& surface, double tolerance);
+
+/// Whether the controls prove a curve within tolerance of its pcurve on a four-corner patch.
+bool on_flat_patch(
+    const NurbsCurve& world,
+    const NurbsCurve& pcurve,
+    const NurbsSurface& surface,
+    double tolerance
+);
+
 }
 
-} // namespace laika_cpp
+}

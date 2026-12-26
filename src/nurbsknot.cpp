@@ -1,5 +1,4 @@
 #include "nurbsknot.h"
-#include "tolerance.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -7,10 +6,11 @@
 namespace laika_cpp {
 namespace nurbsknot {
 
-constexpr double KNOT_TOLERANCE = Tolerance::ABSOLUTE / 10.0;
-constexpr double PIVOT_TOLERANCE = Tolerance::ZERO_TOLERANCE / 100.0;
-constexpr double POSITIVE_DEFINITE_TOLERANCE = Tolerance::ABSOLUTE * Tolerance::ABSOLUTE * Tolerance::ZERO_TOLERANCE;
+constexpr double KNOT_TOLERANCE = 1e-10;
+constexpr double PIVOT_TOLERANCE = 1e-14;
+constexpr double POSITIVE_DEFINITE_TOLERANCE = 1e-30;
 
+/// Return whether the vector holds count values, all finite.
 static bool are_finite(const std::vector<double>& values, std::size_t count) {
 
     if (values.size() < count)
@@ -23,6 +23,7 @@ static bool are_finite(const std::vector<double>& values, std::size_t count) {
     return true;
 }
 
+/// Return whether the pointer is set and its count values are all finite.
 static bool are_finite(const double* values, std::size_t count) {
 
     if (!values)
@@ -46,7 +47,10 @@ double domain_tolerance(double a, double b) {
     const double epsilon = std::numeric_limits<double>::epsilon();
     const double tol = (std::fabs(a) + std::fabs(b) + std::fabs(a - b)) * std::sqrt(epsilon);
 
-    return tol < epsilon ? epsilon : tol;
+    if (tol < epsilon)
+        return epsilon;
+
+    return tol;
 }
 
 std::vector<double> compute_clamped_uniform(int order, int cv_count, double delta) {
@@ -67,7 +71,12 @@ std::vector<double> compute_clamped_uniform(int order, int cv_count, double delt
         k += delta;
     }
 
-    if (!clamp(order, cv_count, nurbsknot, 2))
+    if (!clamp(
+        order,
+        cv_count,
+        nurbsknot,
+        2
+    ))
         return std::vector<double>();
 
     return nurbsknot;
@@ -94,7 +103,12 @@ std::vector<double> compute_periodic_uniform(int order, int cv_count, double del
     return nurbsknot;
 }
 
-bool clamp(int order, int cv_count, std::vector<double>& nurbsknot, int end) {
+bool clamp(
+    int order,
+    int cv_count,
+    std::vector<double>& nurbsknot,
+    int end
+) {
 
     if (order < 2 || cv_count < order || end < 0 || end > 2)
         return false;
@@ -145,7 +159,12 @@ bool is_valid(int order, int cv_count, const std::vector<double>& nurbsknot) {
     return true;
 }
 
-bool is_clamped(int order, int cv_count, const std::vector<double>& nurbsknot, int end) {
+bool is_clamped(
+    int order,
+    int cv_count,
+    const std::vector<double>& nurbsknot,
+    int end
+) {
 
     if (order < 2 || cv_count < order || end < 0 || end > 2)
         return false;
@@ -207,7 +226,11 @@ bool is_periodic(int order, int cv_count, const std::vector<double>& nurbsknot) 
     return true;
 }
 
-std::pair<double, double> get_domain(int order, int cv_count, const std::vector<double>& nurbsknot) {
+std::pair<double, double> get_domain(
+    int order,
+    int cv_count,
+    const std::vector<double>& nurbsknot
+) {
 
     if (order < 2 || cv_count < order)
         return std::make_pair(0.0, 0.0);
@@ -226,7 +249,13 @@ std::pair<double, double> get_domain(int order, int cv_count, const std::vector<
     return std::make_pair(start, end);
 }
 
-bool set_domain(int order, int cv_count, std::vector<double>& nurbsknot, double t0, double t1) {
+bool set_domain(
+    int order,
+    int cv_count,
+    std::vector<double>& nurbsknot,
+    double t0,
+    double t1
+) {
 
     if (order < 2 || cv_count < order || !std::isfinite(t0) || !std::isfinite(t1) || t0 >= t1)
         return false;
@@ -272,14 +301,22 @@ bool reverse(int order, int cv_count, std::vector<double>& nurbsknot) {
     return true;
 }
 
-int multiplicity(int order, int cv_count, const std::vector<double>& nurbsknot, int nurbsknot_index) {
+int multiplicity(
+    int order,
+    int cv_count,
+    const std::vector<double>& nurbsknot,
+    int nurbsknot_index
+) {
 
     if (order < 2 || cv_count < order)
         return 0;
 
     const int kc = nurbsknot_count(order, cv_count);
 
-    if (kc == 0 || nurbsknot.size() != static_cast<std::size_t>(kc) || nurbsknot_index < 0 || nurbsknot_index >= kc || !are_finite(nurbsknot, kc))
+    if (kc == 0 || nurbsknot.size() != static_cast<std::size_t>(kc) || !are_finite(nurbsknot, kc))
+        return 0;
+
+    if (nurbsknot_index < 0 || nurbsknot_index >= kc)
         return 0;
 
     const double nurbsknot_value = nurbsknot[nurbsknot_index];
@@ -333,7 +370,14 @@ std::vector<double> span_vector(int order, int cv_count, const std::vector<doubl
     return spans;
 }
 
-int find_span(int order, int cv_count, const std::vector<double>& nurbsknot, double t, int, int) {
+int find_span(
+    int order,
+    int cv_count,
+    const std::vector<double>& nurbsknot,
+    double t,
+    int,
+    int
+) {
 
     if (order < 2 || cv_count < order || !std::isfinite(t))
         return 0;
@@ -376,7 +420,12 @@ int find_span(int order, int cv_count, const std::vector<double>& nurbsknot, dou
     return low;
 }
 
-std::vector<double> get_greville_abcissae(int order, int cv_count, const std::vector<double>& nurbsknot, bool periodic) {
+std::vector<double> get_greville_abcissae(
+    int order,
+    int cv_count,
+    const std::vector<double>& nurbsknot,
+    bool periodic
+) {
 
     if (order < 2 || cv_count < order)
         return std::vector<double>();
@@ -387,7 +436,11 @@ std::vector<double> get_greville_abcissae(int order, int cv_count, const std::ve
         return std::vector<double>();
 
     const int d = order - 1;
-    const int count = periodic ? cv_count - order + 1 : cv_count;
+    int count = cv_count;
+
+    if (periodic)
+        count = cv_count - order + 1;
+
     std::vector<double> g(count);
 
     for (int i = 0; i < count; i++) {
@@ -405,17 +458,25 @@ std::vector<double> get_greville_abcissae(int order, int cv_count, const std::ve
 // ═══════════════════════════════════════════════════════════════════════════
 // Interpolation
 // ═══════════════════════════════════════════════════════════════════════════
-bool solve_tridiagonal(int dim, int n, std::vector<double>& lower, std::vector<double>& diag, std::vector<double>& upper, const std::vector<double>& rhs, std::vector<double>& solution) {
+bool solve_tridiagonal(
+    int dim,
+    int n,
+    std::vector<double>& lower,
+    std::vector<double>& diag,
+    std::vector<double>& upper,
+    const std::vector<double>& rhs,
+    std::vector<double>& solution
+) {
 
     if (n < 1 || dim < 1)
         return false;
 
     const std::size_t rhs_count = static_cast<std::size_t>(n) * static_cast<std::size_t>(dim);
 
-    if (lower.size() < static_cast<std::size_t>(n) || diag.size() < static_cast<std::size_t>(n) || upper.size() < static_cast<std::size_t>(n) || rhs.size() < rhs_count)
+    if (!are_finite(lower, n) || !are_finite(diag, n) || !are_finite(upper, n))
         return false;
 
-    if (!are_finite(lower, n) || !are_finite(diag, n) || !are_finite(upper, n) || !are_finite(rhs, rhs_count))
+    if (!are_finite(rhs, rhs_count))
         return false;
 
     const double eps = PIVOT_TOLERANCE;
@@ -437,7 +498,8 @@ bool solve_tridiagonal(int dim, int n, std::vector<double>& lower, std::vector<d
         if (std::fabs(denom) < eps)
             return false;
 
-        c_star[i] = i < n - 1 ? upper[i] / denom : 0.0;
+        if (i < n - 1)
+            c_star[i] = upper[i] / denom;
 
         for (int d = 0; d < dim; d++) {
             const std::size_t index = static_cast<std::size_t>(i) * dim + d;
@@ -446,8 +508,8 @@ bool solve_tridiagonal(int dim, int n, std::vector<double>& lower, std::vector<d
         }
     }
 
-    for (int d = 0; d < dim; d++)
-        solution[static_cast<std::size_t>(n - 1) * dim + d] = d_star[static_cast<std::size_t>(n - 1) * dim + d];
+    for (std::size_t index = rhs_count - dim; index < rhs_count; index++)
+        solution[index] = d_star[index];
 
     for (int i = n - 2; i >= 0; i--) {
         for (int d = 0; d < dim; d++) {
@@ -460,12 +522,17 @@ bool solve_tridiagonal(int dim, int n, std::vector<double>& lower, std::vector<d
     return true;
 }
 
-std::vector<double> compute_parameters(const double* points, int point_count, int dim, CurveNurbsKnotStyle style) {
+std::vector<double> compute_parameters(
+    const double* points,
+    int point_count,
+    int dim,
+    CurveNurbsKnotStyle style
+) {
 
     if (point_count < 1 || dim < 1)
         return std::vector<double>();
 
-    const std::size_t value_count = static_cast<std::size_t>(point_count) * static_cast<std::size_t>(dim);
+    const std::size_t value_count = static_cast<std::size_t>(point_count) * dim;
 
     if (!are_finite(points, value_count))
         return std::vector<double>();
@@ -508,7 +575,10 @@ std::vector<double> build_interp_nurbsknots(const std::vector<double>& params, i
 
     const int n = static_cast<int>(params.size());
 
-    if (n < 2 || degree < 1 || degree == std::numeric_limits<int>::max() || !are_finite(params, n))
+    if (n < 2 || degree < 1 || degree == std::numeric_limits<int>::max())
+        return std::vector<double>();
+
+    if (!are_finite(params, n))
         return std::vector<double>();
 
     const int order = degree + 1;
@@ -530,7 +600,12 @@ std::vector<double> build_interp_nurbsknots(const std::vector<double>& params, i
     return nurbsknots;
 }
 
-std::vector<double> eval_basis(int order, const std::vector<double>& nurbsknot, int span, double t) {
+std::vector<double> eval_basis(
+    int order,
+    const std::vector<double>& nurbsknot,
+    int span,
+    double t
+) {
 
     if (order < 1 || span < 0 || !std::isfinite(t))
         return std::vector<double>();
@@ -555,7 +630,13 @@ std::vector<double> eval_basis(int order, const std::vector<double>& nurbsknot, 
 
     std::vector<double> basis(order, 0.0);
     Scratch<double, 640> scratch(2 * static_cast<std::size_t>(order));
-    basis_values(order, nurbsknot.data() + first, t, basis.data(), scratch.data);
+    basis_values(
+        order,
+        nurbsknot.data() + first,
+        t,
+        basis.data(),
+        scratch.data
+    );
 
     return basis;
 }
@@ -563,7 +644,12 @@ std::vector<double> eval_basis(int order, const std::vector<double>& nurbsknot, 
 // ═══════════════════════════════════════════════════════════════════════════
 // Fitting
 // ═══════════════════════════════════════════════════════════════════════════
-static std::vector<double> build_fitted_nurbsknots(const std::vector<double>& params, int num_cvs, int degree) {
+/// Return a clamped fitting vector with interior nurbsknots averaged over the parameters.
+static std::vector<double> build_fitted_nurbsknots(
+    const std::vector<double>& params,
+    int num_cvs,
+    int degree
+) {
 
     const int m = static_cast<int>(params.size());
     const int n_interior = num_cvs - degree - 1;
@@ -592,7 +678,14 @@ static std::vector<double> build_fitted_nurbsknots(const std::vector<double>& pa
     return nurbsknots;
 }
 
-static double turn_angle(const double* points, int dim, int prev, int i, int next) {
+/// Return the angle the polyline turns by at point i, zero beside a coincident point.
+static double turn_angle(
+    const double* points,
+    int dim,
+    int prev,
+    int i,
+    int next
+) {
 
     double dot = 0.0;
     double len1sq = 0.0;
@@ -616,7 +709,13 @@ static double turn_angle(const double* points, int dim, int prev, int i, int nex
     return std::acos(std::max(-1.0, std::min(1.0, dot / (len1 * len2))));
 }
 
-static double locate_target(const std::vector<double>& params, const std::vector<double>& cum, int last, double target) {
+/// Return the parameter where the piecewise linear cumulative length reaches target.
+static double locate_target(
+    const std::vector<double>& params,
+    const std::vector<double>& cum,
+    int last,
+    double target
+) {
 
     int lo = 0;
     int hi = last;
@@ -630,16 +729,60 @@ static double locate_target(const std::vector<double>& params, const std::vector
             hi = mid;
     }
 
-    const double frac = cum[lo + 1] > cum[lo] ? (target - cum[lo]) / (cum[lo + 1] - cum[lo]) : 0.0;
+    double frac = 0.0;
+
+    if (cum[lo + 1] > cum[lo])
+        frac = (target - cum[lo]) / (cum[lo + 1] - cum[lo]);
 
     return params[lo] + frac * (params[lo + 1] - params[lo]);
 }
 
-std::vector<double> build_fitted_nurbsknots_adaptive(const std::vector<double>& params, const double* points, int point_count, int dim, int num_cvs, int degree, double scale) {
+/// Cumulative chord lengths along open points, weighted up where the points turn.
+static std::vector<double> open_weighted_lengths(
+    const std::vector<double>& params,
+    const double* points,
+    int m,
+    int dim,
+    double scale
+) {
+
+    std::vector<double> turn(m, 0.0);
+
+    for (int i = 1; i < m - 1; i++)
+        turn[i] = turn_angle(
+            points,
+            dim,
+            i - 1,
+            i,
+            i + 1
+        );
+
+    std::vector<double> cum(m, 0.0);
+
+    for (int i = 0; i < m - 1; i++) {
+        const double chord = std::max(params[i + 1] - params[i], PIVOT_TOLERANCE);
+        cum[i + 1] = cum[i] + chord * (1.0 + scale * (turn[i] + turn[i + 1]) * 0.5);
+    }
+
+    return cum;
+}
+
+std::vector<double> build_fitted_nurbsknots_adaptive(
+    const std::vector<double>& params,
+    const double* points,
+    int point_count,
+    int dim,
+    int num_cvs,
+    int degree,
+    double scale
+) {
 
     const int m = point_count;
 
-    if (m < 2 || dim < 1 || num_cvs <= degree || degree < 1 || !std::isfinite(scale) || params.size() < static_cast<std::size_t>(m) || !are_finite(params, m))
+    if (m < 2 || dim < 1 || num_cvs <= degree || degree < 1 || !std::isfinite(scale))
+        return std::vector<double>();
+
+    if (!are_finite(params, m))
         return std::vector<double>();
 
     if (m < 3 || !points) {
@@ -652,18 +795,13 @@ std::vector<double> build_fitted_nurbsknots_adaptive(const std::vector<double>& 
     if (!are_finite(points, static_cast<std::size_t>(m) * static_cast<std::size_t>(dim)))
         return std::vector<double>();
 
-    std::vector<double> turn(m, 0.0);
-
-    for (int i = 1; i < m - 1; i++)
-        turn[i] = turn_angle(points, dim, i - 1, i, i + 1);
-
-    std::vector<double> cum(m, 0.0);
-
-    for (int i = 0; i < m - 1; i++) {
-        const double chord = std::max(params[i + 1] - params[i], PIVOT_TOLERANCE);
-        cum[i + 1] = cum[i] + chord * (1.0 + scale * (turn[i] + turn[i + 1]) * 0.5);
-    }
-
+    const std::vector<double> cum = open_weighted_lengths(
+        params,
+        points,
+        m,
+        dim,
+        scale
+    );
     const double total = cum[m - 1];
     const int n_interior = num_cvs - degree - 1;
     const int order = degree + 1;
@@ -678,7 +816,12 @@ std::vector<double> build_fitted_nurbsknots_adaptive(const std::vector<double>& 
         nurbsknots[i] = params[0];
 
     for (int j = 1; j <= n_interior; j++)
-        nurbsknots[degree - 1 + j] = locate_target(params, cum, m - 2, total * j / (n_interior + 1));
+        nurbsknots[degree - 1 + j] = locate_target(
+            params,
+            cum,
+            m - 2,
+            total * j / (n_interior + 1)
+        );
 
     for (int i = num_cvs - 1; i < kc; i++)
         nurbsknots[i] = params[m - 1];
@@ -687,12 +830,24 @@ std::vector<double> build_fitted_nurbsknots_adaptive(const std::vector<double>& 
 }
 
 /// Cumulative chord lengths around closed points, weighted up where the points turn.
-static std::vector<double> periodic_weighted_lengths(const std::vector<double>& params, const double* points, int n, int dim, double scale) {
+static std::vector<double> periodic_weighted_lengths(
+    const std::vector<double>& params,
+    const double* points,
+    int n,
+    int dim,
+    double scale
+) {
 
     std::vector<double> turn(n, 0.0);
 
     for (int i = 0; i < n; i++)
-        turn[i] = turn_angle(points, dim, i == 0 ? n - 1 : i - 1, i, (i + 1) % n);
+        turn[i] = turn_angle(
+            points,
+            dim,
+            (i + n - 1) % n,
+            i,
+            (i + 1) % n
+        );
 
     std::vector<double> cum(n + 1, 0.0);
 
@@ -705,13 +860,24 @@ static std::vector<double> periodic_weighted_lengths(const std::vector<double>& 
 }
 
 /// Periodic nurbsknot intervals that split the weighted length into equal shares.
-static std::vector<double> periodic_intervals(const std::vector<double>& params, const std::vector<double>& cum, int n, int num_cvs, double period) {
+static std::vector<double> periodic_intervals(
+    const std::vector<double>& params,
+    const std::vector<double>& cum,
+    int n,
+    int num_cvs,
+    double period
+) {
 
     const double total = cum[n];
     std::vector<double> base(num_cvs, 0.0);
 
     for (int j = 0; j < num_cvs; j++)
-        base[j] = locate_target(params, cum, n - 1, total * j / num_cvs);
+        base[j] = locate_target(
+            params,
+            cum,
+            n - 1,
+            total * j / num_cvs
+        );
 
     std::vector<double> intervals(num_cvs, 0.0);
 
@@ -723,9 +889,20 @@ static std::vector<double> periodic_intervals(const std::vector<double>& params,
     return intervals;
 }
 
-std::vector<double> build_fitted_nurbsknots_periodic_adaptive(const std::vector<double>& params, const double* points, int n, int dim, int num_cvs, int degree, double scale) {
+std::vector<double> build_fitted_nurbsknots_periodic_adaptive(
+    const std::vector<double>& params,
+    const double* points,
+    int n,
+    int dim,
+    int num_cvs,
+    int degree,
+    double scale
+) {
 
-    if (n < 0 || degree < 1 || degree - 1 > num_cvs || degree == std::numeric_limits<int>::max() || !std::isfinite(scale) || params.size() <= static_cast<std::size_t>(n) || !are_finite(params, static_cast<std::size_t>(n) + 1))
+    if (n < 0 || degree < 1 || degree - 1 > num_cvs || degree == std::numeric_limits<int>::max())
+        return std::vector<double>();
+
+    if (!std::isfinite(scale) || !are_finite(params, static_cast<std::size_t>(n) + 1))
         return std::vector<double>();
 
     const long long kc64 = static_cast<long long>(num_cvs) + 2LL * degree - 1;
@@ -758,8 +935,20 @@ std::vector<double> build_fitted_nurbsknots_periodic_adaptive(const std::vector<
     if (dim < 1 || !are_finite(points, static_cast<std::size_t>(n) * static_cast<std::size_t>(dim)))
         return std::vector<double>();
 
-    const std::vector<double> cum = periodic_weighted_lengths(params, points, n, dim, scale);
-    const std::vector<double> intervals = periodic_intervals(params, cum, n, num_cvs, period);
+    const std::vector<double> cum = periodic_weighted_lengths(
+        params,
+        points,
+        n,
+        dim,
+        scale
+    );
+    const std::vector<double> intervals = periodic_intervals(
+        params,
+        cum,
+        n,
+        num_cvs,
+        period
+    );
 
     for (int i = 1; i < degree; i++)
         nurbsknots[degree - 1 - i] = nurbsknots[degree - i] - intervals[num_cvs - i];
@@ -804,7 +993,13 @@ static bool banded_cholesky(int n, int half_bw, std::vector<double>& band) {
 }
 
 /// Forward substitution with the lower banded Cholesky factor, in place on rhs.
-static void banded_forward_substitute(int dim, int n, int half_bw, const std::vector<double>& band, std::vector<double>& rhs) {
+static void banded_forward_substitute(
+    int dim,
+    int n,
+    int half_bw,
+    const std::vector<double>& band,
+    std::vector<double>& rhs
+) {
 
     const int bw1 = half_bw + 1;
 
@@ -812,8 +1007,10 @@ static void banded_forward_substitute(int dim, int n, int half_bw, const std::ve
         for (int d = 0; d < dim; d++) {
             double sum = 0.0;
 
-            for (int k = std::max(0, i - half_bw); k < i; k++)
-                sum += band[static_cast<std::size_t>(i) * bw1 + i - k] * rhs[static_cast<std::size_t>(k) * dim + d];
+            for (int k = std::max(0, i - half_bw); k < i; k++) {
+                const std::size_t factor_index = static_cast<std::size_t>(i) * bw1 + i - k;
+                sum += band[factor_index] * rhs[static_cast<std::size_t>(k) * dim + d];
+            }
 
             const std::size_t index = static_cast<std::size_t>(i) * dim + d;
             rhs[index] = (rhs[index] - sum) / band[static_cast<std::size_t>(i) * bw1];
@@ -822,17 +1019,27 @@ static void banded_forward_substitute(int dim, int n, int half_bw, const std::ve
 }
 
 /// Back substitution with the transposed banded Cholesky factor, in place on rhs.
-static void banded_back_substitute(int dim, int n, int half_bw, const std::vector<double>& band, std::vector<double>& rhs) {
+static void banded_back_substitute(
+    int dim,
+    int n,
+    int half_bw,
+    const std::vector<double>& band,
+    std::vector<double>& rhs
+) {
 
     const int bw1 = half_bw + 1;
 
     for (int i = n - 1; i >= 0; i--) {
         for (int d = 0; d < dim; d++) {
             double sum = 0.0;
-            const int upper = static_cast<int>(std::min(static_cast<std::size_t>(n), static_cast<std::size_t>(i) + bw1));
+            const int upper = static_cast<int>(
+                std::min(static_cast<std::size_t>(n), static_cast<std::size_t>(i) + bw1)
+            );
 
-            for (int k = i + 1; k < upper; k++)
-                sum += band[static_cast<std::size_t>(k) * bw1 + k - i] * rhs[static_cast<std::size_t>(k) * dim + d];
+            for (int k = i + 1; k < upper; k++) {
+                const std::size_t factor_index = static_cast<std::size_t>(k) * bw1 + k - i;
+                sum += band[factor_index] * rhs[static_cast<std::size_t>(k) * dim + d];
+            }
 
             const std::size_t index = static_cast<std::size_t>(i) * dim + d;
             rhs[index] = (rhs[index] - sum) / band[static_cast<std::size_t>(i) * bw1];
@@ -840,12 +1047,19 @@ static void banded_back_substitute(int dim, int n, int half_bw, const std::vecto
     }
 }
 
-bool solve_banded_spd(int dim, int n, int half_bw, std::vector<double>& band, std::vector<double>& rhs) {
+bool solve_banded_spd(
+    int dim,
+    int n,
+    int half_bw,
+    std::vector<double>& band,
+    std::vector<double>& rhs
+) {
 
     if (dim < 1 || n < 1 || half_bw < 0 || half_bw == std::numeric_limits<int>::max())
         return false;
 
-    const std::size_t band_count = static_cast<std::size_t>(n) * (static_cast<std::size_t>(half_bw) + 1);
+    const std::size_t width = static_cast<std::size_t>(half_bw) + 1;
+    const std::size_t band_count = static_cast<std::size_t>(n) * width;
     const std::size_t rhs_count = static_cast<std::size_t>(n) * static_cast<std::size_t>(dim);
 
     if (!are_finite(band, band_count) || !are_finite(rhs, rhs_count))
@@ -854,8 +1068,20 @@ bool solve_banded_spd(int dim, int n, int half_bw, std::vector<double>& band, st
     if (!banded_cholesky(n, half_bw, band))
         return false;
 
-    banded_forward_substitute(dim, n, half_bw, band, rhs);
-    banded_back_substitute(dim, n, half_bw, band, rhs);
+    banded_forward_substitute(
+        dim,
+        n,
+        half_bw,
+        band,
+        rhs
+    );
+    banded_back_substitute(
+        dim,
+        n,
+        half_bw,
+        band,
+        rhs
+    );
 
     return true;
 }
