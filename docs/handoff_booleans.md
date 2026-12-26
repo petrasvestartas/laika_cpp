@@ -8,11 +8,11 @@ is a close translation of OCCT BOPAlgo / IntTools into our own types; such files
 
 | measure | value |
 |---|---|
-| unit suite, from the repo root | 2,342 / 2,342 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
+| unit suite, from the repo root | 2,345 / 2,345 (`0` failed, `0` compiler warnings in both Unity and Non-Unity Release builds; `FileObj::Read Bunny` included via `laika_data`; CI runs it on Linux, macOS-ARM64 and Windows) |
 | score key (30 booleans) | 30 equal by counts / 30 by geometry / 30 draw correctly (`100.0%` across all three: `0` undrawn, `0` wrong of 1,389 faces; `0` volume-only, `0` different, `0` fail; 4 / 4 dual-oracle) |
 | score subset (143 judged) | 136 equal by counts (`95.1%`) / 133 by geometry (`93.0%`) / 142 draw correctly (`99.3%`, one not drawn as it is refused: `0` undrawn, `0` wrong of 9,754 faces; 4 volume-only, 2 different, 1 refused, `0` timeout: `elem08_self` intersection was equal by counts and wrong; 40 / 40 dual-oracle where OCCT and SMLib agree) |
 | score full (2,705 booleans: 2,443 OCCT-consistent + 262 OCCT-broken) | 2,341 equal (`95.8%`, `+196 / -0` vs Dec-08) / 79 volume-only / 23 different / `0` fail (`2,443 / 2,443` = `100.00%` passing, `0` operand diffs; `0` undrawn and `0` wrong of 12,665 measured draw faces across 211 results); 193 equal + 2 volume-only = 195 / 195 (`0` different, `0` fail) where OCCT and SMLib agree |
-| brep-bench, 581 cases | 557 pass / 24 built / `0` timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 277.4 s wall / 301.0 s CPU on a loaded machine), run with a limit of 240 s a case (`BENCH_TIMEOUT=240`; the default is 60 s). `benchy` alone needs it: 51.9 s this time, over 60 s on a busier machine; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
+| brep-bench, 581 cases | 557 pass / 24 built / `0` timeout / `0` refused / `0` wrong / `0` crashed (`0` workarounds, 347.8 s wall / 376.4 s CPU on a loaded machine without turbo), run with a limit of 240 s a case (`BENCH_TIMEOUT=240`; the default is 60 s). `benchy` alone needs it: 82.1 s this time, 51.9 s the time before; OCCT 465 / 0 / 72 / 36 / 6 / 2 and SMLib 86 / 0 / 2 / 18 / 0 / 0 |
 | 12-regime geometric & shift robustness (`robustness.py`, 147 parts × 12 regimes × 5 ops = 8,820 booleans) | 7,277 valid solids / 1,543 safe near-coincident shift refusals / `0` WRONG at `d39b1a0`; but `00096099_fillet_8` was WRONG there and is right now (see below); the other parts outside the sweep below not run again; across uniform scale `1e-3` & `1e3`, translation `1e6`, shifts `1e-7`, `1e-5` & tolerance-sized, and random rigid motions |
 | shift sweep (`robustness.py`, the 52 cheapest parts, `shift_1e-5` and `shift_tol`, 1,040 booleans) | 961 valid (978 before the two rules below, 887 at `d39b1a0`) / 79 refused / `0` timeout / **`0` WRONG** by volume; `ph_driver` ok in all other regimes, `rib5_done` refused in 24 of 30 (at least the 4 baseline ones falsely, see below) |
 | `open_rows.tsv` (200 rows, 159 judged) | 94 equal / 24 volume-only / 31 different / 10 fail / `0` timeout. By the sharper rule of `judge.py` the rows before read 97 / 26 / 31 / 5; the five of `screw_driver1#rot5z` are refused now, as they were wrong. The five `threaded_rod_cutter#rot5z` and the five `00275424_fillet_17#rot5z` rows fail -> valid |
@@ -156,9 +156,12 @@ A result accepted after a further attempt says so: `bop::Report::attempts` names
 mended"`, `"NURBS operands"`), and is empty for a first-pass result and for a refusal. The score and robustness
 drivers close the free text of their last column with `attempts: ...`. Such results are the risky kind (of 65 mended
 rows searched by rays, 16 were faulty), so a caller can now tell them apart. Decided: they stay accepted and carry the
-mark; they are not refused by default. Open: the 19 calls of `bop::apply`
-outside `bop.cpp` (draft, blend, tweak, near, fillet and the sweeps, 12 files) read the failure and drop the rest of
-the report, and their functions return a BRep only, so a chain of booleans does not hand the marks on.
+mark; they are not refused by default. The report also names the loosest vertex and the loosest edge of an accepted
+result (`loosest_vertex`, `loosest_edge`): index, tolerance, what the operands were given at that place, and the ratio
+of the two. No limit is set on the ratio, and it is the largest tolerance, not the largest ratio. Open: the 19 calls
+of `bop::apply` outside `bop.cpp` (draft, blend, tweak, near, fillet and the sweeps, 12 files) read the failure and
+drop the rest of the report, and their functions return a BRep only, so a chain of booleans does not hand the marks
+on.
 
 | rows that were `ok` and are refused now | proven by rays |
 |---|---|
@@ -204,6 +207,20 @@ The readings of one boolean (first pass, mended, NURBS) now share the sides alre
 operand at the same looseness and tolerance is not classified again, and `bop::Report::recalled` counts such points.
 Same results: the four shifted `linkrods` rows have the hashes of the tree that forgets the sides, and take 79.0, 75.8,
 92.0 and 84.9 s of CPU instead of 98.2, 95.5, 124.3 and 118.9 s. Key and subset are neither faster nor slower.
+
+The cut drawing of a mended boolean likewise keeps the nearest surface parameters it asked for on the operands' NURBS
+faces, up to 80 MB: 1,116,150 of 1,845,366 such questions repeat on a shifted `linkrods` row. The four rows have the
+same hashes and took 75.7, 88.5, 96.3 and 86.9 s instead of 93.8, 116.3, 120.3 and 112.6 s, with 46 to 57 MB more
+memory.
+
+An edge end that an operand itself holds off its vertex stays where it is, and only what the boolean adds to that gap
+counts; one end moved alone opened loops that the operand closes. In 15,540 operand readings one part had such an end
+moved before, `00316534_fillet_8`: 17 of its 30 booleans have another hash, with the same counts, the same volume to
+1e-11 and an area moved by 3e-10 to 7e-10. That scan had no shifted copies: `ph9a` at `shift_tol` oblique changes too
+(U, a-b, b-a, xor, same counts, volumes by 2e-11 at most). There an end stays 1.4e-5 from a vertex of tolerance 2.7e-4
+instead of being moved by 1.2e-5. The rule takes the gap from the end held inside the curve's own domain. For an edge
+that uses a curve beyond that domain the figure is far too large (27 on a tolerance of 1e-7), but the end stays put, as
+before.
 
 The `s_bracket` rows are refused since the pcurve of a shared edge is resampled (next paragraph); the others in the
 table by the two rules, but for `475-305-d` (twin walls). `16cb20f1#rot5z` union is still returned as `ok` with a place covered only by a tolerance the
